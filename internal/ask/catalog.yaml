@@ -1,0 +1,1047 @@
+# compound ask catalog: one entry per CLI command (and per important
+# subcommand). Public data: no product, person, machine, account or private
+# tool names. Names of the operator's own apps and machines come at run time
+# from the home (product registry, inventory, door map, config/ask-names.yaml).
+#
+# line: the exact command line that answers. One slot at most:
+#       {product}, {machine} or {thing} (either).
+# run:  true only when the line has no side effect and finishes within 10 s
+#       on a large home. ask still runs it only when the command registry
+#       admits the exact line as read-only (a test checks they agree).
+# questions: 2 to 5 examples; <product>, <machine>, <thing> stand for a name.
+# fresh: where the answer's timestamp comes from (home-relative file, and a
+#       dotted JSON key, or the file's modification time); none = live.
+schema_version: compound.ask_catalog.v0.1
+entries:
+  # --- what the machine and its jobs look like -----------------------------
+  - id: schedule.list
+    command: schedule
+    line: compound schedule list
+    run: true
+    summary: every scheduled job (launchd, crontab, agent runtime, Docker) with its real exit state
+    questions:
+      - which scheduled jobs exist
+      - what runs on a schedule on this machine
+      - is the nightly job loaded
+      - when does the daily job run
+    aliases: [cron, crontab, launchd, launch agent, launchctl, plist, timer, background job]
+  - id: schedule.doctor
+    command: schedule
+    line: compound schedule doctor
+    run: true
+    summary: scheduled jobs with problems first (failing, missing program, missing target, exposed)
+    questions:
+      - which scheduled jobs are failing
+      - are any launch agents broken
+      - why did the scheduled job not run
+    aliases: [failing job, job error, exit code]
+  - id: retention.classes
+    command: retention
+    line: compound retention classes
+    run: true
+    summary: what is kept how long, by artifact class
+    questions:
+      - what is retained how long
+      - how long do we keep logs
+      - which files may be deleted and when
+      - what are the retention rules
+    aliases: [retention, retain, keep, keep or drop, storage rule, expiry, ttl]
+  - id: retention.scan
+    command: retention
+    line: compound retention scan
+    run: true
+    summary: how much each retention class holds in the home now, and what is past its age
+    questions:
+      - how much space do old files take in the home
+      - what would retention clean up
+      - which home files are past their keep time
+    aliases: [disk use, space, cleanup candidates]
+  - id: doors.serve
+    command: doors
+    line: compound doors serve
+    run: true
+    summary: one line per door to the machine (disk, web, simulator, browser, worker, store API...) with pass or fail and the command to use
+    questions:
+      - which doors are open on this machine
+      - can I use the simulator right now
+      - is web search working
+      - how much disk is free
+      - is the linux worker up
+    aliases: [door, door map, disk free, simulator, browser door, gui, applescript, devices, worker, test runner]
+    fresh: {file: observed/door-map/snapshot.json, key: doors_observed_at, what: door checks}
+  - id: doors.show
+    command: doors
+    line: compound doors show
+    run: true
+    summary: the full recipe for every door, with how and when it was checked
+    questions:
+      - what is the full recipe for using a door
+      - how exactly do I run a store upload through its door
+      - show every door with its details
+    aliases: [recipe, door recipe, how to use]
+    fresh: {file: observed/door-map/snapshot.json, key: doors_observed_at, what: door checks}
+  - id: browser.list
+    command: browser
+    line: compound browser list
+    run: true
+    summary: headless browser instances running now
+    questions:
+      - which browser instances are running
+      - is a headless browser still open
+    aliases: [chrome, headless, browser instance]
+  - id: browser.doctor
+    command: browser
+    line: compound browser doctor
+    run: true
+    summary: orphan or idle browsers and what can be reaped
+    questions:
+      - are there orphan browsers eating cpu
+      - is the browser healthy
+    aliases: [orphan browser, swiftshader, idle browser]
+
+  # --- things, machines and products ---------------------------------------
+  - id: system.depends
+    command: system
+    line: compound system depends {thing}
+    run: false
+    note: the registry holds `compound system`; run the line yourself (read-only, no external call)
+    summary: what a thing cannot work without (machines, data stores, accounts, how it is reached), from the inventory
+    questions:
+      - what does <thing> depend on
+      - where is <product> hosted
+      - is <machine> reachable
+      - how do I reach <machine>
+      - what does <product> rely on
+    aliases: [depends, dependency, depend on, hosted, reachable, reach, connect to, ssh]
+    fresh: {file: observed/inventory/snapshot.json, key: observation.observed_at, what: inventory}
+  - id: system.impact
+    command: system
+    line: compound system impact {thing}
+    run: false
+    note: the registry holds `compound system`; run the line yourself (read-only, no external call)
+    summary: what stops working if a thing goes down (its dependents, products first)
+    questions:
+      - what breaks if <machine> goes down
+      - what depends on <thing>
+      - which products use <machine>
+      - what is the blast radius of changing <thing>
+    aliases: [impact, blast radius, breaks, goes down, dependents, who uses]
+    fresh: {file: observed/inventory/snapshot.json, key: observation.observed_at, what: inventory}
+  - id: system.inventory
+    command: system
+    line: compound system inventory
+    run: false
+    note: the registry holds `compound system`; run the line yourself (read-only, no external call)
+    summary: every machine, service, repo, account and app found, and what needs attention
+    questions:
+      - what machines and services do we have
+      - which machines are reachable
+      - which hosts are low on disk
+      - what in the infrastructure needs attention
+    aliases: [inventory, machines, hosts, servers, vm, guests, infrastructure]
+    fresh: {file: observed/inventory/snapshot.json, key: observation.observed_at, what: inventory}
+  - id: system.graph
+    command: system
+    line: compound system graph
+    run: false
+    note: the registry holds `compound system`; run the line yourself (read-only, no external call)
+    summary: the whole dependency graph, by kind and relation
+    questions:
+      - show the dependency graph
+      - how is everything connected
+    aliases: [graph, topology, relations]
+    fresh: {file: observed/inventory/snapshot.json, key: observation.observed_at, what: inventory}
+  - id: system.status
+    command: system
+    line: compound system status
+    run: false
+    note: the registry holds `compound system`; run the line yourself (read-only)
+    summary: one verdict over open work, the job roster, route evidence, products and capabilities
+    questions:
+      - how is the system overall
+      - give me the system status summary
+    aliases: [system status, overall status]
+  - id: system.map
+    command: system
+    line: compound system map
+    run: false
+    note: the registry holds `compound system`; run the line yourself (read-only)
+    summary: a map of Compound's own parts and where each lives
+    questions:
+      - map of compound's own parts
+      - which parts does the system have and where do they live
+    aliases: [system map, parts]
+  - id: product.growth
+    command: product
+    line: compound product growth --product {product} --window 7
+    run: false
+    note: the registry holds `compound product`; run the line yourself (read-only)
+    summary: one app's sales, proceeds, downloads and conversion over the window, and its next growth step
+    questions:
+      - what did <product> sell this week
+      - how many purchases did <product> get
+      - what are the proceeds of <product>
+      - how is <product> converting
+    aliases: [sell, sold, sales, revenue, proceeds, purchases, downloads, conversion, money, earn, earned, earnings, income, make money, made, last 7 days, this week]
+    fresh: {file: private/metrics/raw/asc-sales-backfill/daily-app-series.jsonl, what: sales series}
+  - id: product.growth-all
+    command: product
+    line: compound product growth --window 7
+    run: false
+    note: the registry holds `compound product`; run the line yourself (read-only)
+    summary: every app's sales, proceeds and growth areas over the window
+    questions:
+      - what did the apps sell this week
+      - how are all the apps doing
+      - which app earns the most
+    aliases: [portfolio, all apps, every app, growth, revenue]
+    fresh: {file: private/metrics/raw/asc-sales-backfill/daily-app-series.jsonl, what: sales series}
+  - id: product.where
+    command: product
+    line: compound product where {product}
+    run: false
+    note: the registry holds `compound product`; run the line yourself (read-only)
+    summary: where a product runs, how it is deployed and rolled back, and its folders
+    questions:
+      - where does <product> run
+      - how is <product> deployed
+      - which folder holds <product>
+      - how do I roll back <product>
+    aliases: [deploy, deployed, rollback, folder, repo of]
+  - id: product.where-all
+    command: product
+    line: compound product where --all
+    run: false
+    note: the registry holds `compound product`; run the line yourself (read-only)
+    summary: every registered product with its deployment and folders
+    questions:
+      - which products are registered
+      - list every app we have
+      - how many apps do we have
+    aliases: [product list, registry, apps]
+  - id: product.timeline
+    command: product
+    line: compound product timeline {product}
+    run: false
+    note: the registry holds `compound product`; run the line yourself (read-only)
+    summary: what happened to one product, in order
+    questions:
+      - what happened to <product> recently
+      - show the history of <product>
+    aliases: [timeline, history, changelog]
+  - id: product.loops
+    command: product
+    line: compound product loops
+    run: false
+    note: the registry holds `compound product`; run the line yourself (read-only)
+    summary: open product hypotheses and signals, and which loops are stale
+    questions:
+      - which product loops are stale
+      - what product hypotheses are open
+    aliases: [hypothesis, hypotheses, signal, experiment, loop]
+  - id: product.reports
+    command: product
+    line: compound product reports
+    run: false
+    note: the registry holds `compound product`; run the line yourself (read-only)
+    summary: which store reports exist per app and whether they are current
+    questions:
+      - are the app store reports current
+      - which store reports do we have
+    aliases: [store report, sales report, report freshness]
+  - id: product.ads
+    command: product
+    line: compound product ads
+    run: false
+    note: the registry holds `compound product`; run the line yourself (read-only)
+    summary: ad spend, installs and return per platform and app
+    questions:
+      - how much did we spend on ads
+      - what is the ad cost per install
+      - are the search ads paying off
+    aliases: [ads, ad spend, campaign spend, cpi, cpa, roas, search ads]
+
+  # --- work, lanes and people ------------------------------------------------
+  - id: workbench
+    command: workbench
+    line: compound workbench
+    run: false
+    note: slow on a large home (over 10 s); run it yourself
+    summary: open work, receipts and transitions on one board, no dispatch
+    questions:
+      - what work is open
+      - what needs claiming
+      - what is waiting for review
+    aliases: [open work, board, backlog, queue]
+  - id: coordination
+    command: coordination
+    line: compound coordination
+    run: false
+    note: slow on a large home (over 10 s); run it yourself
+    summary: me, others and waiting-on across every lane, read-only
+    questions:
+      - who is working on what
+      - what are the other lanes doing
+      - what am I waiting on
+    aliases: [other lanes, waiting on, who is working]
+  - id: attention
+    command: attention
+    line: compound attention
+    run: false
+    note: slow on a large home (over 10 s); run it yourself
+    summary: the ranked list of what needs a human, from reviews, work and executors
+    questions:
+      - what decisions are waiting for the operator
+      - what needs a human right now
+      - what is blocked on approval
+    aliases: [needs attention, waiting for approval, operator queue, decide]
+  - id: narrate
+    command: narrate
+    line: compound narrate
+    run: false
+    note: slow on a large home (over 10 s); run it yourself
+    summary: what is going on, in plain language
+    questions:
+      - what is the status in plain language
+      - summarize what happened lately
+      - what is going on
+    aliases: [summary, plain language, catch me up]
+  - id: executors
+    command: executors
+    line: compound executors
+    run: false
+    note: slow on a large home (over 10 s); run it yourself
+    summary: which executors and seats are working, idle or stuck
+    questions:
+      - which executors are running
+      - which seats are busy
+      - who is executing work right now
+    aliases: [executor, seat, seats, limits, quota]
+  - id: presence
+    command: presence
+    line: compound presence
+    run: true
+    summary: which agents are active now, from leases and recent work-log activity
+    questions:
+      - who is here now
+      - which agents are active right now
+      - is anyone else working in this repo
+    aliases: [active agents, who is here, online agents]
+  - id: lanes
+    command: lanes
+    line: compound lanes matrix
+    run: true
+    summary: which harness can run which model lane
+    questions:
+      - which harness can use which lane
+      - which model lanes exist
+      - show the lane matrix
+    aliases: [lane, lanes, harness lane]
+  - id: lanebeliefs
+    command: lanebeliefs
+    line: compound lanebeliefs list
+    run: true
+    summary: what the record says about each lane's success on each task class
+    questions:
+      - how well does each lane do
+      - what are the lane success rates
+    aliases: [lane belief, success rate, posterior]
+  - id: work.show
+    command: work
+    line: compound work show <work_id>
+    run: false
+    note: needs a work id; run it yourself
+    summary: one work item's state, owner, artifacts and proofs
+    questions:
+      - what is the state of a work item
+      - who holds this work item
+      - which commits are attached to the work
+    aliases: [work item, work id, lease holder]
+  - id: work
+    command: work
+    line: compound work list
+    run: false
+    note: governed command family; run it yourself
+    summary: work items (create, claim, advance, close and their plans live here)
+    questions:
+      - how do I create a work item
+      - how do I claim and advance work
+      - list work items
+    aliases: [create work, claim, advance, close work]
+  - id: packets
+    command: packets
+    line: compound packets list
+    run: false
+    note: the registry holds `compound packets`; run it yourself
+    summary: job packets offered for execution
+    questions:
+      - which packets are offered
+      - list the job packets
+    aliases: [packet, packets]
+  - id: run-attempt
+    command: run-attempt
+    line: compound run-attempt list
+    run: false
+    note: can take close to 10 s on a large home; run it yourself
+    summary: harness run attempts and their state
+    questions:
+      - which runs are stuck
+      - is a run attempt still pending
+      - list the run attempts
+    aliases: [run attempt, ratt, pending run, stuck run]
+  - id: land-lease
+    command: land-lease
+    line: compound land-lease status
+    run: false
+    note: governed command; run it yourself
+    summary: who holds the landing lease to main
+    questions:
+      - who holds the landing lease
+      - is anyone landing to main right now
+    aliases: [landing lease, land lease, merge lock]
+  - id: proof-check
+    command: proof-check
+    line: compound proof-check --dry-run
+    run: false
+    note: governed command; follow the landing ceremony
+    summary: the verification battery and scoped presubmit before landing
+    questions:
+      - how do I verify a change before landing
+      - what does the presubmit check
+      - run the proof battery
+    aliases: [presubmit, battery, proof, verify before land]
+  - id: receipt
+    command: receipt
+    line: compound receipt last
+    run: true
+    summary: the newest receipt, what the last session or closed work item did
+    questions:
+      - what did the last session do
+      - show the newest receipt
+      - what did the last closed work item change
+    aliases: [receipt, last session]
+  - id: transition
+    command: transition
+    line: compound transition show <id>
+    run: false
+    note: needs an id; run it yourself
+    summary: one transition or envelope by id
+    questions:
+      - show a transition by id
+      - inspect an envelope by its id
+    aliases: [transition, envelope id]
+  - id: stream
+    command: stream
+    line: compound stream --once
+    run: true
+    summary: the latest work events, tail of the work log
+    questions:
+      - what were the latest work events
+      - tail the work event log
+    aliases: [work log, event tail]
+  - id: reviews
+    command: reviews
+    line: compound reviews
+    run: false
+    note: the registry holds `compound reviews`; run it yourself
+    summary: the owner-review queue
+    questions:
+      - what reviews are queued
+      - which items wait for owner review
+    aliases: [review queue, owner review]
+  - id: director
+    command: director
+    line: compound director propose --dry-run --json
+    run: false
+    note: the registry holds `compound director`; run it yourself
+    summary: suggested next work, never executed
+    questions:
+      - what work does the director suggest
+      - what should we do next
+    aliases: [suggest work, next work]
+
+  # --- rules, grants, decisions and memory ----------------------------------
+  - id: policy.standing-grants
+    command: policy
+    line: compound policy standing-grants-authority
+    run: false
+    note: the registry holds `compound policy`; run it yourself (read-only)
+    summary: standing grants, what agents may do without asking
+    questions:
+      - what standing grants exist
+      - what may agents do without asking
+      - which actions are pre-approved
+    aliases: [grant, grants, standing grant, permission granted, allowed without asking]
+  - id: policy.operator
+    command: policy
+    line: compound policy operator-authority
+    run: false
+    note: the registry holds `compound policy`; run it yourself (read-only)
+    summary: the operator state in force, such as away or present
+    questions:
+      - is the operator away
+      - what operator state is in force
+    aliases: [away, away mode, operator state]
+  - id: policy
+    command: policy
+    line: compound policy evaluate <intent.json>
+    run: false
+    note: the registry holds `compound policy`; run it yourself
+    summary: decide whether an action intent is allowed
+    questions:
+      - is this action allowed by policy
+      - evaluate an action intent
+    aliases: [policy decision, allowed]
+  - id: decisions
+    command: decisions
+    line: compound decisions
+    run: false
+    note: the registry holds `compound decisions`; run it yourself
+    summary: the decisions in force
+    questions:
+      - which decisions are in force
+      - what did the operator decide earlier
+      - list the active rulings
+    aliases: [decision, ruling, rulings, decided]
+  - id: memory.search
+    command: memory
+    line: compound memory search <words> --lane <lane>
+    run: false
+    note: needs search words and a lane; run it yourself
+    summary: search past chats and notes by words
+    questions:
+      - find an old session about a topic
+      - search past chats
+      - what did we say about this before
+    aliases: [search chats, old session, conversation, transcript, recall]
+  - id: memory
+    command: memory
+    line: compound memory doctor
+    run: false
+    note: the registry holds `compound memory`; run it yourself
+    summary: memory claims, candidates and their health
+    questions:
+      - is memory healthy
+      - how many memory candidates wait
+      - what does memory know about a topic
+    aliases: [memory, claims, candidates, ledger]
+  - id: finding
+    command: finding
+    line: compound finding list
+    run: false
+    note: the registry holds `compound finding`; run it yourself
+    summary: durable operational findings
+    questions:
+      - which operational findings are recorded
+      - where do I record a finding
+    aliases: [finding, findings, operational note]
+  - id: placement
+    command: placement
+    line: compound placement resolve <path>
+    run: false
+    note: needs a path; run it yourself
+    summary: where a write belongs under the home
+    questions:
+      - where should this file be written
+      - is this path allowed under the home
+      - where does a note belong
+    aliases: [placement, where to write, path allowed]
+  - id: capability
+    command: capability
+    line: compound capability resolve <task>
+    run: false
+    note: the registry holds `compound capability`; run it yourself
+    summary: which skill or capability fits a task, and what exists
+    questions:
+      - which skill should I use for this task
+      - which skills and capabilities exist
+      - how often is a skill used
+    aliases: [skill, skills, capability, capabilities]
+  - id: authority
+    command: authority
+    line: compound authority model-catalog
+    run: false
+    note: governed command family; run it yourself
+    summary: imported authorities, such as the model catalog, job roster and path registry
+    questions:
+      - which models are in the model catalog
+      - what does the job roster say
+      - who owns this path
+    aliases: [authority, model catalog, job roster]
+  - id: contract.hooks-authority
+    command: contract
+    line: compound contract hooks-authority
+    run: true
+    summary: the installed hook authority in force
+    questions:
+      - which hook authority is in force
+      - what hooks does the contract expect
+    aliases: [hook authority]
+  - id: contract
+    command: contract
+    line: compound contract compile
+    run: false
+    note: governed; run it yourself
+    summary: compile the effective contract and instruction blocks
+    questions:
+      - regenerate the agent instruction block
+      - compile the effective contract
+    aliases: [contract, instruction block, agents md]
+
+  # --- harnesses, hooks, models ----------------------------------------------
+  - id: hook.check
+    command: hook
+    line: compound hook install --check
+    run: true
+    summary: whether Compound's hooks are wired into each harness
+    questions:
+      - are compound hooks installed
+      - which harnesses have hooks
+      - check the hook wiring
+    aliases: [hooks, hook wiring, hooks installed]
+  - id: harness
+    command: harness
+    line: compound harness list
+    run: false
+    note: governed command family; run it yourself
+    summary: registered harnesses and lanes, with which hooks each has
+    questions:
+      - which harnesses are registered
+      - which lanes have hooks off
+    aliases: [harness, harnesses, codex, opencode]
+  - id: harness.permission-mode
+    command: harness
+    line: compound harness permission-mode
+    run: false
+    note: governed command family; run it yourself
+    summary: the permission mode each harness runs in
+    questions:
+      - what permission mode does each harness use
+      - why do permission prompts appear
+    aliases: [permission mode, permission prompt, bypass]
+  - id: route.model-capabilities
+    command: route
+    line: compound route model-capabilities
+    run: true
+    summary: what each model is good for, from the model router
+    questions:
+      - which model is best for coding
+      - what can each model do
+      - which model should this job use
+    aliases: [model router, model choice, which model]
+  - id: route.lane-projection
+    command: route
+    line: compound route lane-projection
+    run: true
+    summary: executor lanes the route authority offers
+    questions:
+      - which executor lanes are available
+      - what lane would run this
+    aliases: [executor lane, lane projection]
+  - id: route.execution-profile
+    command: route
+    line: compound route execution-profile --list
+    run: true
+    summary: execution profiles and their default lanes
+    questions:
+      - which execution profiles exist
+      - what is the default lane for coding work
+    aliases: [execution profile]
+  - id: route
+    command: route
+    line: compound route evidence-authority
+    run: true
+    summary: route evidence, which routes ran and what they cost
+    questions:
+      - how many tokens did routed calls use
+      - show the route evidence
+    aliases: [route evidence, token cost, provider calls]
+  - id: profiles
+    command: profiles
+    line: compound profiles check
+    run: true
+    summary: whether the generated harness profiles match their source
+    questions:
+      - are generated profiles in sync
+      - check the harness profiles
+    aliases: [profiles, profile drift]
+  - id: local-models
+    command: local-models
+    line: compound local-models advise
+    run: false
+    note: the registry holds `compound local-models`; run it yourself (read-only)
+    summary: which local models are loaded and what context they can take
+    questions:
+      - which local models are loaded
+      - can a local model run this
+      - what context can the local model take
+    aliases: [local model, ollama, lm studio, gpu model]
+  - id: mcp-transport
+    command: mcp-transport
+    line: compound mcp-transport
+    run: false
+    note: starts a server; run it yourself
+    summary: the stdio MCP server
+    questions:
+      - is there a compound mcp server
+      - start the mcp server
+    aliases: [mcp]
+
+  # --- home and health -------------------------------------------------------
+  - id: home.where
+    command: home
+    line: compound home where
+    run: true
+    summary: which Compound home is in use
+    questions:
+      - where is the compound home
+      - which COMPOUND_HOME am I using
+    aliases: [compound home, home folder, state folder]
+  - id: home.doctor
+    command: home
+    line: compound home doctor
+    run: false
+    note: slow on a large home (over 10 s); run it yourself
+    summary: whether the home's layout and records are healthy
+    questions:
+      - is the compound home healthy
+      - check the home folder
+    aliases: [home doctor, home health]
+  - id: doctor
+    command: doctor
+    line: compound doctor
+    run: false
+    note: slow on a large home (over 10 s); run it yourself
+    summary: one health surface over hooks, leases, findings, placement and retention
+    questions:
+      - is compound healthy
+      - run the overall health check
+      - are hooks and leases ok
+    aliases: [health, health check]
+  - id: version
+    command: version
+    also: ["--version", "-v"]
+    line: compound version
+    run: true
+    summary: which Compound build is installed
+    questions:
+      - which compound version is installed
+      - what build of compound is this
+    aliases: [version, build]
+  - id: init
+    command: init
+    line: compound init --check
+    run: false
+    note: install command; run it yourself
+    summary: set up Compound for this user, or check the setup
+    questions:
+      - is compound set up for this user
+      - set up compound on a new machine
+    aliases: [install, setup, set up]
+  - id: architecture
+    command: architecture
+    line: compound architecture doctor
+    run: false
+    note: needs the repository; run it yourself
+    summary: whether every package has its job and the budgets hold
+    questions:
+      - does the architecture doctor pass
+      - is this package classified
+    aliases: [architecture, package classification, budget]
+  - id: console
+    command: console
+    line: compound console status
+    run: false
+    note: the registry holds `compound console`; run it yourself (read-only)
+    summary: whether the local console is up and healthy
+    questions:
+      - is the console healthy
+      - is the dashboard up
+    aliases: [console, dashboard]
+  - id: runtime
+    command: runtime
+    line: compound runtime doctor
+    run: false
+    note: governed; run it yourself
+    summary: whether runtime bindings are healthy and live
+    questions:
+      - are the runtime bindings healthy
+      - check runtime binding health
+    aliases: [runtime binding]
+  - id: projection
+    command: projection
+    line: compound projection doctor <freshness.yaml>
+    run: false
+    note: the registry holds `compound projection`; run it yourself
+    summary: whether a projection or dashboard read model is fresh
+    questions:
+      - is a projection stale
+      - check the dashboard read model freshness
+    aliases: [projection, read model, freshness]
+  - id: experiential-smoke
+    command: experiential-smoke
+    line: compound experiential-smoke --json
+    run: false
+    note: the registry holds this command; run it yourself
+    summary: the experience smoke test
+    questions:
+      - does the experiential smoke pass
+      - run the experience smoke test
+    aliases: [smoke test]
+
+  # --- intake, events and evidence -------------------------------------------
+  - id: source
+    command: source
+    line: compound source intake
+    run: false
+    note: the registry holds `compound source`; run it yourself
+    summary: source observations waiting for intake, and how to record one
+    questions:
+      - what source observations are waiting
+      - record an observation about an outside tool
+    aliases: [source observation, observe, intake]
+  - id: event
+    command: event
+    line: compound event list
+    run: false
+    note: the registry holds `compound event`; run it yourself
+    summary: recorded events and traces
+    questions:
+      - show recent events
+      - find an event trace
+    aliases: [event, trace]
+  - id: event-store
+    command: event-store
+    line: compound event-store migrate --verify
+    run: false
+    note: the registry holds `compound event-store`; run it yourself
+    summary: whether the event store is migrated and sound
+    questions:
+      - is the event store migrated
+      - check event store health
+    aliases: [event store, segments]
+  - id: activity
+    command: activity
+    line: compound activity status
+    run: false
+    note: the registry holds `compound activity`; run it yourself
+    summary: whether activity capture is on, and what it records
+    questions:
+      - is activity capture on
+      - which apps was I using
+    aliases: [activity, screen time]
+  - id: capture
+    command: capture
+    line: compound capture show <cid>
+    run: false
+    note: capture writes; run it yourself
+    summary: quick capture of a note, and showing one
+    questions:
+      - capture a note quickly
+      - show a capture
+    aliases: [capture, quick note]
+  - id: sessions
+    command: sessions
+    line: compound sessions live
+    run: false
+    note: the registry holds `compound sessions`; run it yourself
+    summary: live agent sessions, ghosts, and the session mining job
+    questions:
+      - which agent sessions are live
+      - are there ghost sessions
+      - is session mining running
+    aliases: [sessions, ghost, mining]
+  - id: corpus
+    command: corpus
+    line: compound corpus doctor --lane <lane>
+    run: false
+    note: the registry holds `compound corpus`; run it yourself
+    summary: whether a search index is healthy
+    questions:
+      - is the search index healthy
+      - rebuild the chat search index
+    aliases: [corpus, index, vector index]
+  - id: synthesis
+    command: synthesis
+    line: compound synthesis sweep --json
+    run: false
+    note: the registry holds `compound synthesis`; run it yourself
+    summary: memory contradictions and decays
+    questions:
+      - find contradictions in memory
+      - which memories decayed
+    aliases: [contradiction, synthesis]
+  - id: knowledge
+    command: knowledge
+    line: compound knowledge import
+    run: false
+    note: the registry holds `compound knowledge`; run it yourself
+    summary: import or extract knowledge from documents
+    questions:
+      - import knowledge from a document
+      - extract knowledge
+    aliases: [knowledge]
+  - id: distiller
+    command: distiller
+    line: compound distiller doctor
+    run: false
+    note: the registry holds `compound distiller`; run it yourself
+    summary: the trace distiller and its eval corpus
+    questions:
+      - is the trace distiller healthy
+      - run the distiller eval
+    aliases: [distiller, distill]
+  - id: writeback
+    command: writeback
+    line: compound writeback gate
+    run: false
+    note: the registry holds `compound writeback`; run it yourself
+    summary: whether a write may go back to its owner
+    questions:
+      - may this write back to its owner
+      - record a no-promote decision
+    aliases: [writeback, no promote]
+  - id: notice
+    command: notice
+    line: compound notice return-queue list
+    run: false
+    note: the registry holds `compound notice`; run it yourself
+    summary: notices kept for the operator's return
+    questions:
+      - which notices wait for the operator's return
+      - flush the notices
+    aliases: [notice, notices, return queue]
+  - id: interest
+    command: interest
+    line: compound interest list
+    run: false
+    note: the registry holds `compound interest`; run it yourself
+    summary: failure signatures that keep coming back
+    questions:
+      - which failures keep recurring
+      - which test failures are unexplained
+    aliases: [recurring failure, flaky]
+  - id: negatives
+    command: negatives
+    line: compound negatives list
+    run: false
+    note: the registry holds `compound negatives`; run it yourself
+    summary: negative results, what did not work
+    questions:
+      - what did not work before
+      - list negative results
+    aliases: [negative result, failed attempt]
+  - id: jobprobe
+    command: jobprobe
+    line: compound jobprobe collect
+    run: false
+    note: the registry holds `compound jobprobe`; run it yourself
+    summary: collect health evidence for scheduled jobs
+    questions:
+      - probe the scheduled job health
+      - collect job health evidence
+    aliases: [job probe]
+
+  # --- acting and building ---------------------------------------------------
+  - id: act
+    command: act
+    line: compound act repoint --target-path <path> --target-id <key> --value <value> --work <work_id>
+    run: false
+    note: governed outbound write, dry-run unless --confirm; run it yourself
+    summary: governed outbound writes (config key, DNS record, web host block)
+    questions:
+      - make a governed config change on a server
+      - add a dns record
+      - add a virtual host
+    aliases: [dns record, vhost, outbound write, repoint]
+  - id: actuator
+    command: actuator
+    line: compound actuator run --work <work_id> --harness <harness>
+    run: false
+    note: the registry holds `compound actuator`; run it yourself
+    summary: run a harness under a channel budget
+    questions:
+      - set an actuator budget
+      - run an actuator for a work item
+    aliases: [actuator, channel budget]
+  - id: release
+    command: release
+    line: compound release export-public --json
+    run: false
+    note: writes an archive; run it yourself
+    summary: the public source archive
+    questions:
+      - make the public source archive
+      - export the public release
+    aliases: [public release, export public]
+  - id: panel
+    command: panel
+    line: compound panel lenses --target-kind <kind>
+    run: false
+    note: the registry holds `compound panel`; run it yourself
+    summary: perspective lenses and panels
+    questions:
+      - which perspective lenses exist
+      - run a perspective panel
+    aliases: [panel, lens, lenses, perspective]
+  - id: bench
+    command: bench
+    line: compound bench run --suite <file>
+    run: false
+    note: the registry holds `compound bench`; run it yourself
+    summary: run or compare a benchmark suite
+    questions:
+      - run a benchmark suite
+      - compare two bench reports
+    aliases: [benchmark, bench]
+  - id: latent-tax
+    command: latent-tax
+    line: compound latent-tax report --run-index <file>
+    run: false
+    note: the registry holds `compound latent-tax`; run it yourself
+    summary: plan or report a latent-tax measurement
+    questions:
+      - measure the latent tax
+      - show the latent tax report
+    aliases: [latent tax]
+  - id: envelope
+    command: envelope
+    line: compound envelope kinds
+    run: false
+    note: the registry holds `compound envelope`; run it yourself
+    summary: runtime envelope kinds and validation
+    questions:
+      - which envelope kinds exist
+      - validate an envelope file
+    aliases: [envelope kinds]
+  - id: schema
+    command: schema
+    line: compound schema list
+    run: false
+    note: the registry holds `compound schema`; run it yourself
+    summary: JSON schemas and validation
+    questions:
+      - which json schemas exist
+      - validate a file against its schema
+    aliases: [json schema]
+  - id: orient
+    command: orient
+    line: compound orient --harness <harness> --task <task> --brief
+    run: false
+    note: governed; run it yourself
+    summary: the brief for a task, context, rules and what is in force
+    questions:
+      - what should I know before this task
+      - what context applies to my task
+      - brief me on this repository
+    aliases: [orient, brief, context pack]
+  - id: ask
+    command: ask
+    line: compound ask --list
+    run: false
+    note: ask does not run itself
+    summary: every question family ask knows and the command that answers it
+    questions:
+      - which command answers which question
+      - list everything compound can answer
+    aliases: [command list, which command]

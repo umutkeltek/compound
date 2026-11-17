@@ -5,6 +5,7 @@ import (
 
 	actuatorcli "compound/internal/actuator"
 	archcli "compound/internal/arch"
+	askcli "compound/internal/ask"
 	browsercli "compound/internal/browser"
 	interestcli "compound/internal/interest"
 	lanematrixcli "compound/internal/lanematrix"
@@ -64,6 +65,7 @@ func cmdVersion(args []string) {
 func compoundCommandRegistry() map[string]compoundCommand {
 	return map[string]compoundCommand{
 		"version":   readCommand(cmdVersion),
+		"ask":       readCommand(func(args []string) { askcli.Run(args, firstPartyCommandCatalog()) }),
 		"init":      registeredCommand(policy.FirstPartyCommandInstall, cmdInit),
 		"receipt":   readCommand(cmdReceipt),
 		"--version": readCommand(cmdVersion),

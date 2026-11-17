@@ -135,6 +135,13 @@ var mintHomes = map[string]MintHome{
 		Purpose:  "read-only (harness x lane) combination projection over published launch profile-conformance plus the harness registry; enumerates from registries rather than a launcher-directory listing and asserts no compatibility the projection does not publish",
 		Consumer: "cmd/compound command-registry dispatch (`compound lanes matrix`) via cmdLanes",
 	},
+	// ask is the plain-question front door: catalog + matcher, read-only
+	// answers, misses logged as evidence for a later learning pass.
+	"organ:ask": {
+		Class:    MintEvidence,
+		Purpose:  "answers a plain question with the CLI command that holds the answer; runs it only when the registry admits it as read-only; owns no authority object",
+		Consumer: "cmd/compound command-registry dispatch (`compound ask ...`) via ask.Run; the session-start ask-first line points agents at it",
+	},
 	// browser is the macOS headless/automation-chrome observation organ; its only
 	// mutation is the B-scope `doctor --fix` orphan-idle swiftshader reap with
 	// per-target confirmation, never a write to compound authority.
