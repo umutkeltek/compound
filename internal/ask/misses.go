@@ -46,7 +46,7 @@ func LogMiss(homePath string, c Catalog, ans Answer, harness string, now time.Ti
 	for _, s := range ans.Why.Top {
 		cand := MissCandidate{ID: s.ID, Score: s.Score}
 		if e, ok := c.Entry(s.ID); ok {
-			cand.Command = e.Line
+			cand.Command = e.DisplayLine()
 		}
 		line.Candidates = append(line.Candidates, cand)
 	}

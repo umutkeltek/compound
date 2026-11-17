@@ -86,6 +86,7 @@ type Answer struct {
 	ExitCode      *int      `json:"exit_code,omitempty"`
 	Text          string    `json:"answer,omitempty"`
 	Truncated     bool      `json:"truncated,omitempty"`
+	Focus         string    `json:"focus,omitempty"`
 	Fresh         Freshness `json:"fresh"`
 	Why           Match     `json:"why"`
 	MissLogged    string    `json:"miss_logged,omitempty"`
@@ -146,6 +147,11 @@ func Ask(c Catalog, m *Matcher, question string, opts Options) Answer {
 			out := stdout
 			if len(bytes.TrimSpace(out)) == 0 {
 				out = stderr
+			}
+			if len(out) > MaxAnswerBytes {
+				if focused, about, ok := focusLines(string(out), match.Names); ok {
+					out, ans.Focus = []byte(focused), "lines naming "+about
+				}
 			}
 			ans.Text, ans.Truncated = trimAnswer(out, MaxAnswerBytes)
 		}
@@ -211,6 +217,55 @@ func fillSlot(entry Entry, names []FoundName) ([]string, bool) {
 		}
 	}
 	return argv, filled
+}
+
+// focusLines keeps, from a long answer, the lines that name a thing the
+// question names (compared the way names are joined, so "gpu-box" and
+// "gpu box" meet), each with the more-indented lines under it (a door and its
+// "use:" line). ok is false when no line names it.
+func focusLines(text string, names []FoundName) (string, string, bool) {
+	var keys, about []string
+	for _, n := range names {
+		short := n.ID[strings.LastIndex(n.ID, ":")+1:]
+		for _, k := range []string{n.ID, short, n.Spelled} {
+			if k = squash(k); len(k) >= minNameLen {
+				keys = append(keys, k)
+			}
+		}
+		about = append(about, n.Spelled)
+	}
+	if len(keys) == 0 {
+		return "", "", false
+	}
+	lines := strings.Split(text, "\n")
+	var out []string
+	for i := 0; i < len(lines); i++ {
+		folded := squash(lines[i])
+		hit := false
+		for _, k := range keys {
+			if strings.Contains(folded, k) {
+				hit = true
+				break
+			}
+		}
+		if !hit {
+			continue
+		}
+		out = append(out, lines[i])
+		depth := indentOf(lines[i])
+		for i+1 < len(lines) && strings.TrimSpace(lines[i+1]) != "" && indentOf(lines[i+1]) > depth {
+			i++
+			out = append(out, lines[i])
+		}
+	}
+	if len(out) == 0 {
+		return "", "", false
+	}
+	return strings.Join(out, "\n"), strings.Join(about, ", "), true
+}
+
+func indentOf(line string) int {
+	return len(line) - len(strings.TrimLeft(line, " \t"))
 }
 
 // trimAnswer cuts output to at most max bytes at a line end, on a rune

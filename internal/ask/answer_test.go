@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -132,6 +133,29 @@ func TestAskTrimsTheAnswerAndTimesOut(t *testing.T) {
 	ans = Ask(c, NewMatcher(c, nil, nil), "zzq peek", Options{Run: true, Admission: admission, Runner: &recordingRunner{block: true}})
 	if ans.Ran || ans.Status != StatusCommand || !strings.Contains(ans.NotRunReason, "did not finish") {
 		t.Fatalf("a slow command must fall back to printing it: %+v", ans)
+	}
+}
+
+// A long answer to a question that names a thing keeps the lines about that
+// thing (with the indented lines under them) instead of the first bytes.
+func TestLongAnswerFocusesOnTheNamedThing(t *testing.T) {
+	admission := CatalogAdmission(syntheticRegistry())
+	c := oneEntry("compound peek", true, "zzq peek")
+	var b strings.Builder
+	b.WriteString("# door map\n")
+	for i := 0; i < 60; i++ {
+		fmt.Fprintf(&b, "- PASS door%02d: fine\n    use: tool%02d --flag\n", i, i)
+	}
+	b.WriteString("- FAIL gpu-box: down since noon\n    use: wake gpu-box\n- PASS last: fine\n")
+	m := NewMatcher(c, NewNameIndex(testNames), nil)
+	ans := Ask(c, m, "zzq peek gpu-box", Options{Run: true, Admission: admission, Runner: &recordingRunner{stdout: b.String()}})
+	if ans.Text != "- FAIL gpu-box: down since noon\n    use: wake gpu-box" || ans.Truncated || !strings.Contains(ans.Focus, "gpu box") {
+		t.Fatalf("focus = %q text =\n%s", ans.Focus, ans.Text)
+	}
+	// Without a name the answer is the trimmed head, not a focus.
+	ans = Ask(c, m, "zzq peek", Options{Run: true, Admission: admission, Runner: &recordingRunner{stdout: b.String()}})
+	if ans.Focus != "" || !ans.Truncated || !strings.HasPrefix(ans.Text, "# door map") {
+		t.Fatalf("unfocused answer = %q truncated=%v", ans.Focus, ans.Truncated)
 	}
 }
 

@@ -171,6 +171,16 @@ func (c Catalog) Entry(id string) (Entry, bool) {
 	return Entry{}, false
 }
 
+// DisplayLine is the line with its slot shown as a placeholder
+// ({product} -> <product>), the way a person would read it.
+func (e Entry) DisplayLine() string {
+	line := e.Line
+	if slot := e.slot(); slot != "" {
+		line = strings.ReplaceAll(line, slot, "<"+strings.Trim(slot, "{}")+">")
+	}
+	return line
+}
+
 // slot returns the slot the line carries, or "".
 func (e Entry) slot() string {
 	for _, arg := range strings.Fields(e.Line) {

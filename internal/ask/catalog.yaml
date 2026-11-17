@@ -56,29 +56,18 @@ entries:
       - what would retention clean up
       - which home files are past their keep time
     aliases: [disk use, space, cleanup candidates]
-  - id: doors.serve
+  - id: doors.show
     command: doors
-    line: compound doors serve
+    line: compound doors show
     run: true
-    summary: one line per door to the machine (disk, web, simulator, browser, worker, store API...) with pass or fail and the command to use
+    summary: every door to the machine (disk, web, simulator, browser, worker, store API...) with pass or fail and its recipe
     questions:
       - which doors are open on this machine
       - can I use the simulator right now
       - is web search working
       - how much disk is free
       - is the linux worker up
-    aliases: [door, door map, disk free, simulator, browser door, gui, applescript, devices, worker, test runner]
-    fresh: {file: observed/door-map/snapshot.json, key: doors_observed_at, what: door checks}
-  - id: doors.show
-    command: doors
-    line: compound doors show
-    run: true
-    summary: the full recipe for every door, with how and when it was checked
-    questions:
-      - what is the full recipe for using a door
-      - how exactly do I run a store upload through its door
-      - show every door with its details
-    aliases: [recipe, door recipe, how to use]
+    aliases: [door, door map, recipe, door recipe, how to use, disk free, simulator, browser door, gui, applescript, devices, worker, test runner]
     fresh: {file: observed/door-map/snapshot.json, key: doors_observed_at, what: door checks}
   - id: browser.list
     command: browser

@@ -113,6 +113,9 @@ func Main(args []string, stdout, stderr io.Writer, opts Options) int {
 func printAnswer(c Catalog, ans Answer, w io.Writer) {
 	switch ans.Status {
 	case StatusAnswered:
+		if ans.Focus != "" {
+			fmt.Fprintf(w, "(%s; run the command for all of it)\n", ans.Focus)
+		}
 		fmt.Fprintln(w, ans.Text)
 		if ans.ExitCode != nil && *ans.ExitCode != 0 {
 			fmt.Fprintf(w, "(the command exited %d)\n", *ans.ExitCode)
@@ -129,7 +132,7 @@ func printAnswer(c Catalog, ans Answer, w io.Writer) {
 		fmt.Fprintln(w, "nearest:")
 		for _, s := range ans.Why.Top {
 			if e, ok := c.Entry(s.ID); ok {
-				fmt.Fprintf(w, "  %.2f  %s — %s\n", s.Score, e.Line, e.Summary)
+				fmt.Fprintf(w, "  %.2f  %s — %s\n", s.Score, e.DisplayLine(), e.Summary)
 			}
 		}
 		fmt.Fprintln(w, "command: none")
@@ -164,7 +167,7 @@ func printList(c Catalog, w io.Writer, jsonOut bool) int {
 			if e.Run {
 				mark = "runs"
 			}
-			fmt.Fprintf(w, "  %-28s %s  [%s]\n", e.ID, e.Line, mark)
+			fmt.Fprintf(w, "  %-28s %s  [%s]\n", e.ID, e.DisplayLine(), mark)
 			fmt.Fprintf(w, "    %s; e.g. %q\n", e.Summary, e.Questions[0])
 			if len(e.Also) > 0 {
 				fmt.Fprintf(w, "    also: %s\n", strings.Join(e.Also, ", "))
