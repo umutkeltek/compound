@@ -69,8 +69,8 @@ func sessionStartOnDemand(name string, fx Fixture, deps Deps, now time.Time) (Re
 
 // onDemandPackPointer is the one "ask Compound first" line that replaces the
 // pack body: the exact command that serves the pack for this harness and
-// repository, then the read-only commands that answer what a change touches
-// and which doors are open. Every command named here exists today.
+// repository, then `compound ask`, which answers a plain question or names the
+// command that does, and the door map. Every command named here exists today.
 func onDemandPackPointer(fx Fixture) string {
 	harnessName := safeMD(fx.Harness)
 	if harnessName == "" {
@@ -80,7 +80,7 @@ func onDemandPackPointer(fx Fixture) string {
 	if cwd == "" {
 		cwd = "<repository>"
 	}
-	return fmt.Sprintf("Context pack is on demand: run `compound orient --harness %s --cwd %s --task \"<task>\" --brief` before a non-trivial task. Ask Compound first, not memory: `compound system depends|impact|inventory` for what a change touches, `compound doors serve` before acting on the machine.", harnessName, cwd)
+	return fmt.Sprintf("Context pack is on demand: run `compound orient --harness %s --cwd %s --task \"<task>\" --brief` before a non-trivial task. Ask Compound first, not memory: `compound ask \"<question>\"` answers or names the command that knows, `compound doors serve` before acting on the machine.", harnessName, cwd)
 }
 
 // pointerShellWord single-quotes a path the agent will paste into a shell when it

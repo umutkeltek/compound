@@ -142,7 +142,7 @@ func TestLiveSessionStartTextFitsTheHarnessLimit(t *testing.T) {
 			if ask == "" {
 				t.Fatalf("no ask-Compound-first line inside the first %d bytes:\n%s", sessionStartPreviewSize, head)
 			}
-			for _, want := range []string{"compound orient", "compound system depends|impact|inventory", "compound doors serve"} {
+			for _, want := range []string{"compound orient", "compound ask \"<question>\"", "compound doors serve"} {
 				if !strings.Contains(ask, want) {
 					t.Fatalf("ask-first line lacks %q: %s", want, ask)
 				}
@@ -165,18 +165,13 @@ func TestLiveSessionStartTextFitsTheHarnessLimit(t *testing.T) {
 
 // Every command the ask-first line names must be a command the CLI has.
 func TestSessionStartAskLineNamesRealCommands(t *testing.T) {
-	for _, verb := range []string{"depends", "impact", "inventory"} {
-		if !strings.Contains(string(mustReadFile(t, "system.go")), `"`+verb+`"`) {
-			t.Fatalf("compound system %s is not a command", verb)
+	registry := compoundCommandRegistry()
+	for _, name := range []string{"orient", "ask", "doors"} {
+		if _, ok := registry[name]; !ok {
+			t.Fatalf("compound %s is not a command", name)
 		}
 	}
-}
-
-func mustReadFile(t *testing.T, path string) []byte {
-	t.Helper()
-	b, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
+	if _, ok := registry["doors"].SubcommandAdmission["serve"]; !ok {
+		t.Fatal("compound doors serve is not a command")
 	}
-	return b
 }
