@@ -227,6 +227,21 @@ func rememberCompressedSegment(path string, info os.FileInfo, data []byte) {
 // returned slice as read-only: a compressed segment's bytes may be shared
 // with the process memo.
 func readSegmentBytes(path string) ([]byte, error) {
+	return retryAcrossSwap(func() ([]byte, error) { return readSegmentBytesOnce(path) })
+}
+
+// retryAcrossSwap retries a read once when it lost the race between resolving
+// a segment and opening it: compaction unlinks <stem>.jsonl right after the
+// verified <stem>.jsonl.gz lands, so the second resolve finds the sibling.
+func retryAcrossSwap(read func() ([]byte, error)) ([]byte, error) {
+	data, err := read()
+	if err != nil && errors.Is(err, os.ErrNotExist) {
+		return read()
+	}
+	return data, err
+}
+
+func readSegmentBytesOnce(path string) ([]byte, error) {
 	resolved, info, err := resolveSegmentPath(path)
 	if err != nil {
 		return nil, err
@@ -252,13 +267,15 @@ func readSegmentBytes(path string) ([]byte, error) {
 // readRootedSegmentBytes is readSegmentBytes through the rooted regular-file
 // guard (no symlinked ancestor, regular file only).
 func (e *engine) readRootedSegmentBytes(path, kind string) ([]byte, error) {
-	resolved, _, err := resolveSegmentPath(path)
-	if err != nil {
-		return nil, err
-	}
-	raw, err := home.ReadRootedRegularFile(e.home, resolved, kind)
-	if err != nil {
-		return nil, err
-	}
-	return decodeSegmentBytes(resolved, raw)
+	return retryAcrossSwap(func() ([]byte, error) {
+		resolved, _, err := resolveSegmentPath(path)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := home.ReadRootedRegularFile(e.home, resolved, kind)
+		if err != nil {
+			return nil, err
+		}
+		return decodeSegmentBytes(resolved, raw)
+	})
 }
