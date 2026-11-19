@@ -193,15 +193,19 @@ func validateConsumerXcodeReport(c CanonicalConsumer, summaryBody, testsBody []b
 			}
 			// Native diagnostics never add logical tests. A merged report may
 			// wrap flat Passed Arguments in one metadata-bound Device layer.
-			// Skipped cases retain their direct Failure Message behavior.
+			// Skipped cases may carry a native skip reason.
 			argumentNames := map[string]bool{}
 			parentDeviceIDs := map[string]bool{}
 			for _, diagnostic := range n.Children {
 				switch diagnostic.NodeType {
-				case "Failure Message":
+				case "Failure Message", "Skip Message":
 					if n.Result != "Skipped" || diagnostic.NodeIdentifier != "" || diagnostic.Result != "" ||
 						len(diagnostic.Children)+len(diagnostic.TestNodes) != 0 {
 						return fmt.Errorf("unsupported or nested Xcode test diagnostic")
+					}
+					if diagnostic.NodeType == "Skip Message" &&
+						(len(n.Children) != 1 || strings.TrimSpace(diagnostic.Name) == "") {
+						return fmt.Errorf("Xcode Skip Message requires a single nonblank reason")
 					}
 				case "Arguments":
 					if n.Result != "Passed" {
@@ -250,8 +254,11 @@ func validateConsumerXcodeReport(c CanonicalConsumer, summaryBody, testsBody []b
 			observed[n.NodeIdentifier] = n.Result
 			return nil
 		}
-		// Devices and Arguments are valid only in the explicit diagnostic
+		// These nodes are valid only in the explicit diagnostic
 		// branches above. Never flatten one found at root or under a group.
+		if n.NodeType == "Skip Message" {
+			return fmt.Errorf("orphan Xcode Skip Message outside Skipped Test Case")
+		}
 		if n.NodeType == "Device" {
 			return fmt.Errorf("orphan Xcode Device node %q outside Passed Test Case", n.NodeIdentifier)
 		}

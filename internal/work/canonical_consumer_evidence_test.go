@@ -81,10 +81,47 @@ func TestCanonicalConsumerOwnedReportRejectsChangedContract(t *testing.T) {
 }
 
 func TestCanonicalConsumerOwnedXcodeAllowsSkipDiagnostic(t *testing.T) {
-	report, evidence, reservation := consumerOwnedReportFixture(t, "xcresult")
-	evidence["tests"] = []byte(strings.Replace(string(evidence["tests"].([]byte)), `"result":"Skipped"`, `"result":"Skipped","children":[{"name":"Test skipped - Physical-device only.","nodeType":"Failure Message"}]`, 1))
-	if err := validateConsumerOwnedFixture(t, report, reservation); err != nil {
-		t.Fatalf("native optional hardware skip diagnostic rejected: %v", err)
+	for _, nodeType := range []string{"Failure Message", "Skip Message"} {
+		t.Run(nodeType, func(t *testing.T) {
+			report, evidence, reservation := consumerOwnedReportFixture(t, "xcresult")
+			child := `{"name":"Test skipped - Physical-device only.","nodeType":"` + nodeType + `"}`
+			evidence["tests"] = []byte(strings.Replace(string(evidence["tests"].([]byte)), `"result":"Skipped"`, `"result":"Skipped","children":[`+child+`]`, 1))
+			if err := validateConsumerOwnedFixture(t, report, reservation); err != nil {
+				t.Fatalf("native optional hardware skip diagnostic rejected: %v", err)
+			}
+		})
+	}
+}
+
+func TestCanonicalConsumerOwnedXcodeRejectsMalformedSkipDiagnostics(t *testing.T) {
+	const skip = `{"name":"Physical-device only","nodeType":"Skip Message"}`
+	const skipped = `"nodeIdentifier":"HardwareTests/testCamera()","result":"Skipped"`
+	const passed = `"nodeIdentifier":"ActivationTests/testFirstAppearance()","result":"Passed"`
+	cases := []struct {
+		name, from, to, reason string
+	}{
+		{"passed case", passed, passed + `,"children":[` + skip + `]`, "Xcode test diagnostic"},
+		{"unlisted skip", skipped, `"nodeIdentifier":"OtherTests/testCamera()","result":"Skipped","children":[` + skip + `]`, "unexpected skipped Xcode test"},
+		{"orphan", `"testNodes":[`, `"testNodes":[` + skip + `,`, "orphan Xcode Skip Message"},
+		{"blank reason", skipped, skipped + `,"children":[{"name":" ","nodeType":"Skip Message"}]`, "Xcode Skip Message"},
+		{"duplicate reason", skipped, skipped + `,"children":[` + skip + `,` + skip + `]`, "Xcode Skip Message"},
+		{"hidden identifier", skipped, skipped + `,"children":[{"name":"reason","nodeType":"Skip Message","nodeIdentifier":"hidden"}]`, "Xcode test diagnostic"},
+		{"hidden result", skipped, skipped + `,"children":[{"name":"reason","nodeType":"Skip Message","result":"Failed"}]`, "Xcode test diagnostic"},
+		{"nested child", skipped, skipped + `,"children":[{"name":"reason","nodeType":"Skip Message","children":[{"nodeType":"Unknown"}]}]`, "Xcode test diagnostic"},
+		{"nested test node", skipped, skipped + `,"children":[{"name":"reason","nodeType":"Skip Message","testNodes":[{"nodeType":"Unknown"}]}]`, "Xcode test diagnostic"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			report, evidence, reservation := consumerOwnedReportFixture(t, "xcresult")
+			tree := string(evidence["tests"].([]byte))
+			if !strings.Contains(tree, tc.from) {
+				t.Fatal("expected test node missing from fixture")
+			}
+			evidence["tests"] = []byte(strings.Replace(tree, tc.from, tc.to, 1))
+			if err := validateConsumerOwnedFixture(t, report, reservation); err == nil || !strings.Contains(err.Error(), tc.reason) {
+				t.Fatalf("expected %q refusal, got %v", tc.reason, err)
+			}
+		})
 	}
 }
 

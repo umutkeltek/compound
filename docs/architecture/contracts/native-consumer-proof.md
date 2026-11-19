@@ -57,8 +57,10 @@ as ActivationTests/testFirstAppearance(). Summary counts and individual leaves
 must agree. Failed or expected-failure results, duplicate leaves, absent required
 tests, unexpected skips, and summary-only green all fail. An explicitly allowed
 physical-device skip does not prove device behavior.
-Its native flat Failure Message child is retained as diagnostic structure, never
-counted as an additional test; nested cases or hidden result fields are refused.
+An allowed skipped test may contain a flat Failure Message child or a single
+flat Skip Message child with a nonblank name. The diagnostic contributes no test
+count. Orphan Skip Message nodes, identifiers, result fields and nested child
+nodes inside skip diagnostics are rejected.
 
 Passed Test Case nodes may carry flat, passed Arguments children from native parameterized tests.
 Each argument requires a nonblank name unique within that parent, with no node identifier,
