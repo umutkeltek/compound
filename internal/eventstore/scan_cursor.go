@@ -6,10 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
-	"path/filepath"
 	"sort"
-
-	"compound/internal/home"
 )
 
 // scanCursorVersion is bumped when the on-the-wire cursor shape changes so a
@@ -140,10 +137,10 @@ func (e *engine) scanFrom(regularOnly bool, cursorStr string, restrictFamilies m
 			return nil, nil, "", false, err
 		}
 		for index, segment := range segments {
-			rel, relErr := filepath.Rel(e.eventsDir, segment.path)
-			if relErr != nil {
-				rel = segment.path
-			}
+			// Cursor keys are LOGICAL segment paths and high-waters are
+			// logical offsets, so compaction (<stem>.jsonl -> <stem>.jsonl.gz)
+			// neither re-serves a consumed segment nor loses its position.
+			rel := e.logicalSegmentRel(segment.path)
 			frames, highWater, degraded, err := e.scanSegmentFrom(segment.path, prev.Segments[rel], index == 0, regularKindForScan(regularOnly))
 			if err != nil {
 				return nil, nil, "", false, err
@@ -183,8 +180,20 @@ func (e *engine) scanFrom(regularOnly bool, cursorStr string, restrictFamilies m
 // regularKind, when set, keeps the rooted symlink/traversal guard by reading
 // through home.ReadRootedRegularFile.
 func (e *engine) scanSegmentFrom(path string, consumed int64, tolerateFinalTorn bool, regularKind string) (_ []parsedFrame, _ int64, degraded bool, _ error) {
-	if regularKind != "" {
-		data, err := home.ReadRootedRegularFile(e.home, path, regularKind+" segment")
+	if regularKind == "" && !isCompressedSegmentPath(path) {
+		// The directory listing may predate a compaction swap.
+		if resolved, _, err := resolveSegmentPath(path); err == nil {
+			path = resolved
+		}
+	}
+	if regularKind != "" || isCompressedSegmentPath(path) {
+		var data []byte
+		var err error
+		if regularKind != "" {
+			data, err = e.readRootedSegmentBytes(path, regularKind+" segment")
+		} else {
+			data, err = readSegmentBytes(path)
+		}
 		if err != nil {
 			return nil, 0, false, err
 		}

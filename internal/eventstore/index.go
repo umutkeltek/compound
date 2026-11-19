@@ -14,8 +14,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"compound/internal/home"
 )
 
 const (
@@ -218,7 +216,7 @@ func (e *engine) cachedIndex(idxPath, segPath string) (segmentIndex, bool) {
 	if err != nil {
 		return segmentIndex{}, false
 	}
-	segInfo, err := os.Stat(segPath)
+	segInfo, err := statSegment(segPath)
 	if err != nil {
 		return segmentIndex{}, false
 	}
@@ -241,7 +239,7 @@ func (e *engine) rememberIndex(idxPath, segPath string, index segmentIndex) {
 	if err != nil {
 		return
 	}
-	segInfo, err := os.Stat(segPath)
+	segInfo, err := statSegment(segPath)
 	if err != nil {
 		return
 	}
@@ -263,8 +261,8 @@ func (e *engine) validateLoadedIndex(idxPath string, segment segmentFile, index 
 	if index.IndexVersion != indexVersion {
 		return fmt.Sprintf("index version %d differs from %d", index.IndexVersion, indexVersion), nil
 	}
-	if index.Segment.Name != filepath.Base(segment.path) {
-		return fmt.Sprintf("source name %q differs from %q", index.Segment.Name, filepath.Base(segment.path)), nil
+	if index.Segment.Name != logicalSegmentName(segment.path) {
+		return fmt.Sprintf("source name %q differs from %q", index.Segment.Name, logicalSegmentName(segment.path)), nil
 	}
 	if _, err := decodeSHA256(index.Segment.SHA256); err != nil {
 		return fmt.Sprintf("source hash is invalid: %v", err), nil
@@ -272,7 +270,7 @@ func (e *engine) validateLoadedIndex(idxPath string, segment segmentFile, index 
 	if index.Entries == nil {
 		return "entry map is missing", nil
 	}
-	info, err := os.Stat(segment.path)
+	info, err := statSegment(segment.path)
 	if err != nil {
 		return "", err
 	}
@@ -401,7 +399,7 @@ func (e *engine) rememberIndexValidation(idxPath, segPath string, index segmentI
 }
 
 func (e *engine) rebuildIndex(family string, segment segmentFile, reason string) (segmentIndex, error) {
-	data, err := os.ReadFile(segment.path)
+	data, err := readSegmentBytes(segment.path)
 	if err != nil {
 		return segmentIndex{}, err
 	}
@@ -409,7 +407,7 @@ func (e *engine) rebuildIndex(family string, segment segmentFile, reason string)
 	if err != nil {
 		return segmentIndex{}, err
 	}
-	info, err := os.Stat(segment.path)
+	info, err := statSegment(segment.path)
 	if err != nil {
 		return segmentIndex{}, err
 	}
@@ -424,7 +422,7 @@ func (e *engine) rebuildIndex(family string, segment segmentFile, reason string)
 	index := segmentIndex{
 		IndexVersion: indexVersion,
 		Segment: segmentIndexSource{
-			Name:             filepath.Base(segment.path),
+			Name:             logicalSegmentName(segment.path),
 			Size:             int64(len(data)),
 			SHA256:           hash,
 			ModifiedUnixNano: info.ModTime().UnixNano(),
@@ -486,8 +484,14 @@ func writeIndex(path string, index segmentIndex) error {
 
 func (e *engine) readFrameAt(path string, entry indexEntry, regularKind string) (Frame, error) {
 	var data []byte
-	if regularKind == "" {
+	if regularKind == "" && !isCompressedSegmentPath(path) {
 		file, err := os.Open(path)
+		if errors.Is(err, os.ErrNotExist) {
+			// The listing may predate a compaction swap to <stem>.jsonl.gz.
+			if resolved, _, resolveErr := resolveSegmentPath(path); resolveErr == nil && resolved != path {
+				return e.readFrameAt(resolved, entry, regularKind)
+			}
+		}
 		if err != nil {
 			return Frame{}, err
 		}
@@ -501,7 +505,13 @@ func (e *engine) readFrameAt(path string, entry indexEntry, regularKind string) 
 			return Frame{}, io.ErrUnexpectedEOF
 		}
 	} else {
-		whole, err := home.ReadRootedRegularFile(e.home, path, regularKind+" segment")
+		var whole []byte
+		var err error
+		if regularKind == "" {
+			whole, err = readSegmentBytes(path)
+		} else {
+			whole, err = e.readRootedSegmentBytes(path, regularKind+" segment")
+		}
 		if err != nil {
 			return Frame{}, err
 		}
@@ -532,12 +542,12 @@ func (e *engine) sourceHash(path string, info os.FileInfo) (string, error) {
 	if ok && cached.size == info.Size() && cached.modifiedUnixNano == info.ModTime().UnixNano() {
 		return cached.hash, nil
 	}
-	data, err := os.ReadFile(path)
+	data, err := readSegmentBytes(path)
 	if err != nil {
 		return "", err
 	}
 	notifySourceHash(path)
-	after, err := os.Stat(path)
+	after, err := statSegment(path)
 	if err != nil {
 		return "", err
 	}

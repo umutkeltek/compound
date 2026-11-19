@@ -244,10 +244,7 @@ func (e *engine) buildSegmentPresence() (map[string]segmentLocation, error) {
 			if err != nil {
 				return nil, err
 			}
-			rel, relErr := filepath.Rel(e.eventsDir, segment.path)
-			if relErr != nil {
-				rel = segment.path
-			}
+			rel := e.logicalSegmentRel(segment.path)
 			for _, pf := range frames {
 				id := pf.Frame.ID
 				if prev, ok := setBy[id]; ok && prev < index {

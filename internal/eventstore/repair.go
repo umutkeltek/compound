@@ -39,7 +39,7 @@ type parsedFrame struct {
 }
 
 func parseSegment(path string, tolerateFinalTorn bool) ([]parsedFrame, error) {
-	data, err := os.ReadFile(path)
+	data, err := readSegmentBytes(path)
 	if err != nil {
 		return nil, err
 	}
@@ -94,6 +94,13 @@ func minInt64(a, b int64) int64 {
 func (e *engine) repairTail(path string) error {
 	if path == "" {
 		return nil
+	}
+	if isCompressedSegmentPath(path) {
+		// A compressed segment is sealed and immutable: there is no torn tail
+		// to repair, and truncating it would destroy a gzip member. Verify
+		// it strictly instead; any damage is corruption, never repaired here.
+		_, err := parseSegment(path, false)
+		return err
 	}
 	info, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {

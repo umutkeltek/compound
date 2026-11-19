@@ -23,7 +23,7 @@ func enumerationInventorySnapshot(path string, segment segmentFile, index segmen
 	if err != nil {
 		return enumerationInventoryMarker{}, err
 	}
-	segInfo, err := os.Stat(segment.path)
+	segInfo, err := statSegment(segment.path)
 	if err != nil {
 		return enumerationInventoryMarker{}, err
 	}

@@ -16,6 +16,14 @@ The next corrective candidate is 0.1.2; it is not published by this source chang
   0.1.2 four-harness support. Existing release tags and artifacts remain immutable.
 
 ### Added
+- `compound retention compress --class events-segments` gzips sealed event segments older than the
+  class age floor (30 days) in place, as `<day>.jsonl.gz`. It is a dry run unless `--yes`, and the dry
+  run reports exact bytes before and after. Each segment is verified (full SHA-256 of the inflated copy)
+  before the plain file goes, every step is journaled to `state/retention-receipts/compress.jsonl`, and an
+  interrupted run is finished or rolled back by the next one. A family's newest segment and recent days
+  stay plain. Every event-store reader reads compressed segments transparently, keeping indexes, scan
+  cursors and recorded segment coordinates; one segment present in both forms fails closed. Home backup,
+  verify and restore carry compressed segments unchanged.
 - `claude_unattended` (installer label `claude-unattended`): a first-party Claude lane for unattended
   governed work that runs from its own launcher profile, like the provider lanes. `compound hook install
   --harness claude-unattended` writes a blocking PreToolUse (`--enforce`) and the other lifecycle hooks into

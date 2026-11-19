@@ -46,6 +46,8 @@ func RetentionCLI(args []string, stdout, stderr io.Writer) int {
 		return retentionApplyBody(stdout, stderr, args[1:], yes, asJSON)
 	case "empty-trash":
 		return retentionEmptyTrashBody(stdout, stderr, args[1:], yes, asJSON)
+	case "compress":
+		return retentionCompressBody(stdout, stderr, args[1:], yes, asJSON)
 	default:
 		fmt.Fprintln(stderr, "error: unknown retention subcommand ", sub)
 		fmt.Fprintln(stderr, retentionUsage())
@@ -57,7 +59,7 @@ func RetentionCLI(args []string, stdout, stderr io.Writer) int {
 func RetentionUsageForTest() string { return retentionUsage() }
 
 func retentionUsage() string {
-	return "usage: compound retention <classes|scan|plan|apply|empty-trash> [--json]\n" +
+	return "usage: compound retention <classes|scan|plan|apply|empty-trash|compress> [--json]\n" +
 		"  classes            declared artifact classes: owner, retention rule, reclaim command\n" +
 		"  scan               what is accumulating in this repo, and whether a class claims it\n" +
 		"  plan               ordered reclaim plan from caller-supplied consumer thresholds\n" +
@@ -77,7 +79,12 @@ func retentionUsage() string {
 		"    --limit-bytes N        cap on total bytes unlinked\n" +
 		"    --yes                  actually unlink; absent = dry-run\n" +
 		"    --home DIR             target home (default: $COMPOUND_HOME)\n" +
-		"  plans only; never reclaims (apply and empty-trash are governed mutations)."
+		"  compress     gzip sealed event segments in place; history stays readable\n" +
+		"    --class ID             required; events-segments\n" +
+		"    --older-than DUR       age floor (default = class age floor, 30d)\n" +
+		"    --yes                  actually compress; absent = dry-run with exact before/after bytes\n" +
+		"    --home DIR             target home (default: $COMPOUND_HOME)\n" +
+		"  plans only; never reclaims (apply, empty-trash and compress are governed mutations)."
 }
 
 // retention flag helpers — package-local, NOT exported. The cmd/compound
@@ -123,6 +130,11 @@ func validateRetentionFlagsLocal(subcommand string, args []string) error {
 		boolFlags["--yes"] = true
 	case "empty-trash":
 		for _, flag := range []string{"--older-than", "--limit-bytes", "--home"} {
+			valueFlags[flag] = true
+		}
+		boolFlags["--yes"] = true
+	case "compress":
+		for _, flag := range []string{"--class", "--older-than", "--home"} {
 			valueFlags[flag] = true
 		}
 		boolFlags["--yes"] = true

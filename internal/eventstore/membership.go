@@ -93,12 +93,16 @@ func (e *engine) coldMaybeContains(family, id string, cold []segmentFile) bool {
 	}
 	current := make([]membershipSegment, 0, len(cold))
 	for _, segment := range cold {
-		info, err := os.Stat(segment.path)
+		// Physical stat on purpose: this runs for every sealed segment on every
+		// put, so it must not open compressed files for their logical size.
+		// The tuple only detects change; a compaction changes it once and the
+		// filter rebuilds once.
+		_, info, err := resolveSegmentPath(segment.path)
 		if err != nil {
 			return true
 		}
 		current = append(current, membershipSegment{
-			Name: filepath.Base(segment.path), Size: info.Size(), ModifiedUnixNano: info.ModTime().UnixNano(),
+			Name: logicalSegmentName(segment.path), Size: info.Size(), ModifiedUnixNano: info.ModTime().UnixNano(),
 		})
 	}
 
@@ -270,7 +274,7 @@ func (e *engine) extendMembership(family, path string, header membershipHeader, 
 		addedNames[segment.Name] = struct{}{}
 	}
 	for _, segment := range cold {
-		if _, ok := addedNames[filepath.Base(segment.path)]; !ok {
+		if _, ok := addedNames[logicalSegmentName(segment.path)]; !ok {
 			continue
 		}
 		ids, err := e.segmentIDs(family, segment)

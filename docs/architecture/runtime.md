@@ -212,6 +212,19 @@ attention steady-state CPU ~8s → ~4-5s once each sealed index parses once per 
 `rm -rf index/` recovery moves the index-file stat and invalidates the memo; a segment that drifts underneath moves
 the segment stat and forces the unchanged validate/rebuild path — the index stays cache, never authority.
 
+Sealed segments may be compressed in place. `compound retention compress --class events-segments`
+(dry run unless `--yes`; class age floor 30 days) rewrites a sealed `<stem>.jsonl` as one gzip member
+`<stem>.jsonl.gz`. A family's newest segment is never compressed: it is the only append and tail-repair
+target. Segment identity stays logical. Index provenance names, membership names, scan-cursor keys and
+migration/repair coordinates use `<stem>.jsonl`. Offsets point into the inflated bytes, and compaction
+keeps the plain mtime. So a compressed segment keeps its index, `.verified` memo, cursor position and
+recorded coordinates. A compressed copy replaces the plain file only after it inflates to the same
+length and SHA-256. It is renamed into place under the family append lock, and every step is journaled to
+`state/retention-receipts/compress.jsonl`. One logical segment present in both forms is corruption:
+readers fail closed after a bounded re-list that covers compaction's rename-then-unlink window. Only the
+next compaction run resolves the pair. It finishes when the copy verifies identical and rolls back
+otherwise; stale temp files never count.
+
 ---
 
 ## 2. The envelope spine (the typed grammar everything runs through)

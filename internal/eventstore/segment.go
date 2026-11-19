@@ -151,6 +151,8 @@ type segmentFile struct {
 	path string
 	day  string
 	seq  int
+	// compressed marks a sealed <stem>.jsonl.gz; path is then the .gz file.
+	compressed bool
 }
 
 // familyInventoryObserver is a test-only seam fired once per family
@@ -168,23 +170,61 @@ func notifyFamilyInventory(family string) {
 func (e *engine) familySegments(family string) ([]segmentFile, error) {
 	notifyFamilyInventory(family)
 	dir := filepath.Join(e.segRoot, family)
+	// A plain+compressed pair is visible to a lockless reader only inside
+	// compaction's rename-then-unlink window (both steps run under the family
+	// append lock). Re-list a few times across that window; a pair that
+	// survives it is corruption and fails closed, never a silent merge.
+	for attempt := 0; ; attempt++ {
+		segments, conflicts, err := listFamilySegments(dir)
+		if err != nil {
+			return nil, err
+		}
+		if len(conflicts) == 0 {
+			return segments, nil
+		}
+		if attempt >= len(segmentConflictRelistDelays) {
+			return nil, conflicts[0]
+		}
+		time.Sleep(segmentConflictRelistDelays[attempt])
+	}
+}
+
+var segmentConflictRelistDelays = []time.Duration{10 * time.Millisecond, 40 * time.Millisecond, 150 * time.Millisecond}
+
+// listFamilySegments lists one family directory newest-first and reports, as
+// conflicts, every logical segment present in both plain and compressed form.
+// Compaction's recovery pass consumes the conflicts; readers fail on them.
+func listFamilySegments(dir string) ([]segmentFile, []*SegmentConflictError, error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	segments := make([]segmentFile, 0, len(entries))
+	byStem := make(map[string]int, len(entries))
+	var conflicts []*SegmentConflictError
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
 		}
-		day, seq, ok := parseSegmentName(entry.Name())
+		day, seq, compressed, ok := parseSegmentFileName(entry.Name())
 		if !ok {
 			continue
 		}
-		segments = append(segments, segmentFile{path: filepath.Join(dir, entry.Name()), day: day, seq: seq})
+		segment := segmentFile{path: filepath.Join(dir, entry.Name()), day: day, seq: seq, compressed: compressed}
+		stem := logicalSegmentPath(segment.path)
+		if prior, seen := byStem[stem]; seen {
+			plain, packed := segments[prior].path, segment.path
+			if segments[prior].compressed {
+				plain, packed = packed, plain
+			}
+			conflicts = append(conflicts, &SegmentConflictError{Plain: plain, Compressed: packed})
+			continue
+		}
+		byStem[stem] = len(segments)
+		segments = append(segments, segment)
 	}
 	sort.Slice(segments, func(i, j int) bool {
 		if segments[i].day == segments[j].day {
@@ -192,28 +232,43 @@ func (e *engine) familySegments(family string) ([]segmentFile, error) {
 		}
 		return segments[i].day > segments[j].day
 	})
-	return segments, nil
+	return segments, conflicts, nil
 }
 
+// parseSegmentName accepts only the plain (appendable) segment name shape.
 func parseSegmentName(name string) (string, int, bool) {
-	if !strings.HasSuffix(name, ".jsonl") {
+	day, seq, compressed, ok := parseSegmentFileName(name)
+	if !ok || compressed {
 		return "", 0, false
 	}
-	stem := strings.TrimSuffix(name, ".jsonl")
+	return day, seq, true
+}
+
+// parseSegmentFileName accepts <day>[.<seq>].jsonl and its sealed compressed
+// form <day>[.<seq>].jsonl.gz.
+func parseSegmentFileName(name string) (string, int, bool, bool) {
+	compressed := strings.HasSuffix(name, compressedSegmentSuffix)
+	if compressed {
+		name = strings.TrimSuffix(name, ".gz")
+	}
+	if !strings.HasSuffix(name, plainSegmentSuffix) {
+		return "", 0, false, false
+	}
+	stem := strings.TrimSuffix(name, plainSegmentSuffix)
 	day := stem
 	seq := 0
 	if dot := strings.LastIndexByte(stem, '.'); dot >= 0 {
 		day = stem[:dot]
 		parsed, err := strconv.Atoi(stem[dot+1:])
 		if err != nil || parsed <= 0 {
-			return "", 0, false
+			return "", 0, false, false
 		}
 		seq = parsed
 	}
 	if _, err := time.Parse("2006-01-02", day); err != nil {
-		return "", 0, false
+		return "", 0, false, false
 	}
-	return day, seq, true
+	return day, seq, compressed, true
 }
 
 func (e *engine) lastWritten(family string) (segmentFile, bool, error) {

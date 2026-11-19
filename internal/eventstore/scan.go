@@ -39,10 +39,7 @@ func (e *engine) segmentFrame(id, regularKind string) (segmentHit, bool, error) 
 		return segmentHit{}, false, err
 	}
 	for index, segment := range segments {
-		rel, relErr := filepath.Rel(e.eventsDir, segment.path)
-		if relErr != nil {
-			rel = segment.path
-		}
+		rel := e.logicalSegmentRel(segment.path)
 		if index > 0 {
 			frame, found, err := e.readIndexedFrame(family, segment, id, regularKind)
 			if err != nil {
@@ -120,7 +117,7 @@ func (e *engine) readSegment(path string, tolerateFinalTorn bool, regularKind st
 	if regularKind == "" {
 		return parseSegment(path, tolerateFinalTorn)
 	}
-	data, err := home.ReadRootedRegularFile(e.home, path, regularKind+" segment")
+	data, err := e.readRootedSegmentBytes(path, regularKind+" segment")
 	if err != nil {
 		return nil, err
 	}
@@ -270,7 +267,7 @@ func (e *engine) scanFingerprint(regularOnly bool, restrictFamilies map[string]b
 				continue
 			}
 			for _, segment := range segments {
-				info, statErr := os.Stat(segment.path)
+				info, statErr := statSegment(segment.path)
 				if statErr != nil {
 					fmt.Fprintf(&b, "seg|%s|<absent>;", filepath.Base(segment.path))
 					continue

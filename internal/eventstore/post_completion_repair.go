@@ -1706,7 +1706,7 @@ func (s *Store) verifyPostCompletionRepairFrame(entry PostCompletionRepairEntry,
 	if !strings.HasPrefix(path, filepath.Clean(s.engine.segRoot)+string(os.PathSeparator)) {
 		return false, fmt.Errorf("post-completion repair reserved segment escapes segment root")
 	}
-	body, err := os.ReadFile(path)
+	body, err := readSegmentBytes(path)
 	if errors.Is(err, os.ErrNotExist) && offset == 0 {
 		return false, nil
 	}
