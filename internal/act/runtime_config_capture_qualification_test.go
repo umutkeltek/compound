@@ -79,19 +79,12 @@ func newCaptureQualifierFixture(t *testing.T, h string, now time.Time, profile p
 
 func newCaptureQualifierFixtureChanges(t *testing.T, h string, now time.Time, profile policy.RuntimeConfigInstallProfile, bindingChange, privateChange func(map[string]any)) *captureQualifierFixture {
 	t.Helper()
-	dir, err := os.MkdirTemp(".", ".rci-qualifier-test-")
+	// Under the test's own temp root, never the package folder: a run cut short by a gate's time budget skips
+	// cleanup, and leftovers in the source tree tripped the public redaction scan (find_c82f5a5feb63).
+	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir, err = filepath.Abs(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir, err = filepath.EvalSymlinks(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
 	recipe := filepath.Join(dir, "recipe")
 	output := filepath.Join(dir, "capture-fixture")
 	for _, p := range []string{recipe, output} {
