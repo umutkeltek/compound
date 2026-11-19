@@ -7,10 +7,11 @@ import "strings"
 // and validate the typed evidence and its binding action before using it at close.
 // Omission preserves the byte shape of historical hash-bound WorkEnvelopes.
 type ActionDeliveryBinding struct {
-	ActionIntentID        string `json:"action_intent_id"`
-	Kind                  string `json:"kind"`
-	EvidenceRef           string `json:"evidence_ref"`
-	BindingActionIntentID string `json:"binding_action_intent_id"`
+	ActionIntentID             string `json:"action_intent_id"`
+	Kind                       string `json:"kind"`
+	EvidenceRef                string `json:"evidence_ref"`
+	BindingActionIntentID      string `json:"binding_action_intent_id"`
+	RetirementClosureAuthority string `json:"retirement_closure_authority,omitempty"`
 }
 
 const (
@@ -44,6 +45,9 @@ func validateActionDeliveryBindings(v *verr, bindings []ActionDeliveryBinding, a
 			v.addf("non_source_delivery[%d] duplicates action %q", i, binding.ActionIntentID)
 		}
 		seen[binding.ActionIntentID] = true
+		if ref := binding.RetirementClosureAuthority; ref != "" && (binding.Kind != DeliveryWorktreeRetirement || !strings.HasPrefix(ref, "sha256:") || !validSHA256(strings.TrimPrefix(ref, "sha256:"))) {
+			v.addf("non_source_delivery[%d].retirement_closure_authority requires an exact retirement review digest", i)
+		}
 		const prefix = "artifact:sha256:"
 		if !strings.HasPrefix(binding.EvidenceRef, prefix) || !validSHA256(strings.TrimPrefix(binding.EvidenceRef, prefix)) {
 			v.addf("non_source_delivery[%d].evidence_ref must name a canonical SHA-256 artifact", i)

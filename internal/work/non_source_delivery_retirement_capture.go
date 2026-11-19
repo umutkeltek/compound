@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"compound/internal/authority/gitrepository"
 	"compound/internal/envelope"
 	homepkg "compound/internal/home"
 )
@@ -88,6 +89,15 @@ func (s *Store) CaptureWorktreeRetirementDelivery(workID string, request Worktre
 	}
 	requestRef, reportRef := privateDeliveryArtifactRef(requestBody), privateDeliveryArtifactRef(reportBody)
 	snapshot.Bodies[requestRef], snapshot.Bodies[reportRef] = requestBody, reportBody
+	body, err := json.Marshal(manifest)
+	if err != nil || len(body) > privateDeliveryMetadataLimit {
+		return out, fmt.Errorf("retirement manifest exceeds metadata contract: %v", err)
+	}
+	manifestRef := privateDeliveryArtifactRef(body)
+	combined := snapshot.Delivery.Authorization.Decision == gitrepository.AuthorizeRetirementAndClose && manifest.FailedOutcome == nil
+	if combined {
+		snapshot.Bodies[manifestRef] = body
+	}
 	refs := make([]string, 0, len(snapshot.Bodies))
 	for ref := range snapshot.Bodies {
 		refs = append(refs, ref)
@@ -100,16 +110,15 @@ func (s *Store) CaptureWorktreeRetirementDelivery(workID string, request Worktre
 		MutationClass: "read", Reversibility: "easy", BlastRadius: "local", Preview: "Custody exact prior retirement evidence without repeating Git effects",
 		RollbackPlan: "Retain immutable evidence; no source or retired surface is changed",
 	}
+	if combined {
+		proofRefs = append(proofRefs, "retirement-closure-capture:"+manifestRef)
+	}
 	action.EvidenceRefs = proofRefs
 	input := ReceiptedActionInput{Action: action, ExpectedWorkState: "running", Outcome: "completed", Changed: false, MoveType: "audit_only",
 		Summary: "Original retirement proof and recovery bytes verified and custodied; no Git operation or task acceptance", ProofRefs: proofRefs, AfterRefs: refs}
 	out, consumer, err := s.captureDeliveryBodies(w, input, snapshot.Bodies, deliveryCaptureGeneration{request.ExpectedWorkState, request.ExpectedPolicyDecisionID, request.ExpectedActionIntentID}, now)
 	if err != nil {
 		return out, err
-	}
-	body, err := json.Marshal(manifest)
-	if err != nil || len(body) > privateDeliveryMetadataLimit {
-		return out, fmt.Errorf("retirement manifest exceeds metadata contract: %v", err)
 	}
 	artifacts, err := homepkg.NewArtifactStore(s.home)
 	if err != nil {

@@ -15,13 +15,20 @@ func (s *Store) validatePendingDeliveryRequest(event Event, current, pending env
 	if request == nil {
 		return nil
 	}
-	if event.From != event.To || !policy.HasOperatorProvenance(event.By) || len(event.Attached) < 2 {
+	if event.From != event.To || len(event.Attached) < 2 {
 		return fmt.Errorf("pending advance does not authorize the requested non-source delivery binding")
 	}
 	matched := 0
+	var decisionRef string
 	for _, binding := range pending.NonSourceDelivery {
 		if binding.ActionIntentID == request.ActionIntentID && binding.Kind == request.Kind && binding.EvidenceRef == request.EvidenceRef &&
 			(binding.BindingActionIntentID == event.Attached[0] || slices.Contains(current.NonSourceDelivery, binding)) {
+			if err := s.checkDeliveryBindingAuthority(pending.ID, event.By, binding); err != nil {
+				return err
+			}
+			if binding.BindingActionIntentID == event.Attached[0] {
+				decisionRef = binding.RetirementClosureAuthority
+			}
 			matched++
 		}
 	}
@@ -32,7 +39,7 @@ func (s *Store) validatePendingDeliveryRequest(event Event, current, pending env
 	if err := s.readEventJSON(event.Attached[0], &action); err != nil {
 		return err
 	}
-	if !slices.Contains(action.EvidenceRefs, request.ActionIntentID) || !slices.Contains(action.EvidenceRefs, request.EvidenceRef) {
+	if (decisionRef != "" && !slices.Contains(action.EvidenceRefs, decisionRef)) || !slices.Contains(action.EvidenceRefs, request.ActionIntentID) || !slices.Contains(action.EvidenceRefs, request.EvidenceRef) {
 		return fmt.Errorf("pending advance action lacks exact delivery evidence")
 	}
 	return nil
@@ -42,8 +49,13 @@ func (s *Store) preflightActionDeliveryBinding(w envelope.WorkEnvelope, actor, t
 	if request == nil {
 		return nil, nil
 	}
+	var closureAuthority string
 	if !policy.HasOperatorProvenance(actor) {
-		return nil, fmt.Errorf("non-source delivery binding requires explicit operator provenance")
+		var err error
+		closureAuthority, err = s.retirementClosureAuthority(w.ID, actor, *request)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if terminalStates[w.State] || to != w.State {
 		return nil, fmt.Errorf("non-source delivery binding requires a nonterminal same-state advance")
@@ -83,7 +95,7 @@ func (s *Store) preflightActionDeliveryBinding(w envelope.WorkEnvelope, actor, t
 	if err := s.validateNonSourceDeliveryEvidence(w, action, request.Kind, request.EvidenceRef); err != nil {
 		return nil, err
 	}
-	return &envelope.ActionDeliveryBinding{ActionIntentID: request.ActionIntentID, Kind: request.Kind, EvidenceRef: request.EvidenceRef}, nil
+	return &envelope.ActionDeliveryBinding{ActionIntentID: request.ActionIntentID, Kind: request.Kind, EvidenceRef: request.EvidenceRef, RetirementClosureAuthority: closureAuthority}, nil
 }
 
 func (s *Store) nonSourceDeliveryCovers(w envelope.WorkEnvelope, original envelope.ActionIntent) (bool, error) {
@@ -110,8 +122,14 @@ func (s *Store) nonSourceDeliveryCovers(w envelope.WorkEnvelope, original envelo
 	if err := action.Validate(); err != nil {
 		return false, err
 	}
-	if action.ID != binding.BindingActionIntentID || action.IDs.WorkID != w.ID || !slices.Contains(w.ActionIntentIDs, action.ID) || !policy.HasOperatorProvenance(action.Actor) || action.Capability != "work.advance" || action.Target.ID != w.ID || action.Target.Path != s.workPath(w.ID) || !slices.Contains(action.EvidenceRefs, binding.ActionIntentID) || !slices.Contains(action.EvidenceRefs, binding.EvidenceRef) {
+	if action.ID != binding.BindingActionIntentID || action.IDs.WorkID != w.ID || !slices.Contains(w.ActionIntentIDs, action.ID) || action.Capability != "work.advance" || action.Target.ID != w.ID || action.Target.Path != s.workPath(w.ID) || !slices.Contains(action.EvidenceRefs, binding.ActionIntentID) || !slices.Contains(action.EvidenceRefs, binding.EvidenceRef) {
 		return false, fmt.Errorf("non-source delivery lacks exact operator binding authority")
+	}
+	if err := s.checkDeliveryBindingAuthority(w.ID, action.Actor, *binding); err != nil {
+		return false, err
+	}
+	if binding.RetirementClosureAuthority != "" && !slices.Contains(action.EvidenceRefs, binding.RetirementClosureAuthority) {
+		return false, fmt.Errorf("retirement closure decision is missing from the binding action")
 	}
 	_, events, err := s.Show(w.ID)
 	if err != nil {
@@ -166,4 +184,21 @@ func (s *Store) validateNonSourceDeliveryEvidence(w envelope.WorkEnvelope, actio
 	default:
 		return fmt.Errorf("unsupported non-source delivery kind %q", kind)
 	}
+}
+
+func (s *Store) checkDeliveryBindingAuthority(workID, actor string, binding envelope.ActionDeliveryBinding) error {
+	if binding.RetirementClosureAuthority == "" {
+		if policy.HasOperatorProvenance(actor) {
+			return nil
+		}
+		return fmt.Errorf("non-source delivery lacks exact operator binding authority")
+	}
+	ref, err := s.retirementClosureAuthority(workID, actor, ActionDeliveryRequest{ActionIntentID: binding.ActionIntentID, Kind: binding.Kind, EvidenceRef: binding.EvidenceRef})
+	if err != nil {
+		return err
+	}
+	if ref != binding.RetirementClosureAuthority {
+		return fmt.Errorf("retirement closure decision changed after binding")
+	}
+	return nil
 }

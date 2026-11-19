@@ -120,6 +120,9 @@ func (s *Store) AdvancePlan(workID string, now time.Time, opts AdvancePlanOption
 	ai := s.advanceActionIntent(w, actor, to, now, opts)
 	if deliveryBinding != nil {
 		deliveryBinding.BindingActionIntentID = ai.ID
+		if deliveryBinding.RetirementClosureAuthority != "" {
+			ai.EvidenceRefs = mergeUnique(ai.EvidenceRefs, []string{deliveryBinding.RetirementClosureAuthority})
+		}
 	}
 	if opts.NonSourceDelivery != nil {
 		ai.EvidenceRefs = mergeUnique(ai.EvidenceRefs, []string{opts.NonSourceDelivery.ActionIntentID, opts.NonSourceDelivery.EvidenceRef})

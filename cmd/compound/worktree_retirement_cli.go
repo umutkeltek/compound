@@ -7,12 +7,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
 	"compound/internal/authority"
+	"compound/internal/authority/gitrepository"
 	"compound/internal/decisions"
 	"compound/internal/envelope"
 	"compound/internal/policy"
@@ -22,7 +24,7 @@ import (
 var worktreeRetirementCLILiveness authority.WorktreeRetirementLiveness = authority.LSOFWorktreeRetirementLiveness{}
 var worktreeRetirementCLIGit authority.WorktreeRetirementGit = authority.ExecWorktreeRetirementGit{}
 
-const authorityWorktreeRetireUsage = "usage: compound authority worktree-retire <plan --repo ROOT [--worktree PATH] [--ref refs/heads/NAME] --authority-ref refs/heads/main [--publication-ref refs/remotes/origin/main] --owner-work WORK --source-work WORK --recovery-ref REF... [--json] | review REVIEW.yaml --decision authorize_retirement --rationale TEXT --reviewed-by operator:ID [--json] | apply PLAN.json --actor LEASE_HOLDER [--json]>"
+const authorityWorktreeRetireUsage = "usage: compound authority worktree-retire <plan --repo ROOT [--worktree PATH] [--ref refs/heads/NAME] --authority-ref refs/heads/main [--publication-ref refs/remotes/origin/main] --owner-work WORK --source-work WORK --recovery-ref REF... [--json] | review REVIEW.yaml --decision authorize_retirement|authorize_retirement_and_close --rationale TEXT --reviewed-by operator:ID [--json] | review-closure PLAN.json --action ACT --delivery-evidence REF [--binding-actor ACTOR] --reviewed-by operator:ID --rationale TEXT | apply PLAN.json --actor LEASE_HOLDER [--json] | finish PLAN.json --actor LEASE_HOLDER [--delivery-evidence REF] [--json]>"
 
 func runAuthorityWorktreeRetire(homePath string, args []string, stdout, stderr io.Writer, now time.Time) int {
 	if len(args) == 0 {
@@ -30,6 +32,8 @@ func runAuthorityWorktreeRetire(homePath string, args []string, stdout, stderr i
 		return 2
 	}
 	switch args[0] {
+	case "finish", "review-closure":
+		return runRetirementClosureCLI(homePath, args, stdout, stderr, now)
 	case "plan":
 		values, repeated, jsonOut, err := parseWorktreeRetirementFlags(args[1:], map[string]bool{
 			"--repo": true, "--worktree": true, "--ref": true, "--authority-ref": true,
@@ -116,8 +120,8 @@ func runAuthorityWorktreeRetire(homePath string, args []string, stdout, stderr i
 			fmt.Fprintln(stderr, "authority worktree-retire review:", err)
 			return 2
 		}
-		if values["--decision"] != "authorize_retirement" || strings.TrimSpace(values["--rationale"]) == "" || strings.TrimSpace(values["--reviewed-by"]) == "" {
-			fmt.Fprintln(stderr, "authority worktree-retire review: --decision authorize_retirement, --rationale, and --reviewed-by required")
+		if !gitrepository.AllowsRetirement(values["--decision"]) || strings.TrimSpace(values["--rationale"]) == "" || strings.TrimSpace(values["--reviewed-by"]) == "" {
+			fmt.Fprintln(stderr, "authority worktree-retire review: valid --decision, --rationale, and --reviewed-by required")
 			return 2
 		}
 		review, err := authority.LoadWorktreeRetirementReview(args[1])
@@ -214,6 +218,27 @@ func runAuthorityWorktreeRetire(homePath string, args []string, stdout, stderr i
 				}, nil
 			},
 		}, now)
+		if applyErr == nil {
+			report, err := authority.LoadWorktreeRetirementReviewReport(reportPath)
+			if err != nil {
+				fmt.Fprintln(stderr, "retirement recorded; could not read closure decision:", err)
+				return 1
+			}
+			if report.Decision == gitrepository.AuthorizeRetirementAndClose {
+				closed, err := store.FinishReviewedRetirement(plan, report, result, values["--actor"], "", now)
+				if err != nil {
+					writeWorktreeRetirementJSON(stdout, result)
+					fmt.Fprintln(stderr, "retirement recorded; resume with worktree-retire finish:", err)
+					return 1
+				}
+				if jsonOut {
+					writeWorktreeRetirementJSON(stdout, map[string]any{"retirement": result, "closure": closed})
+				} else {
+					fmt.Fprintf(stdout, "worktree-retire %s removed and closed work %s receipt=%s\n", plan.ID, closed.Work.ID, closed.Receipt.ID)
+				}
+				return 0
+			}
+		}
 		if jsonOut {
 			writeWorktreeRetirementJSON(stdout, result)
 		} else if result.ID != "" {
@@ -335,4 +360,74 @@ func writeWorktreeRetirementJSON(w io.Writer, value any) {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(value)
+}
+
+func runRetirementClosureCLI(homePath string, args []string, stdout, stderr io.Writer, now time.Time) int {
+	if len(args) < 2 {
+		return 2
+	}
+	values, _, jsonOut, err := parseWorktreeRetirementFlags(args[2:], map[string]bool{"--actor": args[0] == "finish", "--delivery-evidence": true, "--reviewed-by": args[0] == "review-closure", "--rationale": args[0] == "review-closure", "--action": args[0] == "review-closure", "--binding-actor": args[0] == "review-closure"}, "")
+	run := func() (any, error) {
+		if err != nil {
+			return nil, err
+		}
+		plan, err := authority.LoadWorktreeRetirementPlan(args[1])
+		if err != nil {
+			return nil, err
+		}
+		store, err := work.Open(homePath)
+		if err != nil {
+			return nil, err
+		}
+		if args[0] == "review-closure" {
+			d, err := store.VerifiedRetirementForClosure(plan.OwnerProof.WorkID, values["--action"], values["--delivery-evidence"])
+			if err != nil {
+				return nil, err
+			}
+			if plan.ID != d.Plan.ID || plan.PlanDigest != d.Plan.PlanDigest || filepath.Clean(args[1]) != d.Authorization.PlanPath {
+				return nil, fmt.Errorf("closure review must name the captured original plan")
+			}
+			path, err := authority.RecordCompletedRetirementClosure(homePath, d, values["--delivery-evidence"], values["--reviewed-by"], values["--rationale"], values["--binding-actor"])
+			if err != nil {
+				return nil, err
+			}
+			return map[string]string{"decision": "authorize_completed_retirement_closure", "plan_id": plan.ID, "review_path": path}, nil
+		}
+		if strings.TrimSpace(values["--actor"]) == "" {
+			return nil, fmt.Errorf("finish requires --actor")
+		}
+		path, err := findAuthorizedWorktreeRetirementReport(args[1], plan)
+		if err != nil {
+			return nil, err
+		}
+		authorization, err := authority.ValidateAuthorizedWorktreeRetirement(args[1], path)
+		if err != nil {
+			return nil, err
+		}
+		resultPath := filepath.Join(filepath.Dir(path), plan.ID+".retirement.result.json")
+		file, err := os.Open(resultPath)
+		if err != nil {
+			return nil, err
+		}
+		defer file.Close()
+		var result gitrepository.WorktreeRetirementResult
+		if err := json.NewDecoder(io.LimitReader(file, 1<<20)).Decode(&result); err != nil {
+			return nil, err
+		}
+		if err := gitrepository.ValidateWorktreeRetirementResult(result, plan, authorization, resultPath); err != nil {
+			return nil, err
+		}
+		return store.FinishReviewedRetirement(plan, authorization, result, values["--actor"], values["--delivery-evidence"], now)
+	}
+	out, err := run()
+	if err != nil {
+		fmt.Fprintln(stderr, "worktree-retire", args[0]+":", err)
+		return 1
+	}
+	if jsonOut {
+		writeWorktreeRetirementJSON(stdout, out)
+	} else {
+		fmt.Fprintf(stdout, "worktree-retire %s completed for %s\n", args[0], filepath.Base(args[1]))
+	}
+	return 0
 }

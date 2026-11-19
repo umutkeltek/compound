@@ -13,29 +13,11 @@ import (
 )
 
 func (s *Store) validateRetirementDeliveryEvidence(w envelope.WorkEnvelope, original envelope.ActionIntent, ref string) error {
+	evidence, delivery, err := s.capturedRetirement(w.ID, ref)
+	if err != nil {
+		return err
+	}
 	reader, err := s.privateDeliveryArtifactReader()
-	if err != nil {
-		return err
-	}
-	body, err := reader.GetPrivateBounded(ref, privateDeliveryMetadataLimit)
-	if err != nil {
-		return err
-	}
-	var evidence retirementDeliveryEvidence
-	if err := decodeDeliveryCapture(body, &evidence); err != nil {
-		return err
-	}
-	if evidence.SchemaVersion != retirementDeliveryEvidenceSchema || evidence.WorkID != w.ID {
-		return fmt.Errorf("retirement evidence does not bind exact work and action")
-	}
-	var captured [4][]byte
-	for i, ref := range []string{evidence.PlanRef, evidence.AuthorizationRef, evidence.ReviewedSourceRef, evidence.ResultRef} {
-		captured[i], err = reader.GetPrivateBounded(ref, privateDeliveryMetadataLimit)
-		if err != nil {
-			return err
-		}
-	}
-	delivery, err := gitrepository.ValidateRetirementDelivery(captured[0], captured[1], captured[2], captured[3])
 	if err != nil {
 		return err
 	}
@@ -177,4 +159,35 @@ func validateRetirementDeliveryAction(original envelope.ActionIntent, delivery g
 		}
 	}
 	return nil
+}
+
+func (s *Store) capturedRetirement(workID, ref string) (retirementDeliveryEvidence, gitrepository.RetirementDelivery, error) {
+	var evidence retirementDeliveryEvidence
+	var delivery gitrepository.RetirementDelivery
+	reader, err := s.privateDeliveryArtifactReader()
+	if err != nil {
+		return evidence, delivery, err
+	}
+	body, err := reader.GetPrivateBounded(ref, privateDeliveryMetadataLimit)
+	if err != nil {
+		return evidence, delivery, err
+	}
+	if err := decodeDeliveryCapture(body, &evidence); err != nil {
+		return evidence, delivery, err
+	}
+	if evidence.SchemaVersion != retirementDeliveryEvidenceSchema || evidence.WorkID != workID {
+		return evidence, delivery, fmt.Errorf("retirement evidence does not bind exact work and action")
+	}
+	var captured [4][]byte
+	for i, ref := range []string{evidence.PlanRef, evidence.AuthorizationRef, evidence.ReviewedSourceRef, evidence.ResultRef} {
+		captured[i], err = reader.GetPrivateBounded(ref, privateDeliveryMetadataLimit)
+		if err != nil {
+			return evidence, delivery, err
+		}
+	}
+	delivery, err = gitrepository.ValidateRetirementDelivery(captured[0], captured[1], captured[2], captured[3])
+	if err != nil {
+		return evidence, delivery, err
+	}
+	return evidence, delivery, nil
 }

@@ -16,7 +16,7 @@ import (
 // ValidateWorktreeRetirementAuthorization consumes the captured YAML bytes,
 // never a second filesystem read. Authority and historical delivery share it.
 func ValidateWorktreeRetirementAuthorization(plan WorktreeRetirementPlan, planPath string, report WorktreeRetirementReviewReport, reportPath string, sourceBytes []byte) error {
-	if report.SchemaVersion != WorktreeRetirementReviewReportSchemaVersion || report.Status != "authorized" || report.Decision != "authorize_retirement" || !policy.HasOperatorProvenance(report.ReviewedBy) {
+	if report.SchemaVersion != WorktreeRetirementReviewReportSchemaVersion || report.Status != "authorized" || !AllowsRetirement(report.Decision) || !policy.HasOperatorProvenance(report.ReviewedBy) {
 		return fmt.Errorf("worktree retirement authorization report invalid")
 	}
 	if report.PlanID != plan.ID || report.PlanDigest != plan.PlanDigest || filepath.Clean(report.PlanPath) != filepath.Clean(planPath) {

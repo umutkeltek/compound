@@ -741,8 +741,12 @@ git -C <MAIN-worktree> merge --ff-only "$CANDIDATE_SHA"
   A failed source remains failed; cleanup proves only that its workspace surface is redundant.
   Cancelled, nonterminal, and state/outcome-mismatched source work cannot authorize retirement. Run
   `compound authority worktree-retire plan ...`, have the operator record the exact generated YAML
-  with `compound authority worktree-retire review ... --decision authorize_retirement`, then run
-  `compound authority worktree-retire apply ... --actor <cleanup-lease-holder>`. The adapter
+  with `compound authority worktree-retire review ... --decision authorize_retirement`
+  for removal alone, or `--decision authorize_retirement_and_close` when the
+  operator also approves the cleanup work's closure. Run
+  `compound authority worktree-retire apply ... --actor <cleanup-lease-holder>`.
+  The combined path verifies recovery and records a terminal receipt. Resume
+  interrupted closure with `authority worktree-retire finish PLAN --actor HOLDER`. The adapter
   revalidates Git/work/lease/liveness/recovery state, persists its mutation phases, uses only
   non-force removal plus expected-tip CAS, and records Receipt + Transition identities on the
   cleanup work. If any proof is missing or stale, leave the worktree/ref intact; do not fall back to

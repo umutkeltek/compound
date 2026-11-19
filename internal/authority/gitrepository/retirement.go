@@ -334,12 +334,18 @@ func ValidateWorktreeRetirementPlan(plan WorktreeRetirementPlan) error {
 	return nil
 }
 
+const AuthorizeRetirementAndClose = "authorize_retirement_and_close"
+
+func AllowsRetirement(decision string) bool {
+	return decision == "authorize_retirement" || decision == AuthorizeRetirementAndClose
+}
+
 func ValidateWorktreeRetirementReview(review WorktreeRetirementReview) error {
 	if review.SchemaVersion != WorktreeRetirementReviewSchemaVersion || !strings.HasPrefix(review.ID, "wtrr_") || filepath.Base(review.PlanID) != review.PlanID {
 		return fmt.Errorf("worktree retirement review identity invalid")
 	}
-	if review.Decision != "authorize_retirement" {
-		return fmt.Errorf("worktree retirement review decision must be authorize_retirement")
+	if !AllowsRetirement(review.Decision) {
+		return fmt.Errorf("worktree retirement review decision must authorize retirement or retirement and closure")
 	}
 	if strings.TrimSpace(review.Rationale) == "" {
 		return fmt.Errorf("worktree retirement review rationale required")

@@ -340,7 +340,17 @@ missing, changed or unsupported recovery evidence refuses capture. Optional `act
 failed retirement action instead of the completed action. Its authentic failed
 receipt must precede the separately validated completion witness in the owned
 lifecycle and bind the same sealed plan/review. Each action needs its own operator
-binding; no failure is rewritten, and this classification does not claim
+authority. The removal-only decision keeps the original operator-binding route.
+An explicit `authorize_retirement_and_close` review also authorizes the holder
+to bind the verified, successful effect to this work. Apply captures recovery and
+closes through the ordinary lifecycle gates. Resume an interrupted closure with
+`authority worktree-retire finish PLAN --actor HOLDER`. For an already captured
+removal, a subsequent `review-closure PLAN --action ACT --delivery-evidence REF
+--reviewed-by operator:ID --rationale TEXT` records a separate immutable decision
+for that exact work, plan, original authorization, result, receipt and capture.
+The holder can then finish. An optional `--binding-actor` names one executor
+for the evidence attachment while preserving the lease. The binding records the acting executor and review
+digest. Earlier failure actions still require their own operator bindings; no failure is rewritten, and this classification does not claim
 cryptographic ancestry of overwritten result files. Finalization retries minting
 a new retirement action refresh its PolicyDecision even when Git effects have
 already settled, without repeating those effects.

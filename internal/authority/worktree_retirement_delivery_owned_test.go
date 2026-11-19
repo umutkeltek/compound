@@ -72,6 +72,10 @@ func newOwnedRetirementFixtureWithFailure(t *testing.T, failure string) ownedRet
 }
 
 func newOwnedRetirementFixtureForActor(t *testing.T, failure, actor string) ownedRetirementFixture {
+	return newOwnedRetirementFixtureForDecision(t, failure, actor, "authorize_retirement")
+}
+
+func newOwnedRetirementFixtureForDecision(t *testing.T, failure, actor, decision string) ownedRetirementFixture {
 	t.Helper()
 	now := time.Now().UTC()
 	homePath := t.TempDir()
@@ -108,7 +112,7 @@ func newOwnedRetirementFixtureForActor(t *testing.T, failure, actor string) owne
 	if err != nil {
 		t.Fatal(err)
 	}
-	review.Decision, review.Rationale, review.ReviewedBy, review.ReviewedAt = "authorize_retirement", "retire exact synthetic fixture", "operator:test", now.Format(time.RFC3339Nano)
+	review.Decision, review.Rationale, review.ReviewedBy, review.ReviewedAt = decision, "retire exact synthetic fixture", "operator:test", now.Format(time.RFC3339Nano)
 	report, err := RecordWorktreeRetirementReview(homePath, review, paths.ReviewYAMLPath, now)
 	if err != nil {
 		t.Fatal(err)
@@ -602,5 +606,37 @@ func TestWorktreeRetirementDeliveryWithHolderReceiptCitation(t *testing.T) {
 		MoveType: "control_plane_repair", Summary: "Retired fixture and verified its recovery", ProofRefs: []string{capture.Delivery.EvidenceRef, f.result.ReceiptID}}, f.now.Add(5*time.Second))
 	if err != nil || closed.Work.State != "completed" || !closed.Receipt.StateDelta.Changed || closed.Receipt.MoveType != "control_plane_repair" || closed.Receipt.ID == f.result.ReceiptID {
 		t.Fatalf("holder close: %+v %v", closed, err)
+	}
+}
+
+// A crash after custody must not require the pre-capture files again.
+func TestReviewedRetirementResumesFromCustodiedCapture(t *testing.T) {
+	const holder = "executor:fixture"
+	f := newOwnedRetirementFixtureForDecision(t, "", holder, "authorize_retirement_and_close")
+	auth, err := LoadWorktreeRetirementReviewReport(f.request.ReviewReportPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.request.CaptureID = "finish-" + f.result.ID
+	capture, err := f.s.CaptureWorktreeRetirementDelivery(f.w.ID, f.request, holder, f.now.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, proof := range f.plan.RecoveryProofs {
+		if err := os.Remove(proof.Path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w, err := f.s.Get(f.w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrong := work.AdvanceInput{Actor: "executor:unlisted", To: w.State, ExpectedWorkState: w.State, ExpectedPolicyDecisionID: w.PolicyDecisionID, ExpectedActionIntentID: w.ActionIntentIDs[len(w.ActionIntentIDs)-1], NonSourceDelivery: &capture.Delivery, Steal: true, StealReason: "fixture"}
+	if _, err := f.s.Advance(w.ID, wrong, f.now.Add(2*time.Second)); err == nil {
+		t.Fatal("combined approval admitted an unlisted actor")
+	}
+	closed, err := f.s.FinishReviewedRetirement(f.plan, auth, f.result, holder, "", f.now.Add(3*time.Second))
+	if err != nil || closed.Work.State != "completed" {
+		t.Fatalf("resume did not use the sealed capture: %s %v", closed.Work.State, err)
 	}
 }
