@@ -114,8 +114,8 @@ The disk index is fixed at 512 MiB (2^23 slots of 64 bytes). Each of the warm
 and selection journals is limited to 4 GiB, about 700 bytes per entry, giving an
 aggregate temporary metadata ceiling of 8 GiB plus 512 MiB. Both cache sizes are
 checked before hashing. Warm and final inventories each keep the streamed
-archive's 4-million-entry and 384 GiB logical-body limits; a completely changed
-selection can temporarily retain two inventories (up to 768 GiB of logical clone
+archive's 4-million-entry and 1280 GiB logical-body limits; a completely changed
+selection can temporarily retain two inventories (up to 2560 GiB of logical clone
 data). Physical clone allocation depends on
 filesystem sharing and subsequent writes. Body storage uses 256 lazy shards,
 up to 512 retained shard descriptors, plus four depth-bounded traversal chains.

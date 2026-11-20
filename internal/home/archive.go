@@ -44,13 +44,16 @@ const (
 	archiveMaxPathBytes         = 4 << 10
 	archiveMaxPathDepth         = 64
 	archiveMaxEntryBytes  int64 = 8 << 30
-	// Sized for a real home of about 130 GiB logical / 1.6M entries in
-	// November 2026 growing about 3 GiB and 31,000 entries a day. Decoded keeps
-	// 16 GiB above expanded for tar headers, PAX records and padding at the
-	// streamed entry cap. These bound a malformed or hostile archive; restore
-	// checks free space on the target volume separately (requireRestoreRoom).
-	archiveMaxExpandedBytes int64 = 384 << 30
-	archiveMaxDecodedBytes  int64 = 400 << 30
+	// Sized for a real home of 132 GB logical / 1.5M entries on 2026-11-20
+	// that grew up to 8.2 GB a day: 1280 GiB lasts past January 2027 at twice
+	// that rate. At today's compression it also matches the 640 GiB packed
+	// limit, so raising this alone would only move the wall there. Decoded
+	// keeps 16 GiB above expanded for tar headers, PAX records and padding at
+	// the streamed entry cap (that overhead scales with entries, not bytes).
+	// These bound a malformed or hostile archive; restore checks free space on
+	// the target volume separately (requireRestoreRoom).
+	archiveMaxExpandedBytes int64 = 1280 << 30
+	archiveMaxDecodedBytes  int64 = 1296 << 30
 )
 
 type archiveReadLimits struct {
