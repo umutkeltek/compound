@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -73,18 +74,66 @@ func captureFixtureSourceStat(t *testing.T, path string) map[string]any {
 	return m
 }
 
+// captureFixtureRoot returns a fresh private folder for the capture fixture. Never the package folder: a run
+// cut short by a gate's time budget skips cleanup, and leftovers in the source tree tripped the public
+// redaction scan (find_c82f5a5feb63). The test temp root is used when every folder above it passes the
+// capture custody rule (runtimeConfigReadCapture: owned by root or this user, no group or other write).
+// Linux /tmp (1777) fails that rule while macOS per-user temp roots pass it, so on such a host the fixture
+// moves to a private folder under the user cache folder, removed at cleanup.
+func captureFixtureRoot(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if captureFixtureAncestryHolds(dir) {
+		return dir
+	}
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatalf("temp root %s fails the capture custody rule and there is no user cache folder: %v", dir, err)
+	}
+	if err = os.MkdirAll(cache, 0700); err != nil {
+		t.Fatal(err)
+	}
+	dir, err = os.MkdirTemp(cache, "compound-act-capture-fixture-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	if dir, err = filepath.EvalSymlinks(dir); err != nil {
+		t.Fatal(err)
+	}
+	if !captureFixtureAncestryHolds(dir) {
+		t.Fatalf("neither the temp root nor %s passes the capture custody rule", dir)
+	}
+	return dir
+}
+
+func captureFixtureAncestryHolds(dir string) bool {
+	for p := dir; ; p = filepath.Dir(p) {
+		info, err := os.Lstat(p)
+		if err != nil || !info.IsDir() {
+			return false
+		}
+		st, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || (st.Uid != 0 && int(st.Uid) != os.Geteuid()) || info.Mode().Perm()&0o022 != 0 {
+			return false
+		}
+		if p == filepath.Dir(p) {
+			return true
+		}
+	}
+}
+
 func newCaptureQualifierFixture(t *testing.T, h string, now time.Time, profile policy.RuntimeConfigInstallProfile) *captureQualifierFixture {
 	return newCaptureQualifierFixtureChanges(t, h, now, profile, nil, nil)
 }
 
 func newCaptureQualifierFixtureChanges(t *testing.T, h string, now time.Time, profile policy.RuntimeConfigInstallProfile, bindingChange, privateChange func(map[string]any)) *captureQualifierFixture {
 	t.Helper()
-	// Under the test's own temp root, never the package folder: a run cut short by a gate's time budget skips
-	// cleanup, and leftovers in the source tree tripped the public redaction scan (find_c82f5a5feb63).
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := captureFixtureRoot(t)
+	var err error
 	recipe := filepath.Join(dir, "recipe")
 	output := filepath.Join(dir, "capture-fixture")
 	for _, p := range []string{recipe, output} {
@@ -452,6 +501,38 @@ func TestRuntimeCaptureQualificationAcceptsStructuredSourceContainers(t *testing
 	result, err := f.owner.QualifyCapture(p.PlanRef, "fixture")
 	if err != nil || result.State != "qualified" || !result.ApprovalConsumed {
 		t.Fatalf("native-shaped containers refused: %+v %v", result, err)
+	}
+}
+
+// The Linux verifier's temp root sits under /tmp (1777). A shared, world-writable TMPDIR recreates that on
+// any host: the fixture must still qualify, and the custody rule itself must still refuse that folder.
+func TestRuntimeCaptureQualificationFixtureSurvivesWorldWritableTempRoot(t *testing.T) {
+	c := newCredentialFixture(t)
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared := filepath.Join(base, "shared-tmp")
+	if err = os.Mkdir(shared, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chmod(shared, 0o1777); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(shared, 0700) })
+	if captureFixtureAncestryHolds(shared) {
+		t.Fatal("custody rule accepted a world-writable folder")
+	}
+	t.Setenv("TMPDIR", shared)
+	f := newCaptureQualifierFixture(t, c.home, c.now, runtimeConfigInstallFixture(c.now).Profile)
+	if strings.HasPrefix(f.request.CapturePath, shared+string(filepath.Separator)) {
+		t.Fatalf("capture fixture placed under the world-writable temp root: %s", f.request.CapturePath)
+	}
+	p := f.plan(t)
+	f.approve(t, p)
+	result, err := f.owner.QualifyCapture(p.PlanRef, "fixture")
+	if err != nil || result.State != "qualified" || !result.ApprovalConsumed {
+		t.Fatalf("capture under a world-writable temp root refused: %+v %v", result, err)
 	}
 }
 
