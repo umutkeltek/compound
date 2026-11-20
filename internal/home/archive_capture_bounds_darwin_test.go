@@ -144,7 +144,7 @@ func TestCapturedJournalAndCacheHoldTheStreamEntryCap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	header.Name = "contracts/effective/2026-11-20/synthetic-session-0000000000000000/contract.json"
+	header.Name = "contracts/effective/2026-11-20/synthetic-session-abcdef-ghijkl/contract.json"
 	record, err := marshalArchiveCaptureRecord(archiveCaptureRecord{SourceKey: strings.Repeat("a", 64), Header: *header, Body: 4_000_000, Stamp: captureStamp(info)})
 	if err != nil {
 		t.Fatal(err)
