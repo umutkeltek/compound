@@ -12,9 +12,15 @@ package main
 import (
 	"os"
 
+	"compound/internal/home"
 	"compound/internal/policy"
 )
 
 func cmdRetention(args []string) {
+	// `pack` belongs to the home layout owner: it writes bundles under the
+	// home and every store reader resolves them through internal/home.
+	if len(args) > 0 && args[0] == "pack" {
+		os.Exit(home.RetentionPackCLI(args[1:], os.Stdout, os.Stderr))
+	}
 	os.Exit(policy.RetentionCLI(args, os.Stdout, os.Stderr))
 }

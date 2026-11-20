@@ -16,6 +16,17 @@ The next corrective candidate is 0.1.2; it is not published by this source chang
   0.1.2 four-harness support. Existing release tags and artifacts remain immutable.
 
 ### Added
+- `compound retention pack --class artifacts|memory-candidate-archive` packs files older than the
+  class floor (30 days, counted from the later of the file's content change and its last move) into
+  one tar bundle per day under `archives/packs/<class>/`, with an index of offsets and SHA-256 sums
+  and a 256-way lookup. It is a dry run unless `--yes`, and the dry run reports exact store entry
+  counts before and after. Each bundle is read back member by member and compared by SHA-256 before
+  any original goes; a commit journal lets the next run finish or roll back an interrupted one, and
+  one run per class holds a lock. Artifact store and artifact reader reads, verify, materialize and
+  put, and operational archive restore and archive-history, resolve packed files transparently. A
+  file present both loose and packed with no commit in progress fails loudly. Packed archive history
+  is read-only: restore-history refuses a packed entry and names its bundle. Home backup, verify and
+  restore carry bundles unchanged, so the backup entry count drops by the packed files.
 - `compound retention compress --class events-segments` gzips sealed event segments older than the
   class age floor (30 days) in place, as `<day>.jsonl.gz`. It is a dry run unless `--yes`, and the dry
   run reports exact bytes before and after. Each segment is verified (full SHA-256 of the inflated copy)

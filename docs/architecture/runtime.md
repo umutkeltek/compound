@@ -227,6 +227,20 @@ readers fail closed after a bounded re-list that covers compaction's rename-then
 next compaction run resolves the pair. It finishes when the copy verifies identical and rolls back
 otherwise; stale temp files never count.
 
+Old files of a declared home store may be packed. `compound retention pack --class <class>` (dry run
+unless `--yes`; classes `artifacts` and `memory-candidate-archive`, floor 30 days counted from the
+later of mtime and ctime, so a file moved into a store waits the full floor) writes one POSIX tar
+bundle per UTC day under `archives/packs/<class>/`, with `<bundle>.index.json` (offset, size and
+SHA-256 per member) and a derived lookup sharded by the first byte of the SHA-256 of the
+home-relative path. Commit order: journal, tar (fsynced, every member read back and compared by
+SHA-256), index, lookup, removal of each original only while its inode, size and mtime are unchanged,
+journal removal. A journal without an index rolls back; with one, the next run re-verifies and rolls
+forward. `internal/home` owns the readers (`OpenStoreFile`, `ReadStoreFile`, `ListStoreDir`,
+`CheckStoreConflict`); the artifact store and reader, operational archive restore and archive-history
+use them. A path present both loose and packed outside a commit is a `PackConflictError`. Packed
+archive history is read-only, so restore-history refuses a packed entry. Bundles are ordinary files
+to home backup, verify and restore.
+
 ---
 
 ## 2. The envelope spine (the typed grammar everything runs through)

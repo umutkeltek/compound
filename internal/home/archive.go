@@ -1145,6 +1145,15 @@ func planOperationalRestoreMoves(homePath string, entries []OperationalArchiveEn
 				return nil, fmt.Errorf("operational archive restore: pending entry %s: %w", entry.ID, err)
 			}
 		case "archived":
+			// Packed history is read-only: the bundle member cannot be moved
+			// back, so restore refuses rather than leaving two copies.
+			if loc, packed, err := storePackedLocation(absHome, filepath.ToSlash(archiveRel)); err != nil {
+				return nil, err
+			} else if packed {
+				if _, statErr := os.Lstat(archiveAbs); errors.Is(statErr, os.ErrNotExist) {
+					return nil, fmt.Errorf("operational archive restore: entry %s is packed in bundle %s under %s; packed history is read-only", entry.ID, loc.Bundle, PackRootRel)
+				}
+			}
 			step.moveRequired = true
 			step.sourceRel = archiveRel
 			step.destRel = originalRel
@@ -2363,6 +2372,11 @@ func commitJournaledOperationalArchive(homePath string, entry OperationalArchive
 		return OperationalArchiveEntry{}, fmt.Errorf("operational archive journal destination already exists: %s", archiveRel)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return OperationalArchiveEntry{}, err
+	}
+	if loc, packed, err := storePackedLocation(homePath, filepath.ToSlash(archiveRel)); err != nil {
+		return OperationalArchiveEntry{}, err
+	} else if packed {
+		return OperationalArchiveEntry{}, fmt.Errorf("operational archive journal destination already exists packed in bundle %s: %s", loc.Bundle, archiveRel)
 	}
 	if err := homeRoot.Rename(originalRel, archiveRel); err != nil {
 		return OperationalArchiveEntry{}, fmt.Errorf("operational archive journal rename %s -> %s: %w", originalRel, archiveRel, err)

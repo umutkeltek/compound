@@ -128,7 +128,8 @@ func compoundCommandRegistry() map[string]compoundCommand {
 			withSubcommandAdmission("plan", policy.FirstPartyCommandRead).
 			withSubcommandAdmission("apply", policy.FirstPartyCommandGoverned).
 			withSubcommandAdmission("empty-trash", policy.FirstPartyCommandGoverned).
-			withSubcommandAdmission("compress", policy.FirstPartyCommandGoverned),
+			withSubcommandAdmission("compress", policy.FirstPartyCommandGoverned).
+			withSubcommandAdmission("pack", policy.FirstPartyCommandGoverned),
 		"run-attempt":        heldCommand(cmdRunAttempt).withSubcommandAdmission("list", policy.FirstPartyCommandRead),
 		"experiential-smoke": heldCommand(cmdExperientialSmoke),
 		"release":            heldCommand(cmdRelease),

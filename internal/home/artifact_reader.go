@@ -64,8 +64,13 @@ func (r *ArtifactReader) Get(ref string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !found {
-		return nil, fmt.Errorf("artifact %s: %w", ref, os.ErrNotExist)
+	objectPath := filepath.Join(r.publicDir, hexDigest)
+	if found {
+		if err := CheckStoreConflict(r.home, objectPath); err != nil {
+			return nil, err
+		}
+	} else if body, err = ReadStoreFile(r.home, objectPath); err != nil {
+		return nil, fmt.Errorf("artifact %s: %w", ref, err)
 	}
 	sum := sha256.Sum256(body)
 	if hex.EncodeToString(sum[:]) != hexDigest {

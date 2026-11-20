@@ -208,7 +208,7 @@ func (s *ArtifactStore) put(body []byte, dir string, mode os.FileMode) (string, 
 	hexDigest := hex.EncodeToString(sum[:])
 	ref := ArtifactRefPrefix + hexDigest
 	path := filepath.Join(dir, hexDigest)
-	if existing, err := os.ReadFile(path); err == nil {
+	if existing, err := ReadStoreFile(s.home, path); err == nil {
 		if !bytes.Equal(existing, body) {
 			return "", fmt.Errorf("artifact %s content-address collision", ref)
 		}
@@ -249,6 +249,8 @@ func (s *ArtifactStore) put(body []byte, dir string, mode os.FileMode) (string, 
 		if !bytes.Equal(existing, body) {
 			return "", fmt.Errorf("artifact %s content-address collision", ref)
 		}
+	} else if err := dropLooseIfPacked(s.home, path); err != nil {
+		return "", err
 	}
 	// The file bytes were synced before publication. Sync the containing
 	// directory as well so a successful Put means the name-to-inode link is
@@ -290,6 +292,18 @@ func (s *ArtifactStore) PutFileExpected(sourcePath, expectedRef string) (string,
 	}
 
 	path := filepath.Join(s.dir, hexDigest)
+	if _, packed, err := storePackedLocation(s.home, path); err != nil {
+		return "", 0, err
+	} else if packed {
+		existingBytes, verifyErr := s.Verify(expectedRef)
+		if verifyErr != nil {
+			return "", 0, verifyErr
+		}
+		if existingBytes != written {
+			return "", 0, fmt.Errorf("artifact %s byte count mismatch: existing=%d source=%d", expectedRef, existingBytes, written)
+		}
+		return expectedRef, written, nil
+	}
 	if err := os.Link(tmpPath, path); err != nil {
 		if !os.IsExist(err) {
 			return "", 0, err
@@ -301,6 +315,8 @@ func (s *ArtifactStore) PutFileExpected(sourcePath, expectedRef string) (string,
 		if existingBytes != written {
 			return "", 0, fmt.Errorf("artifact %s byte count mismatch: existing=%d source=%d", expectedRef, existingBytes, written)
 		}
+	} else if err := dropLooseIfPacked(s.home, path); err != nil {
+		return "", 0, err
 	}
 	if err := syncDirectory(s.dir); err != nil {
 		return "", 0, fmt.Errorf("sync artifact directory: %w", err)
@@ -389,7 +405,7 @@ func (s *ArtifactStore) get(ref, dir string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	body, err := os.ReadFile(filepath.Join(dir, hexDigest))
+	body, err := ReadStoreFile(s.home, filepath.Join(dir, hexDigest))
 	if err != nil {
 		return nil, err
 	}
@@ -407,7 +423,7 @@ func (s *ArtifactStore) Verify(ref string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return verifyFileDigest(filepath.Join(s.dir, hexDigest), hexDigest, ref)
+	return verifyStoreFileDigest(s.home, filepath.Join(s.dir, hexDigest), hexDigest, ref)
 }
 
 // VerifyPrivate checks a private artifact's content hash using bounded memory
@@ -455,7 +471,7 @@ func (s *ArtifactStore) Materialize(ref, targetPath string, mode os.FileMode) (i
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return 0, false, err
 	}
-	source, err := os.Open(filepath.Join(s.dir, hexDigest))
+	source, err := OpenStoreFile(s.home, filepath.Join(s.dir, hexDigest))
 	if err != nil {
 		return 0, false, err
 	}
@@ -752,6 +768,24 @@ func verifyExistingPrivateMaterializedTarget(root *os.Root, relativePath, displa
 		return 0, true, fmt.Errorf("refusing private artifact target with non-private mode %s: got %04o want 0600", displayPath, after[len(after)-1].Mode().Perm())
 	}
 	return n, true, nil
+}
+
+// verifyStoreFileDigest hashes a home store file, loose or packed.
+func verifyStoreFileDigest(homePath, path, hexDigest, ref string) (int64, error) {
+	f, err := OpenStoreFile(homePath, path)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	hash := sha256.New()
+	n, err := io.Copy(hash, f)
+	if err != nil {
+		return 0, err
+	}
+	if hex.EncodeToString(hash.Sum(nil)) != hexDigest {
+		return 0, fmt.Errorf("artifact %s content hash mismatch", ref)
+	}
+	return n, nil
 }
 
 func verifyFileDigest(path, hexDigest, ref string) (int64, error) {

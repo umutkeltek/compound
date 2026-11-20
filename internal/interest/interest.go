@@ -365,7 +365,7 @@ func readReport(homePath, id, ref string, w *warnings) (proofReport, bool) {
 	var body []byte
 	if err != nil {
 		code = "invalid_ref"
-	} else if body, err = os.ReadFile(filepath.Join(homePath, "artifacts", "sha256", digest)); err != nil {
+	} else if body, err = home.ReadStoreFile(homePath, filepath.Join(homePath, "artifacts", "sha256", digest)); err != nil {
 		code = "missing"
 	} else if sum := sha256.Sum256(body); hex.EncodeToString(sum[:]) != digest {
 		code = "hash_mismatch"
