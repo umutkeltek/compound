@@ -426,3 +426,26 @@ func TestRetentionPackCLIDryRunAndFloor(t *testing.T) {
 		t.Fatalf("below-floor exit %d: %s", code, errOut.String())
 	}
 }
+
+// A bulk metadata change (a permission repair) moves every inode change time
+// but changes no artifact: content-addressed files are never moved in, so
+// their age is the content age alone.
+func TestPackArtifactsIgnoreInodeChangeTime(t *testing.T) {
+	f := newPackFixture(t, 3, 0)
+	for _, ref := range f.old {
+		if err := os.Chmod(f.path(t, ref), 0o640); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The run clock is 10 days ahead: the chmod is well inside the floor.
+	f.now = time.Now().UTC().Add(10 * 24 * time.Hour)
+	for _, ref := range f.old {
+		old := f.now.Add(-40 * 24 * time.Hour)
+		if err := os.Chtimes(f.path(t, ref), old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if report := f.pack(t, true); report.Eligible != 3 || report.SkippedRecent != 0 {
+		t.Fatalf("plan = %+v, want all 3 old artifacts eligible", report)
+	}
+}
