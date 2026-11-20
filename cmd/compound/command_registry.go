@@ -76,8 +76,18 @@ func compoundCommandRegistry() map[string]compoundCommand {
 		"jobprobe":  heldCommand(cmdJobProbe),
 		"runtime": heldCommand(cmdRuntime).
 			withSubcommandAdmission("doctor", policy.FirstPartyCommandGoverned),
-		"projection":  heldCommand(cmdProjection),
-		"system":      heldCommand(cmdSystem),
+		"projection": heldCommand(cmdProjection),
+		// The inventory reads are read-only projections; `inventory refresh`
+		// writes the snapshot and stays held, as do graph and the other subcommands.
+		"system": heldCommand(cmdSystem).
+			withSubcommandAdmission("depends", policy.FirstPartyCommandRead).
+			withSubcommandAdmission("impact", policy.FirstPartyCommandRead).
+			withSubcommandAdmission("inventory", policy.FirstPartyCommandRead).
+			withSubcommandFlagAdmission("inventory", "refresh", policy.FirstPartyCommandHold).
+			withSubcommandAdmission("map", policy.FirstPartyCommandRead).
+			withSubcommandAdmission("status", policy.FirstPartyCommandRead).
+			withSubcommandAdmission("stats", policy.FirstPartyCommandRead).
+			withSubcommandAdmission("lineage", policy.FirstPartyCommandRead),
 		"product":     heldCommand(cmdProduct).withSubcommandAdmission("campaign", policy.FirstPartyCommandRead),
 		"source":      heldCommand(cmdSource),
 		"console":     heldCommand(cmdConsole),

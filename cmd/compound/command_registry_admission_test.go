@@ -94,6 +94,13 @@ func TestFirstPartyCommandAdmissionDistinguishesMutatingSubcommands(t *testing.T
 			command:       "compound orient --harness codex --task release-audit",
 			wantOperation: "governed_command",
 		},
+		{command: "compound system depends product:example", wantOperation: "local_command"},
+		{command: "compound system impact host:example --all", wantOperation: "local_command"},
+		{command: "compound system inventory --json", wantOperation: "local_command"},
+		{command: "compound system map --json", wantOperation: "local_command"},
+		{command: "compound system status", wantOperation: "local_command"},
+		{command: "compound system stats --json", wantOperation: "local_command"},
+		{command: "compound system lineage work_example", wantOperation: "local_command"},
 		{
 			command:       "compound route import route-evidence.json",
 			wantOperation: "governed_command",
@@ -226,6 +233,10 @@ func TestFirstPartyCommandAdmissionKeepsDoctorMutationNeighborsHeld(t *testing.T
 		"compound runtime repair-review review.yaml",
 		"compound architecture publish --public",
 		"compound contract definitely-not-a-command",
+		"compound system inventory refresh --file inventory.json",
+		"compound system graph --json",
+		"compound system status-surface --json",
+		"compound system memory-graph --json",
 	}
 	for _, command := range commands {
 		t.Run(command, func(t *testing.T) {

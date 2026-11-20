@@ -92,8 +92,7 @@ entries:
   - id: system.depends
     command: system
     line: compound system depends {thing}
-    run: false
-    note: the registry holds `compound system`; run the line yourself (read-only, no external call)
+    run: true
     summary: what a thing cannot work without (machines, data stores, accounts, how it is reached), from the inventory
     questions:
       - what does <thing> depend on
@@ -106,8 +105,7 @@ entries:
   - id: system.impact
     command: system
     line: compound system impact {thing}
-    run: false
-    note: the registry holds `compound system`; run the line yourself (read-only, no external call)
+    run: true
     summary: what stops working if a thing goes down (its dependents, products first)
     questions:
       - what breaks if <machine> goes down
@@ -119,8 +117,7 @@ entries:
   - id: system.inventory
     command: system
     line: compound system inventory
-    run: false
-    note: the registry holds `compound system`; run the line yourself (read-only, no external call)
+    run: true
     summary: every machine, service, repo, account and app found, and what needs attention
     questions:
       - what machines and services do we have
@@ -143,8 +140,7 @@ entries:
   - id: system.status
     command: system
     line: compound system status
-    run: false
-    note: the registry holds `compound system`; run the line yourself (read-only)
+    run: true
     summary: one verdict over open work, the job roster, route evidence, products and capabilities
     questions:
       - how is the system overall
@@ -153,8 +149,7 @@ entries:
   - id: system.map
     command: system
     line: compound system map
-    run: false
-    note: the registry holds `compound system`; run the line yourself (read-only)
+    run: true
     summary: a map of Compound's own parts and where each lives
     questions:
       - map of compound's own parts
