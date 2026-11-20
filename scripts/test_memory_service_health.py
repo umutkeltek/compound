@@ -336,8 +336,10 @@ else:
                                 stderr=subprocess.PIPE, text=True)
 
     def wait_entered(self):
+        # The fixture creates the marker and then writes its pid: wait for the pid, not only the file.
         deadline=service.time.monotonic()+4
-        while not (self.home/"entered").exists():
+        marker=self.home/"entered"
+        while not (marker.exists() and marker.read_text().strip()):
             if service.time.monotonic()>deadline:
                 self.fail("fixture admission never started")
             service.time.sleep(.02)
