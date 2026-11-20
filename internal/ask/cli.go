@@ -83,7 +83,12 @@ func Main(args []string, stdout, stderr io.Writer, opts Options) int {
 	var aliases []PrivateAlias
 	var problems []string
 	if opts.Home != "" {
+		// Private entries join the matcher here, after --list: they are
+		// answered, never listed.
+		var catalogProblems []string
+		c, catalogProblems = WithHomeEntries(c, opts.Home)
 		names, aliases, problems = HomeNames(opts.Home)
+		problems = append(problems, catalogProblems...)
 	} else {
 		problems = append(problems, "no Compound home: private names not read")
 	}
