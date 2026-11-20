@@ -16,25 +16,31 @@ import (
 // corrupt or stale snapshot becomes a short visible notice, because a stale
 // table would assert statuses nobody re-checked.
 func ServeDoorMap(home string, now time.Time, ttl time.Duration) string {
+	return LoadSessionDoorMap(home, now, ttl).Full()
+}
+
+// LoadSessionDoorMap reads the snapshot once and decides what a session start
+// may serve from it: nothing, a short notice, or a fresh map.
+func LoadSessionDoorMap(home string, now time.Time, ttl time.Duration) SessionDoorMap {
 	if ttl <= 0 {
 		ttl = DefaultDoorMapTTL
 	}
 	m, err := LoadDoorMap(home)
 	if errors.Is(err, os.ErrNotExist) {
-		return ""
+		return SessionDoorMap{}
 	}
 	if err != nil {
-		return fitBlock("## Door map: snapshot unreadable (" + cleanField(err.Error(), 90) + "). Rebuild: `" + servedRefreshHint + "`.")
+		return SessionDoorMap{notice: fitBlock("## Door map: snapshot unreadable (" + cleanField(err.Error(), 90) + "). Rebuild: `" + servedRefreshHint + "`.")}
 	}
 	age, basis, ok := observedAge(m, now)
 	if !ok {
-		return fitBlock("## Door map: snapshot has no usable timestamp; treat as unverified. Rebuild: `" + servedRefreshHint + "`.")
+		return SessionDoorMap{notice: fitBlock("## Door map: snapshot has no usable timestamp; treat as unverified. Rebuild: `" + servedRefreshHint + "`.")}
 	}
 	if age > ttl {
-		return fitBlock(fmt.Sprintf("## Door map STALE: %s old (door TTL %s). Statuses withheld because they may have flipped since (logins expire, devices unplug). Refresh: `%s --doctor-json <door-report>`; last full snapshot: `compound doors show`.",
-			humanAge(age), humanAge(ttl), servedRefreshHint))
+		return SessionDoorMap{notice: fitBlock(fmt.Sprintf("## Door map STALE: %s old (door TTL %s). Statuses withheld because they may have flipped since (logins expire, devices unplug). Refresh: `%s --doctor-json <door-report>`; last full snapshot: `compound doors show`.",
+			humanAge(age), humanAge(ttl), servedRefreshHint))}
 	}
-	return RenderDoorMap(m, now, basis)
+	return SessionDoorMap{fresh: true, m: m, now: now, observed: basis}
 }
 
 // observedAge is how old the DOOR statuses are, falling back to the
@@ -130,8 +136,7 @@ func RenderDoorMap(m DoorMap, now, observed time.Time) string {
 
 func renderDoorMapWith(m DoorMap, now, observed time.Time, slack, badExtra int) string {
 	var lines []string
-	lines = append(lines, truncBytes(fmt.Sprintf("## Door map (cached, not live; doors checked %s ago at %s). Full: compound doors show",
-		humanAge(now.Sub(observed)), observed.UTC().Format("2006-01-02T15:04Z")), budgetHeader))
+	lines = append(lines, doorMapHeaderLine(now, observed))
 	lines = append(lines, WiringHint)
 	lines = append(lines, renderDoorLines(m.Doors, budgetDoors+slack/2, badExtra)...)
 	if l := renderMCPLine(m.MCP, budgetMCP); l != "" {

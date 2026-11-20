@@ -10,32 +10,36 @@ import (
 	"time"
 
 	"compound/internal/home"
+	"compound/internal/hook"
 	"compound/internal/tooltopology"
 )
 
 // Claude Code keeps at most 10,000 bytes of a hook's additional context and
 // replaces anything longer with a 2,000-byte preview. These tests pin the
-// session-start text that really reaches the harness (the live JSON response),
-// built from a worst-case door map and an operator model the size of a real one.
+// session-start text that really reaches the harness (the live JSON
+// response), built from a forty-door map and an operator model whose rules are
+// as large as the real one's or many times larger. The ceiling is enforced when
+// the text is composed, so it holds whatever the private home holds.
 const (
-	sessionStartHardLimit   = 10000
+	sessionStartCeiling     = 9000
 	sessionStartPreviewSize = 2000
 )
 
-// syntheticSessionStartModel is shaped like a real operator model: rule
-// sections that must be served whole, then background that may be left out.
-func syntheticSessionStartModel() (string, string) {
+// sessionStartModel is shaped like a real operator model: rule sections, the
+// first one long, then one background section. rulesPerSection sets how long
+// the first section is.
+func sessionStartModel(firstSectionLines int) (string, string) {
 	rule := func(heading string, n int) string {
 		var b strings.Builder
 		b.WriteString("## " + heading + "\n")
 		for i := 1; i <= n; i++ {
-			fmt.Fprintf(&b, "- Standing rule %d under %q: a plain sentence the operator wrote, about ninety characters long.\n", i, heading)
+			fmt.Fprintf(&b, "- Standing rule %d under %q: a plain sentence the operator wrote, about one hundred characters.\n", i, heading)
 		}
 		return b.String()
 	}
 	firstRule := "Standing rule 1 under \"Standing constraints\""
 	model := "# Operator model\n" +
-		rule("Standing constraints", 14) +
+		rule("Standing constraints", firstSectionLines) +
 		rule("What agents may do without asking", 6) +
 		rule("How to write to him", 8) +
 		rule("Autonomy", 6) +
@@ -44,12 +48,21 @@ func syntheticSessionStartModel() (string, string) {
 	return model, firstRule
 }
 
+// worstCaseDoorMap writes forty doors: six failing or human-only with long
+// causes, the rest passing with long recipes.
 func worstCaseDoorMap(t *testing.T, homePath string) {
 	t.Helper()
 	var doors []string
 	for i := 0; i < 40; i++ {
-		doors = append(doors, fmt.Sprintf(`{"door":"door%02d","status":"PASS","detail":"%s","use":"tool%02d run \"<arg>\" --flag %s"}`,
-			i, strings.Repeat("d", 120), i, strings.Repeat("u", 100)))
+		status := "PASS"
+		switch {
+		case i < 4:
+			status = "FAIL"
+		case i < 6:
+			status = "HUMAN"
+		}
+		doors = append(doors, fmt.Sprintf(`{"door":"door%02d","status":%q,"detail":"cause %02d %s","use":"tool%02d run \"<arg>\" --flag %s"}`,
+			i, status, i, strings.Repeat("d", 160), i, strings.Repeat("u", 160)))
 	}
 	if _, err := tooltopology.Refresh(homePath, tooltopology.Inputs{
 		DoorsJSON:       []byte("[" + strings.Join(doors, ",") + "]"),
@@ -59,9 +72,9 @@ func worstCaseDoorMap(t *testing.T, homePath string) {
 	}
 }
 
-// liveSessionStartText runs the real live session-start hook for the harness and
+// liveSessionStartText runs the real live session-start hook for a harness and
 // returns exactly the text the harness receives.
-func liveSessionStartText(t *testing.T, harnessFlag string) string {
+func liveSessionStartText(t *testing.T, harnessFlag, model string) string {
 	t.Helper()
 	homePath := t.TempDir()
 	t.Setenv("COMPOUND_HOME", homePath)
@@ -70,7 +83,6 @@ func liveSessionStartText(t *testing.T, harnessFlag string) string {
 		t.Fatalf("init home: %v", err)
 	}
 	worstCaseDoorMap(t, homePath)
-	model, _ := syntheticSessionStartModel()
 	modelPath := filepath.Join(homePath, filepath.FromSlash(tooltopology.OperatorModelPath))
 	if err := os.MkdirAll(filepath.Dir(modelPath), 0o755); err != nil {
 		t.Fatal(err)
@@ -99,74 +111,85 @@ func liveSessionStartText(t *testing.T, harnessFlag string) string {
 	return resp.HookSpecificOutput.AdditionalContext
 }
 
-// The parts that have caps must leave room for the ones that do not: the ask-first
-// line (about 450 bytes with a long path) and the compact laws (about 700).
-func TestSessionStartPartBudgetsLeaveRoomForTheFixedLines(t *testing.T) {
-	const fixedLines = 1300
-	if sum := tooltopology.MaxOperatorModelBytes + tooltopology.MaxServedBytes + fixedLines; sum >= sessionStartHardLimit {
-		t.Fatalf("operator model budget %d + door map cap %d + %d fixed bytes = %d, want under %d",
-			tooltopology.MaxOperatorModelBytes, tooltopology.MaxServedBytes, fixedLines, sum, sessionStartHardLimit)
-	}
-}
-
+// The fixture this test replaced used a small model, so the real home's text
+// (10,654 bytes on 2026-11-20) passed it while every Claude session got a cut
+// preview. A first rule section of 30 lines makes the rules a little larger
+// than the real ones; 300 lines is many times the ceiling.
 func TestLiveSessionStartTextFitsTheHarnessLimit(t *testing.T) {
-	_, firstRule := syntheticSessionStartModel()
-	for _, harnessFlag := range []string{"claude-code", "codex"} {
-		t.Run(harnessFlag, func(t *testing.T) {
-			text := liveSessionStartText(t, harnessFlag)
-			t.Logf("%s session-start text = %d bytes", harnessFlag, len(text))
-			if len(text) >= sessionStartHardLimit {
-				t.Fatalf("session-start text is %d bytes, want under %d; the harness would keep only a %d-byte preview", len(text), sessionStartHardLimit, sessionStartPreviewSize)
-			}
-			// The door map is at its cap, so this is the worst case for its part.
-			if i := strings.Index(text, "## Door map"); i < 0 || len(text)-i < 2000 {
-				t.Fatalf("worst-case fixture no longer fills the door map")
-			}
-			head := text
-			if len(head) > sessionStartPreviewSize {
-				head = head[:sessionStartPreviewSize]
-			}
-			// (a) the operator's rules open inside the preview.
-			for _, want := range []string{"## Operator model", "## Standing constraints", firstRule} {
-				if !strings.Contains(head, want) {
-					t.Fatalf("%q is not inside the first %d bytes:\n%s", want, sessionStartPreviewSize, head)
+	if hook.SessionStartMaxBytes != sessionStartCeiling {
+		t.Fatalf("hook ceiling %d, want %d", hook.SessionStartMaxBytes, sessionStartCeiling)
+	}
+	for _, firstSection := range []int{30, 300} {
+		for _, harnessFlag := range []string{"claude-code", "codex"} {
+			t.Run(fmt.Sprintf("%s/rules-%d", harnessFlag, firstSection), func(t *testing.T) {
+				model, firstRule := sessionStartModel(firstSection)
+				text := liveSessionStartText(t, harnessFlag, model)
+				t.Logf("%s session-start text = %d bytes (operator model %d bytes)", harnessFlag, len(text), len(model))
+				if len(text) > sessionStartCeiling {
+					t.Fatalf("session-start text is %d bytes, ceiling %d; a harness keeps only a %d-byte preview past 10,000", len(text), sessionStartCeiling, sessionStartPreviewSize)
 				}
-			}
-			// (b) one ask-Compound-first line, naming commands that exist, is inside it too.
-			ask := ""
-			for _, line := range strings.Split(head, "\n") {
-				if strings.Contains(line, "Ask Compound first") {
-					ask = line
+				head := text
+				if len(head) > sessionStartPreviewSize {
+					head = head[:sessionStartPreviewSize]
 				}
-			}
-			if ask == "" {
-				t.Fatalf("no ask-Compound-first line inside the first %d bytes:\n%s", sessionStartPreviewSize, head)
-			}
-			for _, want := range []string{"compound orient", "compound ask \"<question>\"", "compound doors serve"} {
-				if !strings.Contains(ask, want) {
-					t.Fatalf("ask-first line lacks %q: %s", want, ask)
+				// (a) The operator's rules open inside the preview.
+				for _, want := range []string{"## Operator model", "## Standing constraints", firstRule} {
+					if !strings.Contains(head, want) {
+						t.Fatalf("%q not inside the first %d bytes:\n%s", want, sessionStartPreviewSize, head)
+					}
 				}
-			}
-			// What the door map and the laws carry still arrives.
-			for _, want := range []string{"## Door map", "Tier-0 constitution: Laws"} {
-				if !strings.Contains(text, want) {
-					t.Fatalf("session-start text lost %q", want)
+				// (b) The ask-Compound-first line and the process line, naming
+				// commands that exist, sit inside it too.
+				var ask, process string
+				for _, line := range strings.Split(head, "\n") {
+					if strings.Contains(line, "Ask Compound first") {
+						ask = line
+					}
+					if strings.Contains(line, "Defined processes are capability nodes of kind `procedure`") {
+						process = line
+					}
 				}
-			}
-			// Every rule section arrives whole; only background may be left out.
-			for _, want := range []string{"Standing rule 8 under \"Standing decisions\"", "Standing rule 6 under \"Autonomy\""} {
-				if !strings.Contains(text, want) {
-					t.Fatalf("a rule line was lost: %q", want)
+				if ask == "" || process == "" {
+					t.Fatalf("ask line %q / process line %q not inside the first %d bytes:\n%s", ask, process, sessionStartPreviewSize, head)
 				}
-			}
-		})
+				for _, want := range []string{"compound orient", "compound ask \"<question>\"", "compound doors serve"} {
+					if !strings.Contains(ask, want) {
+						t.Fatalf("ask-first line lacks %q: %s", want, ask)
+					}
+				}
+				if !strings.Contains(process, "`compound capability resolve --harness ") {
+					t.Fatalf("process line lacks the resolve command: %s", process)
+				}
+				// What was shortened names the command that prints it.
+				if !strings.Contains(text, "`compound doors show` prints them in full") {
+					t.Fatalf("shortened door map does not name `compound doors show`")
+				}
+				if !strings.Contains(text, "Tier-0 constitution: Laws") && !strings.Contains(text, "Tier-0 constitution laws are left out here") {
+					t.Fatalf("session-start text lost both the laws and the line that names where they are")
+				}
+				if firstSection == 30 {
+					// Every rule section of a real-sized model arrives whole, and
+					// so does every failing and human-only door.
+					for i := 0; i < 6; i++ {
+						if !strings.Contains(text, fmt.Sprintf("door%02d: cause %02d", i, i)) {
+							t.Fatalf("failing or human-only door%02d lost", i)
+						}
+					}
+					for _, want := range []string{"Standing rule 30 under \"Standing constraints\"", "## How to write to him", "Standing rule 8 under \"Standing decisions\""} {
+						if !strings.Contains(text, want) {
+							t.Fatalf("a rule line was lost: %q", want)
+						}
+					}
+				}
+			})
+		}
 	}
 }
 
-// Every command the ask-first line names must be a command the CLI has.
+// Every command the ask-first and process lines name must be a command the CLI has.
 func TestSessionStartAskLineNamesRealCommands(t *testing.T) {
 	registry := compoundCommandRegistry()
-	for _, name := range []string{"orient", "ask", "doors"} {
+	for _, name := range []string{"orient", "ask", "doors", "capability"} {
 		if _, ok := registry[name]; !ok {
 			t.Fatalf("compound %s is not a command", name)
 		}

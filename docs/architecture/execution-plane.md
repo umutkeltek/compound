@@ -206,8 +206,16 @@ one-line pointer to `compound doors serve` in their compiled instruction block.
 - Operator model: when `COMPOUND_HOME/config/operator-model.md` exists, the live `session-start`
   payload leads with it, then the door map, one blank line apart, under a header that names the file.
   A harness may keep only the first bytes of a long hook output (Claude Code keeps a 2,000-byte preview of
-  anything over 10,000 bytes), so the minimal start text is ordered: the ask-first line, the operator model, the
-  door map, then the compact laws, and stays under 10,000 bytes.
+  anything over 10,000 bytes), so the minimal start text is ordered: the ask-first line and one line saying
+  defined processes are capability nodes of kind `procedure` that `compound capability resolve` offers, the
+  operator model, the door map, then the compact laws. The hook composes it at runtime within a hard ceiling of
+  9,000 bytes for every harness (`SessionStartMaxBytes` in `internal/hook`), whatever the home holds. It trims in a
+  fixed priority order: the head lines and the operator's rules stay and come first, so the ask line, the process
+  line and the first rules sit inside the first 2,000 bytes; the door map's failing and human-only lines come next;
+  passing door recipes, the MCP, model and change lines and the law line are shortened or dropped first, each
+  replaced by one line naming the command that prints it in full (`compound doors show`, `compound orient`).
+  Only when the rules alone pass the ceiling are late rule sections left out whole and named, and a first rule
+  section larger than the ceiling is served as far as its whole lines fit.
   It is private runtime state under `COMPOUND_HOME`, never tracked in a repository, and reaches every
   harness that receives the door map, including lanes served only by `compound doors serve` (the hook
   and that command compose the same session-start payload). The operator's rules reach agents whole: a model within

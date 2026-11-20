@@ -199,7 +199,7 @@ func TestSessionPackMinimalServesLawsDoorMapAndPointerOnly(t *testing.T) {
 	}
 }
 
-// The minimal start's ContextOutput is the ask-first pointer, the full start's payload
+// The minimal start's ContextOutput is the ask-first pointer and the process line, the full start's payload
 // (operator model when the home has one, then the door map), then the compact law line,
 // byte for byte.
 func TestSessionPackMinimalOrdersPointerPayloadThenLaws(t *testing.T) {
@@ -217,7 +217,7 @@ func TestSessionPackMinimalOrdersPointerPayloadThenLaws(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := joinSessionStartParts(onDemandPackPointer(fx), tooltopology.ServeSessionStart(home, fixedNow, tooltopology.DefaultDoorMapTTL), contract.TierZeroLawLineCompact(fx.Cwd))
+			want := joinSessionStartParts(onDemandPackPointer(fx)+"\n"+processPointer(fx), tooltopology.ServeSessionStart(home, fixedNow, tooltopology.DefaultDoorMapTTL), contract.TierZeroLawLineCompact(fx.Cwd))
 			if res.ContextOutput != want {
 				t.Fatalf("minimal ContextOutput:\n got %q\nwant %q", res.ContextOutput, want)
 			}

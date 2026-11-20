@@ -5,9 +5,11 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"compound/internal/contract"
 	"compound/internal/hookplan"
+	"compound/internal/tooltopology"
 )
 
 // SessionPackEnv overrides the session-start pack mode for one hook process:
@@ -19,6 +21,18 @@ const SessionPackEnv = "COMPOUND_SESSION_PACK"
 
 // sessionOrientationOnDemand marks a session whose start served no ContextPack.
 const sessionOrientationOnDemand = "on_demand"
+
+const (
+	// SessionStartMaxBytes is the hard ceiling on the session-start text, for
+	// every harness. Claude Code keeps at most 10,000 bytes of a hook's text and
+	// shows only a 2,000-byte preview of anything longer; no other served harness
+	// documents a limit, so all get the same ceiling, with margin. It holds
+	// whatever the size of the operator model and the door map.
+	SessionStartMaxBytes = 9000
+	// SessionStartPreviewBytes is the preview a harness keeps of an over-long
+	// text. The ask-first line, the process line and the first rules sit inside it.
+	SessionStartPreviewBytes = 2000
+)
 
 // sessionPackMode decides whether this session start builds the ContextPack.
 //
@@ -62,7 +76,7 @@ func sessionStartOnDemand(name string, fx Fixture, deps Deps, now time.Time) (Re
 		// Order is the budget: a harness may keep only the first bytes of a long
 		// hook output, so the one ask-first line and the operator's rules lead, then
 		// the door map, then the laws (compact: orient serves their full text).
-		ContextOutput:    joinSessionStartParts(onDemandPackPointer(fx), sessionStartDoorMap(fx, deps, now), contract.TierZeroLawLineCompact(fx.Cwd)),
+		ContextOutput:    composeSessionStart(fx, deps, now),
 		SummaryInContext: true,
 	}, nil
 }
@@ -72,6 +86,24 @@ func sessionStartOnDemand(name string, fx Fixture, deps Deps, now time.Time) (Re
 // repository, then `compound ask`, which answers a plain question or names the
 // command that does, and the door map. Every command named here exists today.
 func onDemandPackPointer(fx Fixture) string {
+	harnessName, cwd := pointerHarnessAndCwd(fx)
+	return fmt.Sprintf("Context pack is on demand: run `compound orient --harness %s --cwd %s --task \"<task>\" --brief` before a non-trivial task. Ask Compound first, not memory: `compound ask \"<question>\"` answers or names the command that knows, `compound doors serve` before acting on the machine.", harnessName, cwd)
+}
+
+// processPointer is the one line that says defined processes exist and which
+// command offers the one that covers a task.
+func processPointer(fx Fixture) string {
+	harnessName, _ := pointerHarnessAndCwd(fx)
+	return fmt.Sprintf("Defined processes are capability nodes of kind `procedure`: `compound capability resolve --harness %s \"<task>\"` offers the one that covers a task.", harnessName)
+}
+
+// lawsPointer replaces the law line when the ceiling leaves no room for it.
+func lawsPointer(fx Fixture) string {
+	harnessName, cwd := pointerHarnessAndCwd(fx)
+	return fmt.Sprintf("Tier-0 constitution laws are left out here to fit the session start; `compound orient --harness %s --cwd %s --task \"<task>\"` prints them in full.", harnessName, cwd)
+}
+
+func pointerHarnessAndCwd(fx Fixture) (string, string) {
 	harnessName := safeMD(fx.Harness)
 	if harnessName == "" {
 		harnessName = "<harness>"
@@ -80,7 +112,75 @@ func onDemandPackPointer(fx Fixture) string {
 	if cwd == "" {
 		cwd = "<repository>"
 	}
-	return fmt.Sprintf("Context pack is on demand: run `compound orient --harness %s --cwd %s --task \"<task>\" --brief` before a non-trivial task. Ask Compound first, not memory: `compound ask \"<question>\"` answers or names the command that knows, `compound doors serve` before acting on the machine.", harnessName, cwd)
+	return harnessName, cwd
+}
+
+// composeSessionStart lays the start text out within SessionStartMaxBytes in a
+// fixed priority order, at runtime, from whatever the home holds. The head (the
+// ask-first line and the process line) and the operator's rules always come
+// first, so even a preview carries them. The door map's failing and human-only
+// lines come next. Passing door recipes, the MCP, model and change lines and the
+// long law line are shortened or dropped first, each replaced by one line naming
+// the command that prints it in full.
+func composeSessionStart(fx Fixture, deps Deps, now time.Time) string {
+	head := onDemandPackPointer(fx) + "\n" + processPointer(fx)
+	laws := contract.TierZeroLawLineCompact(fx.Cwd)
+	lawsShort := ""
+	if laws != "" {
+		lawsShort = lawsPointer(fx)
+	}
+	if !fx.Live || strings.TrimSpace(deps.HomePath) == "" {
+		return capSessionStart(joinSessionStartParts(head, laws))
+	}
+	doors := tooltopology.LoadSessionDoorMap(deps.HomePath, now, tooltopology.DefaultDoorMapTTL)
+	room := SessionStartMaxBytes - partBytes(len(head)) - partBytes(doors.Least()) - partBytes(len(lawsShort))
+	if room < 1 {
+		room = 1
+	}
+	fixed := joinSessionStartParts(head, tooltopology.ServeOperatorModelWithin(deps.HomePath, room))
+	rest := SessionStartMaxBytes - partBytes(len(fixed))
+	fits := func(parts ...string) (string, bool) {
+		text := joinSessionStartParts(append([]string{fixed}, parts...)...)
+		return text, len(text) <= SessionStartMaxBytes
+	}
+	full := doors.Full()
+	if text, ok := fits(full, laws); ok {
+		return text
+	}
+	if text, ok := fits(full, lawsShort); ok {
+		return text
+	}
+	if door, complete := doors.Within(rest - partBytes(len(laws))); complete {
+		if text, ok := fits(door, laws); ok {
+			return text
+		}
+	}
+	door, _ := doors.Within(rest - partBytes(len(lawsShort)))
+	text, _ := fits(door, lawsShort)
+	return capSessionStart(text)
+}
+
+// partBytes is what a part of n bytes adds to the text, its blank-line
+// separator included.
+func partBytes(n int) int {
+	if n <= 0 {
+		return 0
+	}
+	return n + 2
+}
+
+// capSessionStart is the backstop that makes the ceiling unconditional: it cuts
+// on a rune boundary. Only a home whose first rule section alone is larger than
+// the ceiling reaches it.
+func capSessionStart(text string) string {
+	if len(text) <= SessionStartMaxBytes {
+		return text
+	}
+	cut := SessionStartMaxBytes
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return text[:cut]
 }
 
 // pointerShellWord single-quotes a path the agent will paste into a shell when it
