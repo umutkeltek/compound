@@ -15,7 +15,7 @@ import (
 )
 
 func TestArchiveBudgetDefaultsRemainUnchanged(t *testing.T) {
-	want := archiveReadLimits{MaxManifestBytes: 64 << 20, MaxSourceBytes: 640 << 30, MaxEntries: 250_000, MaxPathBytes: 4 << 10, MaxPathDepth: 64, MaxEntryBytes: 8 << 30, MaxExpandedBytes: 384 << 30, MaxDecodedBytes: 400 << 30}
+	want := archiveReadLimits{MaxManifestBytes: 64 << 20, MaxSourceBytes: 640 << 30, MaxEntries: 250_000, MaxPathBytes: 4 << 10, MaxPathDepth: 64, MaxEntryBytes: 8 << 30, MaxExpandedBytes: 1280 << 30, MaxDecodedBytes: 1296 << 30}
 	if defaultArchiveReadLimits != want {
 		t.Fatalf("resource envelope changed: %+v", defaultArchiveReadLimits)
 	}
@@ -52,9 +52,9 @@ func TestArchiveStreamEntryCapPinned(t *testing.T) {
 func TestArchiveBudgetAdmitsPastOldCapsAndRefusesPastNewCaps(t *testing.T) {
 	const (
 		oldEntries  = 1_500_000
-		oldExpanded = int64(128 << 30)
+		oldExpanded = int64(384 << 30)
 		oldSource   = int64(192 << 30)
-		oldDecoded  = int64(136 << 30)
+		oldDecoded  = int64(400 << 30)
 	)
 	limits := archiveStreamTarLimits()
 	header := &tar.Header{Name: "ledger/synthetic.json", Typeflag: tar.TypeReg, Size: 1, Mode: 0o600}
