@@ -44,8 +44,11 @@ Each names the failure it prevents; the rest of the contract is behind the point
 - **Execution workspace resolves `--workspace` → `git_delivery` → `cwd`, and never `COMPOUND_HOME`.** There is
   no home fallback by design: a code-editing harness pointed at the home directory edits state and config
   instead of the project, and the edits look like successful work.
-- **Mint the `ratt_*` RunAttempt before any side effect; terminalize it on every path.** A run left `pending`
-  or `running` has no recovery path — the sweep is audit-only and will not close it for you.
+- **Mint the `ratt_*` RunAttempt before any side effect; terminalize it on every path.** Only the run's owner
+  knows how it ended. `compound run-attempt sweep --threshold <D>` is a net for an attempt whose owner died, not
+  a substitute: it marks an attempt with no sign of life for D as `abandoned` with a reason, protects a live
+  session, deletes nothing and never touches the work state, so a run you leave open ends recorded as
+  abandoned, whatever it really did.
 - **`compound work advance --execute` is the only governed execution.** `harness run` is an ungoverned manual
   record (it warns, and reports `governed: false`). When the governed path is blocked, stop and say so; do not
   produce a similar-looking artifact by the ungoverned route.
