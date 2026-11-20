@@ -88,6 +88,11 @@ func restoreArchiveWithStage(archivePath, targetHome, resumeStage string, now ti
 	if resumeStage != "" && !archive.streamed {
 		return RestoreReport{}, fmt.Errorf("resume stage requires a streamed backup archive")
 	}
+	if resumeStage == "" {
+		if err := requireRestoreRoom(parentFD, parentPath, archive.contents); err != nil {
+			return RestoreReport{}, err
+		}
+	}
 	var stagingName string
 	var staging *os.Root
 	var stagingInfo os.FileInfo

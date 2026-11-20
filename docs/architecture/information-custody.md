@@ -91,8 +91,9 @@ a warm clone only when its exact path, device, inode, size, mode, modification
 time and change time still match. Changed/new bodies are cloned again and deleted
 entries are omitted. Selection is sealed before admission is released; replay,
 hashing, serialization, verification and cleanup run outside admission. The
-cooperative admission deadline is 120 seconds; 30 seconds failed on a loaded
-machine once the home passed a million entries. Each backup logs how much of it
+cooperative admission deadline is 300 seconds; 30 seconds failed on a loaded
+machine once the home passed a million entries, and at 1.5 million entries the
+check used 38 seconds to almost two minutes. Each backup logs how much of it
 was used. A blocked filesystem syscall cannot be interrupted by that deadline; there is no unlimited
 locked fallback.
 
@@ -109,12 +110,13 @@ fence still applies. Malformed or late errors refuse the capture. Unsupported
 native clones fail closed without a copying fallback. Other backup profiles
 retain their existing behavior.
 
-The disk index is fixed at 128 MiB. Each of the warm and selection journals keeps
-its existing 1 GiB limit, giving an aggregate temporary metadata ceiling of
-2 GiB plus 128 MiB. Both cache sizes are checked before hashing. Warm and final
-inventories each retain their existing 1.5-million-entry and 128 GiB logical-body
-limits; a completely changed selection can temporarily retain two inventories
-(up to 256 GiB of logical clone data). Physical clone allocation depends on
+The disk index is fixed at 512 MiB (2^23 slots of 64 bytes). Each of the warm
+and selection journals is limited to 4 GiB, about 700 bytes per entry, giving an
+aggregate temporary metadata ceiling of 8 GiB plus 512 MiB. Both cache sizes are
+checked before hashing. Warm and final inventories each keep the streamed
+archive's 4-million-entry and 384 GiB logical-body limits; a completely changed
+selection can temporarily retain two inventories (up to 768 GiB of logical clone
+data). Physical clone allocation depends on
 filesystem sharing and subsequent writes. Body storage uses 256 lazy shards,
 up to 512 retained shard descriptors, plus four depth-bounded traversal chains.
 Descriptor exhaustion fails closed. These temporary resources are removed by
@@ -467,7 +469,8 @@ verification, isolated restore and a real consumer must still pass before activa
 - Private backups are encrypted; encryption keys/recipients are not stored in the same archive. At least one
   verified copy lives outside `COMPOUND_HOME` and outside the source disk.
 - Restore targets an empty isolated home, verifies hashes/schema/refs, rebuilds projections/indexes, replays a
-  real consumer, and runs a negative control with legacy sources unavailable.
+  real consumer, and runs a negative control with legacy sources unavailable. Before it creates staging, restore
+  refuses a target volume with less free space than the archive's expanded bytes plus one 4 KiB block per file.
 - A new-machine flow restores identity and settings before enabling writers or hooks. Provider credentials are
   rebound through secret references, not copied into public or plaintext config.
 - One authoritative home has one fenced writer at a time. Multi-device replication is log/object replication

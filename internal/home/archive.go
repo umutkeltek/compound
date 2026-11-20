@@ -34,17 +34,21 @@ const (
 	ArchiveKindPublicFixture = "public_fixture"
 	ArchiveKindOperational   = "operational_history"
 
-	archiveManifestMaxBytes       = 64 << 20
-	archiveMaxSourceBytes         = int64(192 << 30)
-	archiveMaxEntries             = 250_000
-	archiveMaxPathBytes           = 4 << 10
-	archiveMaxPathDepth           = 64
-	archiveMaxEntryBytes    int64 = 8 << 30
+	archiveManifestMaxBytes = 64 << 20
+	// The packed archive was 62 GB in November 2026, growing about 3.7 GB a
+	// day as already-compressed bodies replace raw ones. 640 GiB keeps the
+	// packed size from being the first wall through January 2027 at twice
+	// that rate; in practice the expanded and decoded limits below bind first.
+	archiveMaxSourceBytes       = int64(640 << 30)
+	archiveMaxEntries           = 250_000
+	archiveMaxPathBytes         = 4 << 10
+	archiveMaxPathDepth         = 64
+	archiveMaxEntryBytes  int64 = 8 << 30
 	// Sized for a real home of about 130 GiB logical / 1.6M entries in
 	// November 2026 growing about 3 GiB and 31,000 entries a day. Decoded keeps
 	// 16 GiB above expanded for tar headers, PAX records and padding at the
-	// streamed entry cap. These bound a malformed or hostile archive; they do
-	// not check free space on the restore target.
+	// streamed entry cap. These bound a malformed or hostile archive; restore
+	// checks free space on the target volume separately (requireRestoreRoom).
 	archiveMaxExpandedBytes int64 = 384 << 30
 	archiveMaxDecodedBytes  int64 = 400 << 30
 )
@@ -3518,6 +3522,9 @@ type verifiedBackupArchive struct {
 	preflightDigest []byte
 	streamed        bool
 	streamedReport  VerifyReport
+	// contents is the preflight's count of files and expanded bytes, for
+	// either format; restore sizes the target volume from it.
+	contents VerifyReport
 }
 
 func openVerifiedBackupArchive(archivePath string, limits archiveReadLimits) (*verifiedBackupArchive, error) {
@@ -3552,7 +3559,7 @@ func openVerifiedBackupArchive(archivePath string, limits archiveReadLimits) (*v
 		if err != nil {
 			return fail(err)
 		}
-		return &verifiedBackupArchive{path: archivePath, file: f, limits: streamLimits, preflightDigest: preflightDigest.Sum(nil), streamed: true, streamedReport: report}, nil
+		return &verifiedBackupArchive{path: archivePath, file: f, limits: streamLimits, preflightDigest: preflightDigest.Sum(nil), streamed: true, streamedReport: report, contents: report}, nil
 	}
 	manifest, actual, err := readOpenedArchiveWithLimits(archivePath, f, nil, limits, preflightDigest)
 	if err != nil {
@@ -3561,10 +3568,11 @@ func openVerifiedBackupArchive(archivePath string, limits archiveReadLimits) (*v
 	if manifest.Kind != ArchiveKindBackup {
 		return fail(asArchiveCompatibilityError(fmt.Errorf("restore requires archive kind %s, got %q", ArchiveKindBackup, manifest.Kind)))
 	}
-	if _, err := verifyArchiveManifestWithLimits(archivePath, manifest, actual, limits); err != nil {
+	contents, err := verifyArchiveManifestWithLimits(archivePath, manifest, actual, limits)
+	if err != nil {
 		return fail(err)
 	}
-	return &verifiedBackupArchive{path: archivePath, file: f, limits: limits, preflightDigest: preflightDigest.Sum(nil)}, nil
+	return &verifiedBackupArchive{path: archivePath, file: f, limits: limits, preflightDigest: preflightDigest.Sum(nil), contents: contents}, nil
 }
 
 func (a *verifiedBackupArchive) extract(restore *archiveRestoreTarget) (ArchiveManifest, map[string]ArchiveEntry, error) {
