@@ -266,6 +266,64 @@ func TestRestoreArchiveRejectsOversizedSourceBeforeStaging(t *testing.T) {
 	assertNoRestoreStaging(t, parent)
 }
 
+// A restore needs the archive's expanded bytes plus up to one block per file
+// on the target volume. Without that room it must stop before allocating
+// staging, not fail half way through writing; with exactly that room it runs.
+func TestRestoreArchiveRequiresTargetVolumeRoomBeforeStaging(t *testing.T) {
+	for _, format := range []string{"legacy", ArchiveFormatStreamedV3} {
+		t.Run(format, func(t *testing.T) {
+			homePath := filepath.Join(t.TempDir(), ".compound")
+			if err := Init(homePath, "local", archiveTestNow); err != nil {
+				t.Fatal(err)
+			}
+			writeHomeFile(t, homePath, "ledger/claims.json", `{"claim":"durable"}`)
+			archivePath := filepath.Join(t.TempDir(), "backup.tar.gz")
+			backupFormat := format
+			if format == "legacy" {
+				backupFormat = ""
+			}
+			if _, err := BackupWithFormat(homePath, archivePath, backupFormat, archiveTestNow); err != nil {
+				t.Fatal(err)
+			}
+			verified, err := VerifyArchive(archivePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			need := verified.Bytes + int64(verified.Files)*restoreBlockAllowance
+			if verified.Bytes <= 0 || verified.Files <= 0 {
+				t.Fatalf("fixture verify report = %+v", verified)
+			}
+			oldFree := restoreFreeBytes
+			t.Cleanup(func() { restoreFreeBytes = oldFree })
+
+			var asked []string
+			restoreFreeBytes = func(dir *os.File) (int64, bool, error) {
+				asked = append(asked, dir.Name())
+				return need - 1, true, nil
+			}
+			parent := t.TempDir()
+			target := filepath.Join(parent, ".compound-restored")
+			_, err = RestoreArchive(archivePath, target, archiveTestNow)
+			if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("needs %d bytes", need)) || !strings.Contains(err.Error(), fmt.Sprintf("has %d free", need-1)) {
+				t.Fatalf("restore onto a volume without room err = %v", err)
+			}
+			if len(asked) != 1 || asked[0] != parent {
+				t.Fatalf("free space asked for %v, want the target parent %s", asked, parent)
+			}
+			assertMissing(t, target)
+			assertNoRestoreStaging(t, parent)
+
+			restoreFreeBytes = func(*os.File) (int64, bool, error) { return need, true, nil }
+			if _, err := RestoreArchive(archivePath, target, archiveTestNow); err != nil {
+				t.Fatalf("restore with exactly enough room: %v", err)
+			}
+			if got := mustReadHomeFile(t, target, "ledger/claims.json"); got != `{"claim":"durable"}` {
+				t.Fatalf("restored ledger = %q", got)
+			}
+		})
+	}
+}
+
 func TestRestoreArchiveRejectsSourceGrowthBeyondActualReadLimit(t *testing.T) {
 	archivePath := backupArchiveFixture(t)
 	info, err := os.Stat(archivePath)
