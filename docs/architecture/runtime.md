@@ -228,9 +228,9 @@ next compaction run resolves the pair. It finishes when the copy verifies identi
 otherwise; stale temp files never count.
 
 Old files of a declared home store may be packed. `compound retention pack --class <class>` (dry run
-unless `--yes`; classes `artifacts` and `memory-candidate-archive`, floor 30 days counted from the
-later of mtime and ctime, so a file moved into a store waits the full floor) writes one POSIX tar
-bundle per UTC day under `archives/packs/<class>/`, with `<bundle>.index.json` (offset, size and
+unless `--yes`; classes `artifacts` and `memory-candidate-archive`; floor 30 days from mtime, and in
+the archive class from the later of mtime and ctime, so a file moved into the archive waits the full
+floor) writes one POSIX tar bundle per UTC day under `archives/packs/<class>/`, with `<bundle>.index.json` (offset, size and
 SHA-256 per member) and a derived lookup sharded by the first byte of the SHA-256 of the
 home-relative path. Commit order: journal, tar (fsynced, every member read back and compared by
 SHA-256), index, lookup, removal of each original only while its inode, size and mtime are unchanged,

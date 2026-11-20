@@ -68,6 +68,11 @@ type PackClass struct {
 	// archiveLock: the store's writers (archive-history, restore-history)
 	// hold the autonomy admission lock, so each bundle commit holds it too.
 	archiveLock bool `json:"-"`
+	// ageFromMove: files arrive by rename, which keeps the old mtime, so a
+	// file's age also counts from its inode change time. Content-addressed
+	// stores leave it off: a bulk permission repair moves every ctime and
+	// changes no content.
+	ageFromMove bool `json:"-"`
 }
 
 var packClasses = []PackClass{
@@ -87,6 +92,7 @@ var packClasses = []PackClass{
 		Flat:         true,
 		eligibleName: func(name string) bool { return strings.HasSuffix(name, ".json") && !strings.HasPrefix(name, ".") },
 		archiveLock:  true,
+		ageFromMove:  true,
 	},
 }
 

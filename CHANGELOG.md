@@ -17,7 +17,7 @@ The next corrective candidate is 0.1.2; it is not published by this source chang
 
 ### Added
 - `compound retention pack --class artifacts|memory-candidate-archive` packs files older than the
-  class floor (30 days, counted from the later of the file's content change and its last move) into
+  class floor (30 days; in the archive class counted from the later of the content change and the move in) into
   one tar bundle per day under `archives/packs/<class>/`, with an index of offsets and SHA-256 sums
   and a 256-way lookup. It is a dry run unless `--yes`, and the dry run reports exact store entry
   counts before and after. Each bundle is read back member by member and compared by SHA-256 before

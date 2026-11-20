@@ -371,10 +371,10 @@ func scanPackCandidates(homePath string, class PackClass, cutoff time.Time) ([]p
 			other++
 			return nil
 		}
-		// Age is the later of the content change and the inode change, so a
-		// file renamed into the store (operational archive moves keep the old
-		// mtime) waits the full floor after its move.
-		if !info.ModTime().Before(cutoff) || !packStatChangeTime(st).Before(cutoff) {
+		// In a store filled by renames (operational archive moves keep the
+		// old mtime) age is the later of the content change and the inode
+		// change, so a moved file waits the full floor after its move.
+		if !info.ModTime().Before(cutoff) || (class.ageFromMove && !packStatChangeTime(st).Before(cutoff)) {
 			recent++
 			return nil
 		}
