@@ -4,6 +4,8 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,9 +15,93 @@ import (
 )
 
 func TestArchiveBudgetDefaultsRemainUnchanged(t *testing.T) {
-	want := archiveReadLimits{MaxManifestBytes: 64 << 20, MaxSourceBytes: 64 << 30, MaxEntries: 250_000, MaxPathBytes: 4 << 10, MaxPathDepth: 64, MaxEntryBytes: 8 << 30, MaxExpandedBytes: 128 << 30, MaxDecodedBytes: 136 << 30}
+	want := archiveReadLimits{MaxManifestBytes: 64 << 20, MaxSourceBytes: 192 << 30, MaxEntries: 250_000, MaxPathBytes: 4 << 10, MaxPathDepth: 64, MaxEntryBytes: 8 << 30, MaxExpandedBytes: 384 << 30, MaxDecodedBytes: 400 << 30}
 	if defaultArchiveReadLimits != want {
 		t.Fatalf("resource envelope changed: %+v", defaultArchiveReadLimits)
+	}
+	if err := validateArchiveReadLimits(defaultArchiveReadLimits); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The streamed entry cap counts files, directories and metadata members. It
+// must stay inside what the chunk index can describe and the metadata budget
+// can hold, so raising it alone cannot produce an archive the reader refuses.
+func TestArchiveStreamEntryCapPinned(t *testing.T) {
+	if archiveStreamMaxEntries != 4_000_000 {
+		t.Fatalf("streamed entry cap changed: %d", archiveStreamMaxEntries)
+	}
+	if got := archiveStreamTarLimits().MaxEntries; got != archiveStreamMaxEntries {
+		t.Fatalf("streamed tar limits use %d entries, want %d", got, archiveStreamMaxEntries)
+	}
+	if capacity := archiveStreamMaxChunks * archiveStreamChunkRecords; archiveStreamMaxEntries > capacity {
+		t.Fatalf("entry cap %d exceeds chunk record capacity %d", archiveStreamMaxEntries, capacity)
+	}
+	// A typical content-addressed record; the chunk writer reserves the same shape.
+	record, err := json.Marshal(ArchiveEntry{Path: "artifacts/sha256/" + strings.Repeat("a", 64), Size: 1 << 20, SHA256: strings.Repeat("0", 64)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if need := int64(archiveStreamMaxEntries) * int64(len(record)+1); need > archiveStreamTotalMeta {
+		t.Fatalf("entry cap needs %d metadata bytes, budget is %d", need, archiveStreamTotalMeta)
+	}
+}
+
+// A home just past each earlier cap is admitted; one past each current cap is
+// still refused by the same accounting the writer and reader use.
+func TestArchiveBudgetAdmitsPastOldCapsAndRefusesPastNewCaps(t *testing.T) {
+	const (
+		oldEntries  = 1_500_000
+		oldExpanded = int64(128 << 30)
+		oldSource   = int64(64 << 30)
+		oldDecoded  = int64(136 << 30)
+	)
+	limits := archiveStreamTarLimits()
+	header := &tar.Header{Name: "ledger/synthetic.json", Typeflag: tar.TypeReg, Size: 1, Mode: 0o600}
+
+	entries := archiveEntryBudget{limits: limits, entries: oldEntries}
+	if err := entries.observe(header); err != nil {
+		t.Fatalf("entry %d refused: %v", oldEntries+1, err)
+	}
+	entries = archiveEntryBudget{limits: limits, entries: archiveStreamMaxEntries}
+	if err := entries.observe(header); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("entry count exceeds %d", archiveStreamMaxEntries)) {
+		t.Fatalf("entry past the current cap admitted: %v", err)
+	}
+
+	expanded := archiveEntryBudget{limits: limits, expandedBytes: oldExpanded}
+	if err := expanded.observe(header); err != nil {
+		t.Fatalf("byte past %d refused: %v", oldExpanded, err)
+	}
+	expanded = archiveEntryBudget{limits: limits, expandedBytes: limits.MaxExpandedBytes}
+	if err := expanded.observe(header); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("expanded bytes exceed %d", limits.MaxExpandedBytes)) {
+		t.Fatalf("byte past the current expanded cap admitted: %v", err)
+	}
+
+	for _, tc := range []struct {
+		kind  string
+		old   int64
+		limit int64
+	}{
+		{"archive source", oldSource, limits.MaxSourceBytes},
+		{"decoded archive", oldDecoded, limits.MaxDecodedBytes},
+	} {
+		out := &boundedArchiveOutput{writer: io.Discard, remaining: tc.limit - tc.old, limit: tc.limit, kind: tc.kind}
+		if _, err := out.Write([]byte("x")); err != nil {
+			t.Fatalf("%s write past %d refused: %v", tc.kind, tc.old, err)
+		}
+		out = &boundedArchiveOutput{writer: io.Discard, remaining: 0, limit: tc.limit, kind: tc.kind}
+		if _, err := out.Write([]byte("x")); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("exceeds %d", tc.limit)) {
+			t.Fatalf("%s write past the current cap admitted: %v", tc.kind, err)
+		}
+
+		in := &boundedArchiveSource{reader: strings.NewReader("xy"), limit: tc.limit, consumed: tc.old}
+		if n, err := in.Read(make([]byte, 1)); n != 1 || err != nil {
+			t.Fatalf("%s read past %d refused: n=%d err=%v", tc.kind, tc.old, n, err)
+		}
+		in = &boundedArchiveSource{reader: strings.NewReader("xy"), limit: tc.limit, consumed: tc.limit}
+		if _, err := in.Read(make([]byte, 1)); !errors.Is(err, errArchiveSourceReadLimit) {
+			t.Fatalf("%s read past the current cap admitted: %v", tc.kind, err)
+		}
 	}
 }
 

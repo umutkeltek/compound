@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func TestCapturedBulkFallbackRetainsOriginalDirectoryFence(t *testing.T) {
@@ -67,7 +68,7 @@ func TestCapturedCacheRejectsResizedFilesBeforeHash(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				err = f.Truncate(archiveStreamTotalMeta + 1)
+				err = f.Truncate(archiveCaptureJournalBytes + 1)
 				f.Close()
 				if err != nil {
 					t.Fatal(err)
@@ -120,5 +121,69 @@ func TestCapturedShardRejectsReplacementBeforeFirstClone(t *testing.T) {
 	data, err := root.ReadFile(captureShardName(0) + "/sentinel")
 	if err != nil || string(data) != "outside selected shard" {
 		t.Fatalf("substitution was modified: %q %v", data, err)
+	}
+}
+
+// The captured backup writes one journal record per included entry and one
+// cache slot per regular file. Both must hold a home at the streamed entry cap,
+// or raising that cap only moves the refusal into the capture.
+func TestCapturedJournalAndCacheHoldTheStreamEntryCap(t *testing.T) {
+	if archiveCaptureJournalBytes != 4<<30 || captureCacheSlots != 1<<23 || archiveCaptureReconcileBudget != 300*time.Second {
+		t.Fatalf("capture limits changed: journal=%d slots=%d budget=%s", archiveCaptureJournalBytes, captureCacheSlots, archiveCaptureReconcileBudget)
+	}
+	// Linear probing stays short only while the table is at most half full.
+	if captureCacheSlots < 2*archiveStreamMaxEntries {
+		t.Fatalf("capture cache has %d slots for %d entries", captureCacheSlots, archiveStreamMaxEntries)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "body"), []byte("synthetic"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(filepath.Join(dir, "body"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	header, err := archiveFileInfoHeader(info, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	header.Name = "contracts/effective/2026-11-20/synthetic-session-0000000000000000/contract.json"
+	record, err := marshalArchiveCaptureRecord(archiveCaptureRecord{SourceKey: strings.Repeat("a", 64), Header: *header, Body: 4_000_000, Stamp: captureStamp(info)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if need := int64(archiveStreamMaxEntries) * int64(len(record)); need > archiveCaptureJournalBytes {
+		t.Fatalf("entry cap needs %d journal bytes (%d per record), journal cap is %d", need, len(record), archiveCaptureJournalBytes)
+	}
+}
+
+// A warm journal past the earlier 1 GiB limit is accepted; one past the
+// current limit is still refused before hashing.
+func TestCapturedWarmJournalAdmitsPastOldCapAndRefusesPastNewCap(t *testing.T) {
+	for _, tc := range []struct {
+		size int64
+		ok   bool
+	}{
+		{1<<30 + 1, true},
+		{archiveCaptureJournalBytes, true},
+		{archiveCaptureJournalBytes + 1, false},
+	} {
+		path := filepath.Join(t.TempDir(), "warm-journal")
+		f, err := os.Create(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = f.Truncate(tc.size)
+		f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := validateCaptureCacheFile("warm-journal", info); (err == nil) != tc.ok {
+			t.Fatalf("warm journal of %d bytes: ok=%v err=%v", tc.size, tc.ok, err)
+		}
 	}
 }
