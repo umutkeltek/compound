@@ -14,9 +14,10 @@ import (
 )
 
 // This temporary index is an accelerator, never archive membership or authority.
-// Two million fixed slots bound disk use at 128 MiB and heap use at one record.
-// The existing 1.5-million-entry limit keeps the table below 72% occupancy.
-const captureCacheSlots = 1 << 21
+// 8,388,608 fixed slots bound disk use at 512 MiB and heap use at one record.
+// The 4-million-entry streamed limit keeps the table below 48% occupancy, so
+// linear probes stay far inside their 4096-slot budget.
+const captureCacheSlots = 1 << 23
 const captureCacheSlotBytes = 64
 
 type archiveCaptureCache struct {
@@ -123,7 +124,7 @@ func validateCaptureCacheFile(name string, info fs.FileInfo) error {
 	if name == "cache-index" && info.Size() != captureCacheSlots*captureCacheSlotBytes {
 		return fmt.Errorf("capture cache index size changed")
 	}
-	if name == "warm-journal" && info.Size() > archiveStreamTotalMeta {
+	if name == "warm-journal" && info.Size() > archiveCaptureJournalBytes {
 		return fmt.Errorf("capture warm journal exceeds metadata limit")
 	}
 	return nil

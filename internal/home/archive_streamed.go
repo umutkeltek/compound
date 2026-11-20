@@ -29,7 +29,7 @@ const (
 	archiveStreamTotalMeta    = 1 << 30
 	archiveStreamChunkRecords = 4096
 	archiveStreamMaxChunks    = 1024
-	archiveStreamMaxEntries   = 1_500_000
+	archiveStreamMaxEntries   = 4_000_000
 	archiveWalkBatch          = 256
 )
 

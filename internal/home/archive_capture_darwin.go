@@ -39,10 +39,16 @@ var archiveCaptureReconciled = func(*capturedArchive, error) {}
 // archiveCaptureReconcileBudget caps how long a backup's final check may hold
 // admission. The check walks every included entry, and on a loaded machine with over
 // a million entries 30 seconds was not enough: backups failed after an hour of warm
-// work. Cooperating writers can wait up to this long, once per backup, at worst.
-const archiveCaptureReconcileBudget = 120 * time.Second
+// work. At 1.5 million entries it used 38 s to 1m54s of 120 s; the walk grows with
+// the entry count. Cooperating writers can wait up to this long, once per backup.
+const archiveCaptureReconcileBudget = 300 * time.Second
 
 const archiveCaptureRecordBytes = 128 << 10
+
+// archiveCaptureJournalBytes bounds each capture journal: one JSON record of
+// about 700 bytes per included entry, so 4 GiB holds the streamed entry cap.
+// The journal is temporary and lives under the home's tmp directory.
+const archiveCaptureJournalBytes int64 = 4 << 30
 
 type archiveCaptureStamp struct {
 	Device   uint64
@@ -217,7 +223,7 @@ func (c *capturedArchive) writeCaptureJournal(homePath string, warm bool, deadli
 	defer journal.Close()
 	digest := sha256.New()
 	buffered := bufio.NewWriterSize(journal, 1<<20)
-	bounded := &boundedArchiveOutput{writer: io.MultiWriter(buffered, digest), remaining: archiveStreamTotalMeta, limit: archiveStreamTotalMeta, kind: "capture journal"}
+	bounded := &boundedArchiveOutput{writer: io.MultiWriter(buffered, digest), remaining: archiveCaptureJournalBytes, limit: archiveCaptureJournalBytes, kind: "capture journal"}
 	budget := archiveEntryBudget{limits: archiveStreamTarLimits()}
 	c.records, c.references = 0, 0
 	links := 0

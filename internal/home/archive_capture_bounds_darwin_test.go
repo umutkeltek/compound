@@ -128,9 +128,6 @@ func TestCapturedShardRejectsReplacementBeforeFirstClone(t *testing.T) {
 // cache slot per regular file. Both must hold a home at the streamed entry cap,
 // or raising that cap only moves the refusal into the capture.
 func TestCapturedJournalAndCacheHoldTheStreamEntryCap(t *testing.T) {
-	if archiveCaptureJournalBytes != 4<<30 || captureCacheSlots != 1<<23 || archiveCaptureReconcileBudget != 300*time.Second {
-		t.Fatalf("capture limits changed: journal=%d slots=%d budget=%s", archiveCaptureJournalBytes, captureCacheSlots, archiveCaptureReconcileBudget)
-	}
 	// Linear probing stays short only while the table is at most half full.
 	if captureCacheSlots < 2*archiveStreamMaxEntries {
 		t.Fatalf("capture cache has %d slots for %d entries", captureCacheSlots, archiveStreamMaxEntries)
@@ -154,6 +151,9 @@ func TestCapturedJournalAndCacheHoldTheStreamEntryCap(t *testing.T) {
 	}
 	if need := int64(archiveStreamMaxEntries) * int64(len(record)); need > archiveCaptureJournalBytes {
 		t.Fatalf("entry cap needs %d journal bytes (%d per record), journal cap is %d", need, len(record), archiveCaptureJournalBytes)
+	}
+	if archiveCaptureJournalBytes != 4<<30 || captureCacheSlots != 1<<23 || archiveCaptureReconcileBudget != 300*time.Second {
+		t.Fatalf("capture limits changed: journal=%d slots=%d budget=%s", archiveCaptureJournalBytes, captureCacheSlots, archiveCaptureReconcileBudget)
 	}
 }
 

@@ -35,13 +35,18 @@ const (
 	ArchiveKindOperational   = "operational_history"
 
 	archiveManifestMaxBytes       = 64 << 20
-	archiveMaxSourceBytes         = int64(64 << 30)
+	archiveMaxSourceBytes         = int64(192 << 30)
 	archiveMaxEntries             = 250_000
 	archiveMaxPathBytes           = 4 << 10
 	archiveMaxPathDepth           = 64
 	archiveMaxEntryBytes    int64 = 8 << 30
-	archiveMaxExpandedBytes int64 = 128 << 30
-	archiveMaxDecodedBytes  int64 = 136 << 30
+	// Sized for a real home of about 130 GiB logical / 1.6M entries in
+	// November 2026 growing about 3 GiB and 31,000 entries a day. Decoded keeps
+	// 16 GiB above expanded for tar headers, PAX records and padding at the
+	// streamed entry cap. These bound a malformed or hostile archive; they do
+	// not check free space on the restore target.
+	archiveMaxExpandedBytes int64 = 384 << 30
+	archiveMaxDecodedBytes  int64 = 400 << 30
 )
 
 type archiveReadLimits struct {
