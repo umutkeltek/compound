@@ -76,7 +76,9 @@ func TestStandingGrantNotBeforeGatesAutonomyEnvelope(t *testing.T) {
 		TargetPath: "proj/**",
 		NotBefore:  notBefore.Format(time.RFC3339),
 	}}
-	ai := mkAction("external_side_effect", "easy", "proj/x.txt", "repo")
+	// A local-consequence class: outside actions are never the envelope's to
+	// clear (see autonomyEnvelopeLeavesToGrants), so they cannot carry this test.
+	ai := mkAction("destructive", "easy", "proj/x.txt", "repo")
 
 	if pd := Evaluate(ai, cfg, fixedNow); pd.Outcome != "hold" {
 		t.Fatalf("envelope must not clear a hold through a grant before its not_before, got outcome=%q grant=%q reasons=%v", pd.Outcome, pd.StandingGrantID, pd.Reasons)
@@ -314,18 +316,19 @@ func TestPresenceAwayNeverWidens(t *testing.T) {
 		rev      string
 		bl       string
 		narrowed bool // the envelope clears it while present, not while away
+		outside  bool // an outside action: held in both states, never the envelope's to clear
 	}{
-		{"financial no grant", "money/pay.json", "financial", "manual", "account", false},
-		{"financial before not_before", "docs/spend.md", "financial", "easy", "repo", false},
-		{"external exact grant", "docs/x.md", "external_side_effect", "easy", "repo", false},
-		{"public held", "site/index.html", "public", "manual", "public", false},
-		{"local reversible", "docs/y.md", "local_reversible", "easy", "repo", false},
-		{"local reversible held in scope", "proj/l.txt", "local_reversible", "hard", "repo", false},
-		{"destructive in scope", "proj/z.txt", "destructive", "easy", "repo", true},
-		{"external in scope", "proj/mail.json", "external_side_effect", "irreversible", "internet", true},
-		{"financial in scope", "proj/pay.json", "financial", "easy", "repo", true},
-		{"forbidden", "proj/.env", "local_reversible", "easy", "repo", false},
-		{"read", "docs/r.md", "read", "easy", "repo", false},
+		{"financial no grant", "money/pay.json", "financial", "manual", "account", false, false},
+		{"financial before not_before", "docs/spend.md", "financial", "easy", "repo", false, false},
+		{"external exact grant", "docs/x.md", "external_side_effect", "easy", "repo", false, false},
+		{"public held", "site/index.html", "public", "manual", "public", false, false},
+		{"local reversible", "docs/y.md", "local_reversible", "easy", "repo", false, false},
+		{"local reversible held in scope", "proj/l.txt", "local_reversible", "hard", "repo", false, false},
+		{"destructive in scope", "proj/z.txt", "destructive", "easy", "repo", true, false},
+		{"external in scope", "proj/mail.json", "external_side_effect", "irreversible", "internet", false, true},
+		{"financial in scope", "proj/pay.json", "financial", "easy", "repo", false, true},
+		{"forbidden", "proj/.env", "local_reversible", "easy", "repo", false, false},
+		{"read", "docs/r.md", "read", "easy", "repo", false, false},
 	}
 	away := base
 	away.OperatorPresence = awayWindow(fixedNow.Add(-time.Hour), fixedNow.Add(time.Hour))
@@ -335,6 +338,12 @@ func TestPresenceAwayNeverWidens(t *testing.T) {
 		a := Evaluate(ai, away, fixedNow)
 		if severity[a.Outcome] < severity[p.Outcome] {
 			t.Errorf("%s: presence=away WIDENED the decision: present=%q away=%q", in.name, p.Outcome, a.Outcome)
+		}
+		if in.outside {
+			if p.Outcome != "hold" || a.Outcome != "hold" || !reasonContains(p.Reasons, "does not clear outside actions") {
+				t.Errorf("%s: want hold in both states, present naming the outside rule, got present=%q away=%q reasons=%v", in.name, p.Outcome, a.Outcome, p.Reasons)
+			}
+			continue
 		}
 		if in.narrowed {
 			if p.Outcome != "allow_with_obligations" || a.Outcome != "hold" || !reasonContains(a.Reasons, "operator presence is away") {
@@ -385,8 +394,8 @@ func TestAwayNarrowsEnvelopeToLocalReversible(t *testing.T) {
 		"asc reviews respond --review-id 1 --response thanks",
 		"curl -X POST https://api.paddle.com/prices -d x",
 	} {
-		if got := shell(present, command).Decision; got.Outcome != "allow_with_obligations" {
-			t.Fatalf("present (today's behavior) %q: want envelope allow, got %q reasons=%v", command, got.Outcome, got.Reasons)
+		if got := shell(present, command).Decision; got.Outcome != "hold" || !reasonContains(got.Reasons, "does not clear outside actions") {
+			t.Fatalf("present %q: a typed outside action is decided by grants only, want hold naming the outside rule, got %q reasons=%v", command, got.Outcome, got.Reasons)
 		}
 		got := shell(away, command).Decision
 		if got.Outcome != "hold" || !reasonContains(got.Reasons, "operator presence is away") {
@@ -401,8 +410,8 @@ func TestAwayNarrowsEnvelopeToLocalReversible(t *testing.T) {
 	send := mkAction("external_side_effect", "irreversible", projects+"/app/outbox/reply.json", "internet")
 	send.Capability = "gmail.message.send"
 	send.Action = "send_message"
-	if pd := Evaluate(send, present, fixedNow); pd.Outcome != "allow_with_obligations" {
-		t.Fatalf("present: send inside the tree is envelope-cleared today, got %q reasons=%v", pd.Outcome, pd.Reasons)
+	if pd := Evaluate(send, present, fixedNow); pd.Outcome != "hold" {
+		t.Fatalf("present: a send inside the tree is not the envelope's to clear, got %q reasons=%v", pd.Outcome, pd.Reasons)
 	}
 	if pd := Evaluate(send, away, fixedNow); pd.Outcome != "hold" {
 		t.Fatalf("away: send must hold without an exact away grant, got %q reasons=%v", pd.Outcome, pd.Reasons)

@@ -98,6 +98,15 @@ func applyAutonomyEnvelope(pd envelope.PolicyDecision, ai envelope.ActionIntent,
 		reason = fmt.Sprintf(
 			"autonomy envelope %s: operator presence is away; hold cleared by exact away grant %s:%s (capability=%q class=%q requires_presence=away); classification=%s/%s",
 			AutonomyLevelFullProjectScope, grantID(grant), grant.TargetPath, grant.Capability, grant.MutationClass, ai.Action, ai.MutationClass)
+	} else if autonomyEnvelopeLeavesToGrants(ai) {
+		// The hook re-runs the envelope after the security floor; name the
+		// refusal once.
+		if msg := fmt.Sprintf(
+			"autonomy envelope does not clear outside actions: %s/%s (destination %q) is decided by standing grants only; the path scope %s:%s authorizes local work, not acting outside this machine",
+			ai.Capability, ai.MutationClass, ai.Destination, grantID(grant), grant.TargetPath); !contains(pd.Reasons, msg) {
+			pd.Reasons = append(pd.Reasons, msg)
+		}
+		return pd
 	}
 	pd.Outcome = "allow_with_obligations"
 	pd.Obligations = grantObligations(ai, cfg)
@@ -197,10 +206,48 @@ func awayExactGrant(ai envelope.ActionIntent, cfg Config, now time.Time) (Standi
 // grant, or -- while the away narrowing applies -- only an exact away grant.
 func autonomyEnvelopeGrant(ai envelope.ActionIntent, cfg Config, now time.Time) (StandingGrant, bool) {
 	scope, ok := autonomyEnvelopeScopeGrant(ai, cfg, now)
-	if !ok || !autonomyEnvelopeNarrowedAway(ai, cfg, now) {
-		return scope, ok
+	if !ok {
+		return scope, false
 	}
-	return awayExactGrant(ai, cfg, now)
+	if autonomyEnvelopeNarrowedAway(ai, cfg, now) {
+		return awayExactGrant(ai, cfg, now)
+	}
+	if autonomyEnvelopeLeavesToGrants(ai) {
+		return StandingGrant{}, false
+	}
+	return scope, true
+}
+
+// autonomyEnvelopeOutsideClasses are the mutation classes whose consequence
+// lands outside this machine: a store, an account, a public audience, money.
+var autonomyEnvelopeOutsideClasses = map[string]bool{
+	"external_side_effect": true,
+	"public":               true,
+	"financial":            true,
+}
+
+// autonomyEnvelopeLeavesToGrants reports whether this intent is an outside
+// action the envelope must never clear, whatever path it carries and whatever
+// the operator's presence. Sending an app to review, releasing a version,
+// changing a store price, posting, paying: the operator decides those per
+// capability and destination by writing a standing grant -- and decides "no"
+// by not writing one. A path scope drawn for local work cannot stand in for
+// that answer, or an agent could reach a deliberately ungranted destination by
+// putting a project path into its intent.
+//
+// The rule keys on the capability the intent names, not on its destination or
+// path: a typed outside capability is held for the grants even when the form
+// leaves its destination out. Generic shell capabilities (`shell.*`) are the
+// one exception. The shell classifier could not name a destination for them --
+// their destination is the command's own hash -- so they keep the envelope's
+// earlier behavior; a shell command the catalog CAN type (a mail send, a
+// payment API write) carries that typed capability and is held like any other
+// outside action.
+func autonomyEnvelopeLeavesToGrants(ai envelope.ActionIntent) bool {
+	if !autonomyEnvelopeOutsideClasses[strings.TrimSpace(ai.MutationClass)] {
+		return false
+	}
+	return !strings.HasPrefix(strings.TrimSpace(ai.Capability), ActionDomainShell+".")
 }
 
 // autonomyEnvelopeScopeGrant finds the standing grant whose SCOPE covers this intent.

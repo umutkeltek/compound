@@ -37,8 +37,10 @@ func TestExactRequirementSurvivesL3EffectAuthority(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.OperatorAutonomyLevel = AutonomyLevelFullProjectScope
 	cfg.OperatorAutonomyAuthorityRef = "compound://registries/operator-state"
+	// The grant names the intent's own capability: an outside action is allowed
+	// by its grant, never by the envelope's path scope.
 	cfg.StandingGrants = []StandingGrant{{
-		ID: "grant_exact_effect", Capability: "system.launchd.repair_existing",
+		ID: "grant_exact_effect", Capability: ai.Capability,
 		MutationClass: ai.MutationClass, TargetPath: ai.Target.Path,
 		Destination: ai.Destination, BlastRadius: ai.BlastRadius,
 		ExpiresAt: fixedNow.Add(time.Hour).Format(time.RFC3339),

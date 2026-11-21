@@ -825,6 +825,11 @@ store-owned wall clock inside its admission transaction; an older caller timesta
 cannot authorize a mutation. Tests explicitly inject their logical clock.
 Grant windows are half-open `[not_before, expires_at)` across ordinary grants,
 autonomy envelopes, and desktop-surface grants. Equality at expiry refuses.
+The L3 autonomy envelope clears holds on local work inside its path scope only.
+An `external_side_effect`, `public` or `financial` intent with a typed capability
+is decided by standing grants alone, whatever its path and in both presence
+states; generic `shell.*` commands, whose only destination is their own command
+hash, keep the envelope's earlier behavior.
 
 The start guard retains the existing admission lock order and exact running
 work/policy/action generation. It reads the persisted admission evidence and
