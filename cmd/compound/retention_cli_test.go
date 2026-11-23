@@ -52,7 +52,9 @@ func TestChangedCommandsAreDiscoverable(t *testing.T) {
 }
 
 func TestRetentionPlanJSONInsufficiencyExitsNonZero(t *testing.T) {
-	t.Parallel()
+	// The CLI includes the cache returned by go env even with an explicit
+	// repository root. Keep the insufficiency fixture off the proof cache.
+	t.Setenv("GOCACHE", t.TempDir())
 	out, err := runCLIFlagSeam(
 		t,
 		t.TempDir(),
