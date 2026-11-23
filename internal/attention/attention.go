@@ -178,6 +178,7 @@ type Group struct {
 	Kind            string    `json:"kind"`
 	Count           int       `json:"count"`
 	OperatorSummary string    `json:"operator_summary"`
+	PhoneQuestionID string    `json:"phone_question_id,omitempty"`
 	OperatorUnlock  string    `json:"operator_unlock"`
 	BlastRadius     string    `json:"blast_radius"`
 	Reversibility   string    `json:"reversibility"`

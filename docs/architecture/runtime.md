@@ -42,9 +42,15 @@ An agent holding a work lease can stage a phone question with
 file names the attention item and gives one question, a consequence for each
 answer, and an exact deadline. The no consequence is also the default. The
 queue retains the answer and deadline for the asking agent. `compound attention`
-shows staged questions alongside their live items and retains the source counts.
-A transport can take at most one opted-in question at a time under the
-`operator_notice.phone` policy. Its trusted inbound adapter matches a direct
+shows each open phone question on its live item, retains the source ID, and
+counts the question as actionable.
+A generic transport can take one opted-in question at a time under
+`operator_notice.phone` policy. A scoped Telegram sender uses `phone take
+--telegram-scope SCOPE ADAPTER ITEM`. Its standing grant binds the destination
+to one private chat and the digest of the reviewed scope. The scope names the
+allowed attention items and the sender's SHA-256 digest. The sender checks the
+active scheduler destination and selects an open item from the current list.
+The trusted inbound adapter matches a direct
 reply to the exact issued text and records a choice. Normal action policy
 still applies when the asking agent acts on that choice.
 

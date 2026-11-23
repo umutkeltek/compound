@@ -100,6 +100,7 @@ func cmdAttention(args []string) {
 		fmt.Fprintln(os.Stderr, "warning: phone questions not read:", err)
 	}
 	questions = liveAttentionPhoneQuestions(report, questions)
+	presentAttentionPhoneQuestions(&report, questions)
 	if jsonOut {
 		operatorAttention, err := hookplan.ReadOperatorAttention(hookplan.OperatorAttentionRequest{
 			HomePath: homePath,
@@ -126,9 +127,7 @@ func cmdAttention(args []string) {
 		return
 	}
 	for _, question := range questions {
-		if question.Status == "open" || question.Status == "issued" {
-			fmt.Println(question.Line)
-		} else {
+		if question.Status != "open" && question.Status != "issued" {
 			fmt.Printf("%s %s %s\n", question.ID, question.Status, question.Answer)
 		}
 	}
@@ -155,6 +154,83 @@ func liveAttentionPhoneQuestions(report attention.Report, questions []operatorno
 		}
 	}
 	return out
+}
+
+// Present each open question at its source item's position. The source ID
+// remains in the report even when the phone text replaces a batch summary.
+func presentAttentionPhoneQuestions(report *attention.Report, questions []operatornotice.PhoneView) {
+	open := make(map[string]operatornotice.PhoneView)
+	for _, q := range questions {
+		if q.Status == "open" || q.Status == "issued" {
+			open[q.ItemID] = q
+		}
+	}
+	if len(open) == 0 {
+		return
+	}
+	groups := make([]attention.Group, 0, len(report.Groups))
+	for _, group := range report.Groups {
+		if group.Band != attention.BandNeedsYou || group.Source == attention.SourceMemory || group.Count != len(group.ItemIDs) {
+			groups = append(groups, group)
+			continue
+		}
+		left := make([]string, 0, group.Count)
+		displayed := 0
+		for _, id := range group.ItemIDs {
+			q, ok := open[id]
+			if !ok {
+				left = append(left, id)
+				continue
+			}
+			card := group
+			card.Key += "|phone|" + q.ID
+			card.PhoneQuestionID, card.OperatorSummary, card.OperatorUnlock = q.ID, q.Line, ""
+			card.ItemIDs, card.Items = []string{id}, attentionItemsForIDs(group.Items, []string{id})
+			card.Count, card.RecordCount, card.Action, card.NeedsWording = 1, 0, nil, false
+			groups = append(groups, card)
+			displayed++
+		}
+		if displayed == 0 {
+			groups = append(groups, group)
+			continue
+		}
+		report.Counts.ActionableNow += displayed
+		report.Counts.NeedsYouGroups += displayed - 1
+		if len(left) == 0 {
+			if group.Action != nil && group.Action.Kind != attention.ActionCopyOnly {
+				report.Counts.ActionableNow--
+			}
+			continue
+		}
+		group.Count, group.RecordCount, group.ItemIDs = len(left), 0, left
+		group.Items = attentionItemsForIDs(group.Items, left)
+		group.OperatorSummary = fmt.Sprintf("%d remaining items in %s need a decision.", group.Count, group.Area)
+		group.OperatorUnlock = ""
+		if group.Action != nil && group.Action.Kind != attention.ActionCopyOnly {
+			report.Counts.ActionableNow--
+		}
+		// A batch action belongs to its original membership.
+		group.Action = nil
+		groups = append(groups, group)
+		report.Counts.NeedsYouGroups++
+	}
+	report.Groups = groups
+	if report.Top != nil && len(groups) > 0 {
+		report.Top = &groups[0]
+	}
+}
+
+func attentionItemsForIDs(items []attention.ItemRef, ids []string) []attention.ItemRef {
+	var result []attention.ItemRef
+	for _, item := range items {
+		for _, id := range ids {
+			if item.ID == id {
+				result = append(result, item)
+				break
+			}
+		}
+	}
+	return result
 }
 
 // attentionWorkLookup reads the current state of work an answer named,
@@ -407,6 +483,10 @@ func printAttentionTextWithReceiptOnlyGrade(report attention.Report, receiptOnly
 	}
 	for i := 0; i < limit; i++ {
 		group := groups[i]
+		if group.PhoneQuestionID != "" {
+			fmt.Println(group.OperatorSummary)
+			continue
+		}
 		fmt.Printf("- %s %.2f %s/%s count=%d %s",
 			attention.Class(group),
 			group.Leverage,

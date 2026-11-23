@@ -132,6 +132,10 @@ func phoneStage(homePath, workID, actor string, q PhoneQuestion, now time.Time) 
 }
 
 func phoneTake(homePath string, now time.Time) (PhoneView, error) {
+	return phoneTakeForRoute(homePath, nil, now)
+}
+
+func phoneTakeForRoute(homePath string, route *telegramPhoneRoute, now time.Time) (PhoneView, error) {
 	return phoneUpdate(homePath, now, func(entries []ReturnQueueEntry) ([]ReturnQueueEntry, ReturnQueueEntry, error) {
 		selected := -1
 		for i, e := range entries {
@@ -142,7 +146,11 @@ func phoneTake(homePath string, now time.Time) (PhoneView, error) {
 			if state == "issued" {
 				return entries, ReturnQueueEntry{}, nil
 			}
-			if e.Phone.Phone && state == "open" && selected == -1 {
+			eligible := e.Phone.Phone
+			if route != nil {
+				eligible = e.Phone.ItemID == route.itemID
+			}
+			if eligible && state == "open" && selected == -1 {
 				selected = i
 			}
 		}
@@ -150,7 +158,7 @@ func phoneTake(homePath string, now time.Time) (PhoneView, error) {
 			return entries, ReturnQueueEntry{}, nil
 		}
 		e := entries[selected]
-		if err := authorizePhone(homePath, e, "issue_phone_question", true, now); err != nil {
+		if err := authorizePhoneForRoute(homePath, e, "issue_phone_question", true, route, now); err != nil {
 			return entries, ReturnQueueEntry{}, err
 		}
 		// Record before returning the text. An uncertain delivery never
@@ -242,6 +250,10 @@ func phoneFindUpdate(homePath, id string, now time.Time, update func(ReturnQueue
 }
 
 func authorizePhone(homePath string, e ReturnQueueEntry, action string, external bool, now time.Time) error {
+	return authorizePhoneForRoute(homePath, e, action, external, nil, now)
+}
+
+func authorizePhoneForRoute(homePath string, e ReturnQueueEntry, action string, external bool, route *telegramPhoneRoute, now time.Time) error {
 	store, err := work.Open(homePath)
 	if err != nil {
 		return err
@@ -255,10 +267,14 @@ func authorizePhone(homePath string, e ReturnQueueEntry, action string, external
 			return fmt.Errorf("invalid phone question creation time: %w", err)
 		}
 	}
+	destination := phoneRoute
+	if route != nil {
+		destination = route.destination
+	}
 	intent := envelope.ActionIntent{
 		Header: envelope.Header{
 			SchemaVersion: envelope.SVActionIntent,
-			ID:            noticeActionID(e.WorkID, phoneRoute, action+"\x00"+e.Phone.line(e.ID), intentAt),
+			ID:            noticeActionID(e.WorkID, destination, action+"\x00"+e.Phone.line(e.ID), intentAt),
 			CreatedAt:     intentAt.UTC().Format(time.RFC3339),
 			Producer:      envelope.Producer{Kind: "cli", Name: "compound"},
 			IDs:           envelope.IDs{WorkID: e.WorkID},
@@ -273,8 +289,12 @@ func authorizePhone(homePath string, e ReturnQueueEntry, action string, external
 		Preview: action + " " + e.ID, RollbackPlan: "withdraw unanswered question through its return-queue entry",
 	}
 	if external {
-		intent.Target = envelope.ActionTarget{Kind: "transport", ID: phoneRoute}
-		intent.Destination = phoneRoute
+		intent.Target = envelope.ActionTarget{Kind: "transport", ID: destination}
+		intent.Destination = destination
+		if route != nil {
+			intent.Capability = telegramPhoneCapability
+			intent.Target = envelope.ActionTarget{Kind: "operator_phone_question", ID: e.ID}
+		}
 		intent.MutationClass, intent.Reversibility = "external_side_effect", "irreversible"
 		intent.RollbackPlan = "withdraw the recorded choice and let the sent message expire"
 	}
@@ -289,7 +309,7 @@ func authorizePhone(homePath string, e ReturnQueueEntry, action string, external
 }
 
 func runPhoneCLI(homePath string, args []string, stdout, stderr io.Writer, now time.Time) int {
-	const usage = "usage: compound notice return-queue phone stage WORK ACTOR FILE | list | take | reply ID yes|no MESSAGE_ID ORIGINAL_LINE | withdraw ID ACTOR"
+	const usage = "usage: compound notice return-queue phone stage WORK ACTOR FILE | list | take [--telegram-scope SCOPE ADAPTER ITEM] | reply ID yes|no MESSAGE_ID ORIGINAL_LINE | withdraw ID ACTOR"
 	var view PhoneView
 	var err error
 	switch {
@@ -311,8 +331,14 @@ func runPhoneCLI(homePath string, args []string, stdout, stderr io.Writer, now t
 				view, err = phoneStage(homePath, args[1], args[2], question, now)
 			}
 		}
-	case len(args) == 1 && args[0] == "take":
-		view, err = phoneTake(homePath, now)
+	case (len(args) == 1 || len(args) == 5 && args[1] == "--telegram-scope") && args[0] == "take":
+		if len(args) == 1 {
+			view, err = phoneTake(homePath, now)
+		} else if route, routeErr := loadTelegramPhoneRoute(args[2], args[3], args[4]); routeErr != nil {
+			err = routeErr
+		} else {
+			view, err = phoneTakeForRoute(homePath, &route, now)
+		}
 		if err == nil {
 			if view.ID != "" {
 				fmt.Fprintln(stdout, view.Line)
