@@ -77,3 +77,41 @@ func loadTelegramPhoneRoute(scopePath, adapterPath, itemID string, now time.Time
 	}
 	return telegramPhoneRoute{itemID: itemID, destination: fmt.Sprintf("telegram:private:%s:inbox:%x", scope.ChatID, sha256.Sum256(body))}, nil
 }
+
+// TelegramReplyFormatHint is the only text a nudge returns.
+const TelegramReplyFormatHint = "Reply with just yes or no."
+
+// phoneNudge authorizes one short format reminder for an issued question
+// whose direct reply was not a clean yes or no. It uses the same scope,
+// pinned sender and standing grant as the question. The action id is fixed
+// per question, so each question gets at most one reminder. The queue is not
+// changed and the question keeps its deadline and default.
+func phoneNudge(homePath, scopePath, adapterPath, id, messageID, originalLine string, now time.Time) (string, error) {
+	if !providerMessageID.MatchString(messageID) {
+		return "", fmt.Errorf("a provider message id is required")
+	}
+	entries, err := readReturnQueue(homePath)
+	if err != nil {
+		return "", err
+	}
+	for _, e := range entries {
+		if e.ID != id || e.Phone == nil {
+			continue
+		}
+		if originalLine != e.Phone.line(id) {
+			return "", fmt.Errorf("reply does not match the issued question")
+		}
+		if e.Status != ReturnQueueQueued || phoneView(e, now).Status != "issued" {
+			return "", fmt.Errorf("question is not open for a reply")
+		}
+		route, err := loadTelegramPhoneRoute(scopePath, adapterPath, e.Phone.ItemID, now)
+		if err != nil {
+			return "", err
+		}
+		if err := authorizePhoneForRoute(homePath, e, "remind_phone_reply_format", true, &route, now); err != nil {
+			return "", err
+		}
+		return TelegramReplyFormatHint, nil
+	}
+	return "", fmt.Errorf("no phone question %s", id)
+}

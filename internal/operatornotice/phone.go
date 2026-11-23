@@ -316,7 +316,7 @@ func authorizePhoneForRoute(homePath string, e ReturnQueueEntry, action string, 
 }
 
 func runPhoneCLI(homePath string, args []string, stdout, stderr io.Writer, now time.Time) int {
-	const usage = "usage: compound notice return-queue phone stage WORK ACTOR FILE | list | take [--telegram-scope SCOPE ADAPTER ITEM] | reply ID yes|no MESSAGE_ID ORIGINAL_LINE | withdraw ID ACTOR (Telegram scope v0.1 lists items; v0.2 covers every staged question until not_after)"
+	const usage = "usage: compound notice return-queue phone stage WORK ACTOR FILE | list | take [--telegram-scope SCOPE ADAPTER ITEM] | reply ID yes|no MESSAGE_ID ORIGINAL_LINE | nudge --telegram-scope SCOPE ADAPTER ID MESSAGE_ID ORIGINAL_LINE | withdraw ID ACTOR (Telegram scope v0.1 lists items; v0.2 covers every staged question until not_after)"
 	var view PhoneView
 	var err error
 	switch {
@@ -350,6 +350,12 @@ func runPhoneCLI(homePath string, args []string, stdout, stderr io.Writer, now t
 			if view.ID != "" {
 				fmt.Fprintln(stdout, view.Line)
 			}
+			return 0
+		}
+	case len(args) == 7 && args[0] == "nudge" && args[1] == "--telegram-scope":
+		var hint string
+		if hint, err = phoneNudge(homePath, args[2], args[3], args[4], args[5], args[6], now); err == nil {
+			fmt.Fprintln(stdout, hint)
 			return 0
 		}
 	case len(args) == 5 && args[0] == "reply":

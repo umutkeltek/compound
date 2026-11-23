@@ -185,3 +185,74 @@ func TestTelegramStagedScopeCoversAnyStagedQuestionUntilItsEnd(t *testing.T) {
 		t.Fatalf("staged scope issue = %+v, %v", issued, err)
 	}
 }
+
+// A reply that is not a clean yes or no gets one reminder through the same
+// grant and pinned sender. A second reminder, a changed line, a question not
+// yet issued and a missing grant all refuse.
+func TestTelegramNudgeSendsOneReminderUnderTheSameGrant(t *testing.T) {
+	h := seedHeldHome(t)
+	store, err := work.Open(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, err := store.Create(work.CreateInput{Owner: "agent", State: "ready", SuccessPredicate: "Issue a fixture question"}, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Claim(parent.ID, "agent", fixedNow); err != nil {
+		t.Fatal(err)
+	}
+	staged, err := phoneStage(h, parent.ID, "agent", PhoneQuestion{ItemID: "nudge_item", Question: "Issue the fixture?", Yes: "Issue it.", No: "Do nothing.", Deadline: fixedNow.Add(time.Hour).Format(time.RFC3339)}, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := t.TempDir()
+	sender := []byte("fixture sender")
+	adapter, scopePath := filepath.Join(files, "sender"), filepath.Join(files, "scope.json")
+	body, err := json.Marshal(telegramPhoneScope{SchemaVersion: telegramScopeStaged, ChatID: "42", AdapterDigest: fmt.Sprintf("%x", sha256.Sum256(sender)), NotAfter: "2026-12-30T23:59:00Z"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, data := range map[string][]byte{adapter: sender, scopePath: body} {
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := phoneNudge(h, scopePath, adapter, staged.ID, "77", staged.Line, fixedNow); err == nil {
+		t.Fatal("reminded about a question that was never issued")
+	}
+	route, err := loadTelegramPhoneRoute(scopePath, adapter, "nudge_item", fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := fmt.Sprintf("standing_grants:\n  - id: staged_telegram\n    capability: %s\n    mutation_class: external_side_effect\n    reversibility: irreversible\n    blast_radius: local\n    destination: %q\n    expires_at: \"2026-12-30T23:59:00Z\"\n", telegramPhoneCapability, route.destination)
+	if err := os.WriteFile(filepath.Join(h, "config", "policy.yaml"), []byte(grant), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := phoneTakeForRoute(h, &route, fixedNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := phoneNudge(h, scopePath, adapter, staged.ID, "77", staged.Line+" changed", fixedNow); err == nil {
+		t.Fatal("reminded for a changed line")
+	}
+	if err := os.WriteFile(filepath.Join(h, "config", "policy.yaml"), []byte("standing_grants: []\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := phoneNudge(h, scopePath, adapter, staged.ID, "77", staged.Line, fixedNow); err == nil {
+		t.Fatal("reminded without the grant")
+	}
+	if err := os.WriteFile(filepath.Join(h, "config", "policy.yaml"), []byte(grant), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hint, err := phoneNudge(h, scopePath, adapter, staged.ID, "77", staged.Line, fixedNow)
+	if err != nil || hint != TelegramReplyFormatHint {
+		t.Fatalf("first reminder = %q, %v", hint, err)
+	}
+	if _, err := phoneNudge(h, scopePath, adapter, staged.ID, "78", staged.Line, fixedNow); err == nil {
+		t.Fatal("a second reminder was allowed")
+	}
+	views, err := ReadPhoneQuestions(h, fixedNow)
+	if err != nil || len(views) != 1 || views[0].Status != "issued" || views[0].Answer != "" {
+		t.Fatalf("a reminder changed the question: %+v, %v", views, err)
+	}
+}

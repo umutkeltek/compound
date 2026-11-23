@@ -55,7 +55,11 @@ again before issue) until that end, and the grant's own `expires_at` still
 applies. The sender checks the
 active scheduler destination and selects an open item from the current list.
 The trusted inbound adapter matches a direct
-reply to the exact issued text and records a choice. Normal action policy
+reply to the exact issued text and records a choice. A direct reply that is
+not a clean yes or no may get one reminder, `phone nudge --telegram-scope
+SCOPE ADAPTER ID MESSAGE_ID ORIGINAL_LINE`, which prints a fixed short text
+only when the same grant, scope and sender digest authorize it; its action id
+is fixed per question, so a question gets at most one reminder. Normal action policy
 still applies when the asking agent acts on that choice.
 
 `compound reviews resolve --agent-work WORK --by ACTOR --decision parked`
