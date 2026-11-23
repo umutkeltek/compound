@@ -37,7 +37,7 @@ func memoryUsage(sub string) string {
 	case "candidates":
 		return "usage: compound memory candidates --json [--state proposed|parked|promoted|rejected|no_promote|needs_review] [--limit N] [--kind K] [--created-after <RFC3339>] [--include-evidence]"
 	case "adjudicate":
-		return "usage: compound memory adjudicate <id> --verdict reject|park|promote|no_promote [--work W] [--by ACTOR] [--reason TEXT] [--confirmation-ref ev_ID] [--judge <provider>/<model>=<confidence>]... [--judges-ref REF] (reject needs operator provenance; agents may no_promote/park, and promote with --judge from two providers at >= 0.8)|adjudicate <id> --undo --by ACTOR --reason TEXT (reverse an agent promote)|adjudicate --pending [--limit N] [--scan-limit N] [--after <cursor-token-or-filename>] [--verdict reject|park|no_promote] [--work W] [--yes] [--dry-run] (batch drain; --yes required to mutate; --limit caps adjudications, --scan-limit caps entries read, --after resumes from a prior pass's next cursor)"
+		return "usage: compound memory adjudicate <id> --verdict reject|park|promote|no_promote [--work W] [--by ACTOR] [--reason TEXT] [--confirmation-ref ev_ID] [--judges-ref <verdict file>] (reject needs operator provenance; agents may no_promote/park, and promote with --judges-ref, a verdict file the door reads itself: two judges from different providers at >= 0.8, candidate id + content hash, contradiction answers)|adjudicate <id> --undo --by ACTOR --reason TEXT (reverse an agent promote)|adjudicate --pending [--limit N] [--scan-limit N] [--after <cursor-token-or-filename>] [--verdict reject|park|no_promote] [--work W] [--yes] [--dry-run] (batch drain; --yes required to mutate; --limit caps adjudications, --scan-limit caps entries read, --after resumes from a prior pass's next cursor)"
 	case "confirmation":
 		return "usage: compound memory confirmation <candidate_id> --quote <text> --reviewed-by operator:<id>"
 	case "graph":
@@ -454,7 +454,7 @@ func cmdMemory(args []string) {
 			}
 			return
 		}
-		candidateID := firstPos(map[string]bool{"--verdict": true, "--work": true, "--confirmation-ref": true, "--by": true, "--reason": true, "--judge": true, "--judges-ref": true})
+		candidateID := firstPos(map[string]bool{"--verdict": true, "--work": true, "--confirmation-ref": true, "--by": true, "--reason": true, "--judges-ref": true})
 		verdict := flag("--verdict")
 		if has("--undo") {
 			// One-command undo of an agent promote (mem.UndoAgentPromote).
@@ -471,22 +471,24 @@ func cmdMemory(args []string) {
 			fmt.Printf("%s: agent promote undone; claim %s retired as %s; candidate parked\n", candidateID, undo.Undone.ID, undo.Retired.ID)
 			return
 		}
-		if judges := valuesFlag(rest, "--judge"); len(judges) > 0 {
+		if has("--judge") {
+			// A flag is not evidence: any agent can type two provider names
+			// into --judge (and two spellings of one provider used to count
+			// as two). The door reads the verdict file instead.
+			fmt.Fprintln(os.Stderr, "error: --judge flags are not accepted; the door reads the verdict file, pass --judges-ref <file>")
+			os.Exit(2)
+		}
+		if has("--judges-ref") {
 			// Agent promote under the measured two-judge rule
-			// (mem.AdjudicateAgentPromote). It parks on a contradiction.
+			// (mem.AdjudicateAgentPromote). The basis is the verdict file:
+			// the door reads it, verifies the candidate id and content hash,
+			// counts judges across CANONICAL providers, and parks on a
+			// contradiction with his current decisions.
 			if candidateID == "" || verdict != candidates.Promote {
-				fmt.Fprintln(os.Stderr, "usage: --judge is valid only with --verdict promote and a candidate id")
+				fmt.Fprintln(os.Stderr, "usage: --judges-ref is valid only with --verdict promote and a candidate id")
 				os.Exit(2)
 			}
 			basis := mem.AgentPromoteBasis{Ref: flag("--judges-ref")}
-			for _, raw := range judges {
-				judge, err := mem.ParseAgentJudge(raw)
-				if err != nil {
-					fmt.Fprintln(os.Stderr, "error:", err)
-					os.Exit(2)
-				}
-				basis.Judges = append(basis.Judges, judge)
-			}
 			res, err := store.AdjudicateAgentPromote(candidateID, flag("--work"), flag("--by"), flag("--reason"), basis, time.Now())
 			die(err)
 			if has("--json") {

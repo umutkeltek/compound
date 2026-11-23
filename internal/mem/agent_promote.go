@@ -13,11 +13,14 @@ package mem
 //
 // THE RULE
 // ========
-// At least two independent judges from DIFFERENT providers each said promote
-// with confidence >= AgentPromoteMinConfidence. The judges are stamped on the
-// candidate and on the claim (qualifiers), so an audit can re-check every
-// agent promote. Agent-written lessons keep their own door (WriteLesson): a
-// lesson with why, how, date and evidence promotes on write.
+// At least two independent judges from DIFFERENT canonical providers each said
+// promote with confidence >= AgentPromoteMinConfidence, carried in a verdict
+// file the door reads itself (agent_promote_file.go). Free --judge flags are
+// refused: a flag is not evidence, and one provider under two spellings used
+// to count as two. The canonicalised judges and the verdict file's hash are
+// stamped on the candidate and on the claim (qualifiers), so an audit can
+// re-check every agent promote. Agent-written lessons keep their own door
+// (WriteLesson): a lesson with why, how, date and evidence promotes on write.
 //
 // WHAT AN AGENT PROMOTE NEVER DOES
 // ================================
@@ -27,11 +30,13 @@ package mem
 //   - It never promotes a decision-typed candidate. Decisions are the
 //     operator's recorded words and enter through `compound decisions record`.
 //   - It never promotes status: the status rule holds on this door too.
+//   - It never promotes a candidate that contradicts one of his current
+//     decisions: the verdict file must answer the contradiction question for
+//     every relevant decision, and naming one parks the candidate.
 
 import (
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -59,13 +64,13 @@ const (
 	agentPromoteUndoKey   = "agent_promote_undone_by"
 	agentPromoteUndoWhy   = "agent_promote_undo_reason"
 	agentPromoteUndoOn    = "agent_promote_undone_on"
-	// agentPromoteJudgeMaxBytes bounds one judge's provider/model text.
-	agentPromoteJudgeMaxBytes = 120
-	// agentPromoteRefMaxBytes bounds the evidence ref (a verdict file).
+	// agentPromoteRefMaxBytes bounds the evidence ref (a verdict file path).
 	agentPromoteRefMaxBytes = 400
 )
 
-// AgentJudge is one judge's promote verdict.
+// AgentJudge is one judge's promote verdict, as the door read it from the
+// verdict file. Provider is the CANONICAL provider key (see
+// CanonicalJudgeProvider), so one provider under two spellings counts once.
 type AgentJudge struct {
 	Provider   string  `json:"provider"`
 	Model      string  `json:"model"`
@@ -74,57 +79,15 @@ type AgentJudge struct {
 
 // AgentPromoteBasis is the measured basis an agent cites to promote.
 type AgentPromoteBasis struct {
-	Rule   string       `json:"rule"`
-	Judges []AgentJudge `json:"judges"`
-	// Ref points at the verdicts the judges wrote (a file or report id).
+	Rule string `json:"rule"`
+	// Judges is filled by the door from the verdict file, never from CLI
+	// flags: the file is the evidence, the flags are refused.
+	Judges []AgentJudge `json:"judges,omitempty"`
+	// Ref is the verdict file path the door read.
 	Ref string `json:"ref,omitempty"`
-}
-
-// ParseAgentJudge reads one --judge value: "<provider>/<model>=<confidence>".
-// The provider is the part before the first slash; it is what makes two
-// judges independent, so it must be present.
-func ParseAgentJudge(raw string) (AgentJudge, error) {
-	raw = strings.TrimSpace(raw)
-	name, conf, ok := strings.Cut(raw, "=")
-	if !ok {
-		return AgentJudge{}, fmt.Errorf("judge %q: want <provider>/<model>=<confidence>", raw)
-	}
-	name = strings.TrimSpace(name)
-	provider, model, ok := strings.Cut(name, "/")
-	provider, model = strings.TrimSpace(provider), strings.TrimSpace(model)
-	if !ok || provider == "" || model == "" {
-		return AgentJudge{}, fmt.Errorf("judge %q: want <provider>/<model>=<confidence> (the provider makes judges independent)", raw)
-	}
-	if len(name) > agentPromoteJudgeMaxBytes {
-		return AgentJudge{}, fmt.Errorf("judge %q: name longer than %d bytes", raw, agentPromoteJudgeMaxBytes)
-	}
-	value, err := strconv.ParseFloat(strings.TrimSpace(conf), 64)
-	if err != nil || value < 0 || value > 1 {
-		return AgentJudge{}, fmt.Errorf("judge %q: confidence must be a number from 0 to 1", raw)
-	}
-	return AgentJudge{Provider: strings.ToLower(provider), Model: model, Confidence: value}, nil
-}
-
-// Check reports whether the basis satisfies the rule: two or more judges at
-// or above AgentPromoteMinConfidence, from at least two different providers.
-// Judges below the bar are not counted; one provider twice is one judge.
-func (b AgentPromoteBasis) Check() error {
-	if len(b.Ref) > agentPromoteRefMaxBytes {
-		return fmt.Errorf("agent promote: judges ref longer than %d bytes", agentPromoteRefMaxBytes)
-	}
-	providers := map[string]bool{}
-	for _, j := range b.Judges {
-		if strings.TrimSpace(j.Provider) == "" || strings.TrimSpace(j.Model) == "" {
-			return fmt.Errorf("agent promote: every judge needs a provider and a model")
-		}
-		if j.Confidence >= AgentPromoteMinConfidence {
-			providers[strings.ToLower(strings.TrimSpace(j.Provider))] = true
-		}
-	}
-	if len(providers) < 2 {
-		return fmt.Errorf("agent promote needs two judges from different providers, each at confidence >= %.1f (got %d qualifying provider(s)); otherwise park it for the next agent", AgentPromoteMinConfidence, len(providers))
-	}
-	return nil
+	// FileHash is the sha256 of the verdict file bytes, recorded so the
+	// decision can be audited (and undone) later.
+	FileHash string `json:"file_hash,omitempty"`
 }
 
 func (b AgentPromoteBasis) judgesText() string {
@@ -137,8 +100,9 @@ func (b AgentPromoteBasis) judgesText() string {
 }
 
 // stampAgentPromotion marks the candidate (and so the claim minted from it)
-// with the rule, the judges and the agent who promoted it. The candidate's
-// own basis is replaced: the agent rule is why it promoted.
+// with the rule, the judges, the verdict file hash and the agent who promoted
+// it. The candidate's own basis is replaced: the agent rule is why it
+// promoted.
 func stampAgentPromotion(c *Candidate, basis AgentPromoteBasis, actor string) {
 	c.Qualifiers = cloneStringMap(c.Qualifiers)
 	if c.Qualifiers == nil {
@@ -149,6 +113,9 @@ func stampAgentPromotion(c *Candidate, basis AgentPromoteBasis, actor string) {
 	c.Qualifiers[agentPromotedByKey] = actor
 	if ref := strings.TrimSpace(basis.Ref); ref != "" {
 		c.Qualifiers[agentPromoteRefKey] = ref
+	}
+	if hash := strings.TrimSpace(basis.FileHash); hash != "" {
+		c.Qualifiers[agentPromoteFileHashKey] = hash
 	}
 	c.PromotionBasis = BasisAgentTwoJudge
 	stored := basis
@@ -172,10 +139,14 @@ func agentPromoteRefusal(c Candidate) string {
 }
 
 // AdjudicateAgentPromote is the agent promote door. The actor must not carry
-// operator provenance (an operator promote needs no basis) and the basis must
-// pass Check. The result is one of: promoted (agent provenance, rule and
-// judges stamped), parked (contradiction or a decision-typed candidate, with
-// the reason), or rejected as a duplicate of the current claim.
+// operator provenance (an operator promote needs no judges) and the basis
+// must point at a verdict file the door validates itself (candidate id,
+// current content hash, two promote verdicts at the bar from different
+// canonical providers, each naming model and time). The result is one of:
+// promoted (agent provenance, rule, canonical judges and file hash stamped),
+// parked (a contradiction with his current decisions, a decision-typed or
+// status candidate, with the reason), or refused (an invalid basis changes
+// nothing).
 func (s *Store) AdjudicateAgentPromote(candID, workID, actor, reason string, basis AgentPromoteBasis, now time.Time) (AdjudicateResult, error) {
 	actor = strings.TrimSpace(actor)
 	if actor == "" {
@@ -184,16 +155,29 @@ func (s *Store) AdjudicateAgentPromote(candID, workID, actor, reason string, bas
 	if policy.HasOperatorProvenance(actor) {
 		return AdjudicateResult{}, fmt.Errorf("agent promote: %q has operator provenance; an operator promote needs no judges", actor)
 	}
-	if err := basis.Check(); err != nil {
-		return AdjudicateResult{}, err
+	if len(basis.Judges) > 0 {
+		return AdjudicateResult{}, fmt.Errorf("agent promote: judges come from the verdict file, never from --judge flags")
 	}
 	c, err := s.getCandidate(candID)
 	if err != nil {
 		return AdjudicateResult{}, err
 	}
+	file, fileHash, judges, err := LoadAgentPromoteVerdictFile(s.home, basis.Ref, candID, c)
+	if err != nil {
+		return AdjudicateResult{}, err
+	}
+	claims, err := s.AllCurrent()
+	if err != nil {
+		return AdjudicateResult{}, err
+	}
+	if why := agentPromoteContradictionReason(claims, c, file); why != "" {
+		return s.adjudicate(candID, candidates.Park, workID, now, false, "", actor, "agent promote parked: "+why)
+	}
 	if why := agentPromoteRefusal(c); why != "" {
 		return s.adjudicate(candID, candidates.Park, workID, now, false, "", actor, "agent promote parked: "+why)
 	}
+	basis.Judges = judges
+	basis.FileHash = fileHash
 	return s.adjudicateWithFrozenBasis(candID, candidates.Promote, workID, now, false, "", actor, reason, nil, &basis)
 }
 

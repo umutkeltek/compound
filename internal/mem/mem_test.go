@@ -1805,7 +1805,7 @@ func TestStampedDoorAgentsDemoteOperatorsPromote(t *testing.T) {
 
 	// promote and reject: refused with the exact text; nothing written, even
 	// on a row an operator could promote.
-	want := `operator adjudication requires operator provenance, got "` + agent + `" (an agent promotes with --judge <provider>/<model>=<confidence> from two providers; an agent files no_promote instead of reject)`
+	want := `operator adjudication requires operator provenance, got "` + agent + `" (an agent promotes with --judges-ref <verdict file> from two providers; an agent files no_promote instead of reject)`
 	for _, verdict := range []string{"promote", "reject"} {
 		c := promotable("agent tries " + verdict)
 		before, _ := json.Marshal(load(c.ID))

@@ -845,7 +845,7 @@ func (s *Store) AdjudicateStamped(candID, verdict, workID, actor, reason string,
 		actor = "operator"
 	}
 	if !policy.HasOperatorProvenance(actor) && !AgentMayAdjudicate(verdict) {
-		return AdjudicateResult{}, fmt.Errorf("operator adjudication requires operator provenance, got %q (an agent promotes with --judge <provider>/<model>=<confidence> from two providers; an agent files no_promote instead of reject)", actor)
+		return AdjudicateResult{}, fmt.Errorf("operator adjudication requires operator provenance, got %q (an agent promotes with --judges-ref <verdict file> from two providers; an agent files no_promote instead of reject)", actor)
 	}
 	return s.adjudicate(candID, verdict, workID, now, false, "", actor, reason)
 }

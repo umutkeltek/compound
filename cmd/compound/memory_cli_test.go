@@ -134,6 +134,28 @@ func TestMemoryAdjudicateNoArgExitsTwoWithUsage(t *testing.T) {
 	}
 }
 
+// TestMemoryAdjudicateRefusesJudgeFlags (work_memory_judges_fix):
+// `compound memory adjudicate <id> --verdict promote --by <agent> --judge ...`
+// must exit 2 with the refusal text: a flag is not evidence, the door reads
+// the verdict file. Fabricated flags must never reach the store.
+func TestMemoryAdjudicateRefusesJudgeFlags(t *testing.T) {
+	t.Parallel()
+	homePath := filepath.Join(t.TempDir(), ".compound")
+	if err := home.Init(homePath, "test", cliTestNow); err != nil {
+		t.Fatalf("home init: %v", err)
+	}
+	out, runErr := runMemoryCLIAsChild(t, homePath, "adjudicate", "cand_fabricated",
+		"--verdict", "promote", "--by", "claude_code:memory-judge",
+		"--judge", "zai/glm-5.3=0.95", "--judge", "z.ai/glm-5.3=0.9")
+	var exitErr *exec.ExitError
+	if !errors.As(runErr, &exitErr) || exitErr.ExitCode() != 2 {
+		t.Fatalf("exit code = %v, want 2; output:\n%s", runErr, out)
+	}
+	if !strings.Contains(string(out), "--judge flags are not accepted") {
+		t.Fatalf("expected the flags refusal on stderr, got:\n%s", out)
+	}
+}
+
 // TestMemoryAdjudicateUnknownIDNamesSearchedLocationAndDoor (falsifier 2):
 // an unresolvable id (a) prints a not-found message that names the searched
 // inbox location, (b) names the obvious cross-namespace door for known

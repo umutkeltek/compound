@@ -514,12 +514,20 @@ Skill publication serializes the entire read/merge/rename for the canonical file
    `compound memory adjudicate`, any actor may issue `no_promote` or `park`;
    the candidate is stamped with `adjudicated_by`, `adjudication_provenance:
    agent` and the `--reason` text. An agent may also `promote` under one
-   measured rule: `--judge <provider>/<model>=<confidence>` from at least two
-   different providers, each at 0.8 or more (`mem.AdjudicateAgentPromote`).
-   The claim carries `promotion_basis: agent_two_judge` and the judges, rule
-   and agent as qualifiers. An agent promote never replaces a current claim:
-   a slot that already holds a different claim parks the candidate with that
-   claim named, for the next agent. Decision-typed, status and
+   measured rule: a verdict file passed with `--judges-ref <file>` that the
+   door reads itself (`mem.AdjudicateAgentPromote`). The file must name the
+   candidate and its current content hash, carry at least two `promote`
+   verdicts at 0.8 or more from DIFFERENT canonical providers (provider names
+   are canonicalised through the model registry and an alias table, so `zai`
+   and `z.ai` count once), each naming its model and the time it was made, and
+   answer the contradiction question for every current decision of his the
+   candidate's statement matches. Free `--judge` flags are refused; a judge
+   naming a contradicted decision, or a missing contradiction answer, parks
+   the candidate. The claim carries `promotion_basis: agent_two_judge` and
+   the judges, rule, agent and the verdict file's sha256 as qualifiers, so
+   the decision can be audited. An agent promote never replaces a current
+   claim: a slot that already holds a different claim parks the candidate
+   with that claim named, for the next agent. Decision-typed, status and
    operator-confirmed candidates park the same way. `adjudicate <id> --undo
    --by <actor> --reason <why>` reverses one agent promote: the claim gets a
    retired version and the candidate parks again. `reject` still needs
