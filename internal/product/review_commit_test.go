@@ -31,6 +31,24 @@ func reviewCommitFixture(t *testing.T) (string, *mem.Store, Review) {
 	return h, s, Review{SchemaVersion: ReviewSchemaVersion, ID: "review_a", ProductID: "product:review-fixture", HypothesisID: id, Result: "supported", Rationale: "Synthetic measurement supports the hypothesis.", Confidence: .8, NextAction: "retain", EvidenceRefs: []string{"product_signal:synthetic"}, ReviewedBy: "synthetic-reviewer"}
 }
 
+func TestFirstProductReviewAfterEventMigration(t *testing.T) {
+	h, memory, review := reviewCommitFixture(t)
+	events, err := eventstore.Open(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := events.PutJSONExclusive("tr_review_fixture", map[string]string{"id": "tr_review_fixture"}, " "); err != nil {
+		t.Fatal(err)
+	}
+	if migration, err := events.Migrate(eventstore.MigrateOptions{Mode: eventstore.ModeApply}); err != nil || !migration.Completion.Complete {
+		t.Fatalf("migrate fixture events: %+v, %v", migration, err)
+	}
+	report, err := ApplyReview(h, memory, review, "review.yaml", tProduct)
+	if err != nil || report.CandidateOutcome != "committed" {
+		t.Fatalf("record first review on migrated home: %+v, %v", report, err)
+	}
+}
+
 func TestReviewParsedSourceReplacementDoesNotStrandRecovery(t *testing.T) {
 	h, s, a := reviewCommitFixture(t)
 	path := filepath.Join(t.TempDir(), "review.yaml")

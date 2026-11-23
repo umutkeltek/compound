@@ -106,7 +106,7 @@ func applyReview(homePath string, store *mem.Store, request Review, sourcePath, 
 		}
 		return settleReview(homePath, snapshot, ref)
 	}
-	if !os.IsNotExist(err) {
+	if !errors.Is(err, os.ErrNotExist) {
 		return reviewRecovery(report, err)
 	}
 	// Legacy rows remain historical telemetry. Without a frozen operation they
