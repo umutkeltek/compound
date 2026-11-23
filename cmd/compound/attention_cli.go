@@ -88,17 +88,18 @@ func cmdAttention(args []string) {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
-	report := attention.Build(attentionSources(attention.Inputs{
-		Reviews:   &reviews,
-		Workbench: &workbench,
-		Executors: &executors,
-		Activity:  activityAttentionInput(homePath, &workbench, now),
-		Work:      attentionWorkLookup{store: store},
-	}, homePath, now), now)
 	questions, err := operatornotice.ReadPhoneQuestions(homePath, now)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "warning: phone questions not read:", err)
 	}
+	report := attention.Build(attentionSources(attention.Inputs{
+		Reviews:               &reviews,
+		Workbench:             &workbench,
+		Executors:             &executors,
+		Activity:              activityAttentionInput(homePath, &workbench, now),
+		Work:                  attentionWorkLookup{store: store},
+		OperatorQuestionItems: askedPhoneItems(questions),
+	}, homePath, now), now)
 	questions = liveAttentionPhoneQuestions(report, questions)
 	presentAttentionPhoneQuestions(&report, questions)
 	if jsonOut {
@@ -136,6 +137,17 @@ func cmdAttention(args []string) {
 		return
 	}
 	printAttentionTextWithReceiptOnlyGrade(report, receiptOnlyGrade)
+}
+
+// askedPhoneItems names the items with an open or issued phone question.
+func askedPhoneItems(questions []operatornotice.PhoneView) []string {
+	var out []string
+	for _, q := range questions {
+		if q.Status == "open" || q.Status == "issued" {
+			out = append(out, q.ItemID)
+		}
+	}
+	return out
 }
 
 func liveAttentionPhoneQuestions(report attention.Report, questions []operatornotice.PhoneView) []operatornotice.PhoneView {
@@ -209,8 +221,15 @@ func presentAttentionPhoneQuestions(report *attention.Report, questions []operat
 		if group.Action != nil && group.Action.Kind != attention.ActionCopyOnly {
 			report.Counts.ActionableNow--
 		}
-		// A batch action belongs to its original membership.
-		group.Action = nil
+		// A one-click batch action belongs to its original membership, so the
+		// remainder keeps it only as a copy-only next step that asks for
+		// confirmation. It never runs on the narrower set by one click.
+		if group.Action != nil {
+			action := *group.Action
+			action.Argv = append([]string{}, group.Action.Argv...)
+			action.Kind, action.RequiresConfirmation = attention.ActionCopyOnly, true
+			group.Action = &action
+		}
 		groups = append(groups, group)
 		report.Counts.NeedsYouGroups++
 	}

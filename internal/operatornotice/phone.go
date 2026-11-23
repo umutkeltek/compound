@@ -158,6 +158,13 @@ func phoneTakeForRoute(homePath string, route *telegramPhoneRoute, now time.Time
 			return entries, ReturnQueueEntry{}, nil
 		}
 		e := entries[selected]
+		if route != nil {
+			// A broad scope relies on stage validation. Check the exact
+			// outgoing line again so a changed record cannot widen it.
+			if line := e.Phone.line(e.ID); utf8.RuneCountInString(line) > 420 || strings.ContainsAny(line, "\r\n\u2028\u2029") {
+				return entries, ReturnQueueEntry{}, fmt.Errorf("phone line for %s is not one line of at most 420 characters", e.ID)
+			}
+		}
 		if err := authorizePhoneForRoute(homePath, e, "issue_phone_question", true, route, now); err != nil {
 			return entries, ReturnQueueEntry{}, err
 		}
@@ -309,7 +316,7 @@ func authorizePhoneForRoute(homePath string, e ReturnQueueEntry, action string, 
 }
 
 func runPhoneCLI(homePath string, args []string, stdout, stderr io.Writer, now time.Time) int {
-	const usage = "usage: compound notice return-queue phone stage WORK ACTOR FILE | list | take [--telegram-scope SCOPE ADAPTER ITEM] | reply ID yes|no MESSAGE_ID ORIGINAL_LINE | withdraw ID ACTOR"
+	const usage = "usage: compound notice return-queue phone stage WORK ACTOR FILE | list | take [--telegram-scope SCOPE ADAPTER ITEM] | reply ID yes|no MESSAGE_ID ORIGINAL_LINE | withdraw ID ACTOR (Telegram scope v0.1 lists items; v0.2 covers every staged question until not_after)"
 	var view PhoneView
 	var err error
 	switch {
@@ -334,7 +341,7 @@ func runPhoneCLI(homePath string, args []string, stdout, stderr io.Writer, now t
 	case (len(args) == 1 || len(args) == 5 && args[1] == "--telegram-scope") && args[0] == "take":
 		if len(args) == 1 {
 			view, err = phoneTake(homePath, now)
-		} else if route, routeErr := loadTelegramPhoneRoute(args[2], args[3], args[4]); routeErr != nil {
+		} else if route, routeErr := loadTelegramPhoneRoute(args[2], args[3], args[4], now); routeErr != nil {
 			err = routeErr
 		} else {
 			view, err = phoneTakeForRoute(homePath, &route, now)

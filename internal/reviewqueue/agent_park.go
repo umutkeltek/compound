@@ -36,6 +36,13 @@ func CanAgentPark(item reviewartifact.QueueItem, groupAction *reviewartifact.Act
 		return len(item.Actions) == 1 && item.Actions[0].ID == "harness-edit.whitelist"
 	case "route-promotions":
 		return len(item.Actions) == 1 && (item.Actions[0].ID == "route_promotion_authority_review" || item.Actions[0].ID == "route_promotion_record")
+	// The owner action stays the only way to accept a candidate ruling or to
+	// approve a hypothesis. Parking records only that an agent read the
+	// evidence and declines to act on it.
+	case "decision-candidates":
+		return len(item.Actions) == 1 && item.Actions[0].ID == "plan_decision_candidate_review"
+	case "product-hypotheses":
+		return len(item.Actions) == 1 && item.Actions[0].ID == "product_hypothesis_approve"
 	default:
 		return false
 	}

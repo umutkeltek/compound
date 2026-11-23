@@ -93,6 +93,10 @@ type Inputs struct {
 	// Work reads the current state of work an answer named (see
 	// outcomes.go). Nil leaves those states unknown.
 	Work WorkLookup
+	// OperatorQuestionItems are items with an open or issued phone question.
+	// He was asked about them directly, so they stay under needs_you even
+	// when an agent task also names them.
+	OperatorQuestionItems []string
 }
 
 // ActivityDayInput carries one day's pre-computed unaccounted activity blocks (from
@@ -303,7 +307,7 @@ func Build(in Inputs, now time.Time) Report {
 		report.Counts.FallbackGroups = fallbackGroupCount(*in.Reviews)
 	}
 	if in.Workbench != nil {
-		report.Groups = append(report.Groups, groupsFromWorkbench(*in.Workbench, now)...)
+		report.Groups = append(report.Groups, groupsFromWorkbench(*in.Workbench, in.OperatorQuestionItems, now)...)
 	}
 	if in.Executors != nil {
 		report.Groups = append(report.Groups, groupsFromExecutors(*in.Executors, now)...)
@@ -509,7 +513,7 @@ func groupsFromReviews(report reviewartifact.QueueReport, now time.Time) []Group
 	return out
 }
 
-func groupsFromWorkbench(report work.WorkbenchReport, now time.Time) []Group {
+func groupsFromWorkbench(report work.WorkbenchReport, operatorQuestionItems []string, now time.Time) []Group {
 	freshness := Freshness{GeneratedAt: firstNonEmpty(report.GeneratedAt, now.UTC().Format(time.RFC3339)), Source: SourceWorkbench}
 	var out []Group
 	canMove := filterWorkbenchItems(report.Open, func(item work.WorkbenchItem) bool {
@@ -539,12 +543,52 @@ func groupsFromWorkbench(report work.WorkbenchReport, now time.Time) []Group {
 	// it. Blocked work waits on something outside him (another item, an
 	// account, a device) and moves to its own visible group below, unless the
 	// work itself says it needs the operator.
+	//
+	// A held item whose next step is an open agent task is not his to answer.
+	// It is listed under watching with the owning task named, unless he was
+	// asked about it directly (an open phone question keeps it with him).
+	agentNext := workbenchHeldAgentNext(report.Open, operatorQuestionItems)
 	blocked := filterWorkbenchItems(report.Open, func(item work.WorkbenchItem) bool {
 		if workbenchItemWaitsOnOthers(item) {
 			return false
 		}
+		if _, ok := agentNext[item.WorkID]; ok {
+			return false
+		}
 		return item.State == "held" || item.State == "blocked" || (workbenchItemCanMove(item) && workbenchItemNeedsOperator(item))
 	})
+	if held := filterWorkbenchItems(report.Open, func(item work.WorkbenchItem) bool {
+		_, ok := agentNext[item.WorkID]
+		return ok
+	}); len(held) > 0 {
+		refs := make([]ItemRef, 0, len(held))
+		reasons := make([]string, 0, len(held))
+		for _, item := range held {
+			next := agentNext[item.WorkID]
+			refs = append(refs, ItemRef{
+				ID:      item.WorkID,
+				Title:   "Next step is agent work " + next.WorkID,
+				Context: next.Owner,
+				Ref:     "work:" + next.WorkID,
+			})
+			reasons = append(reasons, item.WorkID+" -> "+next.WorkID+" ("+next.Owner+")")
+		}
+		out = append(out, Group{
+			Key:             "workbench:held-agent-next",
+			Area:            "workbench-held-agent-next",
+			Band:            BandWatching,
+			Source:          SourceWorkbench,
+			Kind:            KindWaitingOnOthers,
+			Count:           len(held),
+			OperatorSummary: plural(len(held), "held work item waits on an open agent task, not on you.", "held work items wait on open agent tasks, not on you."),
+			OperatorUnlock:  "Nothing is needed from you now. The named task's owner continues it; the hold stays until that owner settles it.",
+			OldestCreatedAt: oldestWorkbenchItemTime(held, freshness.GeneratedAt),
+			TerminalReason:  strings.Join(reasons, "; "),
+			ItemIDs:         workbenchItemIDs(held),
+			Items:           refs,
+			Freshness:       freshness,
+		})
+	}
 	if len(blocked) > 0 {
 		blastRadius, reversibility := workbenchGateRisk(blocked)
 		out = append(out, Group{
@@ -1241,6 +1285,62 @@ func workbenchItemNamesOperator(item work.WorkbenchItem) bool {
 // need. The owner's own state split decides it (held is the operator's valve;
 // blocked waits on a dependency), and any signal that the work needs him keeps
 // it his: the same signals that gate ready work (workbenchItemNamesOperator).
+// workbenchHeldAgentNext maps each held or blocked item to the open agent
+// task that carries its next step: a task in ready, claimed, running or
+// verifying that names the item's exact work id in its success predicate or
+// canonical surface and does not itself need the operator. The first such
+// task in workbench order wins. Items with a phone question are left out.
+func workbenchHeldAgentNext(open []work.WorkbenchItem, operatorQuestionItems []string) map[string]work.WorkbenchItem {
+	asked := map[string]bool{}
+	for _, id := range operatorQuestionItems {
+		asked[id] = true
+	}
+	out := map[string]work.WorkbenchItem{}
+	for _, item := range open {
+		if (item.State != "held" && item.State != "blocked") || asked[item.WorkID] {
+			continue
+		}
+		for _, next := range open {
+			switch next.State {
+			case "ready", "claimed", "running", "verifying":
+			default:
+				continue
+			}
+			if next.WorkID == item.WorkID || workbenchItemNamesOperator(next) || strings.HasPrefix(strings.TrimSpace(next.Owner), "operator") {
+				continue
+			}
+			if namesWorkID(next.SuccessPredicate, item.WorkID) || namesWorkID(next.CanonicalSurface, item.WorkID) {
+				out[item.WorkID] = next
+				break
+			}
+		}
+	}
+	return out
+}
+
+// namesWorkID reports whether text contains id as a whole token, so
+// work_a never matches inside work_a_2.
+func namesWorkID(text, id string) bool {
+	if id == "" {
+		return false
+	}
+	token := func(r byte) bool {
+		return r == '_' || r == '-' || (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
+	}
+	for start := 0; ; {
+		i := strings.Index(text[start:], id)
+		if i < 0 {
+			return false
+		}
+		i += start
+		end := i + len(id)
+		if (i == 0 || !token(text[i-1])) && (end == len(text) || !token(text[end])) {
+			return true
+		}
+		start = i + 1
+	}
+}
+
 func workbenchItemWaitsOnOthers(item work.WorkbenchItem) bool {
 	return strings.TrimSpace(item.State) == "blocked" && !workbenchItemNamesOperator(item)
 }

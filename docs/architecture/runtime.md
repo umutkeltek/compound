@@ -47,8 +47,12 @@ counts the question as actionable.
 A generic transport can take one opted-in question at a time under
 `operator_notice.phone` policy. A scoped Telegram sender uses `phone take
 --telegram-scope SCOPE ADAPTER ITEM`. Its standing grant binds the destination
-to one private chat and the digest of the reviewed scope. The scope names the
-allowed attention items and the sender's SHA-256 digest. The sender checks the
+to one private chat and the digest of the reviewed scope. A v0.1 scope names the
+allowed attention items and the sender's SHA-256 digest. A v0.2 scope names no
+items and an exact `not_after` end instead: it covers every question staged on
+the return queue (one per item, one line of at most 420 characters, checked
+again before issue) until that end, and the grant's own `expires_at` still
+applies. The sender checks the
 active scheduler destination and selects an open item from the current list.
 The trusted inbound adapter matches a direct
 reply to the exact issued text and records a choice. Normal action policy
@@ -56,9 +60,21 @@ still applies when the asking agent acts on that choice.
 
 `compound reviews resolve --agent-work WORK --by ACTOR --decision parked`
 lets the active lease holder record a reversible decision to keep the current
-route, harness surface, or capability state. The existing revision check
+route, harness surface, capability state, decision candidate or product
+hypothesis. It is decline-only: accepting a candidate or approving a
+hypothesis stays the owner's action. The existing revision check
 still applies. The resolution receipt names the agent and gives the existing
 undo command. Applying any of the proposals still goes through its owner.
+A route promotion or demotion review whose recommended level is already the
+live claim in the model-capabilities authority is filed as answered; it
+reopens when the live claim differs.
+
+In `compound attention`, a held or blocked work item whose next step is an
+open agent task (ready, claimed, running or verifying, not itself gated on the
+operator) that names the item's exact work id in its success predicate or
+canonical surface is listed under watching as `workbench-held-agent-next`,
+with the owning task named. It is counted as waiting on others, not hidden.
+An item with an open phone question stays under needs you.
 
 `compound policy import-operator-state <operator-state.json>` installs the global autonomy ceiling
 `compound://registries/operator-state` under `COMPOUND_HOME`; policy evaluation cites that authority and uses

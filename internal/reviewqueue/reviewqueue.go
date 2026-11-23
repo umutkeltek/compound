@@ -162,6 +162,7 @@ func build(homePath string, opts Options, memoWork bool) (reviewartifact.QueueRe
 	panel.AnnotateCapabilityFeedbackQueue(&report)
 	projection.AnnotateProjectionRegenerationQueue(&report)
 	routeevidence.AnnotatePromotionReviewQueue(&report)
+	routeevidence.FilePromotionsAlreadyLive(&report, homePath)
 	routeevidence.AnnotateRouteOutcomeQueue(&report)
 	sourceobs.AnnotateObservationVerdictQueue(&report)
 	rqLog("annotators_done", t0)
