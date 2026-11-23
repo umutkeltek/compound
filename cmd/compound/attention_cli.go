@@ -16,6 +16,7 @@ import (
 	"compound/internal/hookplan"
 	"compound/internal/mem"
 	"compound/internal/observation"
+	"compound/internal/operatornotice"
 	"compound/internal/policy"
 	"compound/internal/product"
 	"compound/internal/work"
@@ -94,6 +95,11 @@ func cmdAttention(args []string) {
 		Activity:  activityAttentionInput(homePath, &workbench, now),
 		Work:      attentionWorkLookup{store: store},
 	}, homePath, now), now)
+	questions, err := operatornotice.ReadPhoneQuestions(homePath, now)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "warning: phone questions not read:", err)
+	}
+	questions = liveAttentionPhoneQuestions(report, questions)
 	if jsonOut {
 		operatorAttention, err := hookplan.ReadOperatorAttention(hookplan.OperatorAttentionRequest{
 			HomePath: homePath,
@@ -105,9 +111,11 @@ func cmdAttention(args []string) {
 		payload := struct {
 			attention.Report
 			OperatorAttention hookplan.OperatorAttentionProjection `json:"operator_attention"`
+			PhoneQuestions    []operatornotice.PhoneView           `json:"phone_questions"`
 		}{
 			Report:            report,
 			OperatorAttention: operatorAttention,
+			PhoneQuestions:    questions,
 		}
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", " ")
@@ -117,11 +125,36 @@ func cmdAttention(args []string) {
 		}
 		return
 	}
+	for _, question := range questions {
+		if question.Status == "open" || question.Status == "issued" {
+			fmt.Println(question.Line)
+		} else {
+			fmt.Printf("%s %s %s\n", question.ID, question.Status, question.Answer)
+		}
+	}
 	if receiptOnlyGrade == "" {
 		printAttentionText(report)
 		return
 	}
 	printAttentionTextWithReceiptOnlyGrade(report, receiptOnlyGrade)
+}
+
+func liveAttentionPhoneQuestions(report attention.Report, questions []operatornotice.PhoneView) []operatornotice.PhoneView {
+	live := map[string]bool{}
+	for _, group := range report.Groups {
+		if group.Band == attention.BandNeedsYou && group.Source != attention.SourceMemory {
+			for _, id := range group.ItemIDs {
+				live[id] = true
+			}
+		}
+	}
+	out := make([]operatornotice.PhoneView, 0, len(questions))
+	for _, question := range questions {
+		if live[question.ItemID] && question.Status != "withdrawn" {
+			out = append(out, question)
+		}
+	}
+	return out
 }
 
 // attentionWorkLookup reads the current state of work an answer named,

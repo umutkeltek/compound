@@ -1,0 +1,335 @@
+package operatornotice
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"compound/internal/envelope"
+	"compound/internal/work"
+)
+
+const phoneRoute = "operator-direct"
+
+var phoneItemID = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,160}$`)
+var providerMessageID = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
+
+// PhoneQuestion is an explicit opt-in on one existing return-queue entry.
+// A response records a choice for the asking agent. It never executes a command
+// or stands in for an approval required by policy.
+type PhoneQuestion struct {
+	ItemID    string `json:"item_id"`
+	Question  string `json:"question"`
+	Yes       string `json:"yes"`
+	No        string `json:"no"`
+	Deadline  string `json:"deadline"`
+	Phone     bool   `json:"deliver_to_phone"`
+	Actor     string `json:"actor,omitempty"`
+	IssuedAt  string `json:"issued_at,omitempty"`
+	Answer    string `json:"answer,omitempty"`
+	Answered  string `json:"answered_at,omitempty"`
+	MessageID string `json:"message_id,omitempty"`
+	Withdrawn string `json:"withdrawn_at,omitempty"`
+}
+
+func (q PhoneQuestion) line(id string) string {
+	deadline, _ := time.Parse(time.RFC3339, q.Deadline)
+	return fmt.Sprintf("%s: %s Yes: %s No: %s No reply by %s UTC: %s Reply to this message with yes or no.",
+		id, q.Question, q.Yes, q.No, deadline.UTC().Format("02 Jan 2006 15:04"), q.No)
+}
+
+func (q PhoneQuestion) validate(now time.Time) error {
+	deadline, err := time.Parse(time.RFC3339, q.Deadline)
+	if !phoneItemID.MatchString(q.ItemID) || err != nil || !now.Before(deadline) {
+		return fmt.Errorf("a valid item id and future RFC3339 deadline are required")
+	}
+	for _, field := range []string{q.Question, q.Yes, q.No} {
+		if field == "" || strings.TrimSpace(field) != field || strings.ContainsFunc(field, unicode.IsControl) ||
+			strings.ContainsAny(field, "\u2028\u2029") {
+			return fmt.Errorf("question, yes and no must be nonempty, single-line text")
+		}
+	}
+	if !strings.HasSuffix(q.Question, "?") || strings.Count(q.Question, "?") != 1 ||
+		strings.ContainsAny(q.Yes+q.No, "?") || utf8.RuneCountInString(q.line(ReturnQueueIDFor(q.ItemID, "phone"))) > 420 {
+		return fmt.Errorf("one yes/no question and a complete phone line of at most 420 characters are required")
+	}
+	if q.Actor != "" || q.IssuedAt != "" || q.Answer != "" || q.Answered != "" || q.MessageID != "" || q.Withdrawn != "" {
+		return fmt.Errorf("phone lifecycle fields are assigned by the queue")
+	}
+	return nil
+}
+
+type PhoneView struct {
+	ID     string `json:"id"`
+	ItemID string `json:"item_id"`
+	Line   string `json:"line"`
+	Status string `json:"status"`
+	Answer string `json:"answer,omitempty"`
+}
+
+func phoneView(e ReturnQueueEntry, now time.Time) PhoneView {
+	q := e.Phone
+	v := PhoneView{ID: e.ID, ItemID: q.ItemID, Line: q.line(e.ID), Status: "open", Answer: q.Answer}
+	deadline, err := time.Parse(time.RFC3339, q.Deadline)
+	switch {
+	case q.Withdrawn != "":
+		v.Status = "withdrawn"
+	case q.Answer != "":
+		v.Status = "answered"
+	case err != nil:
+		v.Status = "invalid"
+	case !now.Before(deadline):
+		v.Status, v.Answer = "defaulted", "no"
+	case q.IssuedAt != "":
+		v.Status = "issued"
+	}
+	return v
+}
+
+func ReadPhoneQuestions(homePath string, now time.Time) ([]PhoneView, error) {
+	entries, err := readReturnQueue(homePath)
+	if err != nil {
+		return nil, err
+	}
+	var views []PhoneView
+	for _, e := range entries {
+		if e.Phone != nil {
+			views = append(views, phoneView(e, now))
+		}
+	}
+	return views, nil
+}
+
+func phoneStage(homePath, workID, actor string, q PhoneQuestion, now time.Time) (PhoneView, error) {
+	if err := q.validate(now); err != nil {
+		return PhoneView{}, err
+	}
+	q.Actor = actor
+	id := ReturnQueueIDFor(q.ItemID, "phone")
+	// The queue's normal key separates the phone choice from its existing
+	// deferred notification. Both use the same store and lock.
+	e := ReturnQueueEntry{
+		ID: id, At: now.UTC().Format(time.RFC3339), Kind: "phone", WorkID: workID,
+		Summary: q.Question, Status: ReturnQueueQueued, Phone: &q,
+	}
+	return phoneUpdate(homePath, now, func(entries []ReturnQueueEntry) ([]ReturnQueueEntry, ReturnQueueEntry, error) {
+		for _, prior := range entries {
+			if prior.ID == id {
+				return entries, ReturnQueueEntry{}, fmt.Errorf("phone question %s already exists", id)
+			}
+		}
+		if err := authorizePhone(homePath, e, "stage_phone_question", false, now); err != nil {
+			return entries, ReturnQueueEntry{}, err
+		}
+		return append(entries, e), e, nil
+	})
+}
+
+func phoneTake(homePath string, now time.Time) (PhoneView, error) {
+	return phoneUpdate(homePath, now, func(entries []ReturnQueueEntry) ([]ReturnQueueEntry, ReturnQueueEntry, error) {
+		selected := -1
+		for i, e := range entries {
+			if e.Phone == nil || e.Status != ReturnQueueQueued {
+				continue
+			}
+			state := phoneView(e, now).Status
+			if state == "issued" {
+				return entries, ReturnQueueEntry{}, nil
+			}
+			if e.Phone.Phone && state == "open" && selected == -1 {
+				selected = i
+			}
+		}
+		if selected == -1 {
+			return entries, ReturnQueueEntry{}, nil
+		}
+		e := entries[selected]
+		if err := authorizePhone(homePath, e, "issue_phone_question", true, now); err != nil {
+			return entries, ReturnQueueEntry{}, err
+		}
+		// Record before returning the text. An uncertain delivery never
+		// resends automatically. The deadline releases the slot.
+		e.Phone.IssuedAt = now.UTC().Format(time.RFC3339)
+		return entries, e, nil
+	})
+}
+
+func phoneAnswer(homePath, id, answer, messageID, originalLine string, now time.Time) (PhoneView, error) {
+	if (answer != "yes" && answer != "no") || !providerMessageID.MatchString(messageID) {
+		return PhoneView{}, fmt.Errorf("an exact yes or no and provider message id are required")
+	}
+	return phoneFindUpdate(homePath, id, now, func(e ReturnQueueEntry) (bool, error) {
+		q := e.Phone
+		if originalLine != q.line(id) {
+			return false, fmt.Errorf("reply does not match the issued question")
+		}
+		if q.Answer == answer && q.MessageID == messageID {
+			return false, nil
+		}
+		if e.Status != ReturnQueueQueued || phoneView(e, now).Status != "issued" {
+			return false, fmt.Errorf("question is not open for a reply")
+		}
+		if err := authorizePhone(homePath, e, "record_phone_answer", false, now); err != nil {
+			return false, err
+		}
+		q.Answer, q.Answered, q.MessageID = answer, now.UTC().Format(time.RFC3339), messageID
+		return true, nil
+	})
+}
+
+func phoneWithdraw(homePath, id, actor string, now time.Time) (PhoneView, error) {
+	return phoneFindUpdate(homePath, id, now, func(e ReturnQueueEntry) (bool, error) {
+		if actor != e.Phone.Actor || e.Phone.Answer != "" {
+			return false, fmt.Errorf("only the asker can withdraw an unanswered question")
+		}
+		if e.Phone.Withdrawn != "" {
+			return false, nil
+		}
+		if err := authorizePhone(homePath, e, "withdraw_phone_question", false, now); err != nil {
+			return false, err
+		}
+		e.Phone.Withdrawn = now.UTC().Format(time.RFC3339)
+		return true, nil
+	})
+}
+
+func phoneUpdate(homePath string, now time.Time, update func([]ReturnQueueEntry) ([]ReturnQueueEntry, ReturnQueueEntry, error)) (PhoneView, error) {
+	var view PhoneView
+	err := withReturnQueueLock(homePath, func() error {
+		entries, err := readReturnQueue(homePath)
+		if err != nil {
+			return err
+		}
+		entries, entry, err := update(entries)
+		if err != nil || entry.Phone == nil {
+			return err
+		}
+		view = phoneView(entry, now)
+		return writeReturnQueue(homePath, entries)
+	})
+	return view, err
+}
+
+func phoneFindUpdate(homePath, id string, now time.Time, update func(ReturnQueueEntry) (bool, error)) (PhoneView, error) {
+	var view PhoneView
+	err := withReturnQueueLock(homePath, func() error {
+		entries, err := readReturnQueue(homePath)
+		if err != nil {
+			return err
+		}
+		for _, e := range entries {
+			if e.ID == id && e.Phone != nil {
+				changed, err := update(e)
+				if err != nil {
+					return err
+				}
+				view = phoneView(e, now)
+				if changed {
+					return writeReturnQueue(homePath, entries)
+				}
+				return nil
+			}
+		}
+		return fmt.Errorf("no phone question %s", id)
+	})
+	return view, err
+}
+
+func authorizePhone(homePath string, e ReturnQueueEntry, action string, external bool, now time.Time) error {
+	store, err := work.Open(homePath)
+	if err != nil {
+		return err
+	}
+	intentAt := now
+	if external {
+		// A refused claim may be authorized through the standard exact-action
+		// door. Retrying must refer to the same immutable proposal.
+		intentAt, err = time.Parse(time.RFC3339, e.At)
+		if err != nil {
+			return fmt.Errorf("invalid phone question creation time: %w", err)
+		}
+	}
+	intent := envelope.ActionIntent{
+		Header: envelope.Header{
+			SchemaVersion: envelope.SVActionIntent,
+			ID:            noticeActionID(e.WorkID, phoneRoute, action+"\x00"+e.Phone.line(e.ID), intentAt),
+			CreatedAt:     intentAt.UTC().Format(time.RFC3339),
+			Producer:      envelope.Producer{Kind: "cli", Name: "compound"},
+			IDs:           envelope.IDs{WorkID: e.WorkID},
+			Authority:     envelope.Authority{SourceClass: "runtime", Status: "current"},
+			Privacy:       "private",
+			Risk:          "tier1",
+			Uncertainty:   envelope.Uncertainty{Level: "known"},
+		},
+		Actor: e.Phone.Actor, Capability: "operator_notice.phone", Action: action,
+		Target:        envelope.ActionTarget{Kind: "operator_phone_question", ID: e.ID},
+		MutationClass: "local_reversible", Reversibility: "easy", BlastRadius: "local",
+		Preview: action + " " + e.ID, RollbackPlan: "withdraw unanswered question through its return-queue entry",
+	}
+	if external {
+		intent.Target = envelope.ActionTarget{Kind: "transport", ID: phoneRoute}
+		intent.Destination = phoneRoute
+		intent.MutationClass, intent.Reversibility = "external_side_effect", "irreversible"
+		intent.RollbackPlan = "withdraw the recorded choice and let the sent message expire"
+	}
+	record, err := store.EvaluateAndRecordAction(e.WorkID, intent, now)
+	if err != nil {
+		return err
+	}
+	if !record.Recorded {
+		return fmt.Errorf("phone %s refused for %s by %s (%s)", action, intent.ID, record.Decision.ID, record.Decision.Outcome)
+	}
+	return nil
+}
+
+func runPhoneCLI(homePath string, args []string, stdout, stderr io.Writer, now time.Time) int {
+	const usage = "usage: compound notice return-queue phone stage WORK ACTOR FILE | list | take | reply ID yes|no MESSAGE_ID ORIGINAL_LINE | withdraw ID ACTOR"
+	var view PhoneView
+	var err error
+	switch {
+	case len(args) == 1 && args[0] == "list":
+		var views []PhoneView
+		views, err = ReadPhoneQuestions(homePath, now)
+		if err == nil {
+			if views == nil {
+				views = []PhoneView{}
+			}
+			return writeJSON(stdout, stderr, views)
+		}
+	case len(args) == 4 && args[0] == "stage":
+		var data []byte
+		data, err = os.ReadFile(args[3])
+		if err == nil {
+			var question PhoneQuestion
+			if err = json.Unmarshal(data, &question); err == nil {
+				view, err = phoneStage(homePath, args[1], args[2], question, now)
+			}
+		}
+	case len(args) == 1 && args[0] == "take":
+		view, err = phoneTake(homePath, now)
+		if err == nil {
+			if view.ID != "" {
+				fmt.Fprintln(stdout, view.Line)
+			}
+			return 0
+		}
+	case len(args) == 5 && args[0] == "reply":
+		view, err = phoneAnswer(homePath, args[1], args[2], args[3], args[4], now)
+	case len(args) == 3 && args[0] == "withdraw":
+		view, err = phoneWithdraw(homePath, args[1], args[2], now)
+	default:
+		fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	return writeJSON(stdout, stderr, view)
+}

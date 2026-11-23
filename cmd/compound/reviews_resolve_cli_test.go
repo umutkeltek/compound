@@ -16,6 +16,7 @@ import (
 	"compound/internal/home"
 	"compound/internal/reviewartifact"
 	"compound/internal/routeevidence"
+	"compound/internal/work"
 )
 
 const reviewsResolveCLISubprocessEnv = "COMPOUND_REVIEWS_RESOLVE_CLI_SUBPROCESS"
@@ -409,6 +410,56 @@ func TestReviewsResolveFreshOwnerActionWritesNeitherSidecarNorReceipt(t *testing
 	assertReviewsResolveHomeUnchanged(t, before, homePath)
 }
 
+func TestReviewsResolveAgentParkKeepsRouteAuthorityAndIsUndoable(t *testing.T) {
+	homePath := initReviewsResolveCLIHome(t)
+	store, err := work.Open(homePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := store.Create(work.CreateInput{Owner: "agent", State: "ready", SuccessPredicate: "Review a route proposal"}, cliTestNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Claim(w.ID, "agent", cliTestNow); err != nil {
+		t.Fatal(err)
+	}
+	const itemID = "route_promotion_resolve_fixture"
+	revision := reviewResolveRevisionFor(t, homePath, "route-promotions", itemID)
+	args := []string{
+		"resolve", "--item", itemID, "--area", "route-promotions",
+		"--expected-revision", revision, "--decision", "parked",
+		"--reason", "keep the current route until fresh holdout evidence supports a change",
+		"--agent-work", w.ID, "--json", "--by",
+	}
+	before := snapshotReviewsResolveHome(t, homePath)
+	if code, output := runReviewsResolveCLI(t, homePath, append(args, "other-agent")...); code == 0 {
+		t.Fatalf("parking without the lease succeeded: %s", output)
+	}
+	assertReviewsResolveHomeUnchanged(t, before, homePath)
+	if code, output := runReviewsResolveCLI(t, homePath, append(args, "agent")...); code != 0 {
+		t.Fatalf("parking with the lease failed: %s", output)
+	}
+	queue, err := buildReviewQueueReport(homePath, "route-promotions", false)
+	if err != nil || len(queue.Items) != 1 || queue.Items[0].Band != reviewartifact.BandFiled ||
+		queue.Items[0].Resolution == nil || queue.Items[0].Resolution.Actor != "agent" {
+		t.Fatalf("parked review = %+v (%v)", queue.Items, err)
+	}
+	after := snapshotReviewsResolveHome(t, homePath)
+	for _, file := range []string{"registries/route-authority-sentinel.json", "reviews/route-promotions/" + itemID + ".json"} {
+		if before[file] == "" || before[file] != after[file] {
+			t.Fatalf("agent parking changed %s", file)
+		}
+	}
+	if code, output := runReviewsResolveCLI(t, homePath, "resolve", "--item", itemID, "--undo",
+		"--reason", "a new measurement is available"); code != 0 {
+		t.Fatalf("undo failed: %s", output)
+	}
+	queue, err = buildReviewQueueReport(homePath, "route-promotions", false)
+	if err != nil || len(queue.Items) != 1 || len(queue.Items[0].Actions) != 1 || queue.Items[0].Resolution != nil {
+		t.Fatalf("owner action after undo = %+v (%v)", queue.Items, err)
+	}
+}
+
 func TestReviewResolutionGroupHasActionRejectsMatchingGroupOnlyAction(t *testing.T) {
 	t.Parallel()
 	item := reviewartifact.QueueItem{Area: "parity", ID: "parity_group_member"}
@@ -417,13 +468,13 @@ func TestReviewResolutionGroupHasActionRejectsMatchingGroupOnlyAction(t *testing
 		ItemIDs:         []string{"parity_group_member"},
 		SafeBatchAction: &reviewartifact.Action{ID: "group_owner_action"},
 	}}
-	if !reviewResolutionGroupHasAction(groups, item) {
+	if reviewResolutionGroupAction(groups, item) == nil {
 		t.Fatal("matching group-only safe_batch_action was not detected")
 	}
-	if reviewResolutionGroupHasAction(groups, reviewartifact.QueueItem{Area: "parity", ID: "other"}) {
+	if reviewResolutionGroupAction(groups, reviewartifact.QueueItem{Area: "parity", ID: "other"}) != nil {
 		t.Fatal("group action matched an unrelated item")
 	}
-	if reviewResolutionGroupHasAction(groups, reviewartifact.QueueItem{Area: "source", ID: item.ID}) {
+	if reviewResolutionGroupAction(groups, reviewartifact.QueueItem{Area: "source", ID: item.ID}) != nil {
 		t.Fatal("group action matched an unrelated area")
 	}
 }

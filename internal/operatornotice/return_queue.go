@@ -66,19 +66,20 @@ const awayHoldReasonPrefix = "operator_away_until:"
 
 // ReturnQueueEntry is one line of operator/return-queue.jsonl.
 type ReturnQueueEntry struct {
-	ID              string    `json:"id"`
-	At              string    `json:"at"`
-	LastSeen        string    `json:"last_seen,omitempty"`
-	Kind            string    `json:"kind"`
-	WorkID          string    `json:"work_id"`
-	HoldID          string    `json:"hold_id,omitempty"`
-	Summary         string    `json:"summary"`
-	DecideCommand   string    `json:"decide_command"`
-	PresenceThrough string    `json:"presence_through"`
-	Status          string    `json:"status"`
-	AckedAt         string    `json:"acked_at,omitempty"`
-	AckedBy         string    `json:"acked_by,omitempty"`
-	Hold            *WorkHold `json:"work_hold,omitempty"`
+	ID              string         `json:"id"`
+	At              string         `json:"at"`
+	LastSeen        string         `json:"last_seen,omitempty"`
+	Kind            string         `json:"kind"`
+	WorkID          string         `json:"work_id"`
+	HoldID          string         `json:"hold_id,omitempty"`
+	Summary         string         `json:"summary"`
+	DecideCommand   string         `json:"decide_command"`
+	PresenceThrough string         `json:"presence_through"`
+	Status          string         `json:"status"`
+	AckedAt         string         `json:"acked_at,omitempty"`
+	AckedBy         string         `json:"acked_by,omitempty"`
+	Hold            *WorkHold      `json:"work_hold,omitempty"`
+	Phone           *PhoneQuestion `json:"phone,omitempty"`
 }
 
 // WorkHold records what the governed hold did for the entry's work item.
@@ -303,7 +304,8 @@ func sortOldestFirst(entries []ReturnQueueEntry) {
 
 const returnQueueUsage = "usage: compound notice return-queue list [--json] [--home P]\n" +
 	"       compound notice return-queue show <id> [--home P]\n" +
-	"       compound notice return-queue ack <id> --by <actor> [--home P]"
+	"       compound notice return-queue ack <id> --by <actor> [--home P]\n" +
+	"       compound notice return-queue phone stage|list|take|reply|withdraw"
 
 func runReturnQueueCLI(homePath string, args []string, stdout, stderr io.Writer, now time.Time) int {
 	if len(args) == 0 {
@@ -311,6 +313,8 @@ func runReturnQueueCLI(homePath string, args []string, stdout, stderr io.Writer,
 		return 2
 	}
 	switch args[0] {
+	case "phone":
+		return runPhoneCLI(homePath, args[1:], stdout, stderr, now)
 	case "list":
 		jsonOut := false
 		for _, a := range args[1:] {
@@ -404,6 +408,9 @@ func ackReturnQueue(homePath, id, by string, now time.Time) (ReturnQueueEntry, e
 		for i := range entries {
 			if entries[i].ID != id {
 				continue
+			}
+			if entries[i].Phone != nil {
+				return fmt.Errorf("phone questions close by reply, withdrawal, or their deadline")
 			}
 			if entries[i].Status != ReturnQueueAcked {
 				entries[i].Status = ReturnQueueAcked

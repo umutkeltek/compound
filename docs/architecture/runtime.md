@@ -37,6 +37,23 @@ cycle. Omitted groups remain ledger-visible and are not re-presented in that
 cycle; authoritative counts and review state stay in `compound attention`.
 This is decision compression, not hidden approval or deletion.
 
+An agent holding a work lease can stage a phone question with
+`compound notice return-queue phone stage WORK ACTOR FILE`. The private JSON
+file names the attention item and gives one question, a consequence for each
+answer, and an exact deadline. The no consequence is also the default. The
+queue retains the answer and deadline for the asking agent. `compound attention`
+shows staged questions alongside their live items and retains the source counts.
+A transport can take at most one opted-in question at a time under the
+`operator_notice.phone` policy. Its trusted inbound adapter matches a direct
+reply to the exact issued text and records a choice. Normal action policy
+still applies when the asking agent acts on that choice.
+
+`compound reviews resolve --agent-work WORK --by ACTOR --decision parked`
+lets the active lease holder record a reversible decision to keep the current
+route, harness surface, or capability state. The existing revision check
+still applies. The resolution receipt names the agent and gives the existing
+undo command. Applying any of the proposals still goes through its owner.
+
 `compound policy import-operator-state <operator-state.json>` installs the global autonomy ceiling
 `compound://registries/operator-state` under `COMPOUND_HOME`; policy evaluation cites that authority and uses
 it as a ceiling, not a bypass for public, spend, destructive, or security holds.
