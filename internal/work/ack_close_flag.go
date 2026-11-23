@@ -25,12 +25,33 @@ func verificationRejectedOutcomeCompatible(w envelope.WorkEnvelope, ra runattemp
 	return false
 }
 
+// failedAckOutcomeCompatible consumes only the exact sealed closing receipt
+// loaded by the doctor, mirroring verificationRejectedOutcomeCompatible for
+// the acknowledge-failed door: a terminal failed attempt acknowledged on a
+// completed close. The receipt's `failed_ack:` proof ref — written by the
+// close gate, which already required a succeeded executed sibling — is the
+// only accepted evidence; the doctor never re-derives it from status alone.
+func failedAckOutcomeCompatible(w envelope.WorkEnvelope, ra runattempt.RunAttempt, closing exactTerminalClose) bool {
+	if w.State != "completed" || ra.Status != runattempt.StatusFailed || ra.WorkID != w.ID ||
+		closing.Receipt.Outcome != "completed" || closing.Receipt.IDs.WorkID != w.ID {
+		return false
+	}
+	prefix := "failed_ack:" + ra.ID + ":"
+	for _, ref := range closing.Receipt.ProofRefs {
+		if strings.HasPrefix(ref, prefix) && strings.TrimSpace(strings.TrimPrefix(ref, prefix)) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // ParseAcknowledgeAbandonedFlagPairs scans args linearly for
-// --acknowledge-abandoned or --verification-rejected ratt_X --reason R
+// --acknowledge-abandoned, --acknowledge-failed or --verification-rejected
+// ratt_X --reason R
 // pairs and returns one
 // caller-owned terminalization reservation per pair. The reason is required
-// and is later stamped on the receipt as `abandon_ack:<id>:<reason>` or
-// `verification_rejected:<id>:<reason>` so the
+// and is later stamped on the receipt as `abandon_ack:<id>:<reason>`,
+// `failed_ack:<id>:<reason>` or `verification_rejected:<id>:<reason>` so the
 // operator-visible audit carries the explicit acknowledgement (see
 // buildRunAttemptTerminalizationPlans). Refused if --acknowledge-abandoned
 // is present without a following ratt_ id, or if the --reason paired with
@@ -50,11 +71,11 @@ func ParseAcknowledgeAbandonedFlagPairs(args []string, stealReason string) ([]Ru
 	var out []RunAttemptTerminalizationRequest
 	boundedReasons := false
 	for _, arg := range args {
-		boundedReasons = boundedReasons || arg == "--verification-rejected"
+		boundedReasons = boundedReasons || arg == "--verification-rejected" || arg == "--acknowledge-failed"
 	}
 	for i := 0; i < len(args); i++ {
 		flag := args[i]
-		if flag != "--acknowledge-abandoned" && flag != "--verification-rejected" {
+		if flag != "--acknowledge-abandoned" && flag != "--verification-rejected" && flag != "--acknowledge-failed" {
 			continue
 		}
 		if i+1 >= len(args) {
@@ -69,7 +90,7 @@ func ParseAcknowledgeAbandonedFlagPairs(args []string, stealReason string) ([]Ru
 		// whose R is not itself a flag (so the value can carry colons).
 		reason := ""
 		for j := i + 1; j+1 < len(args); j++ {
-			if boundedReasons && (args[j] == "--acknowledge-abandoned" || args[j] == "--verification-rejected") {
+			if boundedReasons && (args[j] == "--acknowledge-abandoned" || args[j] == "--verification-rejected" || args[j] == "--acknowledge-failed") {
 				break
 			}
 			if args[j] == "--reason" {
@@ -86,6 +107,9 @@ func ParseAcknowledgeAbandonedFlagPairs(args []string, stealReason string) ([]Ru
 		owner, status := runattempt.TerminalizationOwnerWorkAcknowledgeAbandoned, runattempt.StatusAbandoned
 		if flag == "--verification-rejected" {
 			owner, status = runattempt.TerminalizationOwnerWorkVerificationRejected, runattempt.StatusSucceeded
+		}
+		if flag == "--acknowledge-failed" {
+			owner, status = runattempt.TerminalizationOwnerWorkAcknowledgeFailed, runattempt.StatusFailed
 		}
 		out = append(out, RunAttemptTerminalizationRequest{
 			RunAttemptID: id,

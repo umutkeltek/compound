@@ -137,6 +137,14 @@ const (
 	// TerminalizationOwnerWorkVerificationRejected acknowledges successful
 	// execution rejected by verification. It never rewrites the RunAttempt.
 	TerminalizationOwnerWorkVerificationRejected = "work.close.verification_rejected"
+	// TerminalizationOwnerWorkAcknowledgeFailed is the work.close
+	// caller-owned acknowledgement of an ALREADY-terminal failed RunAttempt
+	// on a completed close (close-gate-recovery door, forked retry lineage
+	// work_fbf84897c61a). The attempt's status is NOT rewritten; the receipt
+	// carries `failed_ack:<id>:<reason>`. Legal only when the work also has
+	// a succeeded executed attempt, so it can never paper over a work whose
+	// battery never verified.
+	TerminalizationOwnerWorkAcknowledgeFailed = "work.close.ack_failed"
 )
 
 // TerminalizationIntent is the immutable prepare half of RunAttempt
@@ -175,7 +183,7 @@ func (in TerminalizationIntent) Validate() error {
 		return fmt.Errorf("terminalization intent schema_version = %q, want %q", in.SchemaVersion, TerminalizationIntentSchemaVersion)
 	}
 	switch in.Owner {
-	case TerminalizationOwnerWorkClose, TerminalizationOwnerWorkSupersede, TerminalizationOwnerPanelApply, TerminalizationOwnerWorkAcknowledgeAbandoned:
+	case TerminalizationOwnerWorkClose, TerminalizationOwnerWorkSupersede, TerminalizationOwnerPanelApply, TerminalizationOwnerWorkAcknowledgeAbandoned, TerminalizationOwnerWorkAcknowledgeFailed:
 	default:
 		return fmt.Errorf("terminalization intent owner %q is unsupported", in.Owner)
 	}

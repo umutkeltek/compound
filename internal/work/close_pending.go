@@ -333,6 +333,10 @@ func closePendingRequests(authority closePendingAuthority) (map[string]RunAttemp
 			request.TargetStatus != runattempt.StatusAbandoned {
 			return nil, fmt.Errorf("frozen acknowledge-abandoned request %s targets %s", request.RunAttemptID, request.TargetStatus)
 		}
+		if request.Owner == runattempt.TerminalizationOwnerWorkAcknowledgeFailed &&
+			request.TargetStatus != runattempt.StatusFailed {
+			return nil, fmt.Errorf("frozen acknowledge-failed request %s targets %s", request.RunAttemptID, request.TargetStatus)
+		}
 		if _, duplicate := requests[request.RunAttemptID]; duplicate {
 			return nil, fmt.Errorf("frozen RunAttempt terminalization duplicates %s", request.RunAttemptID)
 		}

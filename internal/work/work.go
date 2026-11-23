@@ -3094,8 +3094,9 @@ func (s *Store) buildRunAttemptTerminalizationPlans(
 	}
 	if !in.SkipRunAttemptTerminalization && len(in.RunAttemptTerminalizations) > 0 {
 		// Caller-owned terminalization is allowed WITHOUT SkipRunAttemptTerminalization
-		// only for terminal abandoned or explicitly verification-rejected
-		// succeeded attempts. Both doors acknowledge rather than rewrite.
+		// only for terminal abandoned, terminal failed (acknowledge-failed) or
+		// explicitly verification-rejected succeeded attempts. All three doors
+		// acknowledge rather than rewrite.
 		// Non-terminal targets still require SkipRunAttemptTerminalization so the
 		// gate owns the terminalization of bound attempts.
 		store := s.runAttempts()
@@ -3106,6 +3107,9 @@ func (s *Store) buildRunAttemptTerminalizationPlans(
 			}
 			if strings.TrimSpace(req.Owner) == runattempt.TerminalizationOwnerWorkVerificationRejected && ra.Status == runattempt.StatusSucceeded {
 				continue // Already validated; acknowledgement never terminalizes.
+			}
+			if strings.TrimSpace(req.Owner) == runattempt.TerminalizationOwnerWorkAcknowledgeFailed && ra.Status == runattempt.StatusFailed {
+				continue // Record-only acknowledgement; validated in the gate loop below.
 			}
 			if !runattempt.IsTerminal(ra.Status) || ra.Status != runattempt.StatusAbandoned {
 				return nil, fmt.Errorf("RunAttemptTerminalizations requires SkipRunAttemptTerminalization (only acknowledge-abandoned is allowed without it)")
@@ -3133,6 +3137,13 @@ func (s *Store) buildRunAttemptTerminalizationPlans(
 		if request.Owner == runattempt.TerminalizationOwnerWorkAcknowledgeAbandoned &&
 			request.TargetStatus != runattempt.StatusAbandoned {
 			return nil, fmt.Errorf("caller terminalization %s owner %q requires target_status %q", request.RunAttemptID, request.Owner, runattempt.StatusAbandoned)
+		}
+		// acknowledge-failed mirrors it for already-terminal failed attempts;
+		// the close-time gate additionally requires a completed outcome and a
+		// succeeded executed sibling attempt before it accepts the pair.
+		if request.Owner == runattempt.TerminalizationOwnerWorkAcknowledgeFailed &&
+			request.TargetStatus != runattempt.StatusFailed {
+			return nil, fmt.Errorf("caller terminalization %s owner %q requires target_status %q", request.RunAttemptID, request.Owner, runattempt.StatusFailed)
 		}
 		requests[request.RunAttemptID] = request
 	}
@@ -3172,10 +3183,30 @@ func (s *Store) buildRunAttemptTerminalizationPlans(
 		}
 		if runattempt.IsTerminal(ra.Status) {
 			if callerOwns {
-				// Both acknowledgement owners are record-only. Verification
+				// All three acknowledgement owners are record-only. Verification
 				// rejection was validated against the exact pre-close state.
 				verificationRejected := request.Owner == runattempt.TerminalizationOwnerWorkVerificationRejected
-				if !verificationRejected && (ra.Status != runattempt.StatusAbandoned || request.TargetStatus != runattempt.StatusAbandoned) {
+				acknowledgeFailed := request.Owner == runattempt.TerminalizationOwnerWorkAcknowledgeFailed
+				if acknowledgeFailed {
+					// The failed-attempt door is narrower than the abandoned one:
+					// completed close only, exact status/target pair, and at least
+					// one succeeded executed sibling attempt on the same work, so
+					// the acknowledgement can only annotate a superseded failure,
+					// never replace the verification the close still needs.
+					if in.Outcome != "completed" || ra.Status != runattempt.StatusFailed || request.TargetStatus != runattempt.StatusFailed {
+						return nil, fmt.Errorf("caller terminalization %s owner %q requires outcome completed, terminal failed attempt and target_status failed", id, request.Owner)
+					}
+					verifiedSibling := false
+					for _, sibling := range attempts {
+						if sibling.ID != ra.ID && sibling.Status == runattempt.StatusSucceeded && runAttemptHasExecuted(sibling) {
+							verifiedSibling = true
+							break
+						}
+					}
+					if !verifiedSibling {
+						return nil, fmt.Errorf("caller terminalization %s (acknowledge-failed) requires a succeeded executed sibling attempt on work %s", id, reserved.ID)
+					}
+				} else if !verificationRejected && (ra.Status != runattempt.StatusAbandoned || request.TargetStatus != runattempt.StatusAbandoned) {
 					return nil, fmt.Errorf("caller terminalization %s targets an already-terminal attempt", id)
 				}
 				if strings.TrimSpace(request.Reason) == "" {
@@ -3194,11 +3225,14 @@ func (s *Store) buildRunAttemptTerminalizationPlans(
 				// Stamp the acknowledgement on the receipt's proof_refs so
 				// the operator-visible audit carries it (no Receipt schema
 				// change — proof refs are already the structured-evidence
-				// surface; `abandon_ack:` and `verification_rejected:`
+				// surface; `abandon_ack:`, `failed_ack:` and `verification_rejected:`
 				// document acknowledgement without rewriting execution history).
 				namespace := "abandon_ack"
 				if verificationRejected {
 					namespace = "verification_rejected"
+				}
+				if acknowledgeFailed {
+					namespace = "failed_ack"
 				}
 				receipt.ProofRefs = append(receipt.ProofRefs,
 					fmt.Sprintf("%s:%s:%s", namespace, id, strings.TrimSpace(request.Reason)))

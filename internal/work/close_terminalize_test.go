@@ -1374,3 +1374,110 @@ func TestCloseRejectsNearMissPreExecutionRefusalEvidence(t *testing.T) {
 		})
 	}
 }
+
+func TestCloseAcknowledgeFailedAllowsForkedRetryLineClose(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	id, _ := closeTerminalizeWork(t, s, "close-acknowledge-failed", fixedNow)
+
+	// A failed battery attempt whose only child is abandoned: the forked
+	// retry lineage shape — no succeeded attempt descends from it.
+	failed := attachTerminalCloseHistoryAttempt(t, s, id, "", runattempt.StatusFailed, true, fixedNow.Add(4*time.Minute))
+	abandoned := attachTerminalCloseHistoryAttempt(t, s, id, failed.ID, runattempt.StatusAbandoned, false, fixedNow.Add(5*time.Minute))
+
+	// The verified retry, deliberately NOT descending from the failed line.
+	real := attachTerminalCloseHistoryAttempt(t, s, id, "", runattempt.StatusSucceeded, true, fixedNow.Add(6*time.Minute))
+
+	// Without the acknowledgement the completed close still refuses.
+	_, err := s.Close(id, CloseInput{
+		Outcome:   "completed",
+		MoveType:  "outward_delta",
+		Summary:   "unacknowledged",
+		Changed:   true,
+		ProofRefs: []string{"check:ack-failed"},
+	}, fixedNow.Add(8*time.Minute))
+	if err == nil || !strings.Contains(err.Error(), "contradicts close outcome completed") {
+		t.Fatalf("unacknowledged close err = %v, want the contradiction refusal", err)
+	}
+
+	res, err := s.Close(id, CloseInput{
+		Outcome:   "completed",
+		MoveType:  "outward_delta",
+		Summary:   "acknowledge-failed door unblocks forked retry lineage",
+		Changed:   true,
+		ProofRefs: []string{"check:ack-failed"},
+		RunAttemptTerminalizations: []RunAttemptTerminalizationRequest{
+			{
+				RunAttemptID: failed.ID,
+				Owner:        runattempt.TerminalizationOwnerWorkAcknowledgeFailed,
+				TargetStatus: runattempt.StatusFailed,
+				Reason:       "battery died on an expired dead reservation; verified rerun exists off-line",
+			},
+			{
+				RunAttemptID: abandoned.ID,
+				Owner:        runattempt.TerminalizationOwnerWorkAcknowledgeAbandoned,
+				TargetStatus: runattempt.StatusAbandoned,
+				Reason:       "governed time-limit termination",
+			},
+		},
+	}, fixedNow.Add(10*time.Minute))
+	if err != nil {
+		t.Fatalf("acknowledge-failed close: %v", err)
+	}
+	if res.Work.State != "completed" {
+		t.Fatalf("acknowledge-failed close state = %q, want completed", res.Work.State)
+	}
+
+	attempts := runattempt.Open(s.home)
+	for wantID, wantStatus := range map[string]string{
+		failed.ID:    runattempt.StatusFailed,
+		abandoned.ID: runattempt.StatusAbandoned,
+		real.ID:      runattempt.StatusSucceeded,
+	} {
+		after, err := attempts.Get(wantID)
+		if err != nil {
+			t.Fatalf("attempt %s lookup: %v", wantID, err)
+		}
+		if after.Status != wantStatus {
+			t.Fatalf("attempt %s status = %q, want %q (acknowledge is not a rewrite)", wantID, after.Status, wantStatus)
+		}
+	}
+
+	found := false
+	wantPrefix := "failed_ack:" + failed.ID + ":"
+	for _, ref := range res.Receipt.ProofRefs {
+		if strings.HasPrefix(ref, wantPrefix) && strings.Contains(ref, "expired dead reservation") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("receipt proof_refs missing %q acknowledgement, got %v", wantPrefix, res.Receipt.ProofRefs)
+	}
+}
+
+func TestCloseAcknowledgeFailedRequiresVerifiedSibling(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	id, _ := closeTerminalizeWork(t, s, "ack-failed-no-sibling", fixedNow)
+
+	// The work's only attempt failed: an acknowledgement must not replace
+	// the verification the close still needs.
+	failed := attachTerminalCloseHistoryAttempt(t, s, id, "", runattempt.StatusFailed, true, fixedNow.Add(4*time.Minute))
+
+	_, err := s.Close(id, CloseInput{
+		Outcome:   "completed",
+		MoveType:  "outward_delta",
+		Summary:   "no verified sibling",
+		Changed:   true,
+		ProofRefs: []string{"check:ack-failed-no-sibling"},
+		RunAttemptTerminalizations: []RunAttemptTerminalizationRequest{{
+			RunAttemptID: failed.ID,
+			Owner:        runattempt.TerminalizationOwnerWorkAcknowledgeFailed,
+			TargetStatus: runattempt.StatusFailed,
+			Reason:       "cannot acknowledge away the only attempt",
+		}},
+	}, fixedNow.Add(6*time.Minute))
+	if err == nil || !strings.Contains(err.Error(), "requires a succeeded executed sibling attempt") {
+		t.Fatalf("no-sibling close err = %v, want the verified-sibling refusal", err)
+	}
+}
