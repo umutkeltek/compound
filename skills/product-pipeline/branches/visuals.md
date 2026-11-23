@@ -6,6 +6,7 @@ Load for the actual visuals task. Use the [common execution contract](../README.
 
 A store/campaign asset set or product visual is needed.
 Input: Verified product states, channel format, audience/claim, rights, localization and source assets.
+Order: UI/UX and motion polish comes first. Capture only from a build whose UI/UX audit is recorded for that build and whose findings are fixed in it or accepted with a reason; with a finding open, route to the [ui](ui.md) and [ux](ux.md) branches and stop here.
 
 ## Procedure and composition
 
