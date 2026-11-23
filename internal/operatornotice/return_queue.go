@@ -330,6 +330,9 @@ func runReturnQueueCLI(homePath string, args []string, stdout, stderr io.Writer,
 			return 1
 		}
 		sortOldestFirst(entries)
+		for i, entry := range entries {
+			entries[i].Status = returnQueueDisplayStatus(entry, now)
+		}
 		if jsonOut {
 			if entries == nil {
 				entries = []ReturnQueueEntry{}
@@ -350,6 +353,7 @@ func runReturnQueueCLI(homePath string, args []string, stdout, stderr io.Writer,
 		}
 		for _, e := range entries {
 			if e.ID == args[1] {
+				e.Status = returnQueueDisplayStatus(e, now)
 				return writeJSON(stdout, stderr, e)
 			}
 		}
@@ -428,18 +432,33 @@ func ackReturnQueue(homePath, id, by string, now time.Time) (ReturnQueueEntry, e
 	return acked, err
 }
 
+func returnQueueDisplayStatus(e ReturnQueueEntry, now time.Time) string {
+	if e.Phone != nil {
+		return phoneView(e, now).Status
+	}
+	return e.Status
+}
+
 func printReturnQueue(w io.Writer, entries []ReturnQueueEntry) {
 	if len(entries) == 0 {
 		fmt.Fprintln(w, "return queue: empty")
 		return
 	}
-	queued := 0
+	queued, acked, phone := 0, 0, 0
 	for _, e := range entries {
-		if e.Status == ReturnQueueQueued {
+		switch {
+		case e.Phone != nil:
+			phone++
+		case e.Status == ReturnQueueQueued:
 			queued++
+		default:
+			acked++
 		}
 	}
-	fmt.Fprintf(w, "return queue: %d queued, %d acked (oldest first)\n", queued, len(entries)-queued)
+	fmt.Fprintf(w, "return queue: %d queued, %d acked (oldest first)\n", queued, acked)
+	if phone > 0 {
+		fmt.Fprintf(w, "%d phone questions\n", phone)
+	}
 	for _, e := range entries {
 		fmt.Fprintf(w, "%s  %-6s  %s  work=%s  kind=%s\n    %s\n", e.ID, e.Status, e.At, e.WorkID, e.Kind, e.Summary)
 		if e.Hold != nil && e.Hold.Outcome == holdOutcomeHeld {
@@ -470,7 +489,7 @@ func RenderDoctorLines(w io.Writer, homePath string, now time.Time) {
 		} else {
 			queued, oldest := 0, ""
 			for _, e := range entries {
-				if e.Status != ReturnQueueQueued {
+				if e.Status != ReturnQueueQueued || e.Phone != nil {
 					continue
 				}
 				queued++

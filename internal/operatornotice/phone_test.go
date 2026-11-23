@@ -1,6 +1,8 @@
 package operatornotice
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -89,6 +91,21 @@ func TestPhoneQueueEnforcesAuthorityAndReadsBackOneAnswer(t *testing.T) {
 	}
 	if _, err := phoneAnswer(homePath, second.ID, "yes", "33", second.Line, fixedNow.Add(time.Hour)); err == nil {
 		t.Fatal("late answer accepted")
+	}
+	var stdout, stderr bytes.Buffer
+	if code := runReturnQueueCLI(homePath, []string{"list", "--json"}, &stdout, &stderr, fixedNow.Add(time.Hour)); code != 0 {
+		t.Fatalf("legacy queue list exit %d: %s", code, &stderr)
+	}
+	var entries []ReturnQueueEntry
+	if err := json.Unmarshal(stdout.Bytes(), &entries); err != nil || len(entries) != 3 {
+		t.Fatalf("legacy queue list presents answered or expired questions as waiting: %s (%v)", &stdout, err)
+	}
+	statuses := map[string]string{}
+	for _, entry := range entries {
+		statuses[entry.ID] = entry.Status
+	}
+	if statuses[first.ID] != "answered" || statuses[second.ID] != "defaulted" {
+		t.Fatalf("legacy queue list status = %+v", statuses)
 	}
 	if entry, err := phoneTake(homePath, fixedNow.Add(time.Hour)); err != nil || entry.ID != "" {
 		t.Fatalf("display-only question became deliverable: %+v %v", entry, err)
