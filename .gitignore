@@ -44,5 +44,12 @@ node_modules/
 __pycache__/
 *.py[cod]
 
+# Tool state dirs dropped at the repo root by product jobs run from here (asc
+# review plans, wrangler cache) — untracked, never committed. Same blocking
+# failure class as __pycache__: an unignored dir silently fails certifying
+# proof-check batteries mid-run (lived 2026-11-23, .wrangler then .asc).
+/.asc/
+/.wrangler/
+
 # Stable per-skill publication lock; lesson content remains in SKILL.md.
 .SKILL.md.lesson.lock
