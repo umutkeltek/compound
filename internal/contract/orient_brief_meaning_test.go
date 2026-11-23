@@ -307,3 +307,54 @@ func TestRuleChunksSplitALongRuleIntoSentenceGroups(t *testing.T) {
 		t.Fatalf("short rule: %q", got)
 	}
 }
+
+func TestMeaningAddsButNeverReplacesTheBestWordMatches(t *testing.T) {
+	var docs []briefDoc
+	sem := map[string]float64{}
+	query := briefTokens("archive shelf backup")
+	// Six word matches, best first; none is close in meaning.
+	for i, name := range []string{"w1", "w2", "w3", "w4", "w5", "w6"} {
+		docs = append(docs, briefDoc{key: name, title: strings.Repeat("archive shelf backup ", 6-i), text: "archive shelf backup"})
+		sem[name] = 0.1
+	}
+	// Two items that share no word but match in meaning, and filler for
+	// the meaning statistics.
+	docs = append(docs, briefDoc{key: "m1", text: "copies need a checked second place"}, briefDoc{key: "m2", text: "nothing irreplaceable is lost"})
+	sem["m1"], sem["m2"] = 0.95, 0.9
+	for i := 0; i < 30; i++ {
+		key := "f" + strings.Repeat("x", i+1)
+		docs = append(docs, briefDoc{key: key, text: "unrelated filler " + key})
+		sem[key] = 0.1 + float64(i%3)*0.01
+	}
+	opt := briefRank{minShared: 2, relative: 0.45, normalize: true}
+	words := rankBriefDocs(docs, query, opt)
+	if len(words) < 4 || words[0].key != "w1" {
+		t.Fatalf("word ranking: %v", keysOf(words))
+	}
+	out, more := wordsFirstThenMeaning(docs, query, opt, sem, briefNoteMeaningGate, 6, 2, nil)
+	got := keysOf(out)
+	for _, k := range keysOf(words[:4]) {
+		if !strings.Contains(strings.Join(got, ","), k) {
+			t.Fatalf("word match %s lost its place: %v", k, got)
+		}
+	}
+	if !strings.Contains(strings.Join(got, ","), "m1") || !strings.Contains(strings.Join(got, ","), "m2") {
+		t.Fatalf("meaning matches not added: %v", got)
+	}
+	if len(out) != 6 || more < 1 {
+		t.Fatalf("limit 6 with more left: %v more %d", got, more)
+	}
+	// Without meaning it is the word ranking alone.
+	plain, _ := wordsFirstThenMeaning(docs, query, opt, nil, briefNoteMeaningGate, 6, 2, nil)
+	if strings.Join(keysOf(plain), ",") != strings.Join(keysOf(words[:6]), ",") {
+		t.Fatalf("meaning off must equal the word ranking: %v vs %v", keysOf(plain), keysOf(words))
+	}
+}
+
+func keysOf(docs []briefDoc) []string {
+	out := make([]string, 0, len(docs))
+	for _, d := range docs {
+		out = append(out, d.key)
+	}
+	return out
+}

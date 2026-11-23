@@ -88,9 +88,11 @@ func (c MeaningConfig) Budget() time.Duration {
 }
 
 // Identity names the model and the document prefix: vectors made under a
-// different identity are never compared with this one's.
+// different identity are never compared with this one's. The server
+// address is not part of it: the same model behind another address makes
+// the same vectors.
 func (c MeaningConfig) Identity() string {
-	return strings.TrimSpace(c.Provider) + "|" + strings.TrimSpace(c.BaseURL) + "|" + strings.TrimSpace(c.Model) + "|" + c.DocPrefix
+	return strings.TrimSpace(c.Model) + "|" + c.DocPrefix
 }
 
 func (c MeaningConfig) embedder(timeout time.Duration) (breadth.EmbedderAdapter, error) {

@@ -30,8 +30,15 @@ import (
 // the brief ranks by words alone and says so in one line.
 
 const (
-	briefRuleLimit   = 3
-	briefRuleLineMax = 420
+	briefRuleLimit = 3
+	// Meaning adds, it never replaces the best word matches: of each
+	// limit, the slots below go to the best items the word ranking did
+	// not already place; the rest keep the word ranking's order. A fact
+	// the word match served before meaning match keeps its place.
+	briefNoteMeaningSlots     = 2
+	briefLessonMeaningSlots   = 1
+	briefDecisionMeaningSlots = 1
+	briefRuleLineMax          = 420
 	// ruleChunkBytes is the longest sentence group one rule item holds.
 	ruleChunkBytes = 240
 	// noteMeaningBodyBytes is how much of a note's body its vector covers.
@@ -75,13 +82,12 @@ func StartOrientBriefMeaning(homePath string, in Input) *OrientBriefMeaning {
 	return &OrientBriefMeaning{Config: cfg.Meaning, Pending: StartMeaningQuery(cfg.Meaning, briefMeaningQueryText(in))}
 }
 
-// briefMeaningQueryText is the task plus the checkout's folder name.
+// briefMeaningQueryText is the task alone. The checkout's name is left
+// out: word match already favours the checkout's notes, and a product name
+// pulls a small embedding model toward everything that names the product
+// and away from general rules ("submission only with a QA PASS").
 func briefMeaningQueryText(in Input) string {
-	text := strings.TrimSpace(in.Task)
-	if repo := filepath.Base(filepath.Clean(strings.TrimSpace(in.Cwd))); repo != "" && repo != "." && repo != string(filepath.Separator) {
-		text += " (in " + repo + ")"
-	}
-	return text
+	return strings.TrimSpace(in.Task)
 }
 
 // briefSemantic is the resolved meaning side of one brief: the index and
@@ -324,6 +330,95 @@ func briefRules(homePath string, query map[string]bool, sem briefSemantic) ([]Br
 		out = append(out, BriefMemoryItem{Ref: "rule", Text: d.text})
 	}
 	return out, 0, problems
+}
+
+// wordsFirstThenMeaning picks up to limit items: the word ranking's best
+// (limit - slots of them), up to slots items from the word plus meaning
+// ranking that the word ranking alone would not serve, then the remaining
+// word and meaning items in order. With meaning off it is the word ranking alone.
+// expand, when set, may add items to the meaning ranking (note links).
+// more counts the matching items left out.
+func wordsFirstThenMeaning(docs []briefDoc, query map[string]bool, opt briefRank, sem map[string]float64, gate float64, limit, slots int, expand func([]briefDoc) []briefDoc) ([]briefDoc, int) {
+	words := rankBriefDocs(docs, query, opt)
+	var hybrid []briefDoc
+	if len(sem) > 0 {
+		withMeaning := opt
+		withMeaning.sem, withMeaning.semGate = sem, gate
+		hybrid = rankBriefDocs(docs, query, withMeaning)
+		if expand != nil {
+			hybrid = expand(hybrid)
+		}
+	}
+	if len(hybrid) == 0 {
+		if len(words) > limit {
+			return words[:limit], len(words) - limit
+		}
+		return words, 0
+	}
+	in := map[string]bool{}
+	var wordPart, meaningPart, rest []briefDoc
+	count := func() int { return len(wordPart) + len(meaningPart) + len(rest) }
+	take := func(list *[]briefDoc, d briefDoc) bool {
+		if in[d.key] || count() >= limit {
+			return false
+		}
+		in[d.key] = true
+		*list = append(*list, d)
+		return true
+	}
+	keep := limit - slots
+	if keep < 0 {
+		keep = 0
+	}
+	for _, d := range words {
+		if len(wordPart) >= keep {
+			break
+		}
+		take(&wordPart, d)
+	}
+	// The meaning slots go to items the word ranking would not serve at
+	// all (outside its first limit): meaning adds what words miss.
+	wordServed := map[string]bool{}
+	for i, d := range words {
+		if i == limit {
+			break
+		}
+		wordServed[d.key] = true
+	}
+	for _, d := range hybrid {
+		if len(meaningPart) == slots {
+			break
+		}
+		if !wordServed[d.key] {
+			take(&meaningPart, d)
+		}
+	}
+	for _, d := range words {
+		take(&rest, d)
+	}
+	for _, d := range hybrid {
+		take(&rest, d)
+	}
+	// Interleave the best word and meaning items, so a brief cut at the
+	// size cap (lowest first) keeps the top of both.
+	out := make([]briefDoc, 0, count())
+	for i := 0; i < len(wordPart) || i < len(meaningPart); i++ {
+		if i < len(wordPart) {
+			out = append(out, wordPart[i])
+		}
+		if i < len(meaningPart) {
+			out = append(out, meaningPart[i])
+		}
+	}
+	out = append(out, rest...)
+	union := map[string]bool{}
+	for _, d := range words {
+		union[d.key] = true
+	}
+	for _, d := range hybrid {
+		union[d.key] = true
+	}
+	return out, len(union) - len(out)
 }
 
 // expandNoteLinks adds the notes linked to or from the best notes. Agents

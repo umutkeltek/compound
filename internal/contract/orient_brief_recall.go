@@ -126,6 +126,9 @@ type BriefNote struct {
 	File  string
 	Title string
 	Line  string
+	// DirOrder is the folder's place in the configured order; the brief
+	// prints one header per folder in that order.
+	DirOrder int
 }
 
 // LoadOrientBriefRecall reads the current memory view and the note folders
@@ -194,16 +197,13 @@ func briefDecisions(refs []string, claims []mem.Claim, query map[string]bool, se
 		}
 		docs = append(docs, briefDoc{key: ref, text: claim.Object, seq: claim.Seq, label: strings.TrimPrefix(ref, decisionstate.RefPrefix)})
 	}
-	ranked := rankBriefDocs(docs, query, briefRank{minShared: 2, relative: 0.5, corpus: corpus,
-		sem: sem.scores(docs, meaningKeyDecision), semGate: briefDecisionMeaningGate})
+	opt := briefRank{minShared: 2, relative: 0.5, corpus: corpus}
+	ranked, more := wordsFirstThenMeaning(docs, query, opt, sem.scores(docs, meaningKeyDecision), briefDecisionMeaningGate, orientBriefDecisionLimit, briefDecisionMeaningSlots, nil)
 	var out []BriefMemoryItem
-	for i, d := range ranked {
-		if i == orientBriefDecisionLimit {
-			return out, len(ranked) - i
-		}
+	for _, d := range ranked {
 		out = append(out, BriefMemoryItem{Ref: d.label, Text: d.text})
 	}
-	return out, 0
+	return out, more
 }
 
 // lessonDocs is one rankable item per current lesson: its text and why.
@@ -224,16 +224,13 @@ func lessonDocs(claims []mem.Claim) []briefDoc {
 
 func briefLessons(claims []mem.Claim, query map[string]bool, sem briefSemantic) ([]BriefMemoryItem, int) {
 	docs := lessonDocs(claims)
-	ranked := rankBriefDocs(docs, query, briefRank{minShared: 2, relative: 0.6, normalize: true,
-		sem: sem.scores(docs, meaningKeyLesson), semGate: briefLessonMeaningGate})
+	opt := briefRank{minShared: 2, relative: 0.6, normalize: true}
+	ranked, more := wordsFirstThenMeaning(docs, query, opt, sem.scores(docs, meaningKeyLesson), briefLessonMeaningGate, orientBriefLessonLimit, briefLessonMeaningSlots, nil)
 	var out []BriefMemoryItem
-	for i, d := range ranked {
-		if i == orientBriefLessonLimit {
-			return out, len(ranked) - i
-		}
+	for _, d := range ranked {
 		out = append(out, BriefMemoryItem{Ref: d.label, Text: d.text, AgentJudged: d.agentJudged})
 	}
-	return out, 0
+	return out, more
 }
 
 // LoadMemoryNotesConfig reads config/memory-notes.yaml. A missing file means
@@ -275,25 +272,23 @@ func briefNotes(homePath, cwd string, query map[string]bool, now time.Time, sem 
 	}
 	docs, notes, problems := readNoteDocs(dirs, now)
 	semScores := sem.scores(docs, meaningKeyNote)
-	ranked := rankBriefDocs(docs, query, briefRank{minShared: 2, relative: 0.45, normalize: true,
-		sem: semScores, semGate: briefNoteMeaningGate})
-	ranked = expandNoteLinks(ranked, docs, semScores)
-	more := 0
-	if len(ranked) > orientBriefNoteLimit {
-		ranked, more = ranked[:orientBriefNoteLimit], len(ranked)-orientBriefNoteLimit
-	}
-	out := make([]BriefNote, 0, len(ranked))
-	for _, d := range ranked {
-		out = append(out, notes[d.key])
-	}
-	// One header per folder: group by folder, best note first inside each.
+	opt := briefRank{minShared: 2, relative: 0.45, normalize: true}
+	ranked, more := wordsFirstThenMeaning(docs, query, opt, semScores, briefNoteMeaningGate, orientBriefNoteLimit, briefNoteMeaningSlots,
+		func(hybrid []briefDoc) []briefDoc { return expandNoteLinks(hybrid, docs, semScores) })
+	// Best first; the brief groups them by folder when it prints them, so a
+	// brief cut at the size cap drops the lowest-ranked note first.
 	order := map[string]int{}
 	for i, d := range dirs {
 		if _, ok := order[filepath.Clean(strings.TrimSpace(d))]; !ok {
 			order[filepath.Clean(strings.TrimSpace(d))] = i
 		}
 	}
-	sort.SliceStable(out, func(i, j int) bool { return order[out[i].Dir] < order[out[j].Dir] })
+	out := make([]BriefNote, 0, len(ranked))
+	for _, d := range ranked {
+		note := notes[d.key]
+		note.DirOrder = order[note.Dir]
+		out = append(out, note)
+	}
 	return out, more, problems
 }
 
@@ -341,13 +336,14 @@ func readNoteDocs(dirs []string, now time.Time) ([]briefDoc, map[string]BriefNot
 			key := filepath.Join(dir, name)
 			notes[key] = BriefNote{Dir: dir, File: name, Title: title, Line: line}
 			weight := noteRecencyWeight(modified, now)
+			kindWeight := 1.0
 			if h.kind == "feedback" || h.kind == "user" {
 				// A note of how to work (a rule learned from a correction)
-				// outweighs a status note of the same match.
-				weight *= noteRuleWeight
+				// outweighs a status note of the same match (meaning ranking only).
+				kindWeight = noteRuleWeight
 			}
 			// The name says what the note is about; it counts twice.
-			docs = append(docs, briefDoc{key: key, text: line, title: title + " " + strings.TrimSuffix(name, ".md"), body: h.body, seq: modified.Unix(), weight: weight,
+			docs = append(docs, briefDoc{key: key, text: line, title: title + " " + strings.TrimSuffix(name, ".md"), body: h.body, seq: modified.Unix(), weight: weight, kindWeight: kindWeight,
 				slug: strings.TrimSuffix(name, ".md"), name: h.title, links: h.links})
 		}
 	}
@@ -438,6 +434,9 @@ type briefDoc struct {
 	// the [[name]] links it holds (link expansion, notes only).
 	slug, name string
 	links      []string
+	// kindWeight multiplies the meaning-on score only (1 when zero), so the
+	// word ranking stays exactly what it was before meaning match.
+	kindWeight float64
 }
 
 // briefRank tunes rankBriefDocs. corpus, when set, is the item set the word
@@ -562,7 +561,8 @@ func rankBriefDocs(docs []briefDoc, query map[string]bool, opt briefRank) []brie
 		return (v - semMean) / semSD, true
 	}
 	type hybrid struct {
-		lex, z float64
+		lex, z  float64
+		semPass bool
 	}
 	parts := map[string]hybrid{}
 	maxLex := 0.0
@@ -613,7 +613,7 @@ func rankBriefDocs(docs []briefDoc, query map[string]bool, opt briefRank) []brie
 		}
 		d.score = lex * weight
 		if semOn {
-			parts[d.key] = hybrid{lex: lex, z: z}
+			parts[d.key] = hybrid{lex: lex, z: z, semPass: semPass}
 			if lex > maxLex {
 				maxLex = lex
 			}
@@ -637,6 +637,9 @@ func rankBriefDocs(docs []briefDoc, query map[string]bool, opt briefRank) []brie
 			if weight == 0 {
 				weight = 1
 			}
+			if out[i].kindWeight > 0 {
+				weight *= out[i].kindWeight
+			}
 			out[i].score = score * weight
 		}
 	}
@@ -653,7 +656,10 @@ func rankBriefDocs(docs []briefDoc, query map[string]bool, opt briefRank) []brie
 		floor := out[0].score * opt.relative
 		kept := out[:0]
 		for _, d := range out {
-			if d.score >= floor {
+			// An item that passed the meaning gate is kept: the gate is its
+			// admission, and its score would sit below a doc that also
+			// shares words with the task.
+			if d.score >= floor || parts[d.key].semPass {
 				kept = append(kept, d)
 			}
 		}

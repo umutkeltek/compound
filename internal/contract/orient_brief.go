@@ -97,15 +97,14 @@ func RenderOrientBrief(in OrientBriefInput) string {
 		loaded := LoadOrientBriefRecallWith(in.HomePath, in.Input, in.Pack, in.Now, in.MemoryView, in.Meaning)
 		recall = &loaded
 	}
-	body = append(body, orientBriefMemory(in.Input, in.Pack, *recall)...)
-	body = append(body, "")
-	notes := orientBriefNotes(*recall)
+	facts := body
+	memory := orientBriefMemory(in.Input, in.Pack, *recall)
+	keptNotes := len(recall.Notes)
+	notes := orientBriefNotes(recall.Notes)
 	offers := orientBriefOffers(in.Pack)
 
 	footer := orientBriefFooter(in)
 	budget := OrientBriefMaxBytes - len(footer) - 1
-	// Notes give way before the first offers do: drop the lowest-ranked
-	// notes until the facts, memory, remaining notes and offers fit.
 	size := func(lines []string) int {
 		n := 0
 		for _, line := range lines {
@@ -113,12 +112,31 @@ func RenderOrientBrief(in OrientBriefInput) string {
 		}
 		return n
 	}
-	for len(notes) > 0 && size(body)+size(notes)+1+size(offers)+1 > budget-len(orientBriefTruncatedLine)-1 {
-		notes = notes[:len(notes)-1]
-		for len(notes) > 0 && strings.HasPrefix(notes[len(notes)-1], orientBriefNotesHeader) {
-			notes = notes[:len(notes)-1]
-		}
+	over := func() bool {
+		return size(facts)+size(memory)+1+size(notes)+1+size(offers)+1 > budget-len(orientBriefTruncatedLine)-1
 	}
+	// Notes give way before the first offers do: drop the lowest-ranked
+	// notes until the facts, memory, remaining notes and offers fit. The
+	// best orientBriefNoteFloor notes hold their place while a lower
+	// memory line (a tried-and-failed item, a second lesson, a third
+	// rule) can give way instead; his decisions never give way here.
+	for keptNotes > orientBriefNoteFloor && over() {
+		keptNotes--
+		notes = orientBriefNotes(recall.Notes[:keptNotes])
+	}
+	for over() {
+		trimmed, ok := dropLowestMemoryLine(memory)
+		if !ok {
+			break
+		}
+		memory = trimmed
+	}
+	for keptNotes > 0 && over() {
+		keptNotes-- // the notes are best first: the lowest-ranked one goes
+		notes = orientBriefNotes(recall.Notes[:keptNotes])
+	}
+	body = append(body, memory...)
+	body = append(body, "")
 	if len(notes) > 0 {
 		body = append(body, notes...)
 		body = append(body, "")
@@ -317,14 +335,52 @@ func orientBriefMemory(in Input, pack envelope.ContextPack, recall OrientBriefRe
 
 // orientBriefNotes lists the matching notes per folder: the file and its
 // one-line description. The agent opens the file for the why and the how.
-func orientBriefNotes(recall OrientBriefRecall) []string {
-	if len(recall.Notes) == 0 {
+// orientBriefNoteFloor is how many of the best notes hold their place
+// against lower memory lines at the size cap.
+const orientBriefNoteFloor = 3
+
+// dropLowestMemoryLine removes the lowest-value memory line the brief may
+// give up at the size cap: the last tried-and-failed item, else the last
+// lesson while more than one is shown, else the last standing rule while
+// more than two are shown. It reports false when none may go.
+func dropLowestMemoryLine(memory []string) ([]string, bool) {
+	groups := []struct {
+		prefixes []string
+		keep     int
+	}{
+		{[]string{"- Tried before and failed:"}, 0},
+		{[]string{"- Lesson:", "- Agent-judged lesson:"}, 1},
+		{[]string{"- His standing rule:"}, 2},
+	}
+	for _, g := range groups {
+		last, count := -1, 0
+		for i, line := range memory {
+			for _, p := range g.prefixes {
+				if strings.HasPrefix(line, p) {
+					last = i
+					count++
+					break
+				}
+			}
+		}
+		if count > g.keep && last >= 0 {
+			out := append(append([]string(nil), memory[:last]...), memory[last+1:]...)
+			return out, true
+		}
+	}
+	return memory, false
+}
+
+func orientBriefNotes(ranked []BriefNote) []string {
+	if len(ranked) == 0 {
 		return nil
 	}
+	notes := append([]BriefNote(nil), ranked...)
+	sort.SliceStable(notes, func(i, j int) bool { return notes[i].DirOrder < notes[j].DirOrder })
 	home, _ := os.UserHomeDir()
 	var out []string
 	lastDir := ""
-	for _, note := range recall.Notes {
+	for _, note := range notes {
 		if note.Dir != lastDir {
 			dir := note.Dir
 			if home != "" && strings.HasPrefix(dir, home+string(filepath.Separator)) {
