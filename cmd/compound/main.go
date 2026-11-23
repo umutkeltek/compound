@@ -4030,6 +4030,38 @@ func nativePreToolUseBlockMap(reg harness.Registry) map[string]bool {
 	return out
 }
 
+// cmdMemoryMeaningIndex refreshes the brief's meaning index
+// (contract.RunMeaningIndex): only new or changed items are embedded.
+func cmdMemoryMeaningIndex(args []string) {
+	const usage = "usage: compound memory meaning-index [--json] (embed new or changed notes, lessons, decisions and standing rules for the brief's meaning match; unchanged items keep their vectors)"
+	if hasUsageFlag(args) {
+		fmt.Println(usage)
+		return
+	}
+	asJSON := len(args) == 1 && args[0] == "--json"
+	if len(args) > 1 || (len(args) == 1 && !asJSON) {
+		fmt.Fprintln(os.Stderr, usage)
+		os.Exit(2)
+	}
+	homePath, err := home.Resolve("")
+	die(err)
+	report, err := contract.RunMeaningIndex(context.Background(), homePath)
+	if asJSON {
+		printJSON(report)
+	} else {
+		fmt.Printf("meaning index: %d items, %d kept, %d embedded, %d dropped, written=%v (%.1fs) %s\n", report.Items, report.Reused, report.Embedded, report.Dropped, report.Written, report.Seconds, report.Index)
+		for _, p := range report.Problems {
+			fmt.Println("problem:", p)
+		}
+	}
+	if err != nil {
+		if !asJSON {
+			fmt.Fprintln(os.Stderr, "error:", err)
+		}
+		os.Exit(1)
+	}
+}
+
 // cmdOrient assembles ContextPack an agent orients from. The excluded list records what was not loaded and why.
 func cmdOrient(args []string) {
 	homePath, err := home.Resolve("")
@@ -4055,12 +4087,18 @@ func cmdOrient(args []string) {
 		os.Exit(2)
 	}
 	now := time.Now()
-	pack, err := materializeOrientContextPack(homePath, in, bodyBudget, now)
-	die(err)
 	if hasFlag(args, "--brief") {
-		fmt.Print(contract.RenderOrientBrief(contract.OrientBriefInput{HomePath: homePath, Input: in, Pack: pack, FullCommand: contract.OrientFullPackCommand(args), Now: now}))
+		// The query vector for meaning match is started before the pack is
+		// built, so the embedder works while the pack does; the brief then
+		// waits for it at most the configured budget.
+		meaning := contract.StartOrientBriefMeaning(homePath, in)
+		result, err := materializeOrientContextPackDetailed(homePath, in, bodyBudget, now)
+		die(err)
+		fmt.Print(contract.RenderOrientBrief(contract.OrientBriefInput{HomePath: homePath, Input: in, Pack: result.Pack, FullCommand: contract.OrientFullPackCommand(args), Now: now, MemoryView: result.MemoryView, Meaning: meaning}))
 		return
 	}
+	pack, err := materializeOrientContextPack(homePath, in, bodyBudget, now)
+	die(err)
 	printJSON(pack)
 }
 

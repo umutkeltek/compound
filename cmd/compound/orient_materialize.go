@@ -6,6 +6,7 @@ import (
 
 	"compound/internal/contract"
 	"compound/internal/envelope"
+	"compound/internal/mem"
 	"compound/internal/retrievalparity"
 )
 
@@ -44,6 +45,8 @@ var materializeBodiesForOrient = func(homePath string, pack envelope.ContextPack
 // Degraded reports whether the optional configured body source emitted any
 // degradation candidate during this materialization.
 type orientMaterializationResult struct {
+	// MemoryView is the memory read the pack used (nil when none); the brief reuses it.
+	MemoryView         *mem.CurrentView
 	Pack               envelope.ContextPack
 	EngineDependency   contract.EngineDependencyTrace
 	BodyPackUsedTokens int
@@ -111,6 +114,7 @@ func materializeOrientContextPackDetailed(
 		usedTokens = pack.BodyPack.EstimatedUsedTokens
 	}
 	return orientMaterializationResult{
+		MemoryView:         runtime.MemoryView,
 		Pack:               pack,
 		EngineDependency:   runtime.EngineDependencyTrace,
 		BodyPackUsedTokens: usedTokens,

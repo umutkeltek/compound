@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"compound/internal/envelope"
+	"compound/internal/mem"
 )
 
 // `compound orient --brief` serves the same materialized ContextPack as plain
@@ -74,8 +75,14 @@ type OrientBriefInput struct {
 	FullCommand string
 	Now         time.Time
 	// Recall is the memory the brief serves. Nil loads it from HomePath
-	// (LoadOrientBriefRecall): the current memory view and the note folders.
+	// (LoadOrientBriefRecallWith): the current memory view and the note folders.
 	Recall *OrientBriefRecall
+	// MemoryView is the memory read the pack was built from; the brief
+	// reuses it instead of reading the ledger a second time. Nil reads it.
+	MemoryView *mem.CurrentView
+	// Meaning is the task's query vector being computed (nil: word match
+	// only). See orient_brief_meaning.go.
+	Meaning *OrientBriefMeaning
 }
 
 // RenderOrientBrief returns the plain-text brief, never longer than
@@ -87,7 +94,7 @@ func RenderOrientBrief(in OrientBriefInput) string {
 	body = append(body, "")
 	recall := in.Recall
 	if recall == nil {
-		loaded := LoadOrientBriefRecall(in.HomePath, in.Input, in.Pack, in.Now)
+		loaded := LoadOrientBriefRecallWith(in.HomePath, in.Input, in.Pack, in.Now, in.MemoryView, in.Meaning)
 		recall = &loaded
 	}
 	body = append(body, orientBriefMemory(in.Input, in.Pack, *recall)...)
@@ -244,8 +251,16 @@ func orientBriefMemory(in Input, pack envelope.ContextPack, recall OrientBriefRe
 	for _, d := range recall.Decisions {
 		lines = append(lines, clipBytes(sanitizeBriefText("His decision ["+d.Ref+"]: "+d.Text), orientBriefDecisionLineMax))
 	}
+	for _, r := range recall.Rules {
+		lines = append(lines, clipBytes(sanitizeBriefText("His standing rule: "+r.Text), briefRuleLineMax))
+	}
 	for _, l := range recall.Lessons {
-		lines = append(lines, briefLine("Lesson: "+l.Text+" ["+l.Ref+"]"))
+		label := "Lesson: "
+		if l.AgentJudged {
+			// Promoted by agents under the two-judge rule, not his words.
+			label = "Agent-judged lesson: "
+		}
+		lines = append(lines, briefLine(label+l.Text+" ["+l.Ref+"]"))
 	}
 	more := recall.More
 	query := briefQueryTokens(in)
@@ -290,6 +305,9 @@ func orientBriefMemory(in Input, pack envelope.ContextPack, recall OrientBriefRe
 	}
 	for _, problem := range recall.Problems {
 		out = append(out, "- "+briefLine(problem))
+	}
+	if recall.MeaningOff != "" {
+		out = append(out, "- "+briefLine(recall.MeaningOff))
 	}
 	if more > 0 {
 		out = append(out, fmt.Sprintf("(+%d more matching memory items; `compound memory recall` or the full pack has them)", more))

@@ -89,6 +89,10 @@ func cmdMemory(args []string) {
 		fmt.Fprintln(os.Stderr, memoryUsage(""))
 		os.Exit(2)
 	}
+	if args[0] == "meaning-index" {
+		cmdMemoryMeaningIndex(args[1:]) // in main.go beside cmdOrient, the brief's owner
+		return
+	}
 	if hasUsageFlag(args) {
 		fmt.Println(memoryUsage(args[0]))
 		return

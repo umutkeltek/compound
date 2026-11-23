@@ -552,6 +552,9 @@ type RuntimeMaterialization struct {
 	EffectiveContract     envelope.EffectiveContract
 	ContextPack           envelope.ContextPack
 	EngineDependencyTrace EngineDependencyTrace
+	// MemoryView is the one memory read the pack was built from. It is not
+	// persisted; the brief reuses it instead of reading the ledger again.
+	MemoryView *mem.CurrentView
 }
 
 // SealRuntimeMaterialization replaces the request-shaped semantic ids produced
@@ -610,6 +613,7 @@ type runtimeOffer struct {
 }
 
 type runtimeSnapshot struct {
+	memoryView           *mem.CurrentView
 	hooks                []string
 	excludedHooks        []envelope.ExcludedRef
 	hookRoster           []envelope.HookRosterEntry
@@ -659,6 +663,7 @@ func MaterializeRuntime(in Input, pol OrientationPolicy, homePath string, now ti
 			if err != nil {
 				return result, err
 			}
+			result.MemoryView = snapshot.memoryView
 			result.EffectiveContract = projectRuntimeContract(result.EffectiveContract, snapshot)
 			result.ContextPack = projectRuntimePack(result.ContextPack, in, snapshot)
 			result.ContextPack.Retrieval = retrievalPostureFromEngineTrace(result.EngineDependencyTrace)
@@ -753,6 +758,7 @@ func loadRuntimeSnapshot(in Input, pol OrientationPolicy, homePath string, trace
 		return snapshot, err
 	}
 	memoryResult := lanes.memory
+	snapshot.memoryView = memoryResult.view
 	dependencies := captureRuntimeMemoryDependencies(homePath, in, memoryResult.view)
 	snapshot.productFenceRevision = dependencies.ProductFence.Revision
 	snapshot.productEssence, snapshot.hasProductEssence = productEssenceForFence(memoryResult.view, dependencies.ProductFence)
