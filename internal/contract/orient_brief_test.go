@@ -93,10 +93,10 @@ func TestOrientBriefProductRepoLeadsWithRepoFacts(t *testing.T) {
 	if err := os.MkdirAll(cwd, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"--harness", "claude_code", "--cwd", cwd, "--task", "prepare the next release", "--brief"}
+	args := []string{"--harness", "claude_code", "--cwd", cwd, "--task", "prepare the next store release", "--brief"}
 	out := RenderOrientBrief(OrientBriefInput{
 		HomePath:    homePath,
-		Input:       Input{Harness: "claude_code", Cwd: cwd, Task: "prepare the next release", RepoKind: "product"},
+		Input:       Input{Harness: "claude_code", Cwd: cwd, Task: "prepare the next store release", RepoKind: "product"},
 		Pack:        briefTestPack(),
 		FullCommand: OrientFullPackCommand(args),
 		Now:         briefTestNow,
@@ -120,12 +120,10 @@ func TestOrientBriefProductRepoLeadsWithRepoFacts(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"- product:example-lantern: Release notes ship in two locales.",
 		"- Tried before and failed: procedure-store-release-ops (evidence)",
 		"- Recipe: example release: read procedures/example-release.md",
 		"- Example CLI: tool example-cli",
 		"- example-skill-04: skill example-skill-04",
-		"(+3 more memory lines in the full pack)",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("brief misses %q:\n%s", want, out)
@@ -140,18 +138,27 @@ func TestOrientBriefProductRepoLeadsWithRepoFacts(t *testing.T) {
 	}
 }
 
-// The control-plane repo is Compound itself: its own positions are the point.
-func TestOrientBriefControlPlaneKeepsCompoundPositions(t *testing.T) {
+// Folded positions are Compound's own state (counts, doctor output). The
+// brief never serves them as memory, not even in the control-plane repo: on
+// 2026-11-23 such rows misled an agent against the operator's recorded wish.
+func TestOrientBriefNeverServesStatusPositions(t *testing.T) {
 	out := RenderOrientBrief(OrientBriefInput{
 		HomePath: t.TempDir(),
-		Input:    Input{Cwd: t.TempDir(), RepoKind: "control-plane"},
+		Input:    Input{Cwd: t.TempDir(), RepoKind: "control-plane", Task: "repair the example lane route"},
 		Pack:     briefTestPack(),
 		Now:      briefTestNow,
 	})
-	for _, want := range []string{"(control-plane repo): no sessions recorded for this checkout yet", "- ExampleLedger: Compound owns ExampleLedger lifecycle", "route-example-lane-to-cheap-model"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("control-plane brief misses %q:\n%s", want, out)
+	if !strings.Contains(out, "(control-plane repo): no sessions recorded for this checkout yet") {
+		t.Fatalf("control-plane brief misses its facts line:\n%s", out)
+	}
+	for _, banned := range []string{"ExampleLedger", "candidate-mailbox", "accepted=111", "eleven candidate-mailbox dirs", "Release notes ship in two locales"} {
+		if strings.Contains(out, banned) {
+			t.Fatalf("brief serves a folded position %q as memory:\n%s", banned, out)
 		}
+	}
+	// A negative that shares two task words is still served in the control plane.
+	if !strings.Contains(out, "Tried before and failed: route-example-lane-to-cheap-model (lane timed out)") {
+		t.Fatalf("control-plane brief misses the matching negative:\n%s", out)
 	}
 }
 

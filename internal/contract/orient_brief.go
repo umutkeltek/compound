@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -45,6 +46,7 @@ const (
 	orientBriefNoFactsSuffix   = "no sessions recorded for this checkout yet"
 	orientBriefTaskPlaceholder = "<same task>"
 	orientBriefStampLayout     = "2006-01-02 15:04 UTC"
+	orientBriefNotesHeader     = "Notes for this task (open the file in "
 )
 
 // RepoBrief is one checkout's facts in the projection: the repository root it
@@ -71,6 +73,9 @@ type OrientBriefInput struct {
 	Pack        envelope.ContextPack
 	FullCommand string
 	Now         time.Time
+	// Recall is the memory the brief serves. Nil loads it from HomePath
+	// (LoadOrientBriefRecall): the current memory view and the note folders.
+	Recall *OrientBriefRecall
 }
 
 // RenderOrientBrief returns the plain-text brief, never longer than
@@ -80,13 +85,39 @@ func RenderOrientBrief(in OrientBriefInput) string {
 	var body []string
 	body = append(body, orientBriefFacts(in)...)
 	body = append(body, "")
-	body = append(body, orientBriefMemory(in.Input, in.Pack)...)
+	recall := in.Recall
+	if recall == nil {
+		loaded := LoadOrientBriefRecall(in.HomePath, in.Input, in.Pack, in.Now)
+		recall = &loaded
+	}
+	body = append(body, orientBriefMemory(in.Input, in.Pack, *recall)...)
 	body = append(body, "")
-	body = append(body, orientBriefOffers(in.Pack)...)
-	body = append(body, "")
+	notes := orientBriefNotes(*recall)
+	offers := orientBriefOffers(in.Pack)
 
 	footer := orientBriefFooter(in)
 	budget := OrientBriefMaxBytes - len(footer) - 1
+	// Notes give way before the first offers do: drop the lowest-ranked
+	// notes until the facts, memory, remaining notes and offers fit.
+	size := func(lines []string) int {
+		n := 0
+		for _, line := range lines {
+			n += len(line) + 1
+		}
+		return n
+	}
+	for len(notes) > 0 && size(body)+size(notes)+1+size(offers)+1 > budget-len(orientBriefTruncatedLine)-1 {
+		notes = notes[:len(notes)-1]
+		for len(notes) > 0 && strings.HasPrefix(notes[len(notes)-1], orientBriefNotesHeader) {
+			notes = notes[:len(notes)-1]
+		}
+	}
+	if len(notes) > 0 {
+		body = append(body, notes...)
+		body = append(body, "")
+	}
+	body = append(body, offers...)
+	body = append(body, "")
 	var b strings.Builder
 	for _, line := range body {
 		if b.Len()+len(line)+1 > budget-len(orientBriefTruncatedLine)-1 {
@@ -200,46 +231,91 @@ func MatchRepoBrief(briefs RepoBriefs, cwd string) (RepoBrief, bool) {
 	return best, bestLen >= 0
 }
 
-// orientBriefMemory picks up to five task-matched memory lines from the pack:
-// folded positions first, then already-tried-and-failed negatives. Outside the
-// control-plane repo only product-scoped positions and failure patterns are
-// kept: Compound's global positions and routing remorse describe Compound's
-// own state, and they stay in the full pack.
-func orientBriefMemory(in Input, pack envelope.ContextPack) []string {
+// orientBriefMemory serves the operator's recorded decisions and words first,
+// then lessons that match the task and checkout, then at most two
+// already-tried-and-failed approaches that share two or more words with the
+// task. Folded positions are not served here: most are Compound's own state
+// (counts, doctor output), and a brief that served them as memory misled the
+// agent. They stay in the full pack. Outside the control-plane repo only
+// failure patterns are kept among the negatives.
+func orientBriefMemory(in Input, pack envelope.ContextPack, recall OrientBriefRecall) []string {
 	compoundRepo := strings.EqualFold(strings.TrimSpace(in.RepoKind), orientBriefControlPlane)
 	var lines []string
-	omitted := 0
-	for _, pos := range pack.ActivePositions {
-		if !compoundRepo && !productScopedEntity(pos.Entity) {
-			omitted++
-			continue
-		}
-		lines = append(lines, briefLine(pos.Entity+": "+pos.Stance))
+	for _, d := range recall.Decisions {
+		lines = append(lines, clipBytes(sanitizeBriefText("His decision ["+d.Ref+"]: "+d.Text), orientBriefDecisionLineMax))
 	}
+	for _, l := range recall.Lessons {
+		lines = append(lines, briefLine("Lesson: "+l.Text+" ["+l.Ref+"]"))
+	}
+	more := recall.More
+	query := briefQueryTokens(in)
+	type negLine struct {
+		text   string
+		shared int
+	}
+	var negs []negLine
 	for _, neg := range pack.Negatives {
 		if !compoundRepo && neg.Source != "failure_pattern" {
-			omitted++
+			continue
+		}
+		shared := 0
+		for token := range briefTokens(neg.ApproachKey + " " + neg.WhyItFailed) {
+			if query[token] {
+				shared++
+			}
+		}
+		if shared < 2 {
 			continue
 		}
 		text := "Tried before and failed: " + neg.ApproachKey
 		if why := strings.TrimSpace(neg.WhyItFailed); why != "" {
 			text += " (" + why + ")"
 		}
-		lines = append(lines, briefLine(text+" ["+neg.Ref+"]"))
+		negs = append(negs, negLine{text: briefLine(text + " [" + neg.Ref + "]"), shared: shared})
 	}
-	shown := lines
-	if len(shown) > orientBriefMemoryLimit {
-		shown = shown[:orientBriefMemoryLimit]
+	sort.SliceStable(negs, func(i, j int) bool { return negs[i].shared > negs[j].shared })
+	for i, n := range negs {
+		if i == orientBriefNegativeLimit {
+			more += len(negs) - i
+			break
+		}
+		lines = append(lines, n.text)
 	}
-	out := []string{"Memory (task-matched):"}
-	if len(shown) == 0 {
-		out[0] = "Memory: nothing task-matched for this repo."
+	out := []string{"Memory for this task (his decisions and words, then lessons):"}
+	if len(lines) == 0 {
+		out[0] = "Memory: nothing task-matched for this task and repo."
 	}
-	for _, line := range shown {
+	for _, line := range lines {
 		out = append(out, "- "+line)
 	}
-	if rest := len(lines) - len(shown) + omitted; rest > 0 {
-		out = append(out, fmt.Sprintf("(+%d more memory lines in the full pack)", rest))
+	for _, problem := range recall.Problems {
+		out = append(out, "- "+briefLine(problem))
+	}
+	if more > 0 {
+		out = append(out, fmt.Sprintf("(+%d more matching memory items; `compound memory recall` or the full pack has them)", more))
+	}
+	return out
+}
+
+// orientBriefNotes lists the matching notes per folder: the file and its
+// one-line description. The agent opens the file for the why and the how.
+func orientBriefNotes(recall OrientBriefRecall) []string {
+	if len(recall.Notes) == 0 {
+		return nil
+	}
+	home, _ := os.UserHomeDir()
+	var out []string
+	lastDir := ""
+	for _, note := range recall.Notes {
+		if note.Dir != lastDir {
+			dir := note.Dir
+			if home != "" && strings.HasPrefix(dir, home+string(filepath.Separator)) {
+				dir = "~" + strings.TrimPrefix(dir, home)
+			}
+			out = append(out, orientBriefNotesHeader+clipBytes(sanitizeBriefText(dir), orientBriefLineMaxBytes)+" before acting):")
+			lastDir = note.Dir
+		}
+		out = append(out, "- "+clipBytes(sanitizeBriefText(note.File+": "+note.Line), orientBriefNoteLineMax))
 	}
 	return out
 }
