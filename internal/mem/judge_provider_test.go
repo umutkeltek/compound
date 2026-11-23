@@ -105,6 +105,18 @@ models:
 	}
 }
 
+// The content hash formula is shared with the nightly judge tool, which writes
+// the verdict file: each of entity, predicate, object and claim type followed
+// by a newline, the last one too. Pinning one value keeps a second writer from
+// drifting (a join without the final newline made every real file mismatch).
+func TestAgentPromoteContentHashPinned(t *testing.T) {
+	c := Candidate{Entity: "product:demo", Predicate: "launch_window", Object: "product launches go out on mondays", ClaimType: "constraint"}
+	const want = "e72073e427e7383753711d7f65bfac5664719e188fbf9b1b317f5618b89b52f0"
+	if got := AgentPromoteContentHash(c); got != want {
+		t.Fatalf("AgentPromoteContentHash = %s, want %s", got, want)
+	}
+}
+
 // The verdict file validation pieces: content hash, contradiction
 // normalisation and the relevant-decision match.
 func TestAgentPromoteContentHashChangesWithContent(t *testing.T) {
