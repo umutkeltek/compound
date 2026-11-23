@@ -58,7 +58,10 @@ func queueItemIDs(t *testing.T, group map[string]any) []string {
 	return out
 }
 
-func TestQueuesMemoryProposalsWaitForHimUnderTheSameRules(t *testing.T) {
+// No memory decision waits for him: agents decide proposed memories, so a
+// live proposal is set aside as agent work, never counted under needs_you.
+// Duplicates and already-ruled proposals keep their own reasons.
+func TestQueuesMemoryProposalsAreAgentWorkNeverHis(t *testing.T) {
 	created := liveNow.Add(-48 * time.Hour).Format(time.RFC3339)
 	report := Build(Inputs{MemoryProposals: &MemoryProposalsInput{GeneratedAt: liveNow.Format(time.RFC3339), Items: []MemoryProposal{
 		{ID: "cand_live", Claim: "service-a uses store-b", ClaimKey: "service-a|uses|store-b", Context: "service-a", CreatedAt: created, Path: "/home/example/.compound/inbox/cand_live.json"},
@@ -66,16 +69,15 @@ func TestQueuesMemoryProposalsWaitForHimUnderTheSameRules(t *testing.T) {
 		{ID: "cand_ruled", Claim: "service-c runs nightly", ClaimKey: "service-c|runs|nightly", AdjudicatedBy: "operator:example", CreatedAt: created},
 	}}}, liveNow)
 
-	group := queueGroup(t, report, SourceMemory)
-	if group == nil || group["kind"] != KindMemoryProposal || wireNumber(t, group, "count") != 1 {
-		t.Fatalf("memory group = %v, want one live proposal of kind %s", group, KindMemoryProposal)
+	if group := queueGroup(t, report, SourceMemory); group != nil {
+		t.Fatalf("memory group under needs_you = %v, want none", group)
 	}
-	wantIDs(t, "live memory proposals", queueItemIDs(t, group), "cand_live")
 	aside := queueSetAside(t, report, SourceMemory)
+	wantIDs(t, "agent work", aside[SetAsideAgentWork], "cand_live")
 	wantIDs(t, "duplicate", aside[SetAsideDuplicate], "cand_repeat")
 	wantIDs(t, "already decided", aside[SetAsideAlreadyDecided], "cand_ruled")
-	if report.Counts.NeedsYou != 1 {
-		t.Fatalf("needs_you = %d, want the one live proposal", report.Counts.NeedsYou)
+	if report.Counts.NeedsYou != 0 {
+		t.Fatalf("needs_you = %d, want 0: no memory proposal is his", report.Counts.NeedsYou)
 	}
 }
 
@@ -182,8 +184,8 @@ func TestQueuesCountsAddUpToWhatEverySourceHolds(t *testing.T) {
 		t.Fatalf("total_read = %v (sources %d), want 9", totals["total_read"], sum)
 	}
 	live, aside := wireNumber(t, totals, "live_decisions"), wireNumber(t, totals, "set_aside")
-	if live != 4 || live+aside != 9 || report.Counts.NeedsYou != live {
-		t.Fatalf("live %d + set aside %d, needs_you %d; want 4 live of 9", live, aside, report.Counts.NeedsYou)
+	if live != 3 || live+aside != 9 || report.Counts.NeedsYou != live {
+		t.Fatalf("live %d + set aside %d, needs_you %d; want 3 live of 9 (memory proposals are agent work)", live, aside, report.Counts.NeedsYou)
 	}
 	records := 0
 	for _, entry := range report.SetAside {

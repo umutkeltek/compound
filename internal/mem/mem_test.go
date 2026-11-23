@@ -1805,7 +1805,7 @@ func TestStampedDoorAgentsDemoteOperatorsPromote(t *testing.T) {
 
 	// promote and reject: refused with the exact text; nothing written, even
 	// on a row an operator could promote.
-	want := `operator adjudication requires operator provenance, got "` + agent + `"`
+	want := `operator adjudication requires operator provenance, got "` + agent + `" (an agent promotes with --judge <provider>/<model>=<confidence> from two providers; an agent files no_promote instead of reject)`
 	for _, verdict := range []string{"promote", "reject"} {
 		c := promotable("agent tries " + verdict)
 		before, _ := json.Marshal(load(c.ID))
@@ -1819,7 +1819,7 @@ func TestStampedDoorAgentsDemoteOperatorsPromote(t *testing.T) {
 	}
 	// The reason-less wrapper keeps the same rule.
 	if _, err := s.AdjudicateAsOperator(promotable("wrapper refuses promote").ID, "promote", "", "codex", t0); err == nil ||
-		err.Error() != `operator adjudication requires operator provenance, got "codex"` {
+		!strings.HasPrefix(err.Error(), `operator adjudication requires operator provenance, got "codex"`) {
 		t.Fatalf("AdjudicateAsOperator agent promote: err = %v", err)
 	}
 	if claims, err := s.loadClaimsRaw(); err != nil || len(claims) != 0 {

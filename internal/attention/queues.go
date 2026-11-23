@@ -23,8 +23,9 @@ const (
 	SourceHookRequests = "hook_requests"
 	SourceDataSources  = "data_sources"
 
-	// KindMemoryProposal is a proposed memory only the operator may promote
-	// (agents may only set one aside).
+	// KindMemoryProposal is a proposed memory. Agents decide it (promote
+	// under the two-judge rule with an undo, park, or no_promote), so it is
+	// always set aside as agent work and never counted under needs_you.
 	KindMemoryProposal = "memory_proposal"
 	// KindProductResult is a product change whose result is ready to judge:
 	// did it work?
@@ -276,12 +277,16 @@ func memoryQueue(in MemoryProposalsInput, now time.Time) queueResult {
 		if u.reason == "" && key != "" {
 			byClaim[key] = p.ID
 		}
+		if u.reason == "" {
+			// No memory decision waits for him: agents decide proposals.
+			u.reason = SetAsideAgentWork
+		}
 		units = append(units, u)
 	}
 	return buildQueue(queueSpec{
 		source: SourceMemory, area: "memory-proposals", kind: KindMemoryProposal, generatedAt: in.GeneratedAt,
-		one: "proposed memory waits for your yes or no.", many: "proposed memories wait for your yes or no.",
-		unlock: "Only you can make a proposed memory part of what agents know; agents may only set one aside.",
+		one: "proposed memory waits for an agent's decision.", many: "proposed memories wait for an agent's decision.",
+		unlock: "Agents decide proposed memories (two judges from different providers, with an undo); none waits for you.",
 	}, units, now)
 }
 

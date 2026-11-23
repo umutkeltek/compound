@@ -37,7 +37,7 @@ func memoryUsage(sub string) string {
 	case "candidates":
 		return "usage: compound memory candidates --json [--state proposed|parked|promoted|rejected|no_promote|needs_review] [--limit N] [--kind K] [--created-after <RFC3339>] [--include-evidence]"
 	case "adjudicate":
-		return "usage: compound memory adjudicate <id> --verdict reject|park|promote|no_promote [--work W] [--by ACTOR] [--reason TEXT] [--confirmation-ref ev_ID] (promote/reject need operator provenance; agents may no_promote/park)|adjudicate --pending [--limit N] [--scan-limit N] [--after <cursor-token-or-filename>] [--verdict reject|park|no_promote] [--work W] [--yes] [--dry-run] (batch drain; --yes required to mutate; --limit caps adjudications, --scan-limit caps entries read, --after resumes from a prior pass's next cursor)"
+		return "usage: compound memory adjudicate <id> --verdict reject|park|promote|no_promote [--work W] [--by ACTOR] [--reason TEXT] [--confirmation-ref ev_ID] [--judge <provider>/<model>=<confidence>]... [--judges-ref REF] (reject needs operator provenance; agents may no_promote/park, and promote with --judge from two providers at >= 0.8)|adjudicate <id> --undo --by ACTOR --reason TEXT (reverse an agent promote)|adjudicate --pending [--limit N] [--scan-limit N] [--after <cursor-token-or-filename>] [--verdict reject|park|no_promote] [--work W] [--yes] [--dry-run] (batch drain; --yes required to mutate; --limit caps adjudications, --scan-limit caps entries read, --after resumes from a prior pass's next cursor)"
 	case "confirmation":
 		return "usage: compound memory confirmation <candidate_id> --quote <text> --reviewed-by operator:<id>"
 	case "graph":
@@ -450,8 +450,52 @@ func cmdMemory(args []string) {
 			}
 			return
 		}
-		candidateID := firstPos(map[string]bool{"--verdict": true, "--work": true, "--confirmation-ref": true, "--by": true, "--reason": true})
+		candidateID := firstPos(map[string]bool{"--verdict": true, "--work": true, "--confirmation-ref": true, "--by": true, "--reason": true, "--judge": true, "--judges-ref": true})
 		verdict := flag("--verdict")
+		if has("--undo") {
+			// One-command undo of an agent promote (mem.UndoAgentPromote).
+			if candidateID == "" {
+				fmt.Fprintln(os.Stderr, memoryUsage("adjudicate"))
+				os.Exit(2)
+			}
+			undo, err := store.UndoAgentPromote(candidateID, flag("--work"), flag("--by"), flag("--reason"), time.Now())
+			die(err)
+			if has("--json") {
+				printJSON(undo)
+				return
+			}
+			fmt.Printf("%s: agent promote undone; claim %s retired as %s; candidate parked\n", candidateID, undo.Undone.ID, undo.Retired.ID)
+			return
+		}
+		if judges := valuesFlag(rest, "--judge"); len(judges) > 0 {
+			// Agent promote under the measured two-judge rule
+			// (mem.AdjudicateAgentPromote). It parks on a contradiction.
+			if candidateID == "" || verdict != candidates.Promote {
+				fmt.Fprintln(os.Stderr, "usage: --judge is valid only with --verdict promote and a candidate id")
+				os.Exit(2)
+			}
+			basis := mem.AgentPromoteBasis{Ref: flag("--judges-ref")}
+			for _, raw := range judges {
+				judge, err := mem.ParseAgentJudge(raw)
+				if err != nil {
+					fmt.Fprintln(os.Stderr, "error:", err)
+					os.Exit(2)
+				}
+				basis.Judges = append(basis.Judges, judge)
+			}
+			res, err := store.AdjudicateAgentPromote(candidateID, flag("--work"), flag("--by"), flag("--reason"), basis, time.Now())
+			die(err)
+			if has("--json") {
+				printJSON(res)
+				return
+			}
+			if res.Claim != nil {
+				fmt.Printf("%s: promoted by agent as claim %s (undo: compound memory adjudicate %s --undo --by <actor> --reason <why>)\n", candidateID, res.Claim.ID, candidateID)
+				return
+			}
+			fmt.Printf("%s: %s%s\n", candidateID, res.Verdict, dashNote(res.Note))
+			return
+		}
 		confirmationRef := flag("--confirmation-ref")
 		if has("--confirmation-ref") && confirmationRef == "" {
 			fmt.Fprintln(os.Stderr, "usage: --confirmation-ref requires a content-addressed evidence id")

@@ -510,11 +510,21 @@ Skill publication serializes the entire read/merge/rename for the canonical file
    graduation). Explicit paths always work: `compound capture`,
    `compound memory candidate`, `compound memory lesson`. A skipped write says
    so (`producer_note` or a warning), never silently.
-6. **Agents demote; operators promote.** On `compound memory adjudicate`, any
-   actor may issue `no_promote` or `park`; the candidate is stamped
-   `adjudicated_by`, `adjudication_provenance: agent` and the `--reason` text.
-   A demotion only makes a row less ambient and a later verdict reverses it.
-   `promote` and `reject` still require operator provenance (same refusal).
+6. **Agents decide memory; nothing waits for the operator.** On
+   `compound memory adjudicate`, any actor may issue `no_promote` or `park`;
+   the candidate is stamped with `adjudicated_by`, `adjudication_provenance:
+   agent` and the `--reason` text. An agent may also `promote` under one
+   measured rule: `--judge <provider>/<model>=<confidence>` from at least two
+   different providers, each at 0.8 or more (`mem.AdjudicateAgentPromote`).
+   The claim carries `promotion_basis: agent_two_judge` and the judges, rule
+   and agent as qualifiers. An agent promote never replaces a current claim:
+   a slot that already holds a different claim parks the candidate with that
+   claim named, for the next agent. Decision-typed, status and
+   operator-confirmed candidates park the same way. `adjudicate <id> --undo
+   --by <actor> --reason <why>` reverses one agent promote: the claim gets a
+   retired version and the candidate parks again. `reject` still needs
+   operator provenance (an agent files `no_promote`). The attention list sets
+   every proposed memory aside as agent work, so none is counted as his.
 
 ## Language And Runtime
 

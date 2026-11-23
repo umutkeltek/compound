@@ -123,9 +123,13 @@ type Candidate struct {
 	// exact frozen operation that produced it. Generic/operator adjudication
 	// clears it; governed promotion-driver replay uses it only to distinguish
 	// its own committed write from a concurrent terminal writer.
-	AdjudicationOperationKey string                `json:"adjudication_operation_key,omitempty"`
-	Annotations              []CandidateAnnotation `json:"annotations,omitempty"`
-	CreatedAt                string                `json:"created_at"`
+	AdjudicationOperationKey string `json:"adjudication_operation_key,omitempty"`
+	// AgentPromoteBasis is set when an agent promoted the candidate under
+	// the two-judge rule (agent_promote.go): the judges and the rule, so an
+	// audit can re-check it and UndoAgentPromote can find it.
+	AgentPromoteBasis *AgentPromoteBasis    `json:"agent_promote_basis,omitempty"`
+	Annotations       []CandidateAnnotation `json:"annotations,omitempty"`
+	CreatedAt         string                `json:"created_at"`
 }
 
 // Claim is a durable, IMMUTABLE assertion in the ledger. It is never mutated or deleted;
@@ -805,11 +809,12 @@ const (
 )
 
 // AgentMayAdjudicate reports whether an actor WITHOUT operator provenance may
-// issue verdict through the stamped door. Agents demote; they never promote.
-// A demotion (no_promote, park) only makes a candidate less ambient and is
-// reversible by a later verdict, so it sits inside the agent envelope.
-// promote changes what is served and reject rules the content wrong, so both
-// stay with the operator (or, for lessons, the lesson-on-write door).
+// issue verdict through the plain stamped door. A demotion (no_promote, park)
+// only makes a candidate less ambient and is reversible by a later verdict.
+// An agent PROMOTE goes through AdjudicateAgentPromote instead, which needs
+// the measured two-judge basis and has a one-command undo (agent_promote.go).
+// reject rules the content wrong and stays with the operator; an agent files
+// no_promote for the same effect.
 func AgentMayAdjudicate(verdict string) bool {
 	return verdict == candidates.NoPromote || verdict == candidates.Park
 }
@@ -831,14 +836,16 @@ func (s *Store) AdjudicateAsOperator(candID, verdict, workID, actor string, now 
 // operator provenance (the same admission rule RecordOperatorConfirmation
 // applies): a rented executor identity must not mint operator ratification
 // through this door. Any other non-empty actor may demote (no_promote,
-// park; see AgentMayAdjudicate) and is stamped with provenance "agent".
+// park; see AgentMayAdjudicate) and is stamped with provenance "agent". An
+// agent promote is AdjudicateAgentPromote: same stamps, plus the measured
+// two-judge basis and a one-command undo.
 func (s *Store) AdjudicateStamped(candID, verdict, workID, actor, reason string, now time.Time) (AdjudicateResult, error) {
 	actor = strings.TrimSpace(actor)
 	if actor == "" {
 		actor = "operator"
 	}
 	if !policy.HasOperatorProvenance(actor) && !AgentMayAdjudicate(verdict) {
-		return AdjudicateResult{}, fmt.Errorf("operator adjudication requires operator provenance, got %q", actor)
+		return AdjudicateResult{}, fmt.Errorf("operator adjudication requires operator provenance, got %q (an agent promotes with --judge <provider>/<model>=<confidence> from two providers; an agent files no_promote instead of reject)", actor)
 	}
 	return s.adjudicate(candID, verdict, workID, now, false, "", actor, reason)
 }
@@ -1184,7 +1191,18 @@ func (s *Store) adjudicate(candID, verdict, workID string, now time.Time, operat
 }
 
 func (s *Store) adjudicateWithFrozen(candID, verdict, workID string, now time.Time, operationalDecision bool, explicitConfirmationRef string, actor, reason string, frozen *FrozenAdjudication) (AdjudicateResult, error) {
+	return s.adjudicateWithFrozenBasis(candID, verdict, workID, now, operationalDecision, explicitConfirmationRef, actor, reason, frozen, nil)
+}
+
+// adjudicateWithFrozenBasis is adjudicateWithFrozen plus the agent promote
+// basis. A non-nil agentBasis (only AdjudicateAgentPromote passes one) stamps
+// the rule and judges, stands in for the candidate's promotion basis, and
+// turns a slot that already holds a different current claim into a park.
+func (s *Store) adjudicateWithFrozenBasis(candID, verdict, workID string, now time.Time, operationalDecision bool, explicitConfirmationRef string, actor, reason string, frozen *FrozenAdjudication, agentBasis *AgentPromoteBasis) (AdjudicateResult, error) {
 	res := AdjudicateResult{Verdict: verdict}
+	if agentBasis != nil && (frozen != nil || verdict != candidates.Promote) {
+		return res, fmt.Errorf("agent promote basis applies only to an unfrozen promote")
+	}
 	intent := AdjudicationIntent{
 		Verdict:                 verdict,
 		WorkID:                  workID,
@@ -1307,6 +1325,9 @@ func (s *Store) adjudicateWithFrozen(candID, verdict, workID string, now time.Ti
 		transition envelope.Transition
 		hasPrior   bool
 		dup        bool
+		// contradiction names the current claim an agent promote would
+		// have replaced; the candidate parked instead.
+		contradiction string
 	)
 	applyPromotion := func(latest Candidate, writeCandidate func(Candidate) error) error {
 		c = latest
@@ -1357,14 +1378,17 @@ func (s *Store) adjudicateWithFrozen(candID, verdict, workID string, now time.Ti
 		} else if c.PromotionBasis == candidates.BasisExplicitConfirmation {
 			return fmt.Errorf("candidate %s explicit confirmation requires governed confirmation evidence", candID)
 		}
-		if !candidates.ValidBasis(c.PromotionBasis) {
+		if agentBasis != nil {
+			stampAgentPromotion(&c, *agentBasis, actor)
+		}
+		if agentBasis == nil && !candidates.ValidBasis(c.PromotionBasis) {
 			basis, err := s.corroborationPromotionBasis(c.ID)
 			if err != nil {
 				return err
 			}
 			c.PromotionBasis = basis
 		}
-		if !candidates.ValidBasis(c.PromotionBasis) {
+		if agentBasis == nil && !candidates.ValidBasis(c.PromotionBasis) {
 			return fmt.Errorf("candidate %s cannot promote without valid promotion_basis (got %q; allowed: %v)", candID, c.PromotionBasis, candidates.PromotionBases)
 		}
 		// Defense-in-depth for the single claim-append door: a clockless or
@@ -1454,6 +1478,16 @@ func (s *Store) adjudicateWithFrozen(candID, verdict, workID string, now time.Ti
 			return err
 		}
 		prior, hasPrior = p, hp
+		if agentBasis != nil && hasPrior && !isDuplicatePromotion(c, prior, hasPrior) {
+			// An agent promote never replaces a current claim: the
+			// contradiction parks for the next agent, never for the operator.
+			contradiction = prior.ID
+			parked := latest
+			parked.State = "parked"
+			stampAdjudication(&parked, actor, "contradicts current claim "+prior.ID+" in the same slot; parked for the next agent (an agent promote never replaces a current claim)", now)
+			c = parked
+			return writeCandidate(parked)
+		}
 		if isDuplicatePromotion(c, prior, hasPrior) {
 			dup = true
 			c.State = "rejected"
@@ -1550,6 +1584,10 @@ func (s *Store) adjudicateWithFrozen(candID, verdict, workID string, now time.Ti
 		return res, lockErr
 	}
 	if frozen != nil && frozen.outcome != FrozenAdjudicationApplied {
+		return res, nil
+	}
+	if contradiction != "" {
+		res.Verdict, res.Candidate, res.Note = candidates.Park, c, "contradicts current claim "+contradiction+"; parked for the next agent"
 		return res, nil
 	}
 	if dup {
