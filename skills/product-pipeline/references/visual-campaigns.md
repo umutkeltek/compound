@@ -18,6 +18,10 @@ composition, capture and platform adapters. Preparation does not authorize publi
    transcreated copy, font and text direction. Never label an English capture as a
    localized one. Get exact dimensions, format, alpha, file-size and content rules
    from dated platform evidence. Record when these rules must be refreshed.
+   Polish comes before captures: capture only from a build whose UI/UX and motion
+   audit is recorded for that build and whose findings are each fixed in it or
+   accepted with a stated reason. With a finding still open, stop and polish first;
+   a campaign built on an unpolished build is not prepared.
 3. Run `compound product campaign prompts campaign.json`. Its JSON contains stable
    prompt IDs, actual file attachments, shared design instructions, scene-specific
    direction and separate locale/composition/export specifications. Resolve relative
