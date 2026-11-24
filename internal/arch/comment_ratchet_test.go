@@ -636,7 +636,7 @@ func TestCommentRatchet(t *testing.T) {
 		return
 	}
 	if len(stale) > 0 {
-		problems = append(problems, fmt.Sprintf("comments SHRANK in %d file(s). Pin the gain so it cannot come back: %s\n  %s", len(stale), commentRatchetUpdateCmd, clipList(stale)))
+		t.Logf("comments shrank in %d file(s). Lower the ceiling so the gain cannot come back: %s\n  %s", len(stale), commentRatchetUpdateCmd, clipList(stale))
 	}
 	if len(problems) > 0 {
 		t.Fatal(strings.Join(problems, "\n"))

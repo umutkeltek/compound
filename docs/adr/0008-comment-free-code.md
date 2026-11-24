@@ -60,9 +60,11 @@ each file with its ceiling in `internal/arch/comment-ratchet-baseline.tsv`.
 
 - A file whose count goes **up**, or a file with no ceiling that **gains** a comment, fails the test.
   New files start at zero.
-- A file whose count goes **down** also fails until the lower ceiling is pinned with
-  `COMPOUND_COMMENT_RATCHET_UPDATE=1 go test ./internal/arch -run 'TestCommentRatchet$'`. The update
-  refuses to run while any file grew, so the ceiling only goes down.
+- A file whose count goes **down** passes, and the test log names it. Lower its ceiling with
+  `COMPOUND_COMMENT_RATCHET_UPDATE=1 go test ./internal/arch -run 'TestCommentRatchet$'` so the gain
+  cannot come back. The update refuses to run while any file grew, so the ceiling only goes down.
+  A shrink does not fail the test: many lanes land here, and a lane that only removed a comment must
+  not turn the shared test run red for everyone else.
 - A deleted or renamed file loses its row. A renamed file that keeps its comments fails as a new file,
   so a rename is a good moment to clean it.
 

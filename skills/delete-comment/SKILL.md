@@ -95,8 +95,8 @@ go test ./internal/arch -run 'TestCommentRatchet$' -count=1
 COMPOUND_COMMENT_RATCHET_UPDATE=1 go test ./internal/arch -run 'TestCommentRatchet$' -count=1
 ```
 
-The first run fails with `comments SHRANK` and lists your files. The second pins the lower ceiling;
-it refuses while any file grew. Commit the baseline change with the slice.
+The first run passes and its `-v` log lists your files under `comments shrank`. The second pins the
+lower ceiling; it refuses while any file grew. Commit the baseline change with the slice.
 
 ## 7 · Report
 

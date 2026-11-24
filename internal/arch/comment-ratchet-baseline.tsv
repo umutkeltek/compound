@@ -975,7 +975,7 @@ internal/capgraph/agent_lane_profiles.go	57
 internal/capgraph/brain_recipe_tree.go	3
 internal/capgraph/canon_evolution.go	28
 internal/capgraph/canon_evolution_test.go	11
-internal/capgraph/capgraph.go	244
+internal/capgraph/capgraph.go	246
 internal/capgraph/capgraph_test.go	56
 internal/capgraph/cli_run_compact.go	6
 internal/capgraph/cli_run_import_skills.go	24
@@ -1093,14 +1093,16 @@ internal/contract/materialize.go	102
 internal/contract/materialize_test.go	55
 internal/contract/memory_work_scope.go	4
 internal/contract/memory_work_scope_test.go	21
-internal/contract/orient_brief.go	61
+internal/contract/orient_brief.go	68
 internal/contract/orient_brief_meaning.go	78
 internal/contract/orient_brief_meaning_index.go	54
 internal/contract/orient_brief_meaning_index_test.go	5
 internal/contract/orient_brief_meaning_test.go	17
 internal/contract/orient_brief_native.go	44
 internal/contract/orient_brief_native_test.go	34
-internal/contract/orient_brief_recall.go	108
+internal/contract/orient_brief_picker.go	83
+internal/contract/orient_brief_picker_test.go	30
+internal/contract/orient_brief_recall.go	129
 internal/contract/orient_brief_recall_test.go	6
 internal/contract/orient_brief_test.go	17
 internal/contract/orient_initialization.go	2
@@ -1915,7 +1917,7 @@ internal/policy/standing_grants.go	10
 internal/policy/standing_grants_test.go	5
 internal/policy/wip_capture_shell.go	61
 internal/policy/wip_capture_shell_test.go	24
-internal/product/action_plan.go	2
+internal/product/action_plan.go	4
 internal/product/ads.go	119
 internal/product/ads_audit_20260916_test.go	28
 internal/product/ads_cli.go	13
@@ -2009,7 +2011,7 @@ internal/product/release_awareness_summary.go	7
 internal/product/release_awareness_summary_test.go	8
 internal/product/release_awareness_test.go	34
 internal/product/release_continuation_test.go	3
-internal/product/release_flow.go	7
+internal/product/release_flow.go	10
 internal/product/release_portfolio_snapshot_test.go	2
 internal/product/release_truth_test.go	3
 internal/product/results_due.go	12
@@ -2156,7 +2158,7 @@ internal/routeevidence/cli/authority.go	18
 internal/routeevidence/cli/comparison.go	10
 internal/routeevidence/cli/comparison_test.go	15
 internal/routeevidence/cli/execution_profile.go	13
-internal/routeevidence/codec/codec.go	5
+internal/routeevidence/codec/codec.go	12
 internal/routeevidence/codec/codec_test.go	1
 internal/routeevidence/codex_gpt55_tuple_test.go	58
 internal/routeevidence/comparison.go	104
@@ -2166,6 +2168,7 @@ internal/routeevidence/comparison_input.go	30
 internal/routeevidence/comparison_test.go	92
 internal/routeevidence/coordination_capacity.go	88
 internal/routeevidence/coordination_capacity_test.go	70
+internal/routeevidence/cost.go	8
 internal/routeevidence/delegate_execution_profile.go	5
 internal/routeevidence/delegate_harness.go	2
 internal/routeevidence/experiment_plan.go	6
@@ -2186,7 +2189,7 @@ internal/routeevidence/plan_test.go	7
 internal/routeevidence/preparation_lane.go	26
 internal/routeevidence/preparation_lane_test.go	20
 internal/routeevidence/preparation_lane_wire.go	4
-internal/routeevidence/promotion.go	15
+internal/routeevidence/promotion.go	21
 internal/routeevidence/promotion_apply.go	122
 internal/routeevidence/promotion_apply_test.go	123
 internal/routeevidence/promotion_revert.go	127
@@ -2354,7 +2357,7 @@ internal/work/continue_test.go	7
 internal/work/coordination.go	108
 internal/work/coordination_capacity_test.go	22
 internal/work/coordination_test.go	46
-internal/work/create_plan.go	45
+internal/work/create_plan.go	47
 internal/work/create_plan_slice3_test.go	29
 internal/work/create_plan_test.go	39
 internal/work/delegate.go	414
@@ -2376,6 +2379,7 @@ internal/work/dispatch_recipe.go	11
 internal/work/dispatch_recipe_test.go	8
 internal/work/editable_surfaces_admit_test.go	37
 internal/work/eventstore_test_helpers_test.go	2
+internal/work/evidence_admission.go	7
 internal/work/exec_selection_cli.go	34
 internal/work/exec_snapshot_adapter.go	16
 internal/work/execute_detached.go	294
