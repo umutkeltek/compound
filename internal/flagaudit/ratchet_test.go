@@ -5,9 +5,6 @@ import (
 	"testing"
 )
 
-// TestEnforceCeilingFailsOnGrowth is the RED half of the ratchet contract: a
-// census containing a path beyond the pinned ceiling must fail, naming the
-// path and pointing at the fix pattern.
 func TestEnforceCeilingFailsOnGrowth(t *testing.T) {
 	t.Parallel()
 
@@ -21,9 +18,6 @@ func TestEnforceCeilingFailsOnGrowth(t *testing.T) {
 	}
 }
 
-// TestEnforceCeilingFailsOnShrink is the ratchet-tightening half: a path that
-// left the census must be removed from the pin, so improvements are locked in
-// and regressions cannot hide behind a stale ceiling.
 func TestEnforceCeilingFailsOnShrink(t *testing.T) {
 	t.Parallel()
 
@@ -36,8 +30,6 @@ func TestEnforceCeilingFailsOnShrink(t *testing.T) {
 	}
 }
 
-// TestEnforceCeilingPassesAtPinnedCensus pins the steady state: equal sets —
-// in any order — hold the ceiling.
 func TestEnforceCeilingPassesAtPinnedCensus(t *testing.T) {
 	t.Parallel()
 
@@ -47,8 +39,6 @@ func TestEnforceCeilingPassesAtPinnedCensus(t *testing.T) {
 	}
 }
 
-// TestEnforceCeilingPassesOnExactEmptyPinnedSet documents that an empty
-// census with an empty pin is the end state the ratchet drives toward.
 func TestEnforceCeilingPassesOnExactEmptyPinnedSet(t *testing.T) {
 	t.Parallel()
 

@@ -9,12 +9,6 @@ import (
 	"compound/internal/reviewartifact"
 )
 
-// These tests PIN the current byte-compatible behavior of the extracted verdict
-// helpers (R1, landed 980d26fd). They are documentation of the contract the
-// three domain bridges depend on, NOT an invitation to "improve" a helper: a
-// change here that is not a conscious contract change is a regression. Every
-// case below is written so that a silent behavior drift reddens.
-
 func TestCompact(t *testing.T) {
 	tests := []struct {
 		name string
@@ -33,8 +27,6 @@ func TestCompact(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := Compact(tt.in)
-			// Compact never returns nil (make with cap len) — pin that explicitly,
-			// because callers pass the result straight into UniqueSorted.
 			if got == nil {
 				t.Fatalf("Compact(%q) returned nil, want non-nil slice", tt.in)
 			}
@@ -99,9 +91,6 @@ func TestShellJoin(t *testing.T) {
 	}
 }
 
-// TestShellArgQuotingTriggers pins, directly against the private shellArg
-// (white-box), that EVERY character in the quoting trigger set forces
-// single-quoting. This is the exact set F3's scratch mutation perturbs.
 func TestShellArgQuotingTriggers(t *testing.T) {
 	triggers := []struct {
 		name string
@@ -132,8 +121,6 @@ func TestShellArgQuotingTriggers(t *testing.T) {
 	}
 }
 
-// reviewedRec is a minimal generic payload for exercising
-// LatestReviewedFromExtras with concrete valid/id/createdAt accessors.
 type reviewedRec struct {
 	ID        string `json:"id"`
 	CreatedAt string `json:"created_at"`
@@ -182,7 +169,6 @@ func TestLatestReviewedFromExtras(t *testing.T) {
 
 	t.Run("only .reviewed.json suffixed paths are considered", func(t *testing.T) {
 		dir := t.TempDir()
-		// A later record with the wrong suffix must be ignored.
 		wrong := writeFile(t, dir, "z.json", `{"id":"z","created_at":"2999-01-01","ok":true}`)
 		bak := writeFile(t, dir, "w.reviewed.json.bak", `{"id":"w","created_at":"2999-01-01","ok":true}`)
 		good := writeFile(t, dir, "g.reviewed.json", `{"id":"g","created_at":"2000-01-01","ok":true}`)
@@ -233,9 +219,6 @@ func TestLatestReviewedFromExtras(t *testing.T) {
 
 	t.Run("an empty-id current winner is replaced by ANY later valid candidate", func(t *testing.T) {
 		dir := t.TempDir()
-		// rec1 is valid (ok) but has an empty id and the NEWER date; rec2 is
-		// valid with an older date. Because the current winner's id is empty,
-		// rec2 replaces it regardless of createdAt ordering.
 		rec1 := writeFile(t, dir, "1.reviewed.json", `{"id":"","created_at":"2026-12-31","ok":true}`)
 		rec2 := writeFile(t, dir, "2.reviewed.json", `{"id":"b","created_at":"2026-01-01","ok":true}`)
 		got, ok := latest([]string{rec1, rec2})
@@ -247,9 +230,6 @@ func TestLatestReviewedFromExtras(t *testing.T) {
 	t.Run("a sole empty-id valid record reports not-found", func(t *testing.T) {
 		dir := t.TempDir()
 		only := writeFile(t, dir, "e.reviewed.json", `{"id":"","created_at":"2026-05-05","ok":true}`)
-		// NOTE (report-only, byte-compat with pre-extraction): the first return
-		// value here is the empty-id record itself, not a zero value; the bool
-		// is the authority every caller uses. We pin the bool.
 		if _, ok := latest([]string{only}); ok {
 			t.Error("sole empty-id record reported found=true, want false")
 		}
@@ -259,7 +239,6 @@ func TestLatestReviewedFromExtras(t *testing.T) {
 func TestAnnotateQueue(t *testing.T) {
 	t.Run("nil report is a no-op and never calls the annotator", func(t *testing.T) {
 		called := false
-		// Must not panic on a nil report.
 		AnnotateQueue(nil, "area", func(*reviewartifact.QueueItem) { called = true })
 		if called {
 			t.Error("annotator was called for a nil report")
@@ -288,8 +267,6 @@ func TestAnnotateQueue(t *testing.T) {
 		if !reflect.DeepEqual(seen, []string{"1", "3"}) {
 			t.Errorf("annotated ids = %q, want [1 3]", seen)
 		}
-		// Mutations must be visible in the caller's report: the annotator gets
-		// &report.Items[i], not a copy.
 		if report.Items[0].Status != "touched" {
 			t.Errorf("Items[0].Status = %q, want touched (mutation not visible → not a pointer into the slice)", report.Items[0].Status)
 		}

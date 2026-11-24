@@ -222,6 +222,9 @@ implies (a timeout knob) is then the wrong fix. Read the run-attempt records and
 reasons before building what the note implies.
 
 ## Build discipline
+- **Code carries no comments** (ADR-0008): say it with names, types and tests; put a real decision in
+`docs/adr/` and a known shortcut in an issue. `TestCommentRatchet` (`internal/arch`) fails when any file's
+comment count grows; clear a slice with `skills/delete-comment/SKILL.md`.
 - **Find the existing owner of a rule before adding a gate** (lived 2026-11-03, ambient scope gate): a first
   version ignored `internal/contract/memory_work_scope.go`, which already owned work-scope recall, and broke 30
   tests. Grep for the predicate or field you are about to gate; if a file already decides it, extend that file.
