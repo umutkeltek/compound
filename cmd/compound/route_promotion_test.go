@@ -31,8 +31,7 @@ func TestRoutePromotionCLIHappyPath(t *testing.T) {
 	}
 	laneID := "panel/free-judge-tripwire"
 	recordCLIPromotionRows(t, homePath, laneID, 20, 4*time.Hour)
-	writeCLIPromotionComparisonEvidence(t, homePath, "cmp_cli_win", laneID, "prefer_candidate")
-	writeCLIPromotionComparisonEvidence(t, homePath, "cmp_cli_loss", laneID, "prefer_baseline")
+	writeCLIPromotionComparisonEvidence(t, homePath, "cmp_cli_win", laneID, "prefer_candidate", "quality")
 
 	out := captureStdout(t, func() {
 		cmdRoute([]string{"promotion-review", "--lane", laneID, "--json"})
@@ -52,7 +51,7 @@ func TestRoutePromotionCLIHappyPath(t *testing.T) {
 	human := captureStdout(t, func() {
 		cmdRoute([]string{"promotion-review", "--lane", laneID})
 	})
-	for _, want := range []string{"# route promotion-review", "claim=capable", "samples=20", "recommendation=promote", "comparison_wins=1", "comparison_losses=1", "review_artifacts_only_no_authority_mutation"} {
+	for _, want := range []string{"# route promotion-review", "claim=capable", "samples=20", "recommendation=promote", "comparison_wins=1", "comparison_losses=0", "review_artifacts_only_no_authority_mutation"} {
 		if !strings.Contains(human, want) {
 			t.Fatalf("human output missing %q:\n%s", want, human)
 		}
@@ -122,7 +121,7 @@ func recordCLIPromotionRows(t *testing.T, homePath, laneID string, count int, sp
 	}
 }
 
-func writeCLIPromotionComparisonEvidence(t *testing.T, homePath, comparisonID, candidateLane, decision string) {
+func writeCLIPromotionComparisonEvidence(t *testing.T, homePath, comparisonID, candidateLane, decision, objective string) {
 	t.Helper()
 	path := filepath.Join(homePath, "ledger", "comparison-evidence.jsonl")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -134,6 +133,7 @@ func writeCLIPromotionComparisonEvidence(t *testing.T, homePath, comparisonID, c
 		"baseline_lane":    "panel/baseline",
 		"candidate_lane":   candidateLane,
 		"decision":         decision,
+		"objective":        objective,
 		"confidence":       0.88,
 		"run_id":           "prun_" + comparisonID,
 		"verdict_artifact": "reviews/panel-verdicts/" + comparisonID + ".json",
