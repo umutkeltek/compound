@@ -169,6 +169,41 @@ func TestRouteComparisonBlocksOnMissingUsageOrCost(t *testing.T) {
 	}
 }
 
+func TestRouteComparisonKeepsAPricedZero(t *testing.T) {
+	known := true
+	unknown := false
+	priced := func(id, model string) RouteOutcomeReview {
+		review := comparisonCase(t, id, model, "req_a", "completed", true, 1000, 0, 120)
+		review.CostKnown = &known
+		review.CostSource = codecCostActual
+		return review
+	}
+	input := func(candidate RouteOutcomeReview) RouteComparisonInput {
+		return RouteComparisonInput{
+			DecisionID:     "decision_priced_zero",
+			IncumbentRoute: Target{Provider: "fixture-provider", Model: "model-a", Protocol: "mcp"},
+			CandidateRoute: Target{Provider: "fixture-provider", Model: "model-b", Protocol: "mcp"},
+			Cases: []RouteComparisonCaseInput{{
+				CaseID:    "req_a",
+				Incumbent: []RouteOutcomeReview{priced("inc_a", "model-a")},
+				Candidate: []RouteOutcomeReview{candidate},
+			}},
+			CriticalCases:  []string{"req_a"},
+			MinRepetitions: 1,
+		}
+	}
+	kept := BuildRouteComparison(input(priced("cand_a", "model-b")))
+	if containsAnyString(kept.Assessment.BlockingReasons, "measured cost") {
+		t.Fatalf("priced zero was treated as missing: %v", kept.Assessment.BlockingReasons)
+	}
+	missing := comparisonCase(t, "cand_missing", "model-b", "req_a", "completed", true, 1000, 500, 120)
+	missing.CostKnown = &unknown
+	blocked := BuildRouteComparison(input(missing))
+	if !containsAnyString(blocked.Assessment.BlockingReasons, "measured cost") {
+		t.Fatalf("explicitly unknown price was treated as measured: %v", blocked.Assessment.BlockingReasons)
+	}
+}
+
 // Unmatched populations block the recommendation: the two sides must have run
 // the SAME cases, or the difference is not attributable to the route.
 func TestRouteComparisonBlocksOnUnmatchedPopulation(t *testing.T) {

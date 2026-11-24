@@ -37,6 +37,8 @@ type RouteOutcomeReview struct {
 	CapabilityClasses       []string               `json:"capability_classes,omitempty"`
 	Usage                   Usage                  `json:"usage,omitempty"`
 	CostMicros              int64                  `json:"cost_micros,omitempty"`
+	CostKnown               *bool                  `json:"cost_known,omitempty"`
+	CostSource              string                 `json:"cost_source,omitempty"`
 	LatencyMS               int64                  `json:"latency_ms,omitempty"`
 	EvidenceRefs            []string               `json:"evidence_refs"`
 	TargetPath              string                 `json:"target_path,omitempty"`
@@ -448,6 +450,8 @@ func BuildRouteOutcomeReview(ev Evidence, rec envelope.Receipt, targetPath strin
 		SelectedTarget:      ev.SelectedTarget,
 		Usage:               ev.Usage,
 		CostMicros:          ev.CostMicros,
+		CostKnown:           ev.CostKnown,
+		CostSource:          ev.CostSource,
 		LatencyMS:           ev.LatencyMS,
 		EvidenceRefs:        refs,
 		TargetPath:          strings.TrimSpace(targetPath),
@@ -764,12 +768,11 @@ func routeStatusOK(status string) bool {
 }
 
 func costClass(ev Evidence) string {
-	switch {
-	case ev.CostMicros > 0:
+	if _, known, _ := ev.PricedCost(); known {
 		return "known_cost"
-	case ev.Usage.TotalTokens > 0:
-		return "tokens_without_cost"
-	default:
-		return "unknown_cost"
 	}
+	if ev.Usage.TotalTokens > 0 {
+		return "tokens_without_cost"
+	}
+	return "unknown_cost"
 }

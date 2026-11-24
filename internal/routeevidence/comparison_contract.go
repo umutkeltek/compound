@@ -201,6 +201,13 @@ func comparisonReceiptRefs(rec envelope.Receipt) []string {
 	return append(refs, rec.StateDelta.Artifacts...)
 }
 
+func costKnownEqual(a, b *bool) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
+}
+
 func sameComparisonReviewFacts(a, b RouteOutcomeReview) bool {
 	return a.SchemaVersion == b.SchemaVersion && a.ID == b.ID &&
 		a.RouteEvidenceID == b.RouteEvidenceID && a.ReceiptID == b.ReceiptID &&
@@ -208,7 +215,8 @@ func sameComparisonReviewFacts(a, b RouteOutcomeReview) bool {
 		a.ReceiptOutcome == b.ReceiptOutcome && a.ReceiptMoveType == b.ReceiptMoveType &&
 		a.ReceiptStateChanged == b.ReceiptStateChanged && a.RouteStatus == b.RouteStatus &&
 		a.SelectedTarget == b.SelectedTarget && a.Usage == b.Usage &&
-		a.CostMicros == b.CostMicros && a.LatencyMS == b.LatencyMS
+		a.CostMicros == b.CostMicros && costKnownEqual(a.CostKnown, b.CostKnown) &&
+		a.CostSource == b.CostSource && a.LatencyMS == b.LatencyMS
 }
 
 func validateRouteComparisonContract(c RouteComparisonContract) (map[string]RouteComparisonContractCase, error) {

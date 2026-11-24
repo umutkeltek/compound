@@ -101,7 +101,7 @@ func LoadAuthority(homePath string, recentLimit int) (AuthorityReport, error) {
 			report.TokenUsageRows++
 			report.TotalTokens += ev.Usage.TotalTokens
 		}
-		if ev.CostMicros > 0 {
+		if _, known, _ := ev.PricedCost(); known {
 			report.CostKnownRows++
 			report.TotalCostMicros += ev.CostMicros
 		}

@@ -86,6 +86,24 @@ func TestRouteOutcomeReviewRecordsObservationForFailedReceipt(t *testing.T) {
 	}
 }
 
+func TestPricedZeroStaysAMeasuredRouteCost(t *testing.T) {
+	known := true
+	ev := fixtureEvidence()
+	ev.CostMicros = 0
+	ev.CostKnown = &known
+	ev.CostSource = codecCostActual
+	review, err := BuildRouteOutcomeReview(ev, fixtureReceipt("completed", true), "", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if review.CostKnown == nil || !*review.CostKnown || review.CostMicros != 0 || review.CostSource != codecCostActual {
+		t.Fatalf("review dropped the priced zero: %+v", review)
+	}
+	if review.Assessment.CostClass != "known_cost" {
+		t.Fatalf("cost class = %q, want known_cost", review.Assessment.CostClass)
+	}
+}
+
 func TestRouteOutcomeReviewDoesNotRecordObservationForSupportedRoute(t *testing.T) {
 	home := t.TempDir()
 	ev := fixtureEvidence()

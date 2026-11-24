@@ -66,6 +66,7 @@ type RouteComparisonRun struct {
 	ReceiptStateChanged bool   `json:"receipt_state_changed"`
 	TotalTokens         int    `json:"total_tokens"`
 	CostMicros          int64  `json:"cost_micros"`
+	CostKnown           *bool  `json:"cost_known,omitempty"`
 	LatencyMS           int64  `json:"latency_ms"`
 	// Succeeded is the receipt-derived verdict: the route produced output AND
 	// its receipt completed the work. Route metadata alone never sets it.
@@ -298,7 +299,7 @@ func BuildRouteComparison(input RouteComparisonInput) RouteComparison {
 			if run.TotalTokens <= 0 {
 				blocking = append(blocking, "case "+caseID+" has a run with no measured usage; missing usage is not zero usage")
 			}
-			if run.CostMicros <= 0 {
+			if !comparisonRunPriced(run) {
 				blocking = append(blocking, "case "+caseID+" has a run with no measured cost or price")
 			}
 		}
@@ -363,6 +364,21 @@ func BuildRouteComparison(input RouteComparisonInput) RouteComparison {
 	return comparison
 }
 
+func comparisonRunPriced(run RouteComparisonRun) bool {
+	if run.CostKnown != nil {
+		return *run.CostKnown
+	}
+	return run.CostMicros > 0
+}
+
+func cloneCostKnown(known *bool) *bool {
+	if known == nil {
+		return nil
+	}
+	value := *known
+	return &value
+}
+
 // comparisonRunsFromReviews converts the pinned case's reviews into runs.
 //
 // Case identity is verified against the pinned contract, not inferred from the review: its
@@ -382,6 +398,7 @@ func comparisonRunsFromReviews(reviews []RouteOutcomeReview) []RouteComparisonRu
 			ReceiptStateChanged:  review.ReceiptStateChanged,
 			TotalTokens:          review.Usage.TotalTokens,
 			CostMicros:           review.CostMicros,
+			CostKnown:            cloneCostKnown(review.CostKnown),
 			LatencyMS:            review.LatencyMS,
 			Succeeded:            review.ReceiptOutcome == "completed" && review.ReceiptStateChanged && routeStatusOK(review.RouteStatus),
 		})
