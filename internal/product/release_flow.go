@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -593,27 +595,38 @@ func ObserveProductRelease(homePath string, input ReleaseObservationInput, now t
 		"receipt:"+receipt.ID,
 		"product_signal:"+signal.ID,
 	))
-	transition, err := BuildLoopTransition(LoopTransitionInput{
-		Kind:         "product_release_observation",
-		ProductID:    plan.ProductID,
-		ObjectID:     id,
-		SourceTrace:  receipt.ID,
-		BeforeRefs:   []string{"product_release_authorization:" + report.ID, report.TransitionID},
-		AfterRefs:    []string{"product_signal:" + signal.ID},
-		EvidenceRefs: evidenceRefs,
-		Summary:      fmt.Sprintf("authorized release %s executed by governed receipt %s and returned planned signal %s (%s)", report.ID, receipt.ID, signal.ID, signal.MetricName),
-	}, now)
-	if err != nil {
-		return ProductReleaseObservationReport{}, err
+	mature, parsed := releaseObservationWindowMature(signal.Window, executedAt, now)
+	if !parsed {
+		return ProductReleaseObservationReport{}, fmt.Errorf("post-release signal window %q is not a before/after maturity interval", signal.Window)
 	}
-	if err := RecordTransition(homePath, transition); err != nil {
-		return ProductReleaseObservationReport{}, err
+	status := "loop_closed"
+	transitionID := ""
+	if !mature {
+		status = "awaiting_window"
+	} else {
+		transition, err := BuildLoopTransition(LoopTransitionInput{
+			Kind:         "product_release_observation",
+			ProductID:    plan.ProductID,
+			ObjectID:     id,
+			SourceTrace:  receipt.ID,
+			BeforeRefs:   []string{"product_release_authorization:" + report.ID, report.TransitionID},
+			AfterRefs:    []string{"product_signal:" + signal.ID},
+			EvidenceRefs: evidenceRefs,
+			Summary:      fmt.Sprintf("authorized release %s executed by governed receipt %s and returned planned signal %s (%s)", report.ID, receipt.ID, signal.ID, signal.MetricName),
+		}, now)
+		if err != nil {
+			return ProductReleaseObservationReport{}, err
+		}
+		if err := RecordTransition(homePath, transition); err != nil {
+			return ProductReleaseObservationReport{}, err
+		}
+		transitionID = transition.ID
 	}
 	observed := ProductReleaseObservationReport{
 		SchemaVersion:      ProductReleaseObservationSchemaVersion,
 		ID:                 id,
 		CreatedAt:          now.UTC().Format(time.RFC3339),
-		Status:             "loop_closed",
+		Status:             status,
 		ProductID:          plan.ProductID,
 		PlanID:             plan.ID,
 		AuthorizationID:    report.ID,
@@ -624,7 +637,7 @@ func ObserveProductRelease(homePath string, input ReleaseObservationInput, now t
 		SignalID:           signal.ID,
 		MetricName:         signal.MetricName,
 		ObservedAt:         signal.ObservedAt,
-		TransitionID:       transition.ID,
+		TransitionID:       transitionID,
 		EvidenceRefs:       evidenceRefs,
 	}
 	name := observed.ID + ".observed.json"
@@ -634,6 +647,24 @@ func ObserveProductRelease(homePath string, input ReleaseObservationInput, now t
 	}
 	observed.ReportPath = path
 	return observed, nil
+}
+
+var releaseWindowPattern = regexp.MustCompile(`(?i)(\d+)\s*d\s+before\s+vs\s+(\d+)\s*d\s+after`)
+
+// releaseObservationWindowMature reads the plan's "Nd before vs Nd after" label.
+// The loop is mature when now reaches executedAt plus the after-days. The
+// endpoint is mature. An unparseable label fails closed.
+func releaseObservationWindowMature(window string, executedAt, now time.Time) (mature bool, parsed bool) {
+	match := releaseWindowPattern.FindStringSubmatch(window)
+	if match == nil {
+		return false, false
+	}
+	days, err := strconv.Atoi(match[2])
+	if err != nil {
+		return false, false
+	}
+	until := executedAt.Add(time.Duration(days) * 24 * time.Hour)
+	return !now.Before(until), true
 }
 
 func loadGovernedReleaseReceipt(homePath, ref string, draft ProductReleaseWorkDraft) (envelope.Receipt, error) {

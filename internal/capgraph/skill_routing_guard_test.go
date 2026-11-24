@@ -33,6 +33,10 @@ func addRoutingBoostFixture(t *testing.T, store *Store, ownerID, token string) {
 			Kind: EdEvaluatedBy, From: ownerID, To: evalID,
 			Confidence: 1, Weight: 1,
 		},
+		{
+			Kind: EdValidatedBy, From: ownerID, To: evalID,
+			Confidence: 1, Weight: 1,
+		},
 	} {
 		if err := store.AddEdge(edge, t0); err != nil {
 			t.Fatal(err)

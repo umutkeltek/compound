@@ -18,7 +18,25 @@ const (
 	RecorderGeneric             = "generic"
 	RecorderExternalImport      = "external_import"
 	RecorderTrustedPanelRuntime = "trusted_panel_runtime"
+	CostSourceActual            = "actual"
+	CostSourceEstimated         = "estimated"
 )
+
+// PricedCost reports a measured price. A legacy row with a positive
+// CostMicros and no CostKnown flag stays priced. A legacy zero stays absent,
+// so a true zero has to set CostKnown.
+func (e Evidence) PricedCost() (micros int64, known bool, source string) {
+	if e.CostKnown != nil {
+		if !*e.CostKnown {
+			return 0, false, ""
+		}
+		return e.CostMicros, true, e.CostSource
+	}
+	if e.CostMicros > 0 {
+		return e.CostMicros, true, e.CostSource
+	}
+	return 0, false, ""
+}
 
 type Usage struct {
 	PromptTokens     int `json:"prompt_tokens,omitempty"`
@@ -55,10 +73,16 @@ type Evidence struct {
 	Rejected         []RejectedTarget `json:"rejected,omitempty"`
 	Usage            Usage            `json:"usage,omitempty"`
 	CostMicros       int64            `json:"cost_micros,omitempty"`
-	LatencyMS        int64            `json:"latency_ms,omitempty"`
-	Status           string           `json:"status"`
-	EvidenceRefs     []string         `json:"evidence_refs,omitempty"`
-	RecordedVia      string           `json:"recorded_via"`
+	// CostKnown distinguishes a measured price, including a true zero, from a
+	// missing one. Nil keeps old rows: a positive CostMicros is priced, and an
+	// omitted or zero CostMicros with no flag is absent.
+	CostKnown *bool `json:"cost_known,omitempty"`
+	// CostSource is "actual" or "estimated" when the price was measured.
+	CostSource   string   `json:"cost_source,omitempty"`
+	LatencyMS    int64    `json:"latency_ms,omitempty"`
+	Status       string   `json:"status"`
+	EvidenceRefs []string `json:"evidence_refs,omitempty"`
+	RecordedVia  string   `json:"recorded_via"`
 }
 
 func Decode(data []byte) (Evidence, error) {
@@ -114,6 +138,9 @@ func Validate(ev Evidence) error {
 	}
 	if ev.ResolutionSource != "" && ev.ResolutionSource != "gateway_route" && ev.ResolutionSource != "response_body" {
 		errs = append(errs, fmt.Sprintf("resolution_source=%q, want gateway_route or response_body", ev.ResolutionSource))
+	}
+	if ev.CostSource != "" && ev.CostSource != CostSourceActual && ev.CostSource != CostSourceEstimated {
+		errs = append(errs, fmt.Sprintf("cost_source=%q, want actual or estimated", ev.CostSource))
 	}
 	if ev.SchemaVersion != SchemaVersion {
 		errs = append(errs, fmt.Sprintf("schema_version=%q, want %q", ev.SchemaVersion, SchemaVersion))

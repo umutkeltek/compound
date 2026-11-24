@@ -9,6 +9,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	codec "compound/internal/routeevidence/codec"
 )
 
 // ProviderLedgerImportOptions controls bounded imports from append-only provider
@@ -99,6 +101,7 @@ func ProviderLedgerRowToEvidence(raw string, lineNumber int) (Evidence, error) {
 	if err != nil {
 		return Evidence{}, fmt.Errorf("provider ledger line %d: ts_start invalid: %w", lineNumber, err)
 	}
+	price := providerLedgerPrice(row)
 	return Build(BuildInput{
 		CreatedAt:     startedAt,
 		RequestID:     strings.TrimSpace(row.RequestID),
@@ -111,7 +114,9 @@ func ProviderLedgerRowToEvidence(raw string, lineNumber int) (Evidence, error) {
 			CompletionTokens: nonNegative(row.OutputTokens) + nonNegative(row.ReasoningTokens),
 			TotalTokens:      providerLedgerTotalTokens(row),
 		},
-		CostMicros:   providerLedgerCostMicros(row),
+		CostMicros:   price.Micros,
+		CostKnown:    price.Known,
+		CostSource:   price.Source,
 		LatencyMS:    row.LatencyMS,
 		Status:       firstNonEmpty(row.Status, "unknown"),
 		EvidenceRefs: providerLedgerEvidenceRefs(row, raw),
@@ -202,14 +207,30 @@ func providerLedgerTotalTokens(row providerLedgerRow) int {
 		nonNegative(row.CacheWriteTokens)
 }
 
-func providerLedgerCostMicros(row providerLedgerRow) int64 {
+type providerLedgerPriceResult struct {
+	Micros int64
+	Known  *bool
+	Source string
+}
+
+func providerLedgerPrice(row providerLedgerRow) providerLedgerPriceResult {
 	if row.ActualCostUSD != nil {
-		return int64(math.Round(*row.ActualCostUSD * 1_000_000))
+		known := true
+		return providerLedgerPriceResult{
+			Micros: int64(math.Round(*row.ActualCostUSD * 1_000_000)),
+			Known:  &known,
+			Source: codec.CostSourceActual,
+		}
 	}
 	if row.EstimatedCostUSD != nil {
-		return int64(math.Round(*row.EstimatedCostUSD * 1_000_000))
+		known := true
+		return providerLedgerPriceResult{
+			Micros: int64(math.Round(*row.EstimatedCostUSD * 1_000_000)),
+			Known:  &known,
+			Source: codec.CostSourceEstimated,
+		}
 	}
-	return 0
+	return providerLedgerPriceResult{}
 }
 
 func nonNegative(n int) int {

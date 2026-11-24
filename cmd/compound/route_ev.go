@@ -116,9 +116,13 @@ func resolveEvLaneInput(homePath, laneRef, capabilityClass, classBucket string) 
 		return in
 	}
 
-	if cost, window, err := laneCostPerAttempt(homePath, laneRef); err == nil && cost != nil {
-		in.CostPerAttempt = cost
-		in.LedgerWindow = window
+	if cost, window, err := laneCostPerAttempt(homePath, laneRef); err == nil {
+		if cost != nil {
+			in.CostPerAttempt = cost
+		}
+		if window != "" {
+			in.LedgerWindow = window
+		}
 	}
 
 	nodeID, resolved, err := resolveEvLaneNodeID(homePath, laneRef)
@@ -188,21 +192,17 @@ func laneCostPerAttempt(homePath, laneRef string) (*float64, string, error) {
 	if !exists {
 		return nil, "", nil
 	}
-	var total int64
-	var count int
+	var matched []routeevidence.Evidence
 	for _, ev := range rows {
-		if !laneEvidenceMatches(ev, laneRef) {
-			continue
+		if laneEvidenceMatches(ev, laneRef) {
+			matched = append(matched, ev)
 		}
-		total += ev.CostMicros
-		count++
 	}
-	if count == 0 {
+	summary := routeevidence.SummarizeCost(matched)
+	if summary.Matched == 0 {
 		return nil, "", nil
 	}
-	mean := (float64(total) / float64(count)) / 1_000_000
-	window := fmt.Sprintf("ledger:full n=%d", count)
-	return &mean, window, nil
+	return summary.MeanUSD(), summary.Window("ledger:full"), nil
 }
 
 // laneEvidenceMatches is an EXACT, never-fuzzy join between a route-plan/CLI lane ref and one

@@ -57,6 +57,8 @@ type BuildInput struct {
 	GatewayRequestID string
 	Usage            Usage
 	CostMicros       int64
+	CostKnown        *bool
+	CostSource       string
 	LatencyMS        int64
 	Status           string
 	EvidenceRefs     []string
@@ -94,6 +96,8 @@ func Build(in BuildInput) (Evidence, error) {
 		GatewayRequestID: strings.TrimSpace(in.GatewayRequestID),
 		Usage:            in.Usage,
 		CostMicros:       in.CostMicros,
+		CostKnown:        in.CostKnown,
+		CostSource:       strings.TrimSpace(in.CostSource),
 		LatencyMS:        in.LatencyMS,
 		Status:           status,
 		EvidenceRefs:     dedupeRefs(in.EvidenceRefs),
@@ -223,7 +227,7 @@ func BuildTransition(ev Evidence) (envelope.Transition, error) {
 	}
 	evidenceRefs := dedupeRefs(append([]string{ev.ID}, ev.EvidenceRefs...))
 	costRefs := []string{}
-	if ev.CostMicros > 0 || ev.Usage.TotalTokens > 0 {
+	if _, known, _ := ev.PricedCost(); known || ev.Usage.TotalTokens > 0 {
 		costRefs = []string{ev.ID}
 	}
 	tr := envelope.Transition{

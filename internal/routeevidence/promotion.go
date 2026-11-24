@@ -54,7 +54,10 @@ type PromotionCriterion struct {
 	MaxMalformedRate float64 `json:"max_malformed_rate" yaml:"max_malformed_rate"`
 	MalformedAction  string  `json:"malformed_action,omitempty" yaml:"malformed_action"`
 	MinWindowDays    int     `json:"min_window_days" yaml:"min_window_days"`
-	Notes            string  `json:"notes,omitempty" yaml:"notes,omitempty"`
+	// Objective is the one declared replacement goal: quality, cost, or latency.
+	// Empty holds. A match with no improvement on this objective does not replace.
+	Objective string `json:"objective,omitempty" yaml:"objective,omitempty"`
+	Notes     string `json:"notes,omitempty" yaml:"notes,omitempty"`
 }
 
 type PromotionCriteriaImportReport struct {
@@ -118,20 +121,26 @@ type PromotionReview struct {
 }
 
 type PromotionTallies struct {
-	Samples                 int      `json:"samples"`
-	FailedStatuses          int      `json:"failed_statuses"`
-	FailedStatusRate        float64  `json:"failed_status_rate"`
-	FirstSeen               string   `json:"first_seen,omitempty"`
-	LastSeen                string   `json:"last_seen,omitempty"`
-	WindowDays              float64  `json:"window_days"`
-	PanelJudgeRuns          int      `json:"panel_judge_runs"`
-	PanelJudgeFindings      int      `json:"panel_judge_findings"`
-	JudgeJSONMalformed      int      `json:"judge_json_malformed"`
-	JudgeJSONMalformedRate  float64  `json:"judge_json_malformed_rate"`
-	ComparisonWins          int      `json:"comparison_wins"`
-	ComparisonLosses        int      `json:"comparison_losses"`
-	MatchedRouteEvidenceIDs []string `json:"matched_route_evidence_ids,omitempty"`
-	MatchedPanelRunIDs      []string `json:"matched_panel_run_ids,omitempty"`
+	Samples                 int            `json:"samples"`
+	FailedStatuses          int            `json:"failed_statuses"`
+	FailedStatusRate        float64        `json:"failed_status_rate"`
+	FirstSeen               string         `json:"first_seen,omitempty"`
+	LastSeen                string         `json:"last_seen,omitempty"`
+	WindowDays              float64        `json:"window_days"`
+	PanelJudgeRuns          int            `json:"panel_judge_runs"`
+	PanelJudgeFindings      int            `json:"panel_judge_findings"`
+	JudgeJSONMalformed      int            `json:"judge_json_malformed"`
+	JudgeJSONMalformedRate  float64        `json:"judge_json_malformed_rate"`
+	ComparisonWins          int            `json:"comparison_wins"`
+	ComparisonLosses        int            `json:"comparison_losses"`
+	CriticalRegressions     int            `json:"critical_regressions,omitempty"`
+	ObjectiveWins           map[string]int `json:"objective_wins,omitempty"`
+	CostPriced              int            `json:"cost_priced,omitempty"`
+	CostMatched             int            `json:"cost_matched,omitempty"`
+	CostActual              int            `json:"cost_actual,omitempty"`
+	CostEstimated           int            `json:"cost_estimated,omitempty"`
+	MatchedRouteEvidenceIDs []string       `json:"matched_route_evidence_ids,omitempty"`
+	MatchedPanelRunIDs      []string       `json:"matched_panel_run_ids,omitempty"`
 }
 
 func PromotionCriteriaPath(homePath string) string {
@@ -295,7 +304,7 @@ func EvaluateLanePromotions(homePath string, now time.Time) ([]PromotionReview, 
 				continue
 			}
 			criterion, matched := promotionCriterionFor(criteria, laneID, class)
-			tallies := tallyPromotionEvidence(laneID, rows, panelSignals[laneID], comparisonSignals[promotionComparisonKey{laneID: laneID, capabilityClass: class}])
+			tallies := tallyPromotionEvidence(laneID, class, promotionEligibleClassCount(model), rows, panelSignals[laneID], comparisonSignals[promotionComparisonKey{laneID: laneID, capabilityClass: class}])
 			review := buildPromotionReview(promotionReviewInput{
 				Now:                             now,
 				LaneID:                          laneID,
@@ -416,6 +425,9 @@ func promotionRecommendation(level string, criteriaMatched bool, criterion Promo
 	if malformedBreach {
 		malformedReason = fmt.Sprintf("; malformed_rate %.3f exceeds %.3f treated as repairable shape defect (meaning>shape) - route outputs via shape-repair pass", tallies.JudgeJSONMalformedRate, criterion.MaxMalformedRate)
 	}
+	if hold := promotionReplacementHold(criterion, tallies); hold != "" {
+		return promotionRecommendationHoldInsufficient, "", hold + malformedReason
+	}
 	switch level {
 	case "assumed":
 		return promotionRecommendationPromote, "capable", "criteria satisfied for assumed -> capable" + malformedReason
@@ -451,15 +463,18 @@ func promotionRecommendationIsAuthorityOutcome(recommendation string) bool {
 	}
 }
 
-func tallyPromotionEvidence(laneID string, rows []Evidence, panel promotionPanelSignal, comparison promotionComparisonSignal) PromotionTallies {
+func tallyPromotionEvidence(laneID, class string, eligibleClassCount int, rows []Evidence, panel promotionPanelSignal, comparison promotionComparisonSignal) PromotionTallies {
 	var first time.Time
 	var last time.Time
+	var matched []Evidence
 	tallies := PromotionTallies{
 		PanelJudgeRuns:          panel.JudgeRuns,
 		PanelJudgeFindings:      panel.JudgeFindings,
 		JudgeJSONMalformed:      panel.JudgeJSONMalformed,
 		ComparisonWins:          comparison.Wins,
 		ComparisonLosses:        comparison.Losses,
+		CriticalRegressions:     comparison.CriticalRegressions,
+		ObjectiveWins:           comparison.ObjectiveWins,
 		MatchedPanelRunIDs:      reviewartifact.UniqueSorted(panel.PanelRunRefs),
 		MatchedRouteEvidenceIDs: []string{},
 	}
@@ -467,6 +482,10 @@ func tallyPromotionEvidence(laneID string, rows []Evidence, panel promotionPanel
 		if strings.TrimSpace(row.SelectedTarget.Model) != laneID {
 			continue
 		}
+		if !promotionEvidenceMatchesClass(row, class, eligibleClassCount) {
+			continue
+		}
+		matched = append(matched, row)
 		tallies.Samples++
 		if row.ID != "" {
 			tallies.MatchedRouteEvidenceIDs = append(tallies.MatchedRouteEvidenceIDs, row.ID)
@@ -484,6 +503,11 @@ func tallyPromotionEvidence(laneID string, rows []Evidence, panel promotionPanel
 			}
 		}
 	}
+	summary := SummarizeCost(matched)
+	tallies.CostPriced = summary.Priced
+	tallies.CostMatched = summary.Matched
+	tallies.CostActual = summary.Actual
+	tallies.CostEstimated = summary.Estimated
 	tallies.MatchedRouteEvidenceIDs = reviewartifact.UniqueSorted(tallies.MatchedRouteEvidenceIDs)
 	if tallies.Samples > 0 {
 		tallies.FailedStatusRate = float64(tallies.FailedStatuses) / float64(tallies.Samples)
@@ -497,6 +521,70 @@ func tallyPromotionEvidence(laneID string, rows []Evidence, panel promotionPanel
 		tallies.JudgeJSONMalformedRate = float64(tallies.JudgeJSONMalformed) / float64(tallies.PanelJudgeFindings)
 	}
 	return tallies
+}
+
+// promotionReplacementHold is the declared-objective rule. A candidate replaces
+// the incumbent only when there is no critical regression and the comparison
+// improved the one named objective. A match alone does not replace. A cost
+// claim also needs every matched row to carry a price.
+func promotionReplacementHold(criterion PromotionCriterion, tallies PromotionTallies) string {
+	objective := promotionObjective(criterion.Objective)
+	if strings.TrimSpace(criterion.Objective) != "" && objective == "" {
+		return "unnamed objective"
+	}
+	if objective == "" {
+		return "unnamed objective"
+	}
+	if tallies.CriticalRegressions > 0 {
+		return "critical regression blocks replacement"
+	}
+	if objective == "cost" && !CostCoverageSupportsSuperiority(tallies.CostPriced, tallies.CostMatched) {
+		return fmt.Sprintf("unpriced cost coverage %d/%d cannot support a cost-superiority claim", tallies.CostPriced, tallies.CostMatched)
+	}
+	wins := 0
+	if tallies.ObjectiveWins != nil {
+		wins = tallies.ObjectiveWins[objective]
+	}
+	if wins <= 0 || tallies.ComparisonLosses > 0 {
+		return fmt.Sprintf("no improvement on %s", objective)
+	}
+	return ""
+}
+
+func promotionObjective(value string) string {
+	switch strings.TrimSpace(value) {
+	case "quality", "cost", "latency":
+		return strings.TrimSpace(value)
+	default:
+		return ""
+	}
+}
+
+func promotionEligibleClassCount(model ModelCapabilityEntry) int {
+	count := 0
+	for _, class := range promotionClaimClasses(model) {
+		level := strings.TrimSpace(model.Capabilities[class].Level)
+		if level == "assumed" || level == "capable" {
+			count++
+		}
+	}
+	return count
+}
+
+func promotionEvidenceMatchesClass(row Evidence, class string, eligibleClassCount int) bool {
+	named := ""
+	for _, ref := range row.EvidenceRefs {
+		ref = strings.TrimSpace(ref)
+		const prefix = "capability-class:"
+		if strings.HasPrefix(ref, prefix) {
+			named = strings.TrimSpace(strings.TrimPrefix(ref, prefix))
+			break
+		}
+	}
+	if named == "" {
+		return eligibleClassCount == 1
+	}
+	return named == class
 }
 
 func loadPromotionRouteEvidence(homePath string) ([]Evidence, error) {
@@ -544,8 +632,10 @@ type promotionComparisonKey struct {
 }
 
 type promotionComparisonSignal struct {
-	Wins   int
-	Losses int
+	Wins                int
+	Losses              int
+	CriticalRegressions int
+	ObjectiveWins       map[string]int
 }
 
 func canonicalPromotionLaneNodeID(laneID string) (string, bool) {
@@ -553,15 +643,17 @@ func canonicalPromotionLaneNodeID(laneID string) (string, bool) {
 }
 
 type promotionComparisonEvidenceRow struct {
-	ComparisonID    string  `json:"comparison_id"`
-	CapabilityClass string  `json:"capability_class"`
-	BaselineLane    string  `json:"baseline_lane"`
-	CandidateLane   string  `json:"candidate_lane"`
-	Decision        string  `json:"decision"`
-	Confidence      float64 `json:"confidence"`
-	RunID           string  `json:"run_id"`
-	VerdictArtifact string  `json:"verdict_artifact"`
-	CreatedAt       string  `json:"created_at"`
+	ComparisonID        string  `json:"comparison_id"`
+	CapabilityClass     string  `json:"capability_class"`
+	BaselineLane        string  `json:"baseline_lane"`
+	CandidateLane       string  `json:"candidate_lane"`
+	Decision            string  `json:"decision"`
+	Objective           string  `json:"objective,omitempty"`
+	CriticalRegressions int     `json:"critical_regressions,omitempty"`
+	Confidence          float64 `json:"confidence"`
+	RunID               string  `json:"run_id"`
+	VerdictArtifact     string  `json:"verdict_artifact"`
+	CreatedAt           string  `json:"created_at"`
 }
 
 type promotionPanelRunFile struct {
@@ -663,8 +755,17 @@ func loadPromotionComparisonSignals(homePath string) (map[promotionComparisonKey
 		switch strings.TrimSpace(row.Decision) {
 		case "prefer_candidate":
 			signal.Wins++
+			if objective := promotionObjective(row.Objective); objective != "" {
+				if signal.ObjectiveWins == nil {
+					signal.ObjectiveWins = map[string]int{}
+				}
+				signal.ObjectiveWins[objective]++
+			}
 		case "prefer_baseline":
 			signal.Losses++
+		}
+		if row.CriticalRegressions > 0 {
+			signal.CriticalRegressions += row.CriticalRegressions
 		}
 		out[key] = signal
 	}
@@ -739,6 +840,9 @@ func validatePromotionCriteria(registry PromotionCriteriaRegistry) error {
 		}
 		if entry.MinWindowDays < 0 {
 			errs = append(errs, prefix+".min_window_days must be non-negative")
+		}
+		if objective := strings.TrimSpace(entry.Objective); objective != "" && promotionObjective(objective) == "" {
+			errs = append(errs, prefix+".objective must be empty, quality, cost, or latency")
 		}
 		key := laneID + "|" + class
 		if laneID != "" && class != "" {
@@ -856,7 +960,7 @@ func promotionMatchingSemantics() []string {
 
 func promotionMatchingLimitations() []string {
 	return []string{
-		"route evidence rows are lane-attributed, not capability-class-specific; the same lane samples are tallied for each assumed/capable claim on that lane",
+		"unscoped route evidence rows count only when the lane has one assumed or capable class; a row names its class with evidence ref capability-class:<class>",
 		"model override evidence refs are not dereferenced because panel route evidence records the planned lane id directly in selected_target.model",
 	}
 }

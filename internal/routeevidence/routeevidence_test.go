@@ -604,6 +604,23 @@ func TestProviderLedgerRowToEvidenceDropsPrivateSourcePayload(t *testing.T) {
 	if ev.CostMicros != 2500 || ev.LatencyMS != 42 {
 		t.Fatalf("cost/latency = %d/%d", ev.CostMicros, ev.LatencyMS)
 	}
+	if _, known, source := ev.PricedCost(); !known || source != "estimated" {
+		t.Fatalf("priced cost = known %v source %q", known, source)
+	}
+	absent, err := ProviderLedgerRowToEvidence(`{"request_id":"req_unpriced","ts_start":"2026-06-29T10:00:00Z","provider":"fixture-provider","model":"fixture-model","status":"ok"}`, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, known, _ := absent.PricedCost(); known {
+		t.Fatal("a ledger row with no price was treated as priced")
+	}
+	pricedZero, err := ProviderLedgerRowToEvidence(`{"request_id":"req_zero","ts_start":"2026-06-29T10:00:00Z","provider":"fixture-provider","model":"fixture-model","actual_cost_usd":0,"status":"ok"}`, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if micros, known, source := pricedZero.PricedCost(); !known || micros != 0 || source != "actual" {
+		t.Fatalf("priced zero = %d known %v source %q", micros, known, source)
+	}
 	joinedRefs := strings.Join(ev.EvidenceRefs, "\n")
 	if strings.Contains(joinedRefs, "/Users/example") || strings.Contains(joinedRefs, "raw_prompt") {
 		t.Fatalf("private source payload leaked into evidence refs: %s", joinedRefs)

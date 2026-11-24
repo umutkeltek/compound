@@ -863,22 +863,19 @@ func evidenceMatchedOwnerBonuses(nodes []Node, edges []Edge, taskTokens map[stri
 	ownerBonus := map[string]float64{}
 	ownerRefs := map[string][]string{}
 	for _, edge := range edges {
-		if edge.Kind != EdEvaluatedBy && edge.Kind != EdValidatedBy {
+		// evaluated_by records that a method was looked at. Only validated_by,
+		// and only with a real score, may lift the offer.
+		if edge.Kind != EdValidatedBy {
 			continue
 		}
 		matchedEvalScore := evalScore[edge.To]
 		if matchedEvalScore <= 0 {
 			continue
 		}
-		conf := edge.Confidence
-		if conf == 0 {
-			conf = 1
+		if edge.Confidence <= 0 {
+			continue
 		}
-		bonus := matchedEvalScore * conf
-		if edge.Kind == EdEvaluatedBy {
-			bonus *= 0.75
-		}
-		ownerBonus[edge.From] += bonus
+		ownerBonus[edge.From] += matchedEvalScore * edge.Confidence
 		ownerRefs[edge.From] = appendUniqueString(ownerRefs[edge.From], edge.To)
 	}
 	for owner, refs := range ownerRefs {

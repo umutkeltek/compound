@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"compound/internal/reviewartifact"
+	"compound/internal/work"
 	"gopkg.in/yaml.v3"
 )
 
@@ -22,32 +23,33 @@ const (
 // ActionPlan turns a projected product loop action card into a review artifact.
 // It admits no work and mutates no product loop ledgers.
 type ActionPlan struct {
-	SchemaVersion      string          `json:"schema_version"`
-	ID                 string          `json:"id"`
-	CreatedAt          string          `json:"created_at"`
-	Status             string          `json:"status"`
-	ProductID          string          `json:"product_id"`
-	ProductName        string          `json:"product_name,omitempty"`
-	CardID             string          `json:"card_id"`
-	CardKind           string          `json:"card_kind"`
-	CardTitle          string          `json:"card_title"`
-	Command            []string        `json:"command,omitempty"`
-	ActionSummary      string          `json:"action_summary,omitempty"`
-	RequiredInputs     []string        `json:"required_inputs,omitempty"`
-	ExpectedValidation []string        `json:"expected_validation,omitempty"`
-	StopConditions     []string        `json:"stop_conditions,omitempty"`
-	Boundary           string          `json:"boundary,omitempty"`
-	Proof              string          `json:"proof,omitempty"`
-	EvidenceRefs       []string        `json:"evidence_refs"`
-	TargetPath         string          `json:"target_path,omitempty"`
-	TargetExists       bool            `json:"target_exists"`
-	TargetHash         string          `json:"target_hash,omitempty"`
-	ReviewDraft        ActionPlanDraft `json:"review_draft"`
-	ReviewedAt         string          `json:"reviewed_at,omitempty"`
-	ReviewID           string          `json:"review_id,omitempty"`
-	ReviewDecision     string          `json:"review_decision,omitempty"`
-	ReviewedPath       string          `json:"reviewed_path,omitempty"`
-	Warnings           []string        `json:"warnings,omitempty"`
+	SchemaVersion      string                  `json:"schema_version"`
+	ID                 string                  `json:"id"`
+	CreatedAt          string                  `json:"created_at"`
+	Status             string                  `json:"status"`
+	ProductID          string                  `json:"product_id"`
+	ProductName        string                  `json:"product_name,omitempty"`
+	CardID             string                  `json:"card_id"`
+	CardKind           string                  `json:"card_kind"`
+	CardTitle          string                  `json:"card_title"`
+	Command            []string                `json:"command,omitempty"`
+	ActionSummary      string                  `json:"action_summary,omitempty"`
+	RequiredInputs     []string                `json:"required_inputs,omitempty"`
+	ExpectedValidation []string                `json:"expected_validation,omitempty"`
+	StopConditions     []string                `json:"stop_conditions,omitempty"`
+	Boundary           string                  `json:"boundary,omitempty"`
+	Proof              string                  `json:"proof,omitempty"`
+	EvidenceRefs       []string                `json:"evidence_refs"`
+	TargetPath         string                  `json:"target_path,omitempty"`
+	TargetExists       bool                    `json:"target_exists"`
+	TargetHash         string                  `json:"target_hash,omitempty"`
+	ReviewDraft        ActionPlanDraft         `json:"review_draft"`
+	ReviewedAt         string                  `json:"reviewed_at,omitempty"`
+	ReviewID           string                  `json:"review_id,omitempty"`
+	ReviewDecision     string                  `json:"review_decision,omitempty"`
+	ReviewedPath       string                  `json:"reviewed_path,omitempty"`
+	Warnings           []string                `json:"warnings,omitempty"`
+	Admission          *work.EvidenceAdmission `json:"admission,omitempty"`
 }
 
 type ActionPlanDraft struct {
@@ -99,30 +101,31 @@ type ActionReviewReport struct {
 }
 
 type ActionWorkDraft struct {
-	SchemaVersion      string   `json:"schema_version"`
-	ID                 string   `json:"id"`
-	Status             string   `json:"status"`
-	ProductID          string   `json:"product_id"`
-	PlanID             string   `json:"plan_id"`
-	ReviewReportID     string   `json:"review_report_id"`
-	ReviewID           string   `json:"review_id"`
-	Decision           string   `json:"decision"`
-	CardID             string   `json:"card_id"`
-	CardKind           string   `json:"card_kind"`
-	CardTitle          string   `json:"card_title"`
-	ActionSummary      string   `json:"action_summary,omitempty"`
-	ActionCommand      []string `json:"action_command,omitempty"`
-	RequiredInputs     []string `json:"required_inputs,omitempty"`
-	ExpectedValidation []string `json:"expected_validation,omitempty"`
-	StopConditions     []string `json:"stop_conditions,omitempty"`
-	Boundary           string   `json:"boundary,omitempty"`
-	Proof              string   `json:"proof,omitempty"`
-	WorkID             string   `json:"work_id"`
-	WorkOwner          string   `json:"work_owner"`
-	SuccessPredicate   string   `json:"success_predicate"`
-	DesiredOutcome     string   `json:"desired_outcome"`
-	NonGoals           []string `json:"non_goals"`
-	EvidenceRefs       []string `json:"evidence_refs"`
+	SchemaVersion      string                  `json:"schema_version"`
+	ID                 string                  `json:"id"`
+	Status             string                  `json:"status"`
+	ProductID          string                  `json:"product_id"`
+	PlanID             string                  `json:"plan_id"`
+	ReviewReportID     string                  `json:"review_report_id"`
+	ReviewID           string                  `json:"review_id"`
+	Decision           string                  `json:"decision"`
+	CardID             string                  `json:"card_id"`
+	CardKind           string                  `json:"card_kind"`
+	CardTitle          string                  `json:"card_title"`
+	ActionSummary      string                  `json:"action_summary,omitempty"`
+	ActionCommand      []string                `json:"action_command,omitempty"`
+	RequiredInputs     []string                `json:"required_inputs,omitempty"`
+	ExpectedValidation []string                `json:"expected_validation,omitempty"`
+	StopConditions     []string                `json:"stop_conditions,omitempty"`
+	Boundary           string                  `json:"boundary,omitempty"`
+	Proof              string                  `json:"proof,omitempty"`
+	WorkID             string                  `json:"work_id"`
+	WorkOwner          string                  `json:"work_owner"`
+	SuccessPredicate   string                  `json:"success_predicate"`
+	DesiredOutcome     string                  `json:"desired_outcome"`
+	NonGoals           []string                `json:"non_goals"`
+	EvidenceRefs       []string                `json:"evidence_refs"`
+	Admission          *work.EvidenceAdmission `json:"admission,omitempty"`
 }
 
 func BuildActionPlan(homePath, productID, cardID, targetPath string, now time.Time) (ActionPlan, error) {
@@ -410,7 +413,17 @@ func BuildActionWorkDraft(homePath, reviewedPath string) (ActionWorkDraft, error
 		DesiredOutcome:     fmt.Sprintf("Reviewed product action %s becomes explicit bounded work for %s without bypassing gates: %s", report.ReviewID, plan.ProductID, actionTarget),
 		NonGoals:           reviewartifact.Unique(nonGoals),
 		EvidenceRefs:       reviewartifact.UniqueSorted(evidenceRefs),
+		Admission:          plan.Admission,
 	}, nil
+}
+
+// RefuseUngroundedActionWork stops a reviewed card before a create-plan is
+// recorded when its release, route, or outcome gate is red.
+func RefuseUngroundedActionWork(draft ActionWorkDraft) error {
+	if err := work.DecideEvidenceAdmission(draft.Admission); err != nil {
+		return fmt.Errorf("action work-plan refused: %w", err)
+	}
+	return nil
 }
 
 func ApplyActionReview(homePath string, review ActionReview, sourcePath string, now time.Time) (ActionReviewReport, error) {
