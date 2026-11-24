@@ -99,8 +99,15 @@ func RenderOrientBrief(in OrientBriefInput) string {
 	}
 	facts := body
 	memory := orientBriefMemory(in.Input, in.Pack, *recall)
-	keptNotes := len(recall.Notes)
-	notes := orientBriefNotes(recall.Notes)
+	// With the note picker's list, the cap is first fitted to the list
+	// words and meaning chose, so every other line gives way exactly as it
+	// would without the picker; the picked notes then take the room left.
+	baseNotes := recall.Notes
+	if recall.NotesBeforePicker != nil {
+		baseNotes = recall.NotesBeforePicker
+	}
+	keptNotes := len(baseNotes)
+	notes := orientBriefNotes(baseNotes)
 	offers := orientBriefOffers(in.Pack)
 
 	footer := orientBriefFooter(in)
@@ -112,9 +119,10 @@ func RenderOrientBrief(in OrientBriefInput) string {
 		}
 		return n
 	}
-	over := func() bool {
+	overWith := func(memory, notes []string) bool {
 		return size(facts)+size(memory)+1+size(notes)+1+size(offers)+1 > budget-len(orientBriefTruncatedLine)-1
 	}
+	over := func() bool { return overWith(memory, notes) }
 	// Notes give way before the first offers do: drop the lowest-ranked
 	// notes until the facts, memory, remaining notes and offers fit. The
 	// best orientBriefNoteFloor notes hold their place while a lower
@@ -122,7 +130,7 @@ func RenderOrientBrief(in OrientBriefInput) string {
 	// rule) can give way instead; his decisions never give way here.
 	for keptNotes > orientBriefNoteFloor && over() {
 		keptNotes--
-		notes = orientBriefNotes(recall.Notes[:keptNotes])
+		notes = orientBriefNotes(baseNotes[:keptNotes])
 	}
 	for over() {
 		trimmed, ok := dropLowestMemoryLine(memory)
@@ -133,7 +141,19 @@ func RenderOrientBrief(in OrientBriefInput) string {
 	}
 	for keptNotes > 0 && over() {
 		keptNotes-- // the notes are best first: the lowest-ranked one goes
-		notes = orientBriefNotes(recall.Notes[:keptNotes])
+		notes = orientBriefNotes(baseNotes[:keptNotes])
+	}
+	if recall.NotesBeforePicker != nil {
+		notes = orientBriefNotes(fitPickedNotes(recall.Notes, baseNotes[:keptNotes], func(trial []BriefNote) bool {
+			return !overWith(memory, orientBriefNotes(trial))
+		}))
+	}
+	// The picker's notice is the first line to give way: at the cap it is
+	// left out rather than cost a note or a memory line.
+	if recall.PickerOff != "" {
+		if withNotice := withPickerNotice(memory, recall.PickerOff); !overWith(withNotice, notes) {
+			memory = withNotice
+		}
 	}
 	body = append(body, memory...)
 	body = append(body, "")

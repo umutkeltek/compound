@@ -65,6 +65,9 @@ type MemoryNotesConfig struct {
 	// Meaning names the embedder for meaning match (orient_brief_meaning.go).
 	// Absent means word match only.
 	Meaning MeaningConfig `yaml:"meaning"`
+	// Picker names the chat model that picks notes from the meaning
+	// ranking's candidates (orient_brief_picker.go). Absent means no picker.
+	Picker PickerConfig `yaml:"picker"`
 }
 
 // checkoutNotesDir returns the per-checkout note folder for cwd under root:
@@ -108,6 +111,14 @@ type OrientBriefRecall struct {
 	// used for this brief (slow or stopped embedder, no index). Empty when
 	// meaning match was used or is not configured.
 	MeaningOff string
+	// NotesBeforePicker is the list words and meaning chose when the note
+	// picker changed it; nil when the picker did not run or changed nothing.
+	// The brief fits its other lines to this list at the size cap, so the
+	// picked notes never push out a memory line.
+	NotesBeforePicker []BriefNote
+	// PickerOff is one line saying the note picker was asked but gave no
+	// usable answer; the notes are then exactly words and meaning's.
+	PickerOff string
 }
 
 // BriefMemoryItem is one decision or lesson line.
@@ -163,9 +174,10 @@ func LoadOrientBriefRecallWith(homePath string, in Input, pack envelope.ContextP
 	out.Problems = append(out.Problems, problems...)
 	lessons, more := briefLessons(claims, query, sem)
 	out.Lessons, out.More = lessons, out.More+more
-	notes, more, problems := briefNotes(homePath, in.Cwd, query, now, sem)
-	out.Notes, out.More = notes, out.More+more
-	out.Problems = append(out.Problems, problems...)
+	notes := briefNotes(homePath, in, query, now, sem)
+	out.Notes, out.More = notes.notes, out.More+notes.more
+	out.NotesBeforePicker, out.PickerOff = notes.before, notes.pickerOff
+	out.Problems = append(out.Problems, notes.problems...)
 	return out
 }
 
@@ -261,13 +273,23 @@ func LoadMemoryNotesConfig(homePath string) (MemoryNotesConfig, error) {
 	return cfg, nil
 }
 
-func briefNotes(homePath, cwd string, query map[string]bool, now time.Time, sem briefSemantic) ([]BriefNote, int, []string) {
+// briefNoteSet is the brief's notes for one task: the list to show, the
+// list words and meaning chose when the note picker changed it, the count
+// left out, read problems and the picker's notice.
+type briefNoteSet struct {
+	notes, before []BriefNote
+	more          int
+	problems      []string
+	pickerOff     string
+}
+
+func briefNotes(homePath string, in Input, query map[string]bool, now time.Time, sem briefSemantic) briefNoteSet {
 	cfg, err := LoadMemoryNotesConfig(homePath)
 	if err != nil {
-		return nil, 0, []string{"Notes unreadable: " + err.Error()}
+		return briefNoteSet{problems: []string{"Notes unreadable: " + err.Error()}}
 	}
 	dirs := append([]string(nil), cfg.Dirs...)
-	if dir := checkoutNotesDir(cfg.CheckoutDirsRoot, cwd); dir != "" {
+	if dir := checkoutNotesDir(cfg.CheckoutDirsRoot, in.Cwd); dir != "" {
 		dirs = append(dirs, dir)
 	}
 	docs, notes, problems := readNoteDocs(dirs, now)
@@ -283,13 +305,40 @@ func briefNotes(homePath, cwd string, query map[string]bool, now time.Time, sem 
 			order[filepath.Clean(strings.TrimSpace(d))] = i
 		}
 	}
-	out := make([]BriefNote, 0, len(ranked))
-	for _, d := range ranked {
-		note := notes[d.key]
-		note.DirOrder = order[note.Dir]
-		out = append(out, note)
+	toNotes := func(list []briefDoc) []BriefNote {
+		out := make([]BriefNote, 0, len(list))
+		for _, d := range list {
+			note := notes[d.key]
+			note.DirOrder = order[note.Dir]
+			out = append(out, note)
+		}
+		return out
 	}
-	return out, more, problems
+	set := briefNoteSet{notes: toNotes(ranked), more: more, problems: problems}
+	// The picker needs the embedder's ranking for its candidates, so it runs
+	// only when meaning match answered for this brief.
+	if cfg.Picker.Enabled() && len(semScores) > 0 && strings.TrimSpace(in.Task) != "" {
+		picked, reason := pickBriefNotes(cfg.Picker, in.Task, ranked, docs, notes, semScores)
+		switch {
+		case reason != "":
+			set.pickerOff = pickerOffLine(reason)
+		case !sameDocKeys(picked, ranked):
+			set.before, set.notes = set.notes, toNotes(picked)
+		}
+	}
+	return set
+}
+
+func sameDocKeys(a, b []briefDoc) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].key != b[i].key {
+			return false
+		}
+	}
+	return true
 }
 
 // readNoteDocs reads every note in the folders (absolute paths, each read
@@ -344,7 +393,7 @@ func readNoteDocs(dirs []string, now time.Time) ([]briefDoc, map[string]BriefNot
 			}
 			// The name says what the note is about; it counts twice.
 			docs = append(docs, briefDoc{key: key, text: line, title: title + " " + strings.TrimSuffix(name, ".md"), body: h.body, seq: modified.Unix(), weight: weight, kindWeight: kindWeight,
-				slug: strings.TrimSuffix(name, ".md"), name: h.title, links: h.links})
+				slug: strings.TrimSuffix(name, ".md"), name: h.title, links: h.links, personal: h.personal})
 		}
 	}
 	return docs, notes, problems
@@ -353,10 +402,13 @@ func readNoteDocs(dirs []string, now time.Time) ([]briefDoc, map[string]BriefNot
 // noteHead is what the brief reads from a note file: front matter name,
 // description, type and modified date (zero when absent), the start of the
 // body (memoryNotesBodyBytes), and the [[name]] links in the part read.
+// personal is set when any front matter `type:` line (top level or under
+// metadata:) reads user: such a note is never sent to the note picker.
 type noteHead struct {
 	title, description, body, kind string
 	modified                       time.Time
 	links                          []string
+	personal                       bool
 }
 
 // readNoteHead reads a note's front matter, body start and links.
@@ -392,6 +444,9 @@ func readNoteHead(path string) noteHead {
 			out.description = value
 		case "type":
 			out.kind = strings.ToLower(value)
+			if out.kind == "user" {
+				out.personal = true
+			}
 		case "modified":
 			if len(value) >= 10 {
 				if at, err := time.Parse("2006-01-02", value[:10]); err == nil {
@@ -437,6 +492,9 @@ type briefDoc struct {
 	// kindWeight multiplies the meaning-on score only (1 when zero), so the
 	// word ranking stays exactly what it was before meaning match.
 	kindWeight float64
+	// personal marks a note about the operator himself (`type: user`); it
+	// never leaves the machine (orient_brief_picker.go).
+	personal bool
 }
 
 // briefRank tunes rankBriefDocs. corpus, when set, is the item set the word
