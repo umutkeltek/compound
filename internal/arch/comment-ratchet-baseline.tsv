@@ -786,9 +786,6 @@ internal/actuator/profile.go	55
 internal/actuator/route.go	35
 internal/actuator/route_test.go	3
 internal/actuator/selected_harness.go	11
-internal/adapter/awstream/aw.go	63
-internal/adapter/awstream/awstream_test.go	72
-internal/adapter/awstream/normalize.go	130
 internal/arch/arch.go	594
 internal/arch/arch_test.go	202
 internal/arch/cli.go	5
