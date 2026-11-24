@@ -30,6 +30,7 @@ type CreatePlanOptions struct {
 	TargetID      string
 	TargetPath    string
 	ActionContext *WorkActionContext
+	Admission     *EvidenceAdmission
 	Record        bool
 }
 
@@ -91,6 +92,9 @@ type CreatePlan struct {
 	AmbiguousRefs []string `json:"ambiguous_refs,omitempty"`
 	NoAction      string   `json:"no_action,omitempty"`
 	Warnings      []string `json:"warnings,omitempty"`
+	// Admission gates a release, price-dependent route, or outcome move.
+	// Nil keeps older plans and every other admit-plan caller unchanged.
+	Admission *EvidenceAdmission `json:"admission,omitempty"`
 }
 
 type AdmitCreatePlanOptions struct {
@@ -166,6 +170,9 @@ func (s *Store) AdmitCreatePlanPath(path string, now time.Time, opts AdmitCreate
 
 func (s *Store) AdmitCreatePlan(plan CreatePlan, planPath string, now time.Time, opts AdmitCreatePlanOptions) (AdmitCreatePlanReport, error) {
 	if err := validateCreatePlanForAdmission(plan); err != nil {
+		return AdmitCreatePlanReport{}, err
+	}
+	if err := DecideEvidenceAdmission(plan.Admission); err != nil {
 		return AdmitCreatePlanReport{}, err
 	}
 	if err := s.validateBoundGitDelivery(plan.Work); err != nil {
@@ -485,6 +492,7 @@ func (s *Store) finishCreatePlan(w envelope.WorkEnvelope, now time.Time, opts Cr
 		Decision:      pd,
 		Work:          w,
 		ActionContext: normalizeWorkActionContext(opts.ActionContext),
+		Admission:     cloneEvidenceAdmission(opts.Admission),
 		NoAction:      "create lifecycle-ready but policy does not allow it",
 		Warnings: []string{
 			"does not create work",

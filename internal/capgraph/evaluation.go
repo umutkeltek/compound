@@ -258,9 +258,6 @@ func addEdgeOnceCollect(edges *[]Edge, existing map[string]bool, edge Edge) (boo
 	if existing[key] {
 		return false, nil
 	}
-	if edge.Confidence == 0 {
-		edge.Confidence = 1.0
-	}
 	if edge.Confidence < 0 {
 		return false, fmt.Errorf("edge confidence must be >= 0, got %.2f", edge.Confidence)
 	}
@@ -327,7 +324,7 @@ func evaluationConfidence(eval CapabilityEvaluation) float64 {
 	if eval.RubricNormalized > 0 {
 		return eval.RubricNormalized
 	}
-	return 1.0
+	return 0
 }
 
 func edgeID(edge Edge) string {

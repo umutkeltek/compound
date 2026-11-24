@@ -728,6 +728,10 @@ func cmdProduct(args []string) {
 			fmt.Fprintln(os.Stderr, "product action work-plan:", err)
 			os.Exit(1)
 		}
+		if err := product.RefuseUngroundedActionWork(draft); err != nil {
+			fmt.Fprintln(os.Stderr, "product action work-plan:", err)
+			os.Exit(1)
+		}
 		workStore, err := work.Open(homePath)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "product action work-plan:", err)
@@ -768,7 +772,8 @@ func cmdProduct(args []string) {
 				Proof:              draft.Proof,
 				EvidenceRefs:       draft.EvidenceRefs,
 			},
-			Record: true,
+			Admission: draft.Admission,
+			Record:    true,
 		})
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "product action work-plan:", err)

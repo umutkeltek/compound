@@ -76,11 +76,78 @@ func TestReleaseObservationRequiresGovernedReceiptAndReturnsPlannedSignal(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if observed.Status != "loop_closed" || observed.AuthorizationID != authorization.ID || observed.ExecutionReceiptID != receipt.ID || observed.SignalID != signal.ID {
-		t.Fatalf("release observation did not close exact loop: %+v", observed)
+	if observed.Status != "awaiting_window" || observed.AuthorizationID != authorization.ID || observed.ExecutionReceiptID != receipt.ID || observed.SignalID != signal.ID {
+		t.Fatalf("eleven-minute signal closed inside the seven-day window: %+v", observed)
 	}
-	if observed.TransitionID == "" || observed.MetricName != plan.PostReleaseMetric {
-		t.Fatalf("release observation lacks transition/metric proof: %+v", observed)
+	if observed.TransitionID != "" || observed.MetricName != plan.PostReleaseMetric {
+		t.Fatalf("immature observation wrote a closing transition: %+v", observed)
+	}
+}
+
+func TestReleaseObservationClosesWhenTheDeclaredWindowIsMature(t *testing.T) {
+	homePath, store, plan, authorization := seedAuthorizedRelease(t)
+	draft, err := BuildReleaseWorkDraft(homePath, authorization.ReviewedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt := seedGovernedReleaseReceipt(t, homePath, draft, authorization, releaseFlowTestNow.Add(3*time.Minute))
+	executedAt, err := time.Parse(time.RFC3339Nano, receipt.CreatedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signal := Signal{
+		ID:          "sig_release_continuation_mature",
+		ProductID:   plan.ProductID,
+		Surface:     "app_store",
+		ChangeEvent: plan.ChangeSummary,
+		MetricName:  plan.PostReleaseMetric,
+		Before:      4,
+		After:       7,
+		Window:      "7d before vs 7d after release",
+		Confidence:  0.9,
+		EvidenceRefs: []string{
+			"app_store_connect:synthetic-release-signal",
+			"receipt:" + receipt.ID,
+		},
+		ObservedAt: releaseFlowTestNow.Add(10 * time.Minute).Format(time.RFC3339),
+	}
+	if _, err := ApplySignal(homePath, store, SignalDocument{
+		SchemaVersion: SignalSchemaVersion,
+		Source:        SignalSource{Kind: "app_store_connect", Ref: "fixture:release-continuation-mature"},
+		Signal:        signal,
+	}, "fixture/release-continuation-mature.yaml", releaseFlowTestNow.Add(10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+
+	observed, err := ObserveProductRelease(homePath, ReleaseObservationInput{
+		ReviewedPath: authorization.ReviewedPath,
+		ExecutionRef: receipt.ID,
+		SignalID:     signal.ID,
+	}, executedAt.Add(7*24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if observed.Status != "loop_closed" || observed.AuthorizationID != authorization.ID || observed.ExecutionReceiptID != receipt.ID || observed.SignalID != signal.ID {
+		t.Fatalf("mature window did not close the exact loop: %+v", observed)
+	}
+	if observed.TransitionID == "" || observed.MetricName != "app_store_connect_units" {
+		t.Fatalf("mature observation lacks transition/metric proof: %+v", observed)
+	}
+}
+
+func TestReleaseObservationWindowEndpointIsMature(t *testing.T) {
+	executed := releaseFlowTestNow
+	until := executed.Add(7 * 24 * time.Hour)
+	mature, parsed := releaseObservationWindowMature("7d before vs 7d after release", executed, until.Add(-time.Minute))
+	if !parsed || mature {
+		t.Fatalf("inside the window = mature %v parsed %v", mature, parsed)
+	}
+	mature, parsed = releaseObservationWindowMature("7d before vs 7d after release", executed, until)
+	if !parsed || !mature {
+		t.Fatalf("endpoint = mature %v parsed %v", mature, parsed)
+	}
+	if _, parsed = releaseObservationWindowMature("7d", executed, until); parsed {
+		t.Fatal("a bare 7d label parsed as a before/after window")
 	}
 }
 

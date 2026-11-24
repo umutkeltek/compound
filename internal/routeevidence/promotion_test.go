@@ -78,13 +78,12 @@ func TestEvaluateLanePromotionsRecommendations(t *testing.T) {
 			wantReason: "failing rates exceed criteria",
 		},
 		{
-			name:       "passing assumed promotes",
+			name:       "passing assumed without an objective holds",
 			claimLevel: "assumed",
 			statuses:   []string{"completed", "completed", "completed", "completed"},
 			spacing:    24 * time.Hour,
-			wantRec:    promotionRecommendationPromote,
-			wantTarget: "capable",
-			wantReason: "criteria satisfied",
+			wantRec:    promotionRecommendationHoldInsufficient,
+			wantReason: "unnamed objective",
 		},
 		{
 			name:       "window not met holds",
@@ -110,7 +109,7 @@ func TestEvaluateLanePromotionsRecommendations(t *testing.T) {
 			home := t.TempDir()
 			laneID := "local/test-judge"
 			writePromotionModelCapabilities(t, home, laneID, tt.claimLevel)
-			writePromotionCriteria(t, home)
+			writePromotionCriteria(t, home, "")
 			recordPromotionRows(t, home, laneID, tt.statuses, tt.spacing)
 			if tt.panelGuardrails != nil {
 				writePromotionPanelRun(t, home, laneID, tt.panelGuardrails)
@@ -174,13 +173,93 @@ func TestPromotionMalformedActionShapeRepair(t *testing.T) {
 		validateErr string
 	}{
 		{
-			name:       "shape repair promotes assumed despite malformed breach",
-			level:      "assumed",
-			criterion:  shapeRepairCriterion,
-			tallies:    malformedTallies,
+			name:  "shape repair promotes assumed despite malformed breach",
+			level: "assumed",
+			criterion: func() PromotionCriterion {
+				criterion := shapeRepairCriterion
+				criterion.Objective = "quality"
+				return criterion
+			}(),
+			tallies: func() PromotionTallies {
+				tallies := malformedTallies
+				tallies.ObjectiveWins = map[string]int{"quality": 1}
+				return tallies
+			}(),
 			wantRec:    promotionRecommendationPromote,
 			wantTarget: "capable",
 			wantReason: "shape-repair",
+		},
+		{
+			name:       "unnamed objective holds when the other gates pass",
+			level:      "assumed",
+			criterion:  baseCriterion,
+			tallies:    PromotionTallies{Samples: 4, WindowDays: 3},
+			wantRec:    promotionRecommendationHoldInsufficient,
+			wantReason: "unnamed objective",
+		},
+		{
+			name:  "a match does not replace",
+			level: "assumed",
+			criterion: PromotionCriterion{
+				LaneID: "*", CapabilityClass: "classify-extract", MinSamples: 3,
+				MaxErrorRate: 0.25, MaxMalformedRate: 0.25, MinWindowDays: 3, Objective: "quality",
+			},
+			tallies:    PromotionTallies{Samples: 4, WindowDays: 3},
+			wantRec:    promotionRecommendationHoldInsufficient,
+			wantReason: "no improvement on quality",
+		},
+		{
+			name:  "a loss blocks a quality win",
+			level: "assumed",
+			criterion: PromotionCriterion{
+				LaneID: "*", CapabilityClass: "classify-extract", MinSamples: 3,
+				MaxErrorRate: 0.25, MaxMalformedRate: 0.25, MinWindowDays: 3, Objective: "quality",
+			},
+			tallies: PromotionTallies{
+				Samples: 4, WindowDays: 3, ComparisonLosses: 1, ObjectiveWins: map[string]int{"quality": 1},
+			},
+			wantRec:    promotionRecommendationHoldInsufficient,
+			wantReason: "no improvement on quality",
+		},
+		{
+			name:  "a critical regression holds",
+			level: "assumed",
+			criterion: PromotionCriterion{
+				LaneID: "*", CapabilityClass: "classify-extract", MinSamples: 3,
+				MaxErrorRate: 0.25, MaxMalformedRate: 0.25, MinWindowDays: 3, Objective: "latency",
+			},
+			tallies: PromotionTallies{
+				Samples: 4, WindowDays: 3, CriticalRegressions: 1, ObjectiveWins: map[string]int{"latency": 1},
+			},
+			wantRec:    promotionRecommendationHoldInsufficient,
+			wantReason: "critical regression",
+		},
+		{
+			name:  "thin cost coverage cannot claim superiority",
+			level: "assumed",
+			criterion: PromotionCriterion{
+				LaneID: "*", CapabilityClass: "classify-extract", MinSamples: 3,
+				MaxErrorRate: 0.25, MaxMalformedRate: 0.25, MinWindowDays: 3, Objective: "cost",
+			},
+			tallies: PromotionTallies{
+				Samples: 4, WindowDays: 3, CostPriced: 1, CostMatched: 2, ObjectiveWins: map[string]int{"cost": 1},
+			},
+			wantRec:    promotionRecommendationHoldInsufficient,
+			wantReason: "unpriced",
+		},
+		{
+			name:  "priced cost improvement promotes",
+			level: "assumed",
+			criterion: PromotionCriterion{
+				LaneID: "*", CapabilityClass: "classify-extract", MinSamples: 3,
+				MaxErrorRate: 0.25, MaxMalformedRate: 0.25, MinWindowDays: 3, Objective: "cost",
+			},
+			tallies: PromotionTallies{
+				Samples: 4, WindowDays: 3, CostPriced: 2, CostMatched: 2, ObjectiveWins: map[string]int{"cost": 1},
+			},
+			wantRec:    promotionRecommendationPromote,
+			wantTarget: "capable",
+			wantReason: "criteria satisfied",
 		},
 		{
 			name:       "default malformed breach holds assumed",
@@ -203,6 +282,18 @@ func TestPromotionMalformedActionShapeRepair(t *testing.T) {
 			wantRec:    promotionRecommendationDemote,
 			wantTarget: "assumed",
 			wantReason: "failed_status_rate",
+		},
+		{
+			name: "invalid objective rejected",
+			criterion: PromotionCriterion{
+				LaneID:           "*",
+				CapabilityClass:  "classify-extract",
+				MinSamples:       1,
+				MaxErrorRate:     0.1,
+				MaxMalformedRate: 0.1,
+				Objective:        "speed",
+			},
+			validateErr: "objective",
 		},
 		{
 			name: "invalid malformed action rejected",
@@ -287,7 +378,7 @@ func TestEvaluateLanePromotionsAuthorityOutcomesAreNotReviewDebt(t *testing.T) {
 			home := t.TempDir()
 			laneID := "local/test-judge"
 			writePromotionModelCapabilities(t, home, laneID, tc.claimLevel)
-			writePromotionCriteria(t, home)
+			writePromotionCriteria(t, home, "")
 			recordPromotionRows(t, home, laneID, tc.statuses, 24*time.Hour)
 
 			reviews, err := EvaluateLanePromotions(home, t0.Add(10*time.Hour))
@@ -335,7 +426,7 @@ func TestEvaluateLanePromotionsHoldInsufficientStaysResolvableReviewDebt(t *test
 	home := t.TempDir()
 	laneID := "local/test-judge"
 	writePromotionModelCapabilities(t, home, laneID, "assumed")
-	writePromotionCriteria(t, home)
+	writePromotionCriteria(t, home, "")
 	// Two samples < min_samples 3 -> hold_insufficient_evidence.
 	recordPromotionRows(t, home, laneID, []string{"completed", "completed"}, 72*time.Hour)
 
@@ -388,7 +479,7 @@ func TestEvaluateLanePromotionsArtifactIdempotency(t *testing.T) {
 	home := t.TempDir()
 	laneID := "local/test-judge"
 	writePromotionModelCapabilities(t, home, laneID, "assumed")
-	writePromotionCriteria(t, home)
+	writePromotionCriteria(t, home, "")
 	recordPromotionRows(t, home, laneID, []string{"completed", "completed", "completed", "completed"}, 24*time.Hour)
 
 	first, err := EvaluateLanePromotions(home, t0)
@@ -426,7 +517,7 @@ func TestEvaluateLanePromotionsIncludesComparisonTallies(t *testing.T) {
 	home := t.TempDir()
 	laneID := "local/test-judge"
 	writePromotionModelCapabilities(t, home, laneID, "assumed")
-	writePromotionCriteria(t, home)
+	writePromotionCriteria(t, home, "")
 	recordPromotionRows(t, home, laneID, []string{"completed", "completed", "completed", "completed"}, 24*time.Hour)
 	writePromotionComparisonEvidence(t, home, "cmp_win", "judge-critique", "local/baseline", laneID, "prefer_candidate", t0)
 	writePromotionComparisonEvidence(t, home, "cmp_loss", "judge-critique", "local/baseline", laneID, "prefer_baseline", t0.Add(time.Hour))
@@ -480,19 +571,23 @@ routing_defaults:
 	}
 }
 
-func writePromotionCriteria(t *testing.T, home string) {
+func writePromotionCriteria(t *testing.T, home, objective string) {
 	t.Helper()
 	source := filepath.Join(t.TempDir(), "promotion-criteria.yaml")
-	content := `schema_version: compound.promotion_criteria.v0.1
+	objectiveLine := ""
+	if strings.TrimSpace(objective) != "" {
+		objectiveLine = "\n    objective: " + strings.TrimSpace(objective)
+	}
+	content := fmt.Sprintf(`schema_version: compound.promotion_criteria.v0.1
 entries:
   - lane_id: "*"
     capability_class: judge-critique
     min_samples: 3
     max_error_rate: 0.25
     max_malformed_rate: 0.25
-    min_window_days: 3
+    min_window_days: 3%s
     notes: "test criteria"
-`
+`, objectiveLine)
 	if err := os.WriteFile(source, []byte(content), 0o644); err != nil {
 		t.Fatalf("write promotion criteria: %v", err)
 	}
@@ -567,6 +662,11 @@ func promotionContainsString(set []string, value string) bool {
 
 func writePromotionComparisonEvidence(t *testing.T, home, comparisonID, capabilityClass, baselineLane, candidateLane, decision string, createdAt time.Time) {
 	t.Helper()
+	writePromotionComparisonRow(t, home, comparisonID, capabilityClass, baselineLane, candidateLane, decision, "", 0, createdAt)
+}
+
+func writePromotionComparisonRow(t *testing.T, home, comparisonID, capabilityClass, baselineLane, candidateLane, decision, objective string, criticalRegressions int, createdAt time.Time) {
+	t.Helper()
 	path := filepath.Join(home, "ledger", "comparison-evidence.jsonl")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatalf("mkdir comparison evidence: %v", err)
@@ -582,6 +682,12 @@ func writePromotionComparisonEvidence(t *testing.T, home, comparisonID, capabili
 		"verdict_artifact": "reviews/panel-verdicts/" + comparisonID + ".json",
 		"created_at":       rfc3339(createdAt),
 	}
+	if strings.TrimSpace(objective) != "" {
+		row["objective"] = objective
+	}
+	if criticalRegressions > 0 {
+		row["critical_regressions"] = criticalRegressions
+	}
 	data, err := json.Marshal(row)
 	if err != nil {
 		t.Fatalf("marshal comparison evidence: %v", err)
@@ -594,4 +700,99 @@ func writePromotionComparisonEvidence(t *testing.T, home, comparisonID, capabili
 	if _, err := f.Write(append(data, '\n')); err != nil {
 		t.Fatalf("write comparison evidence: %v", err)
 	}
+}
+
+func TestPromotionReplacesOnlyWhenTheDeclaredObjectiveImproves(t *testing.T) {
+	laneID := "local/test-judge"
+	pass := []string{"completed", "completed", "completed", "completed"}
+
+	t.Run("quality improvement promotes", func(t *testing.T) {
+		home := t.TempDir()
+		writePromotionModelCapabilities(t, home, laneID, "assumed")
+		writePromotionCriteria(t, home, "quality")
+		recordPromotionRows(t, home, laneID, pass, 24*time.Hour)
+		writePromotionComparisonRow(t, home, "cmp_quality", "judge-critique", "local/baseline", laneID, "prefer_candidate", "quality", 0, t0)
+		review := onePromotionReview(t, home)
+		if review.Recommendation != promotionRecommendationPromote || review.RecommendedClaimLevel != "capable" {
+			t.Fatalf("review = %+v", review)
+		}
+		if review.Tallies.ObjectiveWins["quality"] != 1 {
+			t.Fatalf("objective wins = %+v", review.Tallies.ObjectiveWins)
+		}
+	})
+
+	t.Run("unlabeled prefer_candidate does not count", func(t *testing.T) {
+		home := t.TempDir()
+		writePromotionModelCapabilities(t, home, laneID, "assumed")
+		writePromotionCriteria(t, home, "quality")
+		recordPromotionRows(t, home, laneID, pass, 24*time.Hour)
+		writePromotionComparisonEvidence(t, home, "cmp_plain", "judge-critique", "local/baseline", laneID, "prefer_candidate", t0)
+		review := onePromotionReview(t, home)
+		if review.Recommendation != promotionRecommendationHoldInsufficient || !strings.Contains(review.Reason, "no improvement on quality") {
+			t.Fatalf("review = %+v", review)
+		}
+		if review.Tallies.ComparisonWins != 1 || review.Tallies.ObjectiveWins["quality"] != 0 {
+			t.Fatalf("tallies = %+v", review.Tallies)
+		}
+	})
+
+	t.Run("critical regression holds", func(t *testing.T) {
+		home := t.TempDir()
+		writePromotionModelCapabilities(t, home, laneID, "assumed")
+		writePromotionCriteria(t, home, "quality")
+		recordPromotionRows(t, home, laneID, pass, 24*time.Hour)
+		writePromotionComparisonRow(t, home, "cmp_regressed", "judge-critique", "local/baseline", laneID, "prefer_candidate", "quality", 1, t0)
+		review := onePromotionReview(t, home)
+		if review.Recommendation != promotionRecommendationHoldInsufficient || !strings.Contains(review.Reason, "critical regression") {
+			t.Fatalf("review = %+v", review)
+		}
+	})
+
+	t.Run("missing price blocks a cost claim", func(t *testing.T) {
+		home := t.TempDir()
+		writePromotionModelCapabilities(t, home, laneID, "assumed")
+		writePromotionCriteria(t, home, "cost")
+		recordPromotionRows(t, home, laneID, pass, 24*time.Hour)
+		writePromotionComparisonRow(t, home, "cmp_cost", "judge-critique", "local/baseline", laneID, "prefer_candidate", "cost", 0, t0)
+		review := onePromotionReview(t, home)
+		if review.Recommendation != promotionRecommendationHoldInsufficient || !strings.Contains(review.Reason, "unpriced") || !strings.Contains(review.Reason, "0/4") {
+			t.Fatalf("review = %+v", review)
+		}
+		if CostCoverageSupportsSuperiority(review.Tallies.CostPriced, review.Tallies.CostMatched) {
+			t.Fatal("unpriced rows supported a cost-superiority claim")
+		}
+	})
+}
+
+func TestUnscopedRouteRowsStayOnASingleClass(t *testing.T) {
+	known := true
+	rows := []Evidence{
+		{SelectedTarget: Target{Model: "lane"}, Status: "completed"},
+		{SelectedTarget: Target{Model: "lane"}, Status: "completed", EvidenceRefs: []string{"capability-class:quality"}, CostMicros: 1_000_000, CostKnown: &known, CostSource: "actual"},
+		{SelectedTarget: Target{Model: "other"}, Status: "completed"},
+	}
+	shared := tallyPromotionEvidence("lane", "judge-critique", 2, rows, promotionPanelSignal{}, promotionComparisonSignal{})
+	if shared.Samples != 0 || shared.CostMatched != 0 {
+		t.Fatalf("multi-class lane counted unscoped rows: %+v", shared)
+	}
+	named := tallyPromotionEvidence("lane", "quality", 2, rows, promotionPanelSignal{}, promotionComparisonSignal{})
+	if named.Samples != 1 || named.CostPriced != 1 || named.CostMatched != 1 || named.CostActual != 1 {
+		t.Fatalf("named class = %+v", named)
+	}
+	single := tallyPromotionEvidence("lane", "judge-critique", 1, rows, promotionPanelSignal{}, promotionComparisonSignal{})
+	if single.Samples != 1 || single.CostPriced != 0 || single.CostMatched != 1 {
+		t.Fatalf("single-class unscoped row = %+v", single)
+	}
+}
+
+func onePromotionReview(t *testing.T, home string) PromotionReview {
+	t.Helper()
+	reviews, err := EvaluateLanePromotions(home, t0.Add(4*24*time.Hour))
+	if err != nil {
+		t.Fatalf("evaluate promotions: %v", err)
+	}
+	if len(reviews) != 1 {
+		t.Fatalf("reviews = %d, want 1", len(reviews))
+	}
+	return reviews[0]
 }
