@@ -57,7 +57,11 @@ func TestReleaseWorkPlanRefusesUntilStoreFactsArePresent(t *testing.T) {
 		t.Fatalf("refused release opened work: %v", err)
 	}
 
-	plan.Admission = &work.EvidenceAdmission{
+	authorized, err := loadReleasePlan(homePath, plan.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authorized.Admission = &work.EvidenceAdmission{
 		Move:             "release",
 		VersionID:        "ver-1",
 		VersionIDState:   "present",
@@ -66,7 +70,7 @@ func TestReleaseWorkPlanRefusesUntilStoreFactsArePresent(t *testing.T) {
 		ReleaseType:      "AFTER_APPROVAL",
 		ReleaseTypeState: "present",
 	}
-	if _, err := RecordReleasePlan(homePath, plan); err != nil {
+	if _, err := RecordReleasePlan(homePath, authorized); err != nil {
 		t.Fatal(err)
 	}
 	draft, err = BuildReleaseWorkDraft(homePath, report.ReviewedPath)
@@ -103,10 +107,10 @@ func TestReleaseWorkPlanRefusesUntilStoreFactsArePresent(t *testing.T) {
 		t.Fatalf("present store facts did not admit: %+v", admitted)
 	}
 
-	plan.Admission = &work.EvidenceAdmission{
+	authorized.Admission = &work.EvidenceAdmission{
 		Move: "release", VersionIDState: "absent", BuildIDState: "absent", ReleaseTypeState: "absent",
 	}
-	if _, err := RecordReleasePlan(homePath, plan); err != nil {
+	if _, err := RecordReleasePlan(homePath, authorized); err != nil {
 		t.Fatal(err)
 	}
 	draft, err = BuildReleaseWorkDraft(homePath, report.ReviewedPath)
@@ -125,7 +129,7 @@ func TestReleaseWorkPlanRefusesUntilStoreFactsArePresent(t *testing.T) {
 		PostReleaseMetric: plan.PostReleaseMetric,
 		VersionID:         "ver-1",
 		VersionIDState:    "absent",
-	})
+	}, releaseFlowTestNow)
 	if err == nil || !strings.Contains(err.Error(), "version_id is absent") {
 		t.Fatalf("contradictory store fact was accepted: %v", err)
 	}

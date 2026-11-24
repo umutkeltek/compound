@@ -121,27 +121,27 @@ type ProductReleaseReviewReport struct {
 // ProductReleaseWorkDraft is the exact, authorization-bound release action
 // handed to WorkEnvelope planning. It carries no external authority itself.
 type ProductReleaseWorkDraft struct {
-	SchemaVersion     string          `json:"schema_version"`
-	ID                string          `json:"id"`
-	Status            string          `json:"status"`
-	ProductID         string          `json:"product_id"`
-	PlanID            string          `json:"plan_id"`
-	AuthorizationID   string          `json:"authorization_id"`
-	ReviewID          string          `json:"review_id"`
-	ReleaseIdentity   ReleaseIdentity `json:"release_identity"`
-	Mechanism         string          `json:"mechanism"`
-	ChangeSummary     string          `json:"change_summary"`
-	CandidateRefs     []string        `json:"candidate_refs"`
-	Rollback          string          `json:"rollback"`
-	PostReleaseMetric string          `json:"post_release_metric"`
-	RequiredChecks    []string        `json:"required_checks"`
-	RequiresOperator  bool            `json:"requires_operator"`
-	Boundary          string          `json:"boundary"`
-	Proof             string          `json:"proof"`
-	WorkID            string          `json:"work_id"`
-	WorkOwner         string          `json:"work_owner"`
-	SuccessPredicate  string          `json:"success_predicate"`
-	DesiredOutcome    string          `json:"desired_outcome"`
+	SchemaVersion     string                  `json:"schema_version"`
+	ID                string                  `json:"id"`
+	Status            string                  `json:"status"`
+	ProductID         string                  `json:"product_id"`
+	PlanID            string                  `json:"plan_id"`
+	AuthorizationID   string                  `json:"authorization_id"`
+	ReviewID          string                  `json:"review_id"`
+	ReleaseIdentity   ReleaseIdentity         `json:"release_identity"`
+	Mechanism         string                  `json:"mechanism"`
+	ChangeSummary     string                  `json:"change_summary"`
+	CandidateRefs     []string                `json:"candidate_refs"`
+	Rollback          string                  `json:"rollback"`
+	PostReleaseMetric string                  `json:"post_release_metric"`
+	RequiredChecks    []string                `json:"required_checks"`
+	RequiresOperator  bool                    `json:"requires_operator"`
+	Boundary          string                  `json:"boundary"`
+	Proof             string                  `json:"proof"`
+	WorkID            string                  `json:"work_id"`
+	WorkOwner         string                  `json:"work_owner"`
+	SuccessPredicate  string                  `json:"success_predicate"`
+	DesiredOutcome    string                  `json:"desired_outcome"`
 	NonGoals          []string                `json:"non_goals"`
 	EvidenceRefs      []string                `json:"evidence_refs"`
 	Admission         *work.EvidenceAdmission `json:"admission,omitempty"`

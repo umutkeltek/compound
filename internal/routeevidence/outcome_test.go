@@ -89,6 +89,7 @@ func TestRouteOutcomeReviewRecordsObservationForFailedReceipt(t *testing.T) {
 func TestPricedZeroStaysAMeasuredRouteCost(t *testing.T) {
 	known := true
 	ev := fixtureEvidence()
+	ev.WorkID = "work_route_outcome"
 	ev.CostMicros = 0
 	ev.CostKnown = &known
 	ev.CostSource = codecCostActual
