@@ -1,6 +1,8 @@
 package product
 
 import (
+	"errors"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -35,6 +37,107 @@ func TestReleaseAuthorizationBuildsExactOperatorHeldWorkDraft(t *testing.T) {
 	if !draft.RequiresOperator || !strings.Contains(draft.Boundary, "external store") || len(draft.RequiredChecks) == 0 {
 		t.Fatalf("release work must preserve the operator/external boundary: %+v", draft)
 	}
+}
+
+func TestReleaseWorkPlanRefusesUntilStoreFactsArePresent(t *testing.T) {
+	homePath, _, plan, report := seedAuthorizedRelease(t)
+	draft, err := BuildReleaseWorkDraft(homePath, report.ReviewedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = RefuseUngroundedReleaseWork(draft)
+	if err == nil || !strings.Contains(err.Error(), "version_id") || !strings.Contains(err.Error(), "build_id") || !strings.Contains(err.Error(), "release_type") {
+		t.Fatalf("missing store facts were admitted: %v", err)
+	}
+	store, err := work.Open(homePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Get(draft.WorkID); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("refused release opened work: %v", err)
+	}
+
+	plan.Admission = &work.EvidenceAdmission{
+		Move:             "release",
+		VersionID:        "ver-1",
+		VersionIDState:   "present",
+		BuildID:          "build-9",
+		BuildIDState:     "present",
+		ReleaseType:      "AFTER_APPROVAL",
+		ReleaseTypeState: "present",
+	}
+	if _, err := RecordReleasePlan(homePath, plan); err != nil {
+		t.Fatal(err)
+	}
+	draft, err = BuildReleaseWorkDraft(homePath, report.ReviewedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := RefuseUngroundedReleaseWork(draft); err != nil {
+		t.Fatal(err)
+	}
+	created, err := store.CreatePlan(work.CreateInput{
+		WorkID:           draft.WorkID,
+		Owner:            draft.WorkOwner,
+		Actor:            "codex",
+		State:            "proposed",
+		SuccessPredicate: draft.SuccessPredicate,
+	}, releaseFlowTestNow, work.CreatePlanOptions{
+		Actor:         "codex",
+		Capability:    "product.release_authorization",
+		Action:        "plan_work_from_authorized_product_release",
+		MutationClass: "local_reversible",
+		Reversibility: "easy",
+		BlastRadius:   "local",
+		Admission:     draft.Admission,
+		Record:        true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	admitted, err := store.AdmitCreatePlan(created, created.PlanPath, releaseFlowTestNow.Add(time.Minute), work.AdmitCreatePlanOptions{Actor: "codex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if admitted.Status != "admitted" {
+		t.Fatalf("present store facts did not admit: %+v", admitted)
+	}
+
+	plan.Admission = &work.EvidenceAdmission{
+		Move: "release", VersionIDState: "absent", BuildIDState: "absent", ReleaseTypeState: "absent",
+	}
+	if _, err := RecordReleasePlan(homePath, plan); err != nil {
+		t.Fatal(err)
+	}
+	draft, err = BuildReleaseWorkDraft(homePath, report.ReviewedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := RefuseUngroundedReleaseWork(draft); err != nil {
+		t.Fatalf("explicit absent store facts were refused: %v", err)
+	}
+
+	_, err = BuildReleasePlan(homePath, mustReleaseStore(t, homePath), ReleasePlanInput{
+		ProductID:         plan.ProductID,
+		ChangeSummary:     plan.ChangeSummary,
+		CandidateRefs:     plan.CandidateRefs,
+		Rollback:          plan.Rollback,
+		PostReleaseMetric: plan.PostReleaseMetric,
+		VersionID:         "ver-1",
+		VersionIDState:    "absent",
+	})
+	if err == nil || !strings.Contains(err.Error(), "version_id is absent") {
+		t.Fatalf("contradictory store fact was accepted: %v", err)
+	}
+}
+
+func mustReleaseStore(t *testing.T, homePath string) *mem.Store {
+	t.Helper()
+	store, err := mem.Open(homePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store
 }
 
 func TestReleaseObservationRequiresGovernedReceiptAndReturnsPlannedSignal(t *testing.T) {

@@ -36,6 +36,12 @@ type ReleasePlanInput struct {
 	Rollback          string
 	PostReleaseMetric string
 	EvidenceRefs      []string
+	VersionID         string
+	VersionIDState    string
+	BuildID           string
+	BuildIDState      string
+	ReleaseType       string
+	ReleaseTypeState  string
 }
 
 type ProductReleasePlan struct {
@@ -55,6 +61,7 @@ type ProductReleasePlan struct {
 	EvidenceRefs            []string                  `json:"evidence_refs"`
 	Boundary                string                    `json:"boundary"`
 	ExternalMutationAllowed bool                      `json:"external_mutation_allowed"`
+	Admission               *work.EvidenceAdmission   `json:"admission,omitempty"`
 	ReviewDraft             ProductReleaseReviewDraft `json:"review_draft"`
 	ReviewedAt              string                    `json:"reviewed_at,omitempty"`
 	ReviewID                string                    `json:"review_id,omitempty"`
@@ -135,8 +142,9 @@ type ProductReleaseWorkDraft struct {
 	WorkOwner         string          `json:"work_owner"`
 	SuccessPredicate  string          `json:"success_predicate"`
 	DesiredOutcome    string          `json:"desired_outcome"`
-	NonGoals          []string        `json:"non_goals"`
-	EvidenceRefs      []string        `json:"evidence_refs"`
+	NonGoals          []string                `json:"non_goals"`
+	EvidenceRefs      []string                `json:"evidence_refs"`
+	Admission         *work.EvidenceAdmission `json:"admission,omitempty"`
 }
 
 type ReleaseObservationInput struct {
@@ -205,6 +213,10 @@ func BuildReleasePlan(homePath string, store *mem.Store, input ReleasePlanInput,
 		evidenceRefs = append(evidenceRefs, "product_action_card:"+cardID)
 	}
 	evidenceRefs = reviewartifact.UniqueSorted(compact(evidenceRefs))
+	admission, err := releaseFactAdmission(input)
+	if err != nil {
+		return ProductReleasePlan{}, err
+	}
 	id := stableID("prlp_", input.ProductID, identity.BundleID, identity.AppStoreConnectAppID, identity.Version, identity.Build, input.ChangeSummary, strings.Join(input.CandidateRefs, ","))
 	reviewID := stableID("product_release_review_", id)
 	return ProductReleasePlan{
@@ -224,6 +236,7 @@ func BuildReleasePlan(homePath string, store *mem.Store, input ReleasePlanInput,
 		EvidenceRefs:            evidenceRefs,
 		Boundary:                "This plan does not execute, upload, submit, publish, price, or mutate an external store. A reviewed authorization is evidence for a later governed action, never the action itself.",
 		ExternalMutationAllowed: false,
+		Admission:               admission,
 		ReviewDraft: ProductReleaseReviewDraft{
 			ReviewID:         reviewID,
 			Title:            "Authorize the named release for " + input.ProductID,
@@ -317,6 +330,9 @@ func RenderReleasePlan(plan ProductReleasePlan) string {
 	fmt.Fprintf(&b, "- change: %s\n", plan.ChangeSummary)
 	fmt.Fprintf(&b, "- destination: App Store Connect app %s · bundle %s\n", plan.ReleaseIdentity.AppStoreConnectAppID, plan.ReleaseIdentity.BundleID)
 	fmt.Fprintf(&b, "- candidate: version %s · build %s\n", plan.ReleaseIdentity.Version, plan.ReleaseIdentity.Build)
+	fmt.Fprintf(&b, "- version_id: %s\n", ReleaseFactLine(plan.Admission, "version_id"))
+	fmt.Fprintf(&b, "- build_id: %s\n", ReleaseFactLine(plan.Admission, "build_id"))
+	fmt.Fprintf(&b, "- release_type: %s\n", ReleaseFactLine(plan.Admission, "release_type"))
 	fmt.Fprintf(&b, "- mechanism: %s\n", plan.Mechanism)
 	fmt.Fprintf(&b, "- rollback: %s\n", plan.Rollback)
 	fmt.Fprintf(&b, "- post-release signal: %s\n", plan.PostReleaseMetric)
@@ -510,7 +526,90 @@ func BuildReleaseWorkDraft(homePath, reviewedPath string) (ProductReleaseWorkDra
 			"do not close the product loop with a different or pre-authorization metric signal",
 		},
 		EvidenceRefs: reviewartifact.UniqueSorted(compact(evidenceRefs)),
+		Admission:    releaseWorkAdmission(plan),
 	}, nil
+}
+
+func RefuseUngroundedReleaseWork(draft ProductReleaseWorkDraft) error {
+	if err := work.DecideEvidenceAdmission(draft.Admission); err != nil {
+		return fmt.Errorf("release work-plan refused: %w", err)
+	}
+	return nil
+}
+
+func releaseFactAdmission(input ReleasePlanInput) (*work.EvidenceAdmission, error) {
+	versionState, versionID, err := releaseFact(input.VersionIDState, input.VersionID, "version_id")
+	if err != nil {
+		return nil, err
+	}
+	buildState, buildID, err := releaseFact(input.BuildIDState, input.BuildID, "build_id")
+	if err != nil {
+		return nil, err
+	}
+	typeState, releaseType, err := releaseFact(input.ReleaseTypeState, input.ReleaseType, "release_type")
+	if err != nil {
+		return nil, err
+	}
+	return &work.EvidenceAdmission{
+		Move:             "release",
+		VersionID:        versionID,
+		VersionIDState:   versionState,
+		BuildID:          buildID,
+		BuildIDState:     buildState,
+		ReleaseType:      releaseType,
+		ReleaseTypeState: typeState,
+	}, nil
+}
+
+func releaseFact(state, value, name string) (string, string, error) {
+	state = strings.TrimSpace(state)
+	value = strings.TrimSpace(value)
+	switch state {
+	case "", "present", "absent":
+	default:
+		return "", "", fmt.Errorf("%s state %q is unknown", name, state)
+	}
+	if state == "" && value != "" {
+		state = "present"
+	}
+	if state == "absent" && value != "" {
+		return "", "", fmt.Errorf("%s is absent and also has a value", name)
+	}
+	if state == "present" && value == "" {
+		return "", "", fmt.Errorf("%s is present without a value", name)
+	}
+	return state, value, nil
+}
+
+func releaseWorkAdmission(plan ProductReleasePlan) *work.EvidenceAdmission {
+	if plan.Admission == nil || strings.TrimSpace(plan.Admission.Move) != "release" {
+		return &work.EvidenceAdmission{Move: "release"}
+	}
+	gate := *plan.Admission
+	gate.Move = "release"
+	return &gate
+}
+
+func ReleaseFactLine(gate *work.EvidenceAdmission, name string) string {
+	if gate == nil {
+		return "missing"
+	}
+	state, value := "", ""
+	switch name {
+	case "version_id":
+		state, value = gate.VersionIDState, gate.VersionID
+	case "build_id":
+		state, value = gate.BuildIDState, gate.BuildID
+	default:
+		state, value = gate.ReleaseTypeState, gate.ReleaseType
+	}
+	if strings.TrimSpace(state) == "" {
+		state = "missing"
+	}
+	if strings.TrimSpace(value) == "" {
+		return state
+	}
+	return state + " " + value
 }
 
 func LoadProductReleaseReviewReport(path string) (ProductReleaseReviewReport, error) {

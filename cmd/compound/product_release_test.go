@@ -47,6 +47,9 @@ func TestProductReleasePlanCLIUsesCompoundIdentityAndPrintsReviewDoor(t *testing
 			"--rollback", "Restore the previous App Store version.",
 			"--metric", "app_store_connect_units",
 			"--action-card", "product-loop-review-next-cli-release-demo",
+			"--version-id", "ver-cli",
+			"--build-id", "build-cli",
+			"--release-type", "MANUAL",
 		})
 	})
 	for _, want := range []string{
@@ -54,6 +57,9 @@ func TestProductReleasePlanCLIUsesCompoundIdentityAndPrintsReviewDoor(t *testing
 		"status: review_required",
 		"version: 3.1.0",
 		"build: 55",
+		"version_id: present ver-cli",
+		"build_id: present build-cli",
+		"release_type: present MANUAL",
 		"mechanism: app_store_connect",
 		"review_yaml:",
 		"external_mutation_allowed: false",

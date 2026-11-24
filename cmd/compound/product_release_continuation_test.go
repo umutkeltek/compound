@@ -46,6 +46,12 @@ func TestProductReleaseWorkPlanCLIProducesVisibleOperatorHeldWork(t *testing.T) 
 		CandidateRefs:     []string{"commit:ffffffffffffffffffffffffffffffffffffffff"},
 		Rollback:          "Restore the previous App Store version.",
 		PostReleaseMetric: "app_store_connect_units",
+		VersionID:         "ver-1",
+		VersionIDState:    "present",
+		BuildID:           "build-9",
+		BuildIDState:      "present",
+		ReleaseType:       "AFTER_APPROVAL",
+		ReleaseTypeState:  "present",
 	}, cliTestNow)
 	if err != nil {
 		t.Fatal(err)
@@ -83,6 +89,9 @@ func TestProductReleaseWorkPlanCLIProducesVisibleOperatorHeldWork(t *testing.T) 
 	}
 	if report.Status != "recorded" || report.ProductRelease.AuthorizationID != reviewed.ID || report.WorkPlan.WorkID != report.ProductRelease.WorkID {
 		t.Fatalf("release-work-plan lost authorization/work identity: %+v", report)
+	}
+	if report.ProductRelease.Admission == nil || report.ProductRelease.Admission.VersionID != "ver-1" || report.WorkPlan.Admission == nil || report.WorkPlan.Admission.BuildID != "build-9" {
+		t.Fatalf("release work plan lost the store-fact gate: product=%+v work=%+v", report.ProductRelease.Admission, report.WorkPlan.Admission)
 	}
 	if report.WorkPlan.Work.Risk != "tier3" || report.WorkPlan.ActionContext == nil || !report.WorkPlan.ActionContext.RequiresOperator {
 		t.Fatalf("release work must remain tier3/operator-held: %+v", report.WorkPlan)

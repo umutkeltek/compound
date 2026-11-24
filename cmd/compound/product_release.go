@@ -12,7 +12,7 @@ import (
 	"compound/internal/work"
 )
 
-const productReleasePlanUsage = "usage: compound product release-plan --product <id> --change <summary> --candidate <ref> [--candidate <ref>...] --rollback <text> --metric <post-release-metric> [--action-card <id>] [--evidence <ref>...]"
+const productReleasePlanUsage = "usage: compound product release-plan --product <id> --change <summary> --candidate <ref> [--candidate <ref>...] --rollback <text> --metric <post-release-metric> [--action-card <id>] [--evidence <ref>...] [--version-id <id> [--version-id-state present|absent]] [--build-id <id> [--build-id-state present|absent]] [--release-type <type> [--release-type-state present|absent]]"
 
 func cmdProductReleasePlan(args []string, homePath string, store *mem.Store) {
 	input, err := parseProductReleasePlanArgs(args)
@@ -35,6 +35,9 @@ func cmdProductReleasePlan(args []string, homePath string, store *mem.Store) {
 	fmt.Printf("- product: %s\n", plan.ProductID)
 	fmt.Printf("- version: %s\n", plan.ReleaseIdentity.Version)
 	fmt.Printf("- build: %s\n", plan.ReleaseIdentity.Build)
+	fmt.Printf("- version_id: %s\n", product.ReleaseFactLine(plan.Admission, "version_id"))
+	fmt.Printf("- build_id: %s\n", product.ReleaseFactLine(plan.Admission, "build_id"))
+	fmt.Printf("- release_type: %s\n", product.ReleaseFactLine(plan.Admission, "release_type"))
 	fmt.Printf("- mechanism: %s\n", plan.Mechanism)
 	fmt.Printf("- external_mutation_allowed: %t\n", plan.ExternalMutationAllowed)
 	fmt.Printf("- post_release_metric: %s\n", plan.PostReleaseMetric)
@@ -65,6 +68,18 @@ func parseProductReleasePlanArgs(args []string) (product.ReleasePlanInput, error
 			input.ActionCardID = value
 		case "--evidence":
 			input.EvidenceRefs = append(input.EvidenceRefs, value)
+		case "--version-id":
+			input.VersionID = value
+		case "--version-id-state":
+			input.VersionIDState = value
+		case "--build-id":
+			input.BuildID = value
+		case "--build-id-state":
+			input.BuildIDState = value
+		case "--release-type":
+			input.ReleaseType = value
+		case "--release-type-state":
+			input.ReleaseTypeState = value
 		default:
 			return product.ReleasePlanInput{}, fmt.Errorf("%s", productReleasePlanUsage)
 		}
@@ -111,6 +126,10 @@ func cmdProductReleaseWorkPlan(args []string, homePath string) {
 	}
 	draft, err := product.BuildReleaseWorkDraft(homePath, reviewedPath)
 	if err != nil {
+		fmt.Fprintln(os.Stderr, "product release-work-plan:", err)
+		os.Exit(1)
+	}
+	if err := product.RefuseUngroundedReleaseWork(draft); err != nil {
 		fmt.Fprintln(os.Stderr, "product release-work-plan:", err)
 		os.Exit(1)
 	}
@@ -173,7 +192,8 @@ func cmdProductReleaseWorkPlan(args []string, homePath string) {
 			RequiresOperator:   true,
 			EvidenceRefs:       draft.EvidenceRefs,
 		},
-		Record: true,
+		Admission: draft.Admission,
+		Record:    true,
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "product release-work-plan:", err)
