@@ -9,39 +9,37 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 )
 
-// pickerServer is a chat server double: it records every request body and
-// answers with the handler's reply to the user message.
+// pickerServer is a chat server double: it records every request and
+// answers with the handler's reply.
 type pickerServer struct {
-	mu     sync.Mutex
-	bodies []string
-	reply  func(w http.ResponseWriter, r *http.Request, user string)
+	mu       sync.Mutex
+	requests []pickerRequest
+	bodies   []string
+	reply    func(w http.ResponseWriter, r *http.Request)
 }
 
 func (p *pickerServer) handler(w http.ResponseWriter, r *http.Request) {
 	raw, _ := io.ReadAll(r.Body)
-	p.mu.Lock()
-	p.bodies = append(p.bodies, string(raw))
-	p.mu.Unlock()
 	var req pickerRequest
 	_ = json.Unmarshal(raw, &req)
-	user := ""
-	if len(req.Messages) == 2 {
-		user = req.Messages[1].Content
-	}
-	p.reply(w, r, user)
+	p.mu.Lock()
+	p.bodies = append(p.bodies, string(raw))
+	p.requests = append(p.requests, req)
+	p.mu.Unlock()
+	p.reply(w, r)
 }
 
-func (p *pickerServer) requests() []string {
+func (p *pickerServer) sent() ([]pickerRequest, []string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return append([]string(nil), p.bodies...)
+	return append([]pickerRequest(nil), p.requests...), append([]string(nil), p.bodies...)
 }
 
 // answerPick writes a chat answer whose content is the given text.
@@ -49,33 +47,34 @@ func answerPick(w http.ResponseWriter, content string) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]any{{"message": map[string]string{"role": "assistant", "content": content}}}})
 }
 
-// lineNumber is the number the request gave the note file, or 0.
-func lineNumber(user, file string) int {
-	for _, line := range strings.Split(user, "\n") {
-		var n int
-		var rest string
-		if _, err := fmt.Sscanf(line, "%d. %s", &n, &rest); err == nil && strings.TrimSuffix(rest, ":") == file {
-			return n
-		}
-	}
-	return 0
+func answerNames(names ...string) func(w http.ResponseWriter, r *http.Request) {
+	raw, _ := json.Marshal(map[string][]string{"pick": names})
+	return func(w http.ResponseWriter, r *http.Request) { answerPick(w, string(raw)) }
 }
 
-// pickerTestHome is meaningTestHome with a picker section and notes: one
-// that matches "prepare the next Acme release" by words and meaning, a trap
-// note that matches neither, and unrelated filler. Every body holds a
-// marker that must never leave the machine.
+const pickerTrapLine = "- upload-replace-trap.md: the replace flag deletes old frames before the new upload succeeds\n"
+
+// pickerTestHome is meaningTestHome with notes: one that matches "prepare
+// the next Acme release" by words and meaning, a trap note that matches
+// neither, and unrelated filler. Every body holds a marker that must never
+// leave the machine. The notes are written out of name order.
 func pickerTestHome(t *testing.T, embedderURL, picker string) (home, notes string) {
 	t.Helper()
 	home, notes = meaningTestHome(t, embedderURL)
-	writeNote(t, notes, "acme-release-steps.md", "acme-release-steps", "acme release steps: bump the build and run the tests", "BODY-MARKER-steps")
-	writeNote(t, notes, "upload-replace-trap.md", "upload-replace-trap", "the replace flag deletes old frames before the new upload succeeds", "BODY-MARKER-trap")
-	for i, name := range []string{"theme-colors", "font-cache", "lamp-timer", "garden-hose", "bike-chain", "tea-kettle", "desk-lamp", "door-bell"} {
+	fillers := []string{"theme-colors", "font-cache", "lamp-timer", "garden-hose", "bike-chain", "tea-kettle", "desk-lamp", "door-bell"}
+	for i, name := range fillers {
 		writeNote(t, notes, name+".md", name, strings.Repeat("x", i+1)+" "+name+" unrelated notes about "+name, "BODY-MARKER-"+name)
+		if i == 3 {
+			writeNote(t, notes, "upload-replace-trap.md", "upload-replace-trap", "the replace flag deletes old frames before the new upload succeeds", "BODY-MARKER-trap")
+			writeNote(t, notes, "acme-release-steps.md", "acme-release-steps", "acme release steps: bump the build and run the tests", "BODY-MARKER-steps")
+		}
 	}
 	setPickerSection(t, home, picker)
 	return home, notes
 }
+
+// pickerTestNonPersonal is how many notes pickerTestHome writes.
+const pickerTestNonPersonal = 10
 
 // setPickerSection replaces the picker section of the home's config ("" removes it).
 func setPickerSection(t *testing.T, home, picker string) {
@@ -103,40 +102,59 @@ func pickerSection(url string, budgetMS int, extra string) string {
 
 var pickerTestInput = Input{Cwd: "/nonexistent/checkout", Task: "prepare the next Acme release"}
 
-func renderPickerBrief(home string) string {
-	return RenderOrientBrief(OrientBriefInput{HomePath: home, Input: pickerTestInput, Pack: briefTestPack(), Now: briefTestNow, Meaning: StartOrientBriefMeaning(home, pickerTestInput)})
+// renderPickerBrief renders the brief the way `orient --brief` does: the
+// meaning query and the picker request started first.
+func renderPickerBrief(home string, in Input) string {
+	meaning := StartOrientBriefMeaning(home, in)
+	picker := StartOrientBriefPicker(home, in)
+	return RenderOrientBrief(OrientBriefInput{HomePath: home, Input: in, Pack: briefTestPack(), Now: briefTestNow, Meaning: meaning, Picker: picker})
+}
+
+// plainBrief is the brief with no picker request.
+func plainBrief(home string, in Input) string {
+	return RenderOrientBrief(OrientBriefInput{HomePath: home, Input: in, Pack: briefTestPack(), Now: briefTestNow, Meaning: StartOrientBriefMeaning(home, in)})
 }
 
 func TestNotePickerAddsItsPicksAfterTheNotesWordsAndMeaningChose(t *testing.T) {
 	embedder := httptest.NewServer(http.HandlerFunc(conceptEmbedder{concepts: meaningTestConcepts}.handler))
 	defer embedder.Close()
-	picker := &pickerServer{reply: func(w http.ResponseWriter, r *http.Request, user string) {
-		// The trap first, then the word-matched note (already placed).
-		answerPick(w, fmt.Sprintf(`{"pick":[%d,%d]}`, lineNumber(user, "upload-replace-trap.md"), lineNumber(user, "acme-release-steps.md")))
-	}}
+	picker := &pickerServer{reply: answerNames("upload-replace-trap.md", "acme-release-steps.md")}
 	srv := httptest.NewServer(http.HandlerFunc(picker.handler))
 	defer srv.Close()
 	home, _ := pickerTestHome(t, embedder.URL, "")
 	buildMeaningIndex(t, home)
 
-	plain := renderPickerBrief(home)
+	plain := plainBrief(home, pickerTestInput)
 	if !strings.Contains(plain, "acme-release-steps.md") || strings.Contains(plain, "upload-replace-trap.md") {
 		t.Fatalf("control: words and meaning serve the steps note, not the trap:\n%s", plain)
 	}
 	setPickerSection(t, home, pickerSection(srv.URL, 2000, ""))
-	out := renderPickerBrief(home)
-	if len(picker.requests()) != 1 {
-		t.Fatalf("want one picker request, got %d", len(picker.requests()))
+	out := renderPickerBrief(home, pickerTestInput)
+	reqs, _ := picker.sent()
+	if len(reqs) != 1 {
+		t.Fatalf("want one picker request, got %d", len(reqs))
+	}
+	req := reqs[0]
+	if len(req.Messages) != 2 || req.Messages[0].Role != "system" || !strings.HasPrefix(req.Messages[0].Content, pickerInstruction) {
+		t.Fatalf("system message must hold the instruction, then the index: %+v", req.Messages)
+	}
+	if req.Messages[1].Content != "TASK: prepare the next Acme release" {
+		t.Fatalf("user message must be the task alone: %q", req.Messages[1].Content)
+	}
+	if !strings.Contains(req.Messages[0].Content, "\nacme-release-steps.md: acme release steps: bump the build and run the tests\n") {
+		t.Fatalf("index line missing:\n%s", req.Messages[0].Content)
+	}
+	if req.ReasoningEffort != "none" || req.ResponseFormat["type"] != "json_object" || req.Model != "picker-test" {
+		t.Fatalf("request options: %+v", req)
 	}
 	steps, trap := strings.Index(out, "acme-release-steps.md"), strings.Index(out, "upload-replace-trap.md")
 	if steps < 0 || trap < 0 || trap < steps {
-		t.Fatalf("the word-matched note keeps its first place and the pick follows it:\n%s", out)
+		t.Fatalf("the word-matched note keeps its place and the pick follows it:\n%s", out)
 	}
 	if strings.Contains(out, "Note picker off") {
 		t.Fatalf("picker answered; no notice:\n%s", out)
 	}
-	// Only the notes section changed.
-	if strings.Replace(out, "- upload-replace-trap.md: the replace flag deletes old frames before the new upload succeeds\n", "", 1) != plain {
+	if strings.Replace(out, pickerTrapLine, "", 1) != plain {
 		t.Fatalf("the pick must be the only change:\n--- plain\n%s\n--- picked\n%s", plain, out)
 	}
 }
@@ -165,15 +183,14 @@ func TestAddNotePicksKeepsEveryNoteAndFollowsThePickerOrder(t *testing.T) {
 	for _, d := range docs {
 		byKey[d.key] = d
 	}
-	// The picker leaves out a word note and a meaning note it was shown and
-	// names three new ones: the first two new ones are added, in its order.
-	picks := []briefDoc{byKey["fxx"], byKey["w2"], byKey["m2"], byKey["fxxx"], byKey["fx"]}
-	if got := strings.Join(keysOf(addNotePicks(ranked, picks, pickerPlaces)), ","); got != "w1,m1,w2,m2,w3,w4,fxx,fxxx" {
+	// The picker leaves out notes it was shown and names four new ones: the
+	// first three new ones are added, in its order.
+	picks := []briefDoc{byKey["fxx"], byKey["w2"], byKey["m2"], byKey["fxxx"], byKey["fx"], byKey["fxxxx"]}
+	if got := strings.Join(keysOf(addNotePicks(ranked, picks, pickerPlaces)), ","); got != "w1,m1,w2,m2,w3,w4,fxx,fxxx,fx" {
 		t.Fatalf("every note words and meaning chose keeps its place; picks follow in the picker's order: %s", got)
 	}
-	// Picks it already holds add nothing.
 	if got := strings.Join(keysOf(addNotePicks(ranked, []briefDoc{byKey["m1"], byKey["w4"]}, pickerPlaces)), ","); got != "w1,m1,w2,m2,w3,w4" {
-		t.Fatalf("known picks: %s", got)
+		t.Fatalf("known picks add nothing: %s", got)
 	}
 }
 
@@ -187,77 +204,99 @@ func TestNotePickerFailureLeavesTheNotesAndAddsOneLine(t *testing.T) {
 	dead := "http://" + ln.Addr().String()
 	ln.Close()
 	cases := []struct {
-		name   string
-		reply  func(w http.ResponseWriter, r *http.Request, user string)
-		url    string
-		notice string
+		name      string
+		reply     func(w http.ResponseWriter, r *http.Request)
+		url       string
+		extra     string
+		notice    string
+		noRequest bool
 	}{
-		{name: "timeout", notice: "Note picker off (no answer within 200 ms); notes chosen by words and meaning.", reply: func(w http.ResponseWriter, r *http.Request, user string) {
+		{name: "timeout", notice: "no answer within 200 ms", reply: func(w http.ResponseWriter, r *http.Request) {
 			select {
 			case <-time.After(3 * time.Second):
 			case <-r.Context().Done():
 			}
 		}},
-		{name: "refused", url: dead, notice: "Note picker off (picker unavailable); notes chosen by words and meaning."},
-		{name: "status 500", notice: "Note picker off (picker answered HTTP 500); notes chosen by words and meaning.", reply: func(w http.ResponseWriter, r *http.Request, user string) {
+		{name: "refused", url: dead, notice: "picker unavailable"},
+		{name: "status 500", notice: "picker answered HTTP 500", reply: func(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "down", http.StatusInternalServerError)
 		}},
-		{name: "not a chat answer", notice: "Note picker off (unreadable answer); notes chosen by words and meaning.", reply: func(w http.ResponseWriter, r *http.Request, user string) {
+		{name: "not a chat answer", notice: "unreadable answer", reply: func(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, "<html>busy</html>")
 		}},
-		{name: "content not JSON", notice: "Note picker off (unreadable answer); notes chosen by words and meaning.", reply: func(w http.ResponseWriter, r *http.Request, user string) {
+		{name: "content not JSON", notice: "unreadable answer", reply: func(w http.ResponseWriter, r *http.Request) {
 			answerPick(w, "the trap note, then the steps")
 		}},
-		{name: "number out of range", notice: "Note picker off (answer named a note it was not given); notes chosen by words and meaning.", reply: func(w http.ResponseWriter, r *http.Request, user string) {
-			answerPick(w, `{"pick":[2,99]}`)
+		{name: "empty pick", notice: "empty answer", reply: answerNames()},
+		{name: "only names it was not given", notice: "empty answer", reply: answerNames("no-such-note.md", "Upload-Replace-Trap.md", "upload-replace-trap")},
+		{name: "numbers instead of names", notice: "empty answer", reply: func(w http.ResponseWriter, r *http.Request) {
+			answerPick(w, `{"pick":[1,2]}`)
 		}},
-		{name: "number zero", notice: "Note picker off (answer named a note it was not given); notes chosen by words and meaning.", reply: func(w http.ResponseWriter, r *http.Request, user string) {
-			answerPick(w, `{"pick":[0]}`)
-		}},
-		{name: "duplicate number", notice: "Note picker off (answer named a note twice); notes chosen by words and meaning.", reply: func(w http.ResponseWriter, r *http.Request, user string) {
-			n := lineNumber(user, "upload-replace-trap.md")
-			answerPick(w, fmt.Sprintf(`{"pick":[%d,%d]}`, n, n))
-		}},
-		{name: "empty pick", notice: "Note picker off (empty answer); notes chosen by words and meaning.", reply: func(w http.ResponseWriter, r *http.Request, user string) {
-			answerPick(w, `{"pick":[]}`)
-		}},
+		{name: "index over the note limit", extra: "  candidates: 3\n", noRequest: true,
+			notice: fmt.Sprintf("note index too large: %d notes, limit 3", pickerTestNonPersonal), reply: answerNames("upload-replace-trap.md")},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			url := tc.url
+			server := &pickerServer{reply: tc.reply}
 			if tc.reply != nil {
-				srv := httptest.NewServer(http.HandlerFunc((&pickerServer{reply: tc.reply}).handler))
+				srv := httptest.NewServer(http.HandlerFunc(server.handler))
 				defer srv.Close()
 				url = srv.URL
 			}
 			home, _ := pickerTestHome(t, embedder.URL, "")
 			buildMeaningIndex(t, home)
-			plain := renderPickerBrief(home)
-			setPickerSection(t, home, pickerSection(url, 200, ""))
+			plain := plainBrief(home, pickerTestInput)
+			setPickerSection(t, home, pickerSection(url, 200, tc.extra))
 			started := time.Now()
-			out := renderPickerBrief(home)
+			out := renderPickerBrief(home, pickerTestInput)
 			if elapsed := time.Since(started); elapsed > 1500*time.Millisecond {
 				t.Fatalf("brief took %s with a 200 ms picker budget", elapsed)
 			}
-			if strings.Count(out, "Note picker off") != 1 || !strings.Contains(out, "- "+tc.notice+"\n") {
-				t.Fatalf("want exactly the notice %q:\n%s", tc.notice, out)
+			line := "- " + pickerOffLine(tc.notice) + "\n"
+			if strings.Count(out, "Note picker off") != 1 || !strings.Contains(out, line) {
+				t.Fatalf("want exactly the notice %q:\n%s", line, out)
 			}
-			if strings.Replace(out, "- "+tc.notice+"\n", "", 1) != plain {
+			if strings.Replace(out, line, "", 1) != plain {
 				t.Fatalf("the brief must be the picker-off brief plus the notice:\n--- off\n%s\n--- failed picker\n%s", plain, out)
 			}
+			if reqs, _ := server.sent(); tc.noRequest && len(reqs) != 0 {
+				t.Fatalf("an index over the limit must not be sent, %d requests", len(reqs))
+			}
 		})
+	}
+}
+
+func TestNotePickerDropsNamesItWasNotGiven(t *testing.T) {
+	picker := &pickerServer{reply: answerNames("no-such-note.md", "owner-garden-days.md", "upload-replace-trap.md", "upload-replace-trap.md", "lamp-timer.MD")}
+	srv := httptest.NewServer(http.HandlerFunc(picker.handler))
+	defer srv.Close()
+	home, notes := pickerTestHome(t, "", "")
+	// A personal note the task does not match: never sent, so never pickable.
+	personal := "---\nname: owner-garden-days\ndescription: the owner waters the garden on quiet days\ntype: user\n---\nBODY-MARKER-owner\n"
+	if err := os.WriteFile(filepath.Join(notes, "owner-garden-days.md"), []byte(personal), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plain := plainBrief(home, pickerTestInput)
+	setPickerSection(t, home, pickerSection(srv.URL, 2000, ""))
+	out := renderPickerBrief(home, pickerTestInput)
+	if strings.Contains(out, "Note picker off") || strings.Contains(out, "owner-garden-days.md") || strings.Contains(out, "lamp-timer.md") {
+		t.Fatalf("unknown, personal and misspelt names are dropped, the rest is used:\n%s", out)
+	}
+	if strings.Count(out, "upload-replace-trap.md") != 1 || strings.Replace(out, pickerTrapLine, "", 1) != plain {
+		t.Fatalf("the one valid name is added once:\n--- plain\n%s\n--- picked\n%s", plain, out)
 	}
 }
 
 func TestNotePickerNeverSeesAPersonalNoteOrANoteBody(t *testing.T) {
 	embedder := httptest.NewServer(http.HandlerFunc(conceptEmbedder{concepts: meaningTestConcepts}.handler))
 	defer embedder.Close()
-	picker := &pickerServer{reply: func(w http.ResponseWriter, r *http.Request, user string) { answerPick(w, `{"pick":[1]}`) }}
+	picker := &pickerServer{reply: answerNames("upload-replace-trap.md")}
 	srv := httptest.NewServer(http.HandlerFunc(picker.handler))
 	defer srv.Close()
 	home, notes := pickerTestHome(t, embedder.URL, pickerSection(srv.URL, 2000, ""))
 	// Two personal notes, top-level and under metadata, that match the task
-	// by words and by meaning: the best candidates there are.
+	// by words and by meaning.
 	personal := map[string]string{
 		"owner-release-habits.md": "---\nname: owner-release-habits\ndescription: acme release habits of the owner and his release days\ntype: user\n---\nBODY-MARKER-owner-a\n",
 		"owner-ship-days.md":      "---\nname: owner-ship-days\ndescription: the owner ships acme release builds on quiet days\nmetadata:\n  node_type: memory\n  type: user\n---\nBODY-MARKER-owner-b\n",
@@ -268,90 +307,186 @@ func TestNotePickerNeverSeesAPersonalNoteOrANoteBody(t *testing.T) {
 		}
 	}
 	buildMeaningIndex(t, home)
-	out := renderPickerBrief(home)
-	sent := picker.requests()
-	if len(sent) != 1 {
-		t.Fatalf("want one picker request, got %d:\n%s", len(sent), out)
+	out := renderPickerBrief(home, pickerTestInput)
+	reqs, bodies := picker.sent()
+	if len(reqs) != 1 {
+		t.Fatalf("want one picker request, got %d:\n%s", len(reqs), out)
 	}
 	for _, secret := range []string{"owner-release-habits", "owner-ship-days", "habits of the owner", "ships acme release builds", "BODY-MARKER"} {
-		if strings.Contains(sent[0], secret) {
-			t.Fatalf("request carried %q:\n%s", secret, sent[0])
+		if strings.Contains(bodies[0], secret) {
+			t.Fatalf("request carried %q:\n%s", secret, bodies[0])
 		}
 	}
-	if !strings.Contains(sent[0], "acme-release-steps.md: acme release steps") || !strings.Contains(sent[0], "TASK: prepare the next Acme release") {
-		t.Fatalf("request lacks the task or a candidate line:\n%s", sent[0])
+	// The whole index: every other note, not a shortlist.
+	if got := strings.Count(reqs[0].Messages[0].Content, ".md: "); got != pickerTestNonPersonal {
+		t.Fatalf("index has %d lines, want every one of the %d non-personal notes:\n%s", got, pickerTestNonPersonal, reqs[0].Messages[0].Content)
 	}
-	// The ranking without the picker may still show a personal note.
 	if !strings.Contains(out, "owner-release-habits.md") {
 		t.Fatalf("a personal note that matches stays in the brief:\n%s", out)
 	}
 }
 
-func TestNotePickerCandidatesAreCapped(t *testing.T) {
-	embedder := httptest.NewServer(http.HandlerFunc(conceptEmbedder{concepts: meaningTestConcepts}.handler))
+func TestNotePickerIndexIsTheSameForEveryTask(t *testing.T) {
+	embedder := httptest.NewServer(http.HandlerFunc(conceptEmbedder{concepts: [][]string{{"release", "ship"}, {"garden", "hose", "water"}}}.handler))
 	defer embedder.Close()
-	picker := &pickerServer{reply: func(w http.ResponseWriter, r *http.Request, user string) { answerPick(w, `{"pick":[1]}`) }}
+	picker := &pickerServer{reply: answerNames("tea-kettle.md")}
 	srv := httptest.NewServer(http.HandlerFunc(picker.handler))
 	defer srv.Close()
-	home, notes := pickerTestHome(t, embedder.URL, "")
-	for i := 0; i < 60; i++ {
-		name := fmt.Sprintf("filler-%02d", i)
-		writeNote(t, notes, name+".md", name, strings.Repeat("y", i%13+1)+" more unrelated notes "+name, "BODY-MARKER-"+name)
-	}
+	home, _ := pickerTestHome(t, embedder.URL, pickerSection(srv.URL, 2000, ""))
 	buildMeaningIndex(t, home)
-	numbered := regexp.MustCompile(`(?m)^\d+\. `)
-	for _, tc := range []struct {
-		extra string
-		want  int
-	}{{"", 30}, {"  candidates: 5\n", 5}, {"  candidates: 100\n", 40}} {
-		setPickerSection(t, home, pickerSection(srv.URL, 2000, tc.extra))
-		before := len(picker.requests())
-		renderPickerBrief(home)
-		sent := picker.requests()
-		if len(sent) != before+1 {
-			t.Fatalf("%q: no picker request", tc.extra)
+	renderPickerBrief(home, pickerTestInput)
+	renderPickerBrief(home, Input{Cwd: "/nonexistent/other", Task: "water the garden hose and fix its timer"})
+	reqs, _ := picker.sent()
+	if len(reqs) != 2 {
+		t.Fatalf("want two requests, got %d", len(reqs))
+	}
+	if reqs[0].Messages[0].Content != reqs[1].Messages[0].Content {
+		t.Fatalf("the index must not depend on the task:\n--- 1\n%s\n--- 2\n%s", reqs[0].Messages[0].Content, reqs[1].Messages[0].Content)
+	}
+	var names []string
+	for _, line := range strings.Split(strings.TrimPrefix(reqs[0].Messages[0].Content, pickerInstruction), "\n") {
+		names = append(names, strings.SplitN(line, ": ", 2)[0])
+	}
+	if !sort.StringsAreSorted(names) || len(names) != pickerTestNonPersonal {
+		t.Fatalf("index lines must be in file name order: %v", names)
+	}
+}
+
+// A file name in two folders is listed once, for the first folder's note.
+func TestNotePickerListsADuplicateFileNameOnce(t *testing.T) {
+	picker := &pickerServer{reply: answerNames("shared-name.md")}
+	srv := httptest.NewServer(http.HandlerFunc(picker.handler))
+	defer srv.Close()
+	home := t.TempDir()
+	first, second := t.TempDir(), t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, "config"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	config := "dirs:\n  - " + first + "\n  - " + second + "\npicker:\n" + pickerSection(srv.URL, 2000, "")
+	if err := os.WriteFile(filepath.Join(home, MemoryNotesRelPath), []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeNote(t, second, "shared-name.md", "shared-name", "second copy about lamp wiring", "")
+	writeNote(t, first, "shared-name.md", "shared-name", "first copy about lamp wiring", "")
+	writeNote(t, second, "kettle.md", "kettle", "kettle scale removal", "")
+	out := renderPickerBrief(home, pickerTestInput)
+	reqs, _ := picker.sent()
+	if len(reqs) != 1 {
+		t.Fatalf("want one request, got %d", len(reqs))
+	}
+	index := reqs[0].Messages[0].Content
+	if strings.Count(index, "shared-name.md: ") != 1 || !strings.Contains(index, "shared-name.md: first copy") || !strings.Contains(index, "kettle.md: ") {
+		t.Fatalf("duplicate name listed once, for the first folder:\n%s", index)
+	}
+	if !strings.Contains(out, "shared-name.md: first copy") || strings.Contains(out, "second copy") {
+		t.Fatalf("the pick is the first folder's note:\n%s", out)
+	}
+}
+
+func TestNotePickerNeedsATaskText(t *testing.T) {
+	picker := &pickerServer{reply: answerNames("upload-replace-trap.md")}
+	srv := httptest.NewServer(http.HandlerFunc(picker.handler))
+	defer srv.Close()
+	home, _ := pickerTestHome(t, "", pickerSection(srv.URL, 2000, ""))
+	for _, task := range []string{"", "   "} {
+		in := Input{Cwd: "/nonexistent/checkout", Task: task}
+		if p := StartOrientBriefPicker(home, in); p != nil {
+			t.Fatalf("task %q: picker started", task)
 		}
-		var req pickerRequest
-		if err := json.Unmarshal([]byte(sent[len(sent)-1]), &req); err != nil || len(req.Messages) != 2 {
-			t.Fatalf("request: %v", err)
-		}
-		if got := len(numbered.FindAllString(req.Messages[1].Content, -1)); got != tc.want {
-			t.Fatalf("%q: %d candidates sent, want %d", tc.extra, got, tc.want)
-		}
-		if !strings.Contains(req.Messages[0].Content, fmt.Sprintf("Below are %d notes", tc.want)) {
-			t.Fatalf("system prompt must count the notes sent:\n%s", req.Messages[0].Content)
-		}
-		if req.ReasoningEffort != "none" || req.ResponseFormat["type"] != "json_object" {
-			t.Fatalf("request options: %+v", req)
-		}
-		if strings.Contains(sent[len(sent)-1], "BODY-MARKER") {
-			t.Fatalf("a note body left the machine:\n%s", sent[len(sent)-1])
-		}
+		renderPickerBrief(home, in)
+	}
+	// A picker started for one task is not used for a brief without one.
+	started := StartOrientBriefPicker(home, pickerTestInput)
+	out := RenderOrientBrief(OrientBriefInput{HomePath: home, Input: Input{Cwd: "/nonexistent/checkout"}, Pack: briefTestPack(), Now: briefTestNow, Picker: started})
+	if strings.Contains(out, "upload-replace-trap.md") {
+		t.Fatalf("no task text, no pick:\n%s", out)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if reqs, _ := picker.sent(); len(reqs) != 1 {
+		t.Fatalf("only the start with a task may send a request, got %d", len(reqs))
 	}
 }
 
 func TestNoPickerSectionMakesNoRequestAndChangesNothing(t *testing.T) {
 	embedder := httptest.NewServer(http.HandlerFunc(conceptEmbedder{concepts: meaningTestConcepts}.handler))
 	defer embedder.Close()
-	picker := &pickerServer{reply: func(w http.ResponseWriter, r *http.Request, user string) {
-		answerPick(w, fmt.Sprintf(`{"pick":[%d]}`, lineNumber(user, "upload-replace-trap.md")))
+	home, _ := pickerTestHome(t, embedder.URL, "")
+	buildMeaningIndex(t, home)
+	if p := StartOrientBriefPicker(home, pickerTestInput); p != nil {
+		t.Fatal("no picker section: nothing started")
+	}
+	if out, plain := renderPickerBrief(home, pickerTestInput), plainBrief(home, pickerTestInput); out != plain || strings.Contains(out, "picker") {
+		t.Fatalf("no picker section must render the brief of before:\n--- with start\n%s\n--- without\n%s", out, plain)
+	}
+}
+
+// The golden file is the brief the build before the note picker rendered for
+// this fixture (meaning match on, no picker section), byte for byte.
+func TestNotePickerOffBriefIsByteIdenticalToBefore(t *testing.T) {
+	embedder := httptest.NewServer(http.HandlerFunc(conceptEmbedder{concepts: meaningTestConcepts}.handler))
+	defer embedder.Close()
+	want, err := os.ReadFile(filepath.Join("testdata", "orient_brief_picker_off.golden"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, notes := pickerTestHome(t, embedder.URL, "")
+	buildMeaningIndex(t, home)
+	got := strings.ReplaceAll(renderPickerBrief(home, pickerTestInput), notes, "<notes>")
+	if got != string(want) {
+		t.Fatalf("picker off must render the brief of before:\n--- want\n%s\n--- got\n%s", want, got)
+	}
+}
+
+func TestNotePickerRunsWithoutMeaningMatch(t *testing.T) {
+	picker := &pickerServer{reply: answerNames("upload-replace-trap.md")}
+	srv := httptest.NewServer(http.HandlerFunc(picker.handler))
+	defer srv.Close()
+	home, _ := pickerTestHome(t, "", "") // no meaning section
+	plain := plainBrief(home, pickerTestInput)
+	setPickerSection(t, home, pickerSection(srv.URL, 2000, ""))
+	out := renderPickerBrief(home, pickerTestInput)
+	if strings.Replace(out, pickerTrapLine, "", 1) != plain || !strings.Contains(out, pickerTrapLine) {
+		t.Fatalf("with word match only the pick is still added:\n--- plain\n%s\n--- picked\n%s", plain, out)
+	}
+}
+
+// The request starts with the brief and is waited on at the end, so a picker
+// that answers while the rest of the brief is built costs no extra time.
+func TestNotePickerOverlapsTheRestOfTheBrief(t *testing.T) {
+	picker := &pickerServer{reply: func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(800 * time.Millisecond)
+		answerNames("upload-replace-trap.md")(w, r)
 	}}
 	srv := httptest.NewServer(http.HandlerFunc(picker.handler))
 	defer srv.Close()
-	home, _ := pickerTestHome(t, embedder.URL, "")
-	buildMeaningIndex(t, home)
-	plain := renderPickerBrief(home)
-	if len(picker.requests()) != 0 || strings.Contains(plain, "picker") {
-		t.Fatalf("no picker section: no request, no picker line:\n%s", plain)
+	home, _ := pickerTestHome(t, "", pickerSection(srv.URL, 3000, ""))
+	started := StartOrientBriefPicker(home, pickerTestInput)
+	time.Sleep(900 * time.Millisecond) // the pack being built
+	t0 := time.Now()
+	out := RenderOrientBrief(OrientBriefInput{HomePath: home, Input: pickerTestInput, Pack: briefTestPack(), Now: briefTestNow, Picker: started})
+	if elapsed := time.Since(t0); elapsed > 400*time.Millisecond {
+		t.Fatalf("the brief waited %s for an answer that had arrived", elapsed)
 	}
-	// A picker section without meaning match for this brief (no query
-	// vector started) is not used either, and the brief is the same.
-	setPickerSection(t, home, pickerSection(srv.URL, 2000, ""))
-	wordsOnly := RenderOrientBrief(OrientBriefInput{HomePath: home, Input: pickerTestInput, Pack: briefTestPack(), Now: briefTestNow})
-	setPickerSection(t, home, "")
-	wordsOnlyPlain := RenderOrientBrief(OrientBriefInput{HomePath: home, Input: pickerTestInput, Pack: briefTestPack(), Now: briefTestNow})
-	if len(picker.requests()) != 0 || wordsOnly != wordsOnlyPlain {
-		t.Fatalf("picker without meaning match must not run (%d requests):\n%s", len(picker.requests()), wordsOnly)
+	if !strings.Contains(out, pickerTrapLine) {
+		t.Fatalf("pick missing:\n%s", out)
+	}
+}
+
+func TestPickerRequestOverTheByteLimitIsNotBuilt(t *testing.T) {
+	var index []pickerEntry
+	for i := 0; i < 1900; i++ {
+		index = append(index, pickerEntry{name: fmt.Sprintf("note-%04d.md", i), key: fmt.Sprintf("/n/note-%04d.md", i), line: strings.Repeat("d", pickerDescriptionRunes)})
+	}
+	body, reason := buildPickerRequest(PickerConfig{BaseURL: "http://x", Model: "m"}, "a task", index)
+	if body != nil || !strings.HasPrefix(reason, "note index too large: ") || !strings.HasSuffix(reason, fmt.Sprintf("bytes, limit %d", pickerMaxRequestBytes)) {
+		t.Fatalf("over %d bytes: body %d bytes, reason %q", pickerMaxRequestBytes, len(body), reason)
+	}
+	body, reason = buildPickerRequest(PickerConfig{BaseURL: "http://x", Model: "m"}, "a task", index[:100])
+	if body == nil || reason != "" {
+		t.Fatalf("a small index is sent: %q", reason)
+	}
+	if _, reason = buildPickerRequest(PickerConfig{BaseURL: "http://x", Model: "m", Candidates: 5000}, "a task", append(index, index[:200]...)); reason != "note index too large: 2100 notes, limit 2000" {
+		t.Fatalf("hard note cap: %q", reason)
 	}
 }
 
@@ -367,13 +502,16 @@ func TestFitPickedNotesKeepsTheNotesShownBeforeAtTheCap(t *testing.T) {
 		}
 		return n <= 35
 	}
-	got := fitPickedNotes([]BriefNote{w1, p1, w2, p2}, []BriefNote{w1, note("m1.md", 10), w2}, fits)
+	// m1 was in the list without the picker but the cap left it out: it
+	// stays out even though it would fit; only picks take the room left.
+	m1 := note("m1.md", 10)
+	got := fitPickedNotes([]BriefNote{w1, m1, p1, w2, p2}, []BriefNote{w1, m1, w2}, []BriefNote{w1, w2}, fits)
 	var files []string
 	for _, n := range got {
 		files = append(files, n.File)
 	}
 	if strings.Join(files, ",") != "w1.md,w2.md,p2.md" {
-		t.Fatalf("a note shown before stays; a long pick gives way: %v", files)
+		t.Fatalf("a note shown before stays, a note cut before stays out, a long pick gives way: %v", files)
 	}
 }
 

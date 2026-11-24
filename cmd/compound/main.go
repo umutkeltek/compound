@@ -4088,13 +4088,14 @@ func cmdOrient(args []string) {
 	}
 	now := time.Now()
 	if hasFlag(args, "--brief") {
-		// The query vector for meaning match is started before the pack is
-		// built, so the embedder works while the pack does; the brief then
-		// waits for it at most the configured budget.
+		// The query vector for meaning match and the note picker request are
+		// started before the pack is built, so they run while the pack is
+		// built; the brief then waits for each at most its configured budget.
 		meaning := contract.StartOrientBriefMeaning(homePath, in)
+		picker := contract.StartOrientBriefPicker(homePath, in)
 		result, err := materializeOrientContextPackDetailed(homePath, in, bodyBudget, now)
 		die(err)
-		fmt.Print(contract.RenderOrientBrief(contract.OrientBriefInput{HomePath: homePath, Input: in, Pack: result.Pack, FullCommand: contract.OrientFullPackCommand(args), Now: now, MemoryView: result.MemoryView, Meaning: meaning}))
+		fmt.Print(contract.RenderOrientBrief(contract.OrientBriefInput{HomePath: homePath, Input: in, Pack: result.Pack, FullCommand: contract.OrientFullPackCommand(args), Now: now, MemoryView: result.MemoryView, Meaning: meaning, Picker: picker}))
 		return
 	}
 	pack, err := materializeOrientContextPack(homePath, in, bodyBudget, now)

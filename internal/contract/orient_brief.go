@@ -83,6 +83,9 @@ type OrientBriefInput struct {
 	// Meaning is the task's query vector being computed (nil: word match
 	// only). See orient_brief_meaning.go.
 	Meaning *OrientBriefMeaning
+	// Picker is the note picker request started for this brief (nil: no
+	// picker). See orient_brief_picker.go.
+	Picker *OrientBriefPicker
 }
 
 // RenderOrientBrief returns the plain-text brief, never longer than
@@ -94,7 +97,7 @@ func RenderOrientBrief(in OrientBriefInput) string {
 	body = append(body, "")
 	recall := in.Recall
 	if recall == nil {
-		loaded := LoadOrientBriefRecallWith(in.HomePath, in.Input, in.Pack, in.Now, in.MemoryView, in.Meaning)
+		loaded := loadOrientBriefRecall(in.HomePath, in.Input, in.Pack, in.Now, in.MemoryView, in.Meaning, in.Picker)
 		recall = &loaded
 	}
 	facts := body
@@ -144,7 +147,7 @@ func RenderOrientBrief(in OrientBriefInput) string {
 		notes = orientBriefNotes(baseNotes[:keptNotes])
 	}
 	if recall.NotesBeforePicker != nil {
-		notes = orientBriefNotes(fitPickedNotes(recall.Notes, baseNotes[:keptNotes], func(trial []BriefNote) bool {
+		notes = orientBriefNotes(fitPickedNotes(recall.Notes, baseNotes, baseNotes[:keptNotes], func(trial []BriefNote) bool {
 			return !overWith(memory, orientBriefNotes(trial))
 		}))
 	}

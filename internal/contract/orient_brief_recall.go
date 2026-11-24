@@ -152,6 +152,12 @@ func LoadOrientBriefRecall(homePath string, in Input, pack envelope.ContextPack,
 // the pack was built from (nil reads the ledger) and, when meaning is set,
 // ranking by meaning as well as by words.
 func LoadOrientBriefRecallWith(homePath string, in Input, pack envelope.ContextPack, now time.Time, view *mem.CurrentView, meaning *OrientBriefMeaning) OrientBriefRecall {
+	return loadOrientBriefRecall(homePath, in, pack, now, view, meaning, nil)
+}
+
+// loadOrientBriefRecall is LoadOrientBriefRecallWith with the note picker
+// request started for this brief (nil: no picker).
+func loadOrientBriefRecall(homePath string, in Input, pack envelope.ContextPack, now time.Time, view *mem.CurrentView, meaning *OrientBriefMeaning, picker *OrientBriefPicker) OrientBriefRecall {
 	var out OrientBriefRecall
 	query := briefQueryTokens(in)
 	var claims []mem.Claim
@@ -174,7 +180,7 @@ func LoadOrientBriefRecallWith(homePath string, in Input, pack envelope.ContextP
 	out.Problems = append(out.Problems, problems...)
 	lessons, more := briefLessons(claims, query, sem)
 	out.Lessons, out.More = lessons, out.More+more
-	notes := briefNotes(homePath, in, query, now, sem)
+	notes := briefNotes(homePath, in, query, now, sem, picker)
 	out.Notes, out.More = notes.notes, out.More+notes.more
 	out.NotesBeforePicker, out.PickerOff = notes.before, notes.pickerOff
 	out.Problems = append(out.Problems, notes.problems...)
@@ -283,15 +289,22 @@ type briefNoteSet struct {
 	pickerOff     string
 }
 
-func briefNotes(homePath string, in Input, query map[string]bool, now time.Time, sem briefSemantic) briefNoteSet {
+// briefNoteDirs is the note folders read for a checkout: the configured
+// ones, then the checkout's own.
+func briefNoteDirs(cfg MemoryNotesConfig, cwd string) []string {
+	dirs := append([]string(nil), cfg.Dirs...)
+	if dir := checkoutNotesDir(cfg.CheckoutDirsRoot, cwd); dir != "" {
+		dirs = append(dirs, dir)
+	}
+	return dirs
+}
+
+func briefNotes(homePath string, in Input, query map[string]bool, now time.Time, sem briefSemantic, picker *OrientBriefPicker) briefNoteSet {
 	cfg, err := LoadMemoryNotesConfig(homePath)
 	if err != nil {
 		return briefNoteSet{problems: []string{"Notes unreadable: " + err.Error()}}
 	}
-	dirs := append([]string(nil), cfg.Dirs...)
-	if dir := checkoutNotesDir(cfg.CheckoutDirsRoot, in.Cwd); dir != "" {
-		dirs = append(dirs, dir)
-	}
+	dirs := briefNoteDirs(cfg, in.Cwd)
 	docs, notes, problems := readNoteDocs(dirs, now)
 	semScores := sem.scores(docs, meaningKeyNote)
 	opt := briefRank{minShared: 2, relative: 0.45, normalize: true}
@@ -315,10 +328,11 @@ func briefNotes(homePath string, in Input, query map[string]bool, now time.Time,
 		return out
 	}
 	set := briefNoteSet{notes: toNotes(ranked), more: more, problems: problems}
-	// The picker needs the embedder's ranking for its candidates, so it runs
-	// only when meaning match answered for this brief.
-	if cfg.Picker.Enabled() && len(semScores) > 0 && strings.TrimSpace(in.Task) != "" {
-		picked, reason := pickBriefNotes(cfg.Picker, in.Task, ranked, docs, notes, semScores)
+	// The picker was started with the brief and read the same folders; its
+	// picks are added after the notes words and meaning chose.
+	if picker != nil && strings.TrimSpace(in.Task) != "" {
+		keys, reason := picker.wait()
+		picked := addNotePicks(ranked, pickedDocs(keys, docs), pickerPlaces)
 		switch {
 		case reason != "":
 			set.pickerOff = pickerOffLine(reason)

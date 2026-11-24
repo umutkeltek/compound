@@ -1,0 +1,16 @@
+checkout (product repo): no sessions recorded for this checkout yet
+
+Memory for this task (his decisions and words, then lessons):
+- His standing rule: Store submission only with a QA PASS certificate for that exact build.
+
+Notes for this task (open the file in <notes> before acting):
+- acme-release-steps.md: acme release steps: bump the build and run the tests
+
+Capabilities (offers, not execution):
+- Recipe: example release: read procedures/example-release.md
+- Example CLI: tool example-cli
+- example-skill-02: skill example-skill-02
+- example-skill-03: skill example-skill-03
+- example-skill-04: skill example-skill-04
+
+Full pack: compound orient without --brief   (this brief's pack: ctx_examplebrief0001)
