@@ -158,6 +158,42 @@ type DefaultSweepStaleProbe struct {
 	// `--threshold 72h` must not have a 30m-hot attempt counted live
 	// against a 72h sweep, and vice versa.
 	AttemptLivenessThreshold time.Duration
+
+	// ListAttempts overrides the run-attempt list read. nil reads the real
+	// store. It is consulted exactly once per probe instance — on the
+	// first LiveRunAttempt call, never per work — so tests can pin the
+	// once-per-pass snapshot contract below by counting calls.
+	ListAttempts func(home string) ([]runattempt.RunAttempt, error)
+
+	// attemptsIndexed + attemptsByWork hold the once-per-pass run-attempt
+	// snapshot. LiveRunAttempt previously re-listed every run attempt in
+	// the home for EACH candidate envelope; at real-home scale (~69k
+	// attempt files, hundreds of candidates) a dry-run never finished
+	// (lived 2026-11-23: zero output after 10 minutes, a full pass would
+	// have run for hours). One probe instance now builds one WorkID-indexed
+	// snapshot on first use and serves every candidate — including the
+	// reclaim-boundary liveness recheck — from that same snapshot: one
+	// pass, one liveness definition. The freshness trade is real and
+	// pinned by test: an attempt minted DURING a pass is invisible to that
+	// pass; rule 2 (fresh lifecycle event) and the CAS state/generation
+	// recheck still exclude actively-advanced works, and the next pass
+	// re-diagnoses everything. A list error is sticky and fail-closed for
+	// the whole pass (the CLI builds a fresh probe per invocation, so the
+	// next pass retries the read).
+	attemptsIndexed bool
+	attemptsByWork  map[string][]runattempt.RunAttempt
+	attemptsErr     error
+
+	// Lease-side pass snapshots: LeaseHeld's home-wide scans
+	// (ProofResourceStatuses, LayoutStatus) are per-pass; the per-work
+	// reads after them stay per-candidate. Errors are sticky and
+	// fail-closed for the pass, matching LiveRunAttempt.
+	proofStatusesDone bool
+	proofStatuses     []landlease.ProofClassStatus
+	proofStatusesErr  error
+	layoutDone        bool
+	layout            landlease.LayoutStatusResult
+	layoutErr         error
 }
 
 // NewDefaultSweepStaleProbe returns the production probe rooted at home, with
@@ -172,21 +208,39 @@ func NewDefaultSweepStaleProbe(home string) *DefaultSweepStaleProbe {
 	}
 }
 
-// LiveRunAttempt scans run_attempts/ for attempts bound to workID. A bound
+// LiveRunAttempt serves the once-per-pass run-attempt snapshot (see the
+// DefaultSweepStaleProbe fields for the snapshot contract). A bound
 // attempt with status in {pending, running} AND last activity (LastHeartbeatAt
-// or CreatedAt) within threshold is live. Any probe error is propagated so the
-// sweep fails closed.
+// or CreatedAt) within threshold is live. A snapshot list error fails
+// closed for the whole pass; the next pass (a fresh probe) retries.
 func (p *DefaultSweepStaleProbe) LiveRunAttempt(workID string) (bool, error) {
-	store := runattempt.Open(p.Home)
-	attempts, err := store.List()
-	if err != nil {
-		return false, fmt.Errorf("sweep-stale probe: list run attempts: %w", err)
+	if !p.attemptsIndexed {
+		var attempts []runattempt.RunAttempt
+		var err error
+		if p.ListAttempts != nil {
+			attempts, err = p.ListAttempts(p.Home)
+		} else {
+			store := runattempt.Open(p.Home)
+			attempts, err = store.List()
+		}
+		if err != nil {
+			p.attemptsErr = fmt.Errorf("sweep-stale probe: list run attempts: %w", err)
+			p.attemptsByWork = nil
+		} else {
+			byWork := make(map[string][]runattempt.RunAttempt, len(attempts))
+			for _, ra := range attempts {
+				byWork[ra.WorkID] = append(byWork[ra.WorkID], ra)
+			}
+			p.attemptsByWork = byWork
+			p.attemptsErr = nil
+		}
+		p.attemptsIndexed = true
+	}
+	if p.attemptsErr != nil {
+		return false, p.attemptsErr
 	}
 	now := p.Now()
-	for _, ra := range attempts {
-		if ra.WorkID != workID {
-			continue
-		}
+	for _, ra := range p.attemptsByWork[workID] {
 		if runattempt.IsTerminal(ra.Status) {
 			continue
 		}
@@ -237,12 +291,21 @@ func (p *DefaultSweepStaleProbe) LiveDelegate(workID string) (bool, error) {
 
 // LeaseHeld checks both proof capacity and the work's authoritative landing
 // slot. A held lease is liveness evidence even when no delegate is visible.
+// The home-wide scans (proof resource statuses, lease layout) are served from
+// the once-per-pass snapshots; only the per-work landing-slot read runs per
+// candidate. Snapshot errors are sticky and fail-closed for the pass.
 func (p *DefaultSweepStaleProbe) LeaseHeld(workID string) (bool, error) {
-	statuses, err := landlease.ProofResourceStatuses(p.Home, p.Now())
-	if err != nil {
-		return false, fmt.Errorf("sweep-stale proof resource: %w", err)
+	if !p.proofStatusesDone {
+		p.proofStatuses, p.proofStatusesErr = landlease.ProofResourceStatuses(p.Home, p.Now())
+		if p.proofStatusesErr != nil {
+			p.proofStatusesErr = fmt.Errorf("sweep-stale proof resource: %w", p.proofStatusesErr)
+		}
+		p.proofStatusesDone = true
 	}
-	for _, row := range statuses {
+	if p.proofStatusesErr != nil {
+		return false, p.proofStatusesErr
+	}
+	for _, row := range p.proofStatuses {
 		status := row.Status
 		if status.Held || (status.ProofCoordination != nil && status.IsExpired) {
 			_, _, heldWork, ok := parseProofResourceHolder(status.Holder)
@@ -255,11 +318,14 @@ func (p *DefaultSweepStaleProbe) LeaseHeld(workID string) (bool, error) {
 		}
 	}
 
-	layout, err := landlease.LayoutStatus(p.Home)
-	if err != nil {
-		return false, err
+	if !p.layoutDone {
+		p.layout, p.layoutErr = landlease.LayoutStatus(p.Home)
+		p.layoutDone = true
 	}
-	if layout.Mode != "scoped" {
+	if p.layoutErr != nil {
+		return false, p.layoutErr
+	}
+	if p.layout.Mode != "scoped" {
 		return false, nil
 	}
 	store, err := OpenReadOnly(p.Home)
