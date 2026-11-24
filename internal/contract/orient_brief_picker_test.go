@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -19,10 +20,13 @@ import (
 // pickerServer is a chat server double: it records every request and
 // answers with the handler's reply.
 type pickerServer struct {
-	mu       sync.Mutex
-	requests []pickerRequest
-	bodies   []string
-	reply    func(w http.ResponseWriter, r *http.Request)
+	mu          sync.Mutex
+	requests    []pickerRequest
+	bodies      []string
+	inFlight    int
+	maxInFlight int
+	reply       func(w http.ResponseWriter, r *http.Request)
+	part        func(names []string, w http.ResponseWriter, r *http.Request)
 }
 
 func (p *pickerServer) handler(w http.ResponseWriter, r *http.Request) {
@@ -32,8 +36,31 @@ func (p *pickerServer) handler(w http.ResponseWriter, r *http.Request) {
 	p.mu.Lock()
 	p.bodies = append(p.bodies, string(raw))
 	p.requests = append(p.requests, req)
+	p.inFlight++
+	p.maxInFlight = max(p.maxInFlight, p.inFlight)
 	p.mu.Unlock()
+	defer func() {
+		p.mu.Lock()
+		p.inFlight--
+		p.mu.Unlock()
+	}()
+	if p.part != nil {
+		p.part(pickerPartNames(req), w, r)
+		return
+	}
 	p.reply(w, r)
+}
+
+func pickerPartNames(req pickerRequest) []string {
+	if len(req.Messages) == 0 {
+		return nil
+	}
+	_, index, _ := strings.Cut(req.Messages[0].Content, "NOTE INDEX\n")
+	var names []string
+	for _, line := range strings.Split(index, "\n") {
+		names = append(names, strings.SplitN(line, ": ", 2)[0])
+	}
+	return names
 }
 
 func (p *pickerServer) sent() ([]pickerRequest, []string) {
@@ -135,7 +162,7 @@ func TestNotePickerAddsItsPicksAfterTheNotesWordsAndMeaningChose(t *testing.T) {
 		t.Fatalf("want one picker request, got %d", len(reqs))
 	}
 	req := reqs[0]
-	if len(req.Messages) != 2 || req.Messages[0].Role != "system" || !strings.HasPrefix(req.Messages[0].Content, pickerInstruction) {
+	if len(req.Messages) != 2 || req.Messages[0].Role != "system" || !strings.HasPrefix(req.Messages[0].Content, pickerInstruction(1)) {
 		t.Fatalf("system message must hold the instruction, then the index: %+v", req.Messages)
 	}
 	if req.Messages[1].Content != "TASK: prepare the next Acme release" {
@@ -344,7 +371,7 @@ func TestNotePickerIndexIsTheSameForEveryTask(t *testing.T) {
 		t.Fatalf("the index must not depend on the task:\n--- 1\n%s\n--- 2\n%s", reqs[0].Messages[0].Content, reqs[1].Messages[0].Content)
 	}
 	var names []string
-	for _, line := range strings.Split(strings.TrimPrefix(reqs[0].Messages[0].Content, pickerInstruction), "\n") {
+	for _, line := range strings.Split(strings.TrimPrefix(reqs[0].Messages[0].Content, pickerInstruction(1)), "\n") {
 		names = append(names, strings.SplitN(line, ": ", 2)[0])
 	}
 	if !sort.StringsAreSorted(names) || len(names) != pickerTestNonPersonal {
@@ -477,16 +504,20 @@ func TestPickerRequestOverTheByteLimitIsNotBuilt(t *testing.T) {
 	for i := 0; i < 1900; i++ {
 		index = append(index, pickerEntry{name: fmt.Sprintf("note-%04d.md", i), key: fmt.Sprintf("/n/note-%04d.md", i), line: strings.Repeat("d", pickerDescriptionRunes)})
 	}
-	body, reason := buildPickerRequest(PickerConfig{BaseURL: "http://x", Model: "m"}, "a task", index)
+	body, reason := buildPickerRequest(PickerConfig{BaseURL: "http://x", Model: "m"}, "a task", pickerInstruction(1), index)
 	if body != nil || !strings.HasPrefix(reason, "note index too large: ") || !strings.HasSuffix(reason, fmt.Sprintf("bytes, limit %d", pickerMaxRequestBytes)) {
 		t.Fatalf("over %d bytes: body %d bytes, reason %q", pickerMaxRequestBytes, len(body), reason)
 	}
-	body, reason = buildPickerRequest(PickerConfig{BaseURL: "http://x", Model: "m"}, "a task", index[:100])
+	body, reason = buildPickerRequest(PickerConfig{BaseURL: "http://x", Model: "m"}, "a task", pickerInstruction(1), index[:100])
 	if body == nil || reason != "" {
 		t.Fatalf("a small index is sent: %q", reason)
 	}
-	if _, reason = buildPickerRequest(PickerConfig{BaseURL: "http://x", Model: "m", Candidates: 5000}, "a task", append(index, index[:200]...)); reason != "note index too large: 2100 notes, limit 2000" {
+	if _, reason = planPickerRequests(PickerConfig{BaseURL: "http://x", Model: "m", Candidates: 5000}, "a task", append(index, index[:200]...)); reason != "note index too large: 2100 notes, limit 2000" {
 		t.Fatalf("hard note cap: %q", reason)
+	}
+	bodies, reason := planPickerRequests(PickerConfig{BaseURL: "http://x", Model: "m"}, "a task", index)
+	if reason != "" || len(bodies) < 2 {
+		t.Fatalf("an index over one request is sent in parts: %d parts, %q", len(bodies), reason)
 	}
 }
 
@@ -561,5 +592,407 @@ func TestPickedNotesNeverPushOutAMemoryLine(t *testing.T) {
 	}
 	if !strings.Contains(withPicks, "long-0.md") || strings.Contains(withPicks, "long-5.md") || len(withPicks) > OrientBriefMaxBytes {
 		t.Fatalf("picked notes fit the room left, best first, under the cap (%d bytes):\n%s", len(withPicks), withPicks)
+	}
+}
+
+func pickerTestEntries(sizes []int) []pickerEntry {
+	var index []pickerEntry
+	for i, size := range sizes {
+		name := fmt.Sprintf("n-%04d.md", i)
+		index = append(index, pickerEntry{name: name, key: "/n/" + name, line: strings.Repeat("d", size)})
+	}
+	return index
+}
+
+func pickerEntryBytes(entries []pickerEntry) int {
+	n := 0
+	for _, e := range entries {
+		n += len(e.name) + 2 + len(e.line) + 1
+	}
+	return n
+}
+
+func TestSplitPickerIndexMakesNearEqualRunsInOrder(t *testing.T) {
+	sizesOf := func(n int, size func(i int) int) []int {
+		var out []int
+		for i := 0; i < n; i++ {
+			out = append(out, size(i))
+		}
+		return out
+	}
+	cases := []struct {
+		name      string
+		sizes     []int
+		partBytes int
+	}{
+		{name: "small index is one part", sizes: sizesOf(10, func(int) int { return 50 }), partBytes: 8000},
+		{name: "exactly one part", sizes: sizesOf(50, func(int) int { return 145 }), partBytes: 8000},
+		{name: "equal lines", sizes: sizesOf(120, func(int) int { return 137 }), partBytes: 8000},
+		{name: "varied lines", sizes: sizesOf(700, func(i int) int { return 20 + (i*37)%180 }), partBytes: 8000},
+		{name: "just over one part", sizes: sizesOf(83, func(int) int { return 85 }), partBytes: 8000},
+		{name: "default part size", sizes: sizesOf(666, func(i int) int { return 120 + (i*53)%100 }), partBytes: pickerPartBytes},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			index := pickerTestEntries(tc.sizes)
+			total := pickerEntryBytes(index)
+			want := (total + tc.partBytes - 1) / tc.partBytes
+			parts := splitPickerIndex(index, tc.partBytes)
+			if len(parts) != want {
+				t.Fatalf("%d bytes in parts of %d: %d parts, want %d", total, tc.partBytes, len(parts), want)
+			}
+			var joined []string
+			longest := 0
+			for _, e := range index {
+				longest = max(longest, pickerEntryBytes([]pickerEntry{e}))
+			}
+			for i, part := range parts {
+				if len(part) == 0 {
+					t.Fatalf("part %d is empty", i)
+				}
+				if size, target := pickerEntryBytes(part), total/want; size < target-longest || size > target+longest {
+					t.Fatalf("part %d holds %d bytes, want %d within %d: sizes %v", i, size, target, longest, pickerPartSizes(parts))
+				}
+				for _, e := range part {
+					joined = append(joined, e.name)
+				}
+			}
+			var names []string
+			for _, e := range index {
+				names = append(names, e.name)
+			}
+			if strings.Join(joined, ",") != strings.Join(names, ",") {
+				t.Fatalf("every entry once, in index order")
+			}
+		})
+	}
+}
+
+func pickerPartSizes(parts [][]pickerEntry) []int {
+	var sizes []int
+	for _, p := range parts {
+		sizes = append(sizes, pickerEntryBytes(p))
+	}
+	return sizes
+}
+
+func TestPickerPartLimitHasADefaultAndBounds(t *testing.T) {
+	for _, tc := range []struct{ set, want int }{
+		{0, pickerPartBytes}, {-5, pickerPartBytes}, {100, 8000}, {8000, 8000}, {50000, 50000},
+		{pickerMaxRequestBytes / 2, pickerMaxRequestBytes / 2}, {10 << 20, pickerMaxRequestBytes / 2},
+	} {
+		if got := (PickerConfig{PartBytes: tc.set}).PartLimit(); got != tc.want {
+			t.Fatalf("part_bytes %d: limit %d, want %d", tc.set, got, tc.want)
+		}
+	}
+}
+
+func TestPlanPickerRequestsSendsOneRequestPerPartUpToEight(t *testing.T) {
+	cfg := PickerConfig{BaseURL: "http://x", Model: "small-model", PartBytes: 8000}
+	cases := []struct {
+		name   string
+		notes  int
+		parts  int
+		reason string
+	}{
+		{name: "one part", notes: 60, parts: 1},
+		{name: "eight parts", notes: 550, parts: 8},
+		{name: "ten parts are refused", notes: 700, reason: "note index too large: 10 parts, limit 8"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sizes := make([]int, tc.notes)
+			for i := range sizes {
+				sizes[i] = 100
+			}
+			bodies, reason := planPickerRequests(cfg, "a task", pickerTestEntries(sizes))
+			if reason != tc.reason || len(bodies) != tc.parts {
+				t.Fatalf("%d parts, reason %q; want %d parts, reason %q", len(bodies), reason, tc.parts, tc.reason)
+			}
+			for _, body := range bodies {
+				var req pickerRequest
+				if err := json.Unmarshal(body, &req); err != nil {
+					t.Fatal(err)
+				}
+				if !strings.HasPrefix(req.Messages[0].Content, pickerInstruction(tc.parts)) {
+					t.Fatalf("each request holds the instruction for %d parts:\n%s", tc.parts, req.Messages[0].Content)
+				}
+			}
+		})
+	}
+}
+
+func TestPickerInstructionAsksForScoresPerPart(t *testing.T) {
+	parts := "An agent is about to start a task for the owner of a small software company. Below is ONE PART of the index of the company memory: one line per note (file name: one-line summary). Pick at most 4 notes from this part that the agent must read BEFORE acting: the ones whose rule, trap or decision would change what the agent does on this task. Prefer a note that prevents a costly mistake over a note that is merely about the same topic. Give each pick a score from 0 to 10: 9-10 = ignoring it would likely cause a costly mistake on this task; 6-8 = it changes how the task should be done; 3-5 = useful background; below 3 = only the same topic. If nothing in this part matters for the task, return an empty list. Return JSON: {\"pick\": [{\"file\": \"<file name exactly as written>\", \"score\": <number>}]}\n\nNOTE INDEX\n"
+	if got := pickerInstruction(3); got != parts {
+		t.Fatalf("instruction for parts:\n%q\nwant\n%q", got, parts)
+	}
+	whole := strings.NewReplacer("ONE PART of the index", "the index", "this part", "the index").Replace(parts)
+	if got := pickerInstruction(1); got != whole || strings.Contains(got, "part") {
+		t.Fatalf("instruction for one part:\n%q\nwant\n%q", got, whole)
+	}
+}
+
+func TestParsePickerAnswerReadsScoredAndPlainPicks(t *testing.T) {
+	byName := map[string]string{}
+	for _, name := range []string{"a.md", "b.md", "c.md", "d.md", "e.md"} {
+		byName[name] = "/n/" + name
+	}
+	cases := []struct {
+		name, content, want, reason string
+	}{
+		{name: "scored", content: `{"pick":[{"file":"a.md","score":9},{"file":"b.md","score":4.5}]}`, want: "a.md=9,b.md=4.5"},
+		{name: "plain names score by place", content: `{"pick":["a.md","b.md","zz.md","c.md","d.md","e.md","a.md"]}`, want: "a.md=8,b.md=7,c.md=5,d.md=4,e.md=3"},
+		{name: "both shapes in one answer", content: `{"pick":["a.md",{"file":"b.md","score":9}]}`, want: "a.md=8,b.md=9"},
+		{name: "a bad entry keeps the good ones", content: `{"pick":[{"file":7,"score":9},{"file":"b.md","score":"high"},{"file":"c.md","score":6},true,null,[1]]}`, want: "c.md=6"},
+		{name: "scores clamp to 0..10", content: `{"pick":[{"file":"a.md","score":15},{"file":"b.md","score":-4},{"file":"c.md","score":1e400},{"file":"d.md","score":-1e400},{"file":"e.md"}]}`, want: "a.md=10,c.md=10,e.md=4"},
+		{name: "below three dropped", content: `{"pick":[{"file":"a.md","score":2.9},{"file":"b.md","score":3}]}`, want: "b.md=3"},
+		{name: "unknown names dropped", content: `{"pick":[{"file":"zz.md","score":10},"A.md",{"file":"/n/a.md","score":9}]}`, want: ""},
+		{name: "empty list", content: `{"pick":[]}`, want: ""},
+		{name: "not JSON", content: "a.md, then b.md", reason: "unreadable answer"},
+		{name: "pick not a list", content: `{"pick":"a.md"}`, reason: "unreadable answer"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, _ := json.Marshal(map[string]any{"choices": []map[string]any{{"message": map[string]string{"content": tc.content}}}})
+			picks, reason := parsePickerAnswer(raw, byName)
+			var got []string
+			for _, p := range picks {
+				got = append(got, filepath.Base(p.key)+"="+strconv.FormatFloat(p.score, 'g', -1, 64))
+			}
+			if strings.Join(got, ",") != tc.want || reason != tc.reason {
+				t.Fatalf("picks %v, reason %q; want %q, reason %q", got, reason, tc.want, tc.reason)
+			}
+		})
+	}
+}
+
+func TestPickerOutcomeMergesThePartsByScore(t *testing.T) {
+	pick := func(name string, score float64) pickerPick { return pickerPick{key: "/n/" + name, score: score} }
+	cases := []struct {
+		name    string
+		reason  string
+		answers []pickerPartAnswer
+		want    string
+		notice  string
+	}{
+		{name: "every part answered", answers: []pickerPartAnswer{{picks: []pickerPick{pick("a", 6), pick("b", 9)}}, {picks: []pickerPick{pick("c", 9), pick("d", 7)}}}, want: "b,c,d,a"},
+		{name: "a note named twice keeps its best score", answers: []pickerPartAnswer{{picks: []pickerPick{pick("a", 6), pick("n", 4)}}, {picks: []pickerPick{pick("n", 9), pick("m", 5)}}}, want: "n,a,m"},
+		{name: "one of two parts failed", answers: []pickerPartAnswer{{picks: []pickerPick{pick("a", 7)}}, {reason: "no answer within 500 ms"}}, want: "a",
+			notice: "Note picker partly off (1 of 2 parts: no answer within 500 ms); the other notes were chosen by words and meaning."},
+		{name: "two of three parts failed", answers: []pickerPartAnswer{{reason: "picker answered HTTP 500"}, {picks: []pickerPick{pick("a", 5)}}, {reason: "unreadable answer"}}, want: "a",
+			notice: "Note picker partly off (2 of 3 parts: picker answered HTTP 500); the other notes were chosen by words and meaning."},
+		{name: "no part answered", answers: []pickerPartAnswer{{reason: "picker unavailable"}, {reason: "unreadable answer"}}, notice: pickerOffLine("picker unavailable")},
+		{name: "answers with nothing usable", answers: []pickerPartAnswer{{}, {}}, notice: pickerOffLine("empty answer")},
+		{name: "refused before sending", reason: "note index too large: 9 parts, limit 8", notice: pickerOffLine("note index too large: 9 parts, limit 8")},
+		{name: "no index", want: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			keys, notice := pickerOutcome(tc.reason, tc.answers)
+			var got []string
+			for _, k := range keys {
+				got = append(got, filepath.Base(k))
+			}
+			if strings.Join(got, ",") != tc.want || notice != tc.notice {
+				t.Fatalf("picks %v, notice %q; want %q, notice %q", got, notice, tc.want, tc.notice)
+			}
+		})
+	}
+}
+
+type pickerPartReply struct {
+	content string
+	delay   time.Duration
+	status  int
+}
+
+func answerByPart(replies map[string]pickerPartReply) func(names []string, w http.ResponseWriter, r *http.Request) {
+	return func(names []string, w http.ResponseWriter, r *http.Request) {
+		reply, ok := replies[names[0]]
+		if !ok {
+			http.Error(w, "no part starts at "+names[0], http.StatusTeapot)
+			return
+		}
+		select {
+		case <-time.After(reply.delay):
+		case <-r.Context().Done():
+			return
+		}
+		if reply.status != 0 {
+			http.Error(w, "down", reply.status)
+			return
+		}
+		answerPick(w, reply.content)
+	}
+}
+
+func pickerPartsHome(t *testing.T, url string, budgetMS, count int) string {
+	t.Helper()
+	home, notes := t.TempDir(), t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, "config"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < count; i++ {
+		name := fmt.Sprintf("note-%03d", i)
+		writeNote(t, notes, name+".md", name, fmt.Sprintf("%s holds a rule about item %03d %s", name, i, strings.Repeat("w", 100)), "")
+	}
+	config := "dirs:\n  - " + notes + "\npicker:\n" + pickerSection(url, budgetMS, "  part_bytes: 8000\n")
+	if err := os.WriteFile(filepath.Join(home, MemoryNotesRelPath), []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return home
+}
+
+func pickNotes(t *testing.T, home string) ([]string, string, *OrientBriefPicker) {
+	t.Helper()
+	p := StartOrientBriefPicker(home, pickerTestInput)
+	if p == nil {
+		t.Fatal("picker not started")
+	}
+	keys, notice := p.wait()
+	var files []string
+	for _, k := range keys {
+		files = append(files, filepath.Base(k))
+	}
+	return files, notice, p
+}
+
+func TestNotePickerMergesThePartsByScore(t *testing.T) {
+	server := &pickerServer{part: answerByPart(map[string]pickerPartReply{
+		"note-000.md": {content: `{"pick":[{"file":"note-010.md","score":6},{"file":"note-040.md","score":4},{"file":"note-020.md","score":9}]}`},
+		"note-030.md": {content: `{"pick":[{"file":"note-040.md","score":9},{"file":"note-050.md","score":7},{"file":"note-055.md","score":2}]}`},
+	})}
+	srv := httptest.NewServer(http.HandlerFunc(server.handler))
+	defer srv.Close()
+	home := pickerPartsHome(t, srv.URL, 3000, 60)
+	files, notice, _ := pickNotes(t, home)
+	if got := strings.Join(files, ","); got != "note-020.md,note-040.md,note-050.md,note-010.md" || notice != "" {
+		t.Fatalf("picks by score, a tie in part order, a note named twice once at its best: %s, notice %q", got, notice)
+	}
+	reqs, _ := server.sent()
+	if len(reqs) != 2 {
+		t.Fatalf("want one request per part, got %d", len(reqs))
+	}
+	seen := map[string]int{}
+	for _, req := range reqs {
+		if !strings.HasPrefix(req.Messages[0].Content, pickerInstruction(2)) || req.Messages[1].Content != "TASK: prepare the next Acme release" {
+			t.Fatalf("each part carries the instruction for parts and the task: %+v", req.Messages)
+		}
+		names := pickerPartNames(req)
+		if len(names) != 30 || !sort.StringsAreSorted(names) {
+			t.Fatalf("each part is 30 notes in index order: %v", names)
+		}
+		for _, n := range names {
+			seen[n]++
+		}
+	}
+	for i := 0; i < 60; i++ {
+		if name := fmt.Sprintf("note-%03d.md", i); seen[name] != 1 {
+			t.Fatalf("%s sent %d times", name, seen[name])
+		}
+	}
+}
+
+func TestNotePickerReadsTheOldAndTheNewAnswerShapeTogether(t *testing.T) {
+	server := &pickerServer{part: answerByPart(map[string]pickerPartReply{
+		"note-000.md": {content: `{"pick":["note-005.md","note-001.md"]}`},
+		"note-030.md": {content: `{"pick":[{"file":12,"score":10},{"file":"note-031.md","score":9},{"file":"note-032.md","score":7.5}]}`},
+	})}
+	srv := httptest.NewServer(http.HandlerFunc(server.handler))
+	defer srv.Close()
+	files, notice, _ := pickNotes(t, pickerPartsHome(t, srv.URL, 3000, 60))
+	if got := strings.Join(files, ","); got != "note-031.md,note-005.md,note-032.md,note-001.md" || notice != "" {
+		t.Fatalf("plain names score 8, 7, ...; a bad entry costs only itself: %s, notice %q", got, notice)
+	}
+}
+
+func TestNotePickerUsesThePartsThatAnswered(t *testing.T) {
+	cases := []struct {
+		name     string
+		notes    int
+		budgetMS int
+		replies  map[string]pickerPartReply
+		pick     string
+		notice   string
+	}{
+		{name: "second part too slow", notes: 60, budgetMS: 1000, pick: "note-003.md",
+			replies: map[string]pickerPartReply{"note-000.md": {content: `{"pick":[{"file":"note-003.md","score":9}]}`}, "note-030.md": {delay: 10 * time.Second}},
+			notice:  "Note picker partly off (1 of 2 parts: no answer within 1000 ms); the other notes were chosen by words and meaning."},
+		{name: "two of three parts fail", notes: 120, budgetMS: 2000, pick: "note-050.md",
+			replies: map[string]pickerPartReply{"note-000.md": {status: http.StatusInternalServerError}, "note-040.md": {content: `{"pick":[{"file":"note-050.md","score":8}]}`}, "note-080.md": {content: "not json"}},
+			notice:  "Note picker partly off (2 of 3 parts: picker answered HTTP 500); the other notes were chosen by words and meaning."},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := &pickerServer{part: answerByPart(tc.replies)}
+			srv := httptest.NewServer(http.HandlerFunc(server.handler))
+			defer srv.Close()
+			home := pickerPartsHome(t, srv.URL, tc.budgetMS, tc.notes)
+			started := time.Now()
+			files, notice, _ := pickNotes(t, home)
+			if elapsed := time.Since(started); elapsed > time.Duration(tc.budgetMS)*time.Millisecond+time.Second {
+				t.Fatalf("picker took %s with a %d ms budget", elapsed, tc.budgetMS)
+			}
+			if strings.Join(files, ",") != tc.pick || notice != tc.notice {
+				t.Fatalf("picks %v, notice %q; want %s, notice %q", files, notice, tc.pick, tc.notice)
+			}
+			out := RenderOrientBrief(OrientBriefInput{HomePath: home, Input: pickerTestInput, Pack: briefTestPack(), Now: briefTestNow, Picker: StartOrientBriefPicker(home, pickerTestInput)})
+			if !strings.Contains(out, tc.pick+": ") || !strings.Contains(out, "- "+tc.notice+"\n") || strings.Contains(out, "Note picker off") {
+				t.Fatalf("the brief shows the pick that arrived and the notice:\n%s", out)
+			}
+		})
+	}
+}
+
+func TestNotePickerOffWhenNoPartAnswers(t *testing.T) {
+	cases := []struct {
+		name   string
+		reply  pickerPartReply
+		notice string
+	}{
+		{name: "every part too slow", reply: pickerPartReply{delay: 10 * time.Second}, notice: "no answer within 300 ms"},
+		{name: "every part fails", reply: pickerPartReply{status: http.StatusInternalServerError}, notice: "picker answered HTTP 500"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := &pickerServer{part: answerByPart(map[string]pickerPartReply{"note-000.md": tc.reply, "note-030.md": tc.reply})}
+			srv := httptest.NewServer(http.HandlerFunc(server.handler))
+			defer srv.Close()
+			home := pickerPartsHome(t, srv.URL, 300, 60)
+			plain := RenderOrientBrief(OrientBriefInput{HomePath: home, Input: pickerTestInput, Pack: briefTestPack(), Now: briefTestNow})
+			out := RenderOrientBrief(OrientBriefInput{HomePath: home, Input: pickerTestInput, Pack: briefTestPack(), Now: briefTestNow, Picker: StartOrientBriefPicker(home, pickerTestInput)})
+			line := "- Note picker off (" + tc.notice + "); notes chosen by words and meaning.\n"
+			if strings.Count(out, "Note picker") != 1 || strings.Replace(out, line, "", 1) != plain {
+				t.Fatalf("want today's off line %q and nothing else:\n%s", line, out)
+			}
+			if reqs, _ := server.sent(); len(reqs) != 2 {
+				t.Fatalf("want two parts sent, got %d", len(reqs))
+			}
+		})
+	}
+}
+
+func TestNotePickerSendsThePartsAtTheSameTime(t *testing.T) {
+	server := &pickerServer{part: func(names []string, w http.ResponseWriter, r *http.Request) {
+		time.Sleep(300 * time.Millisecond)
+		answerPick(w, `{"pick":[{"file":"`+names[0]+`","score":9}]}`)
+	}}
+	srv := httptest.NewServer(http.HandlerFunc(server.handler))
+	defer srv.Close()
+	home := pickerPartsHome(t, srv.URL, 3000, 120)
+	started := time.Now()
+	files, notice, _ := pickNotes(t, home)
+	elapsed := time.Since(started)
+	if got := strings.Join(files, ","); got != "note-000.md,note-040.md,note-080.md" || notice != "" {
+		t.Fatalf("every part answered: %s, notice %q", got, notice)
+	}
+	if elapsed >= 700*time.Millisecond {
+		t.Fatalf("three parts that each take 300 ms took %s: they were not sent at once", elapsed)
+	}
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	if len(server.requests) != 3 || server.maxInFlight != 3 {
+		t.Fatalf("want 3 requests in flight together, got %d requests, at most %d at once", len(server.requests), server.maxInFlight)
 	}
 }

@@ -7,11 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -19,34 +22,40 @@ import (
 // note an agent must read is often ranked too low to be shown, or to be
 // among any shortlist taken from that ranking. When a picker is configured
 // (`picker:` in config/memory-notes.yaml: a chat model behind an
-// OpenAI-compatible address), the brief sends it the whole note index, one
-// line per note (file name and one-line description), with the task, and
-// up to pickerPlaces of the notes it names are added after the notes words
-// and meaning chose. The picker adds, it never removes: a version that let
-// the picks take the places meaning had chosen dropped a meaning-chosen
-// note that held a must-read fact.
+// OpenAI-compatible address), the brief sends it the whole note index in
+// parts sent at once, one line per note (file name and one-line description),
+// with the task, and up to pickerPlaces of the best-scored notes it names
+// are added after the notes words and meaning chose. The picker adds, it
+// never removes: a version that let the picks take the places meaning had
+// chosen dropped a meaning-chosen note that held a must-read fact.
 //
-// The request is started before the rest of the brief is built
+// The requests are started before the rest of the brief is built
 // (StartOrientBriefPicker) and waited on at the end, under one deadline
-// counted from the start, so its time overlaps the brief's own work. It
+// counted from the start, so their time overlaps the brief's own work. It
 // does not need meaning match. The index lists the notes in a fixed order
 // (folder order, then file name), so its long text is the same from one
 // brief to the next and the server can reuse it.
 //
 // Only the task, file names and descriptions leave the machine: never a note
-// body, and never a personal note (front matter `type: user`). Any failure
+// body, and never a personal note (front matter `type: user`). A failure
 // (no answer by the deadline, a refused connection, an error status, an
 // unreadable answer, no usable name in it, an index over the size limits)
-// leaves the notes exactly as words and meaning chose them and adds one line
-// saying so; it never fails the brief.
+// adds one line saying so, keeps the picks of the parts that answered, and
+// never fails the brief.
 
 const (
 	pickerDefaultBudget = 4000 * time.Millisecond
 	pickerMaxBudget     = 8 * time.Second
-	// pickerMaxNotes and pickerMaxRequestBytes bound what one request may
-	// carry. Over either, no request is sent: the index is never cut.
+	// pickerMaxNotes bounds the index and pickerMaxRequestBytes one part's
+	// request. Over either, no request is sent.
 	pickerMaxNotes        = 2000
 	pickerMaxRequestBytes = 400 << 10
+	pickerPartBytes       = 72000
+	pickerMinPartBytes    = 8000
+	pickerMaxParts        = 8
+	pickerMinScore        = 3
+	pickerMaxScore        = 10
+	pickerFirstScore      = 8
 	// pickerDescriptionRunes clips a long description in the index.
 	pickerDescriptionRunes = 220
 	pickerMaxTaskRunes     = 2000
@@ -57,13 +66,20 @@ const (
 	pickerPlaces = 3
 )
 
-// pickerInstruction is the instruction the whole-index picker was measured
-// with offline; the index follows it in the same system message.
-const pickerInstruction = "An agent is about to start a task for the owner of a small software company. Below is the index of the company " +
-	"memory: one line per note (file name: one-line summary). Pick the 6 notes the agent must read BEFORE acting: the ones " +
-	"whose rule, trap or decision would change what the agent does on this task. Prefer a note that prevents a costly " +
-	"mistake over a note that is merely about the same topic. " +
-	"Return JSON: {\"pick\": [six file names exactly as written, most important first]}\n\nNOTE INDEX\n"
+func pickerInstruction(parts int) string {
+	index, scope := "ONE PART of the index", "this part"
+	if parts == 1 {
+		index, scope = "the index", "the index"
+	}
+	return "An agent is about to start a task for the owner of a small software company. Below is " + index + " of the company " +
+		"memory: one line per note (file name: one-line summary). Pick at most 4 notes from " + scope + " that the agent must " +
+		"read BEFORE acting: the ones whose rule, trap or decision would change what the agent does on this task. Prefer a " +
+		"note that prevents a costly mistake over a note that is merely about the same topic. Give each pick a score from 0 " +
+		"to 10: 9-10 = ignoring it would likely cause a costly mistake on this task; 6-8 = it changes how the task should be " +
+		"done; 3-5 = useful background; below 3 = only the same topic. If nothing in " + scope + " matters for the task, " +
+		"return an empty list. Return JSON: {\"pick\": [{\"file\": \"<file name exactly as written>\", \"score\": <number>}]}" +
+		"\n\nNOTE INDEX\n"
+}
 
 // PickerConfig is the `picker:` section of config/memory-notes.yaml. Absent
 // means no picker: the notes are the word and meaning ranking's.
@@ -78,11 +94,12 @@ type PickerConfig struct {
 	// BudgetMS is the one deadline, counted from the start of the brief, for
 	// reading the index, connecting and answering. Default 4000; capped at 8000.
 	BudgetMS int `yaml:"budget_ms"`
-	// Candidates is the most notes one request may carry. Default (0) and
+	// Candidates is the most notes the index may carry. Default (0) and
 	// the hard cap are 2000. An index with more notes is not sent at all.
 	Candidates int `yaml:"candidates"`
 	// Effort, when set, is sent as reasoning_effort.
-	Effort string `yaml:"effort"`
+	Effort    string `yaml:"effort"`
+	PartBytes int    `yaml:"part_bytes"`
 }
 
 // Enabled reports whether a picker is configured.
@@ -90,7 +107,7 @@ func (c PickerConfig) Enabled() bool {
 	return strings.TrimSpace(c.BaseURL) != "" && strings.TrimSpace(c.Model) != ""
 }
 
-// Budget is the deadline for one picker request, counted from its start.
+// Budget is the deadline for all picker requests, counted from their start.
 func (c PickerConfig) Budget() time.Duration {
 	if c.BudgetMS <= 0 {
 		return pickerDefaultBudget
@@ -102,12 +119,24 @@ func (c PickerConfig) Budget() time.Duration {
 	return d
 }
 
-// NoteLimit is the most notes one request may carry.
+// NoteLimit is the most notes the index may carry.
 func (c PickerConfig) NoteLimit() int {
 	if c.Candidates <= 0 || c.Candidates > pickerMaxNotes {
 		return pickerMaxNotes
 	}
 	return c.Candidates
+}
+
+func (c PickerConfig) PartLimit() int {
+	switch {
+	case c.PartBytes <= 0:
+		return pickerPartBytes
+	case c.PartBytes > pickerMaxRequestBytes/2:
+		return pickerMaxRequestBytes / 2
+	case c.PartBytes < pickerMinPartBytes:
+		return pickerMinPartBytes
+	}
+	return c.PartBytes
 }
 
 // pickerOffLine is the one line the brief prints when the picker was asked
@@ -116,15 +145,28 @@ func pickerOffLine(reason string) string {
 	return "Note picker off (" + reason + "); notes chosen by words and meaning."
 }
 
-// OrientBriefPicker is one note picker request in flight for a brief.
+func pickerPartlyOffLine(failed, parts int, reason string) string {
+	return fmt.Sprintf("Note picker partly off (%d of %d parts: %s); the other notes were chosen by words and meaning.", failed, parts, reason)
+}
+
+// OrientBriefPicker is the note picker requests in flight for a brief.
 type OrientBriefPicker struct {
 	budget   time.Duration
 	deadline time.Time
 	done     chan struct{}
-	// keys are the picked notes (folder + file name), in the picker's
-	// order; reason says why there are none. Both are set before done closes.
-	keys   []string
+	mu       sync.Mutex
+	reason   string
+	answers  []pickerPartAnswer
+}
+
+type pickerPartAnswer struct {
+	picks  []pickerPick
 	reason string
+}
+
+type pickerPick struct {
+	key   string
+	score float64
 }
 
 // StartOrientBriefPicker reads the note index for this task's checkout and
@@ -138,33 +180,76 @@ func StartOrientBriefPicker(homePath string, in Input) *OrientBriefPicker {
 	}
 	p := &OrientBriefPicker{budget: cfg.Picker.Budget(), done: make(chan struct{})}
 	p.deadline = time.Now().Add(p.budget)
+	p.reason = pickerSlowReason(p.budget)
 	dirs := briefNoteDirs(cfg, in.Cwd)
 	go func() {
 		defer close(p.done)
-		p.keys, p.reason = runNotePicker(cfg.Picker, in.Task, dirs, p.deadline, p.budget)
+		p.run(cfg.Picker, in.Task, dirs)
 	}()
 	return p
 }
 
-// wait returns the picked note keys, or the reason there are none, waiting
-// no later than the deadline.
 func (p *OrientBriefPicker) wait() ([]string, string) {
 	if p == nil {
 		return nil, ""
-	}
-	select {
-	case <-p.done:
-		return p.keys, p.reason
-	default:
 	}
 	timer := time.NewTimer(time.Until(p.deadline))
 	defer timer.Stop()
 	select {
 	case <-p.done:
-		return p.keys, p.reason
 	case <-timer.C:
-		return nil, pickerSlowReason(p.budget)
 	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return pickerOutcome(p.reason, p.answers)
+}
+
+func (p *OrientBriefPicker) settle(reason string, answers []pickerPartAnswer) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.reason, p.answers = reason, answers
+}
+
+func (p *OrientBriefPicker) run(cfg PickerConfig, task string, dirs []string) {
+	docs, notes, _ := readNoteDocs(dirs, time.Now())
+	index := pickerIndex(dirs, docs, notes)
+	if len(index) == 0 {
+		p.settle("", nil)
+		return
+	}
+	bodies, reason := planPickerRequests(cfg, task, index)
+	if reason != "" {
+		p.settle(reason, nil)
+		return
+	}
+	key, err := readPickerKey(cfg.APIKeyFile)
+	if err != nil {
+		p.settle("api key file unreadable", nil)
+		return
+	}
+	answers := make([]pickerPartAnswer, len(bodies))
+	for i := range answers {
+		answers[i].reason = pickerSlowReason(p.budget)
+	}
+	p.settle("", answers)
+	byName := make(map[string]string, len(index))
+	for _, e := range index {
+		byName[e.name] = e.key
+	}
+	ctx, cancel := context.WithDeadline(context.Background(), p.deadline)
+	defer cancel()
+	var wg sync.WaitGroup
+	for i, body := range bodies {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			picks, reason := askPicker(ctx, cfg, key, body, byName, p.budget)
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			p.answers[i] = pickerPartAnswer{picks: picks, reason: reason}
+		}()
+	}
+	wg.Wait()
 }
 
 func pickerSlowReason(budget time.Duration) string {
@@ -175,6 +260,10 @@ func pickerSlowReason(budget time.Duration) string {
 // note it stands for.
 type pickerEntry struct {
 	name, key, line string
+}
+
+func (e pickerEntry) text() string {
+	return e.name + ": " + e.line
 }
 
 // pickerIndex is the index the picker reads: every note of docs that is not
@@ -218,6 +307,48 @@ func pickerIndex(dirs []string, docs []briefDoc, notes map[string]BriefNote) []p
 	return out
 }
 
+func splitPickerIndex(index []pickerEntry, partBytes int) [][]pickerEntry {
+	total := 0
+	for _, e := range index {
+		total += len(e.text()) + 1
+	}
+	count := (total + partBytes - 1) / partBytes
+	if count <= 1 {
+		return [][]pickerEntry{index}
+	}
+	parts := make([][]pickerEntry, 0, count)
+	start, before := 0, 0
+	for i, e := range index {
+		size := len(e.text()) + 1
+		if i > start && len(parts) < count-1 && (2*before+size)*count > 2*total*(len(parts)+1) {
+			parts = append(parts, index[start:i])
+			start = i
+		}
+		before += size
+	}
+	return append(parts, index[start:])
+}
+
+func planPickerRequests(cfg PickerConfig, task string, index []pickerEntry) ([][]byte, string) {
+	if limit := cfg.NoteLimit(); len(index) > limit {
+		return nil, fmt.Sprintf("note index too large: %d notes, limit %d", len(index), limit)
+	}
+	parts := splitPickerIndex(index, cfg.PartLimit())
+	if len(parts) > pickerMaxParts {
+		return nil, fmt.Sprintf("note index too large: %d parts, limit %d", len(parts), pickerMaxParts)
+	}
+	instruction := pickerInstruction(len(parts))
+	bodies := make([][]byte, 0, len(parts))
+	for _, part := range parts {
+		body, reason := buildPickerRequest(cfg, task, instruction, part)
+		if reason != "" {
+			return nil, reason
+		}
+		bodies = append(bodies, body)
+	}
+	return bodies, ""
+}
+
 type pickerMessage struct {
 	Role    string `json:"role"`
 	Content string `json:"content"`
@@ -230,20 +361,14 @@ type pickerRequest struct {
 	ReasoningEffort string            `json:"reasoning_effort,omitempty"`
 }
 
-// buildPickerRequest is the request body: the instruction and the whole
-// index in the system message, the task alone in the user message. It
-// returns a reason instead when the index is over a limit.
-func buildPickerRequest(cfg PickerConfig, task string, index []pickerEntry) ([]byte, string) {
-	if limit := cfg.NoteLimit(); len(index) > limit {
-		return nil, fmt.Sprintf("note index too large: %d notes, limit %d", len(index), limit)
-	}
+func buildPickerRequest(cfg PickerConfig, task, instruction string, part []pickerEntry) ([]byte, string) {
 	var system strings.Builder
-	system.WriteString(pickerInstruction)
-	for i, e := range index {
+	system.WriteString(instruction)
+	for i, e := range part {
 		if i > 0 {
 			system.WriteByte('\n')
 		}
-		system.WriteString(e.name + ": " + e.line)
+		system.WriteString(e.text())
 	}
 	body, err := json.Marshal(pickerRequest{
 		Model: strings.TrimSpace(cfg.Model),
@@ -263,25 +388,7 @@ func buildPickerRequest(cfg PickerConfig, task string, index []pickerEntry) ([]b
 	return body, ""
 }
 
-// runNotePicker reads the index, sends one request (no retry) under the
-// deadline and returns the picked note keys, or the reason there are none.
-// No note to offer means no request and no reason.
-func runNotePicker(cfg PickerConfig, task string, dirs []string, deadline time.Time, budget time.Duration) ([]string, string) {
-	docs, notes, _ := readNoteDocs(dirs, time.Now())
-	index := pickerIndex(dirs, docs, notes)
-	if len(index) == 0 {
-		return nil, ""
-	}
-	body, reason := buildPickerRequest(cfg, task, index)
-	if reason != "" {
-		return nil, reason
-	}
-	key, err := readPickerKey(cfg.APIKeyFile)
-	if err != nil {
-		return nil, "api key file unreadable"
-	}
-	ctx, cancel := context.WithDeadline(context.Background(), deadline)
-	defer cancel()
+func askPicker(ctx context.Context, cfg PickerConfig, key string, body []byte, byName map[string]string, budget time.Duration) ([]pickerPick, string) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
 		return nil, "picker address unusable"
@@ -308,13 +415,10 @@ func runNotePicker(cfg PickerConfig, task string, dirs []string, deadline time.T
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Sprintf("picker answered HTTP %d", resp.StatusCode)
 	}
-	return parsePickerAnswer(raw, index)
+	return parsePickerAnswer(raw, byName)
 }
 
-// parsePickerAnswer reads {"pick": [file names]} from the chat answer. A name
-// matches an index line exactly or is dropped; a repeated name is dropped.
-// An answer with no usable name is the "empty answer" failure.
-func parsePickerAnswer(raw []byte, index []pickerEntry) ([]string, string) {
+func parsePickerAnswer(raw []byte, byName map[string]string) ([]pickerPick, string) {
 	var reply struct {
 		Choices []struct {
 			Message struct {
@@ -326,33 +430,90 @@ func parsePickerAnswer(raw []byte, index []pickerEntry) ([]string, string) {
 		return nil, "unreadable answer"
 	}
 	var answer struct {
-		Pick []any `json:"pick"`
+		Pick []json.RawMessage `json:"pick"`
 	}
 	if err := json.Unmarshal([]byte(strings.TrimSpace(reply.Choices[0].Message.Content)), &answer); err != nil {
 		return nil, "unreadable answer"
 	}
-	byName := make(map[string]string, len(index))
-	for _, e := range index {
-		byName[e.name] = e.key
-	}
-	seen := map[string]bool{}
-	var keys []string
-	for _, v := range answer.Pick {
-		name, ok := v.(string)
+	var picks []pickerPick
+	for i, entry := range answer.Pick {
+		name, score, ok := readPickerEntry(entry, float64(pickerFirstScore-i))
 		if !ok {
 			continue
 		}
-		key, ok := byName[name]
-		if !ok || seen[key] {
+		key, known := byName[name]
+		if !known || score < pickerMinScore {
 			continue
 		}
-		seen[key] = true
-		keys = append(keys, key)
+		picks = append(picks, pickerPick{key: key, score: score})
 	}
+	return picks, ""
+}
+
+func readPickerEntry(raw json.RawMessage, positionScore float64) (string, float64, bool) {
+	var name string
+	if json.Unmarshal(raw, &name) == nil {
+		return name, positionScore, true
+	}
+	var entry struct {
+		File  string       `json:"file"`
+		Score *json.Number `json:"score"`
+	}
+	if json.Unmarshal(raw, &entry) != nil {
+		return "", 0, false
+	}
+	if entry.Score == nil {
+		return entry.File, positionScore, true
+	}
+	score, err := strconv.ParseFloat(entry.Score.String(), 64)
+	if err != nil && !errors.Is(err, strconv.ErrRange) {
+		return "", 0, false
+	}
+	return entry.File, math.Max(0, math.Min(pickerMaxScore, score)), true
+}
+
+func pickerOutcome(reason string, answers []pickerPartAnswer) ([]string, string) {
+	if reason != "" {
+		return nil, pickerOffLine(reason)
+	}
+	var picks []pickerPick
+	failed, firstReason := 0, ""
+	for _, a := range answers {
+		if a.reason == "" {
+			picks = append(picks, a.picks...)
+			continue
+		}
+		if failed == 0 {
+			firstReason = a.reason
+		}
+		failed++
+	}
+	switch {
+	case len(answers) == 0:
+		return nil, ""
+	case failed == len(answers):
+		return nil, pickerOffLine(firstReason)
+	case failed > 0:
+		return rankPickerPicks(picks), pickerPartlyOffLine(failed, len(answers), firstReason)
+	}
+	keys := rankPickerPicks(picks)
 	if len(keys) == 0 {
-		return nil, "empty answer"
+		return nil, pickerOffLine("empty answer")
 	}
 	return keys, ""
+}
+
+func rankPickerPicks(picks []pickerPick) []string {
+	sort.SliceStable(picks, func(i, j int) bool { return picks[i].score > picks[j].score })
+	seen := map[string]bool{}
+	var keys []string
+	for _, p := range picks {
+		if !seen[p.key] {
+			seen[p.key] = true
+			keys = append(keys, p.key)
+		}
+	}
+	return keys
 }
 
 // pickedDocs is the picked notes this brief can show, in the picker's

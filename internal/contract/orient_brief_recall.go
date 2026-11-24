@@ -116,8 +116,8 @@ type OrientBriefRecall struct {
 	// The brief fits its other lines to this list at the size cap, so the
 	// picked notes never push out a memory line.
 	NotesBeforePicker []BriefNote
-	// PickerOff is one line saying the note picker was asked but gave no
-	// usable answer; the notes are then exactly words and meaning's.
+	// PickerOff is one line saying the note picker was asked but some or all
+	// of its parts gave no usable answer.
 	PickerOff string
 }
 
@@ -331,12 +331,10 @@ func briefNotes(homePath string, in Input, query map[string]bool, now time.Time,
 	// The picker was started with the brief and read the same folders; its
 	// picks are added after the notes words and meaning chose.
 	if picker != nil && strings.TrimSpace(in.Task) != "" {
-		keys, reason := picker.wait()
+		keys, notice := picker.wait()
 		picked := addNotePicks(ranked, pickedDocs(keys, docs), pickerPlaces)
-		switch {
-		case reason != "":
-			set.pickerOff = pickerOffLine(reason)
-		case !sameDocKeys(picked, ranked):
+		set.pickerOff = notice
+		if !sameDocKeys(picked, ranked) {
 			set.before, set.notes = set.notes, toNotes(picked)
 		}
 	}

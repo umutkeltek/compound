@@ -1097,7 +1097,7 @@ internal/contract/orient_brief_meaning_index_test.go	5
 internal/contract/orient_brief_meaning_test.go	17
 internal/contract/orient_brief_native.go	44
 internal/contract/orient_brief_native_test.go	34
-internal/contract/orient_brief_picker.go	83
+internal/contract/orient_brief_picker.go	68
 internal/contract/orient_brief_picker_test.go	30
 internal/contract/orient_brief_recall.go	129
 internal/contract/orient_brief_recall_test.go	6
