@@ -969,6 +969,18 @@ entries:
       - add a dns record
       - add a virtual host
     aliases: [dns record, vhost, outbound write, repoint]
+  - id: act.dev-database
+    command: act
+    line: compound act dev-database --project <name> --env-file .env --work <work_id> --confirm
+    run: false
+    note: makes dev_<name> on the shared Postgres; its login can open only dev_* databases; never start a local database container instead
+    summary: get an isolated development database for a project
+    questions:
+      - I need a database for this project
+      - where should the dev database run
+      - create a test database
+      - set up postgres for local development
+    aliases: [dev database, test database, postgres for development, database for a project, docker postgres, local postgres]
   - id: actuator
     command: actuator
     line: compound actuator run --work <work_id> --harness <harness>

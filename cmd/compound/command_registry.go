@@ -176,7 +176,7 @@ func compoundCommandRegistry() map[string]compoundCommand {
 			withSubcommandFlagAdmission("import-skills", "--dry-run", policy.FirstPartyCommandRead),
 		"bench":        heldCommand(cmdBench),
 		"latent-tax":   heldCommand(cmdLatentTax),
-		"act":          heldCommand(cmdAct).withSubcommandAdmission("credential-verify", policy.FirstPartyCommandGoverned).withSubcommandAdmission("credential-password-align", policy.FirstPartyCommandGoverned).withSubcommandAdmission("runtime-config-install", policy.FirstPartyCommandGoverned),
+		"act":          heldCommand(cmdAct).withSubcommandAdmission("credential-verify", policy.FirstPartyCommandGoverned).withSubcommandAdmission("credential-password-align", policy.FirstPartyCommandGoverned).withSubcommandAdmission("runtime-config-install", policy.FirstPartyCommandGoverned).withSubcommandAdmission("dev-database", policy.FirstPartyCommandGoverned),
 		"actuator":     heldCommand(actuatorcli.RunCLI),
 		"capture":      heldCommand(cmdCapture),
 		"land-lease":   governedCommand(cmdLandLease),

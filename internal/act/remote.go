@@ -2,6 +2,7 @@ package act
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"compound/internal/envelope"
 )
@@ -87,8 +89,25 @@ func (sshRemoteRunner) Run(ep RemoteEndpoint, op RemoteOp) ([]byte, error) {
 	if ep.Port != 0 {
 		args = append(args, "-p", strconv.Itoa(ep.Port))
 	}
+	if op.Kind == RemoteOpScript {
+		return runRemoteScript(append([]string{"-o", "BatchMode=yes"}, append(args, target, op.Command)...), op.Payload)
+	}
 	args = append(args, target, op.Command)
 	return exec.Command("ssh", args...).CombinedOutput()
+}
+
+func runRemoteScript(args []string, stdin []byte) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "ssh", args...)
+	cmd.Stdin = bytes.NewReader(stdin)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return out, fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	return out, nil
 }
 
 // remoteGrammar is the per-adapter data: the target kind, the reload command, and how to

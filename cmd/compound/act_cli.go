@@ -54,7 +54,10 @@ func actUsage() string {
 		"    Governed ADDITIVE vhost block on an apps host, over the same seam.\n" +
 		"    Both are external_side_effect (HELD by default; a standing grant + --confirm executes),\n" +
 		"    additive-only (create a NEW entry; modify/delete is refused), and preflight-resolve the\n" +
-		"    target service:* entity before minting. Pre/post images + receipt land in $COMPOUND_HOME/events."
+		"    target service:* entity before minting. Pre/post images + receipt land in $COMPOUND_HOME/events.\n" +
+		"  " + actcli.DevDatabaseUsage() + "\n" +
+		"    Governed dev database on the shared Postgres: login dev_P, which the server lets open only dev_* databases.\n" +
+		"    Only a SCRAM verifier is sent; the password stays in <home>/secrets/dev-databases. HELD without a standing grant."
 }
 
 func runAct(args []string, stdout, stderr io.Writer) int {
@@ -87,6 +90,8 @@ func runActWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 		return runActDNSRecord(args[1:], stdout, stderr)
 	case "vhost":
 		return runActVhost(args[1:], stdout, stderr)
+	case "dev-database":
+		return actcli.RunDevDatabase(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintln(stderr, actUsage())
 		return 2
