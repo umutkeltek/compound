@@ -63,8 +63,8 @@ func psStatsOut() string {
 
 func psArgsOut() string {
 	return strings.Join([]string{
-		"  101 launchd_sim /Users/someone/Library/Developer/CoreSimulator/Devices/" + udidA + "/data/var/run/launchd_bootstrap.plist",
-		"  102 launchd_sim /Users/someone/Library/Developer/CoreSimulator/Devices/" + udidB + "/data/var/run/launchd_bootstrap.plist",
+		"  101 launchd_sim /srv/fixture/CoreSimulator/Devices/" + udidA + "/data/var/run/launchd_bootstrap.plist",
+		"  102 launchd_sim /srv/fixture/CoreSimulator/Devices/" + udidB + "/data/var/run/launchd_bootstrap.plist",
 		"  103 /opt/tool/bin/idb_companion --udid " + udidX + " --only simulator",
 		"  104 /Applications/Example Browser.app/Contents/Frameworks/Helpers/Example Helper (Renderer).app/Contents/MacOS/Example Helper (Renderer) --type=renderer",
 		"  105 /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild test -destination platform=iOS Simulator,name=Lane Device B",
@@ -282,7 +282,14 @@ func TestBusyMachineRunsOneSimulatorAtATime(t *testing.T) {
 		t.Fatal("a new agent must wait while memory is tight")
 	}
 	if d := Decide("maintenance", "m", "", Sample{}, cpuBusy, st, l, t0); d.Admit {
-		t.Fatal("maintenance scans wait while the machine is busy")
+		t.Fatal("maintenance scans wait while the CPU is busy")
+	}
+	if d := Decide("maintenance", "m", "", Sample{}, memBusy, st, l, t0); d.Admit {
+		t.Fatal("maintenance waits while memory is tight: low disk from swap is a memory problem")
+	}
+	diskOnly := Reading{Signals: []Signal{{Name: "disk_free", Dimension: "disk", Level: LevelBusy, Words: "disk"}}}
+	if d := Decide("maintenance", "m", "", Sample{}, diskOnly, st, l, t0); !d.Admit {
+		t.Fatalf("disk-only pressure must let disk cleanup run: %s", d.Why)
 	}
 }
 

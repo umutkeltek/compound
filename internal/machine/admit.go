@@ -70,8 +70,8 @@ func Decide(kind, holder, device string, s Sample, r Reading, st State, l Limits
 			return refuse(90, "memory or disk is tight (%s); a new %s would add to it", st.Level, kind)
 		}
 	case "maintenance":
-		if strained {
-			return refuse(300, "maintenance waits while the machine is %s", st.Level)
+		if strained && (r.Busy("cpu") || r.Busy("memory") || r.Busy("responsiveness") || st.Level == LevelRecovering) {
+			return refuse(300, "maintenance waits while CPU or memory is strained (machine %s)", st.Level)
 		}
 	}
 	if !reuse {
