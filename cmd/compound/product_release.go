@@ -20,18 +20,16 @@ func cmdProductReleasePlan(args []string, homePath string, store *mem.Store) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
-	plan, err := product.BuildReleasePlan(homePath, store, input, time.Now())
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "product release-plan:", err)
-		os.Exit(1)
-	}
-	paths, err := product.RecordReleasePlan(homePath, plan)
+	plan, paths, err := product.CommitReleasePlan(homePath, store, input, time.Now())
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "product release-plan:", err)
 		os.Exit(1)
 	}
 	fmt.Printf("# product release-plan %s\n\n", plan.ID)
 	fmt.Printf("- status: %s\n", plan.Status)
+	if plan.ReviewID != "" {
+		fmt.Printf("- review_id: %s\n", plan.ReviewID)
+	}
 	fmt.Printf("- product: %s\n", plan.ProductID)
 	fmt.Printf("- version: %s\n", plan.ReleaseIdentity.Version)
 	fmt.Printf("- build: %s\n", plan.ReleaseIdentity.Build)

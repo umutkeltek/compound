@@ -3,6 +3,7 @@ package product
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -57,21 +58,58 @@ func TestReleaseWorkPlanRefusesUntilStoreFactsArePresent(t *testing.T) {
 		t.Fatalf("refused release opened work: %v", err)
 	}
 
-	authorized, err := loadReleasePlan(homePath, plan.ID)
+	memStore := mustReleaseStore(t, homePath)
+	reviewYAML := filepath.Join(homePath, "reviews", ProductReleaseReviewArea, plan.ID+".review.yaml")
+	beforeYAML, err := os.ReadFile(reviewYAML)
 	if err != nil {
 		t.Fatal(err)
 	}
-	authorized.Admission = &work.EvidenceAdmission{
-		Move:             "release",
-		VersionID:        "ver-1",
-		VersionIDState:   "present",
-		BuildID:          "build-9",
-		BuildIDState:     "present",
-		ReleaseType:      "AFTER_APPROVAL",
-		ReleaseTypeState: "present",
-	}
-	if _, err := RecordReleasePlan(homePath, authorized); err != nil {
+	versionOnly := releaseContinuationInput(plan)
+	versionOnly.VersionID = "ver-1"
+	versionOnly.VersionIDState = "present"
+	attached, _, err := CommitReleasePlan(homePath, memStore, versionOnly, releaseFlowTestNow)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if attached.ReviewID != report.ReviewID || attached.ReviewedPath != report.ReviewedPath {
+		t.Fatalf("partial fact attach changed the review: %+v", attached)
+	}
+	afterYAML, err := os.ReadFile(reviewYAML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(afterYAML) != string(beforeYAML) {
+		t.Fatal("fact attach rewrote the review yaml")
+	}
+	draft, err = BuildReleaseWorkDraft(homePath, report.ReviewedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = RefuseUngroundedReleaseWork(draft)
+	if err == nil || strings.Contains(err.Error(), "version_id is missing") || !strings.Contains(err.Error(), "build_id is missing") || !strings.Contains(err.Error(), "release_type is missing") {
+		t.Fatalf("one store fact admitted the release: %v", err)
+	}
+
+	buildOnly := releaseContinuationInput(plan)
+	buildOnly.BuildID = "build-9"
+	buildOnly.BuildIDState = "present"
+	attached, _, err = CommitReleasePlan(homePath, memStore, buildOnly, releaseFlowTestNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if attached.ReviewID != report.ReviewID || attached.Admission == nil || attached.Admission.VersionID != "ver-1" || attached.Admission.BuildID != "build-9" {
+		t.Fatalf("later fact cleared an earlier one: review=%s admission=%+v", attached.ReviewID, attached.Admission)
+	}
+
+	typeOnly := releaseContinuationInput(plan)
+	typeOnly.ReleaseType = "AFTER_APPROVAL"
+	typeOnly.ReleaseTypeState = "present"
+	attached, _, err = CommitReleasePlan(homePath, memStore, typeOnly, releaseFlowTestNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if attached.ReviewID != report.ReviewID || attached.ReviewedPath != report.ReviewedPath {
+		t.Fatalf("complete fact attach changed the review: %+v", attached)
 	}
 	draft, err = BuildReleaseWorkDraft(homePath, report.ReviewedPath)
 	if err != nil {
@@ -107,11 +145,31 @@ func TestReleaseWorkPlanRefusesUntilStoreFactsArePresent(t *testing.T) {
 		t.Fatalf("present store facts did not admit: %+v", admitted)
 	}
 
-	authorized.Admission = &work.EvidenceAdmission{
-		Move: "release", VersionIDState: "absent", BuildIDState: "absent", ReleaseTypeState: "absent",
-	}
-	if _, err := RecordReleasePlan(homePath, authorized); err != nil {
+	fresh, err := BuildReleasePlan(homePath, memStore, releaseContinuationInput(plan), releaseFlowTestNow)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := RecordReleasePlan(homePath, fresh); err == nil || !strings.Contains(err.Error(), report.ReviewID) {
+		t.Fatalf("re-recording an authorized plan was allowed: %v", err)
+	}
+	kept, err := loadReleasePlan(homePath, plan.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept.ReviewID != report.ReviewID || kept.Admission == nil || kept.Admission.VersionID != "ver-1" || kept.Admission.BuildID != "build-9" || kept.Admission.ReleaseType != "AFTER_APPROVAL" {
+		t.Fatalf("replay wiped the authorization: review=%s admission=%+v", kept.ReviewID, kept.Admission)
+	}
+
+	absent := releaseContinuationInput(plan)
+	absent.VersionIDState = "absent"
+	absent.BuildIDState = "absent"
+	absent.ReleaseTypeState = "absent"
+	attached, _, err = CommitReleasePlan(homePath, memStore, absent, releaseFlowTestNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if attached.ReviewID != report.ReviewID {
+		t.Fatalf("explicit absent facts changed the review: %s", attached.ReviewID)
 	}
 	draft, err = BuildReleaseWorkDraft(homePath, report.ReviewedPath)
 	if err != nil {
@@ -132,6 +190,16 @@ func TestReleaseWorkPlanRefusesUntilStoreFactsArePresent(t *testing.T) {
 	}, releaseFlowTestNow)
 	if err == nil || !strings.Contains(err.Error(), "version_id is absent") {
 		t.Fatalf("contradictory store fact was accepted: %v", err)
+	}
+}
+
+func releaseContinuationInput(plan ProductReleasePlan) ReleasePlanInput {
+	return ReleasePlanInput{
+		ProductID:         plan.ProductID,
+		ChangeSummary:     plan.ChangeSummary,
+		CandidateRefs:     plan.CandidateRefs,
+		Rollback:          plan.Rollback,
+		PostReleaseMetric: plan.PostReleaseMetric,
 	}
 }
 
@@ -322,6 +390,47 @@ func TestReleaseObservationRejectsReceiptForDifferentReleaseTarget(t *testing.T)
 
 func seedAuthorizedRelease(t *testing.T) (string, *mem.Store, ProductReleasePlan, ProductReleaseReviewReport) {
 	t.Helper()
+	return seedReviewedRelease(t, "authorize_release")
+}
+
+func TestHeldReleaseRefusesLaterStoreFacts(t *testing.T) {
+	homePath, store, plan, report := seedReviewedRelease(t, "hold")
+	if report.Decision != "hold" || report.Authorized {
+		t.Fatalf("held review was authorized: %+v", report)
+	}
+	before, err := loadReleasePlan(homePath, plan.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewYAML := filepath.Join(homePath, "reviews", ProductReleaseReviewArea, plan.ID+".review.yaml")
+	beforeYAML, err := os.ReadFile(reviewYAML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := releaseContinuationInput(plan)
+	input.VersionID = "ver-held"
+	input.VersionIDState = "present"
+	if _, _, err := CommitReleasePlan(homePath, store, input, releaseFlowTestNow); err == nil || !strings.Contains(err.Error(), report.ReviewID) || !strings.Contains(err.Error(), "hold") {
+		t.Fatalf("held review accepted a store fact: %v", err)
+	}
+	after, err := loadReleasePlan(homePath, plan.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.ReviewID != before.ReviewID || after.ReviewDecision != "hold" || after.Admission == nil || after.Admission.VersionID != "" {
+		t.Fatalf("held review changed: before=%+v after=%+v", before.Admission, after.Admission)
+	}
+	afterYAML, err := os.ReadFile(reviewYAML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(afterYAML) != string(beforeYAML) {
+		t.Fatal("held review yaml changed")
+	}
+}
+
+func seedReviewedRelease(t *testing.T, decision string) (string, *mem.Store, ProductReleasePlan, ProductReleaseReviewReport) {
+	t.Helper()
 	homePath := t.TempDir()
 	store, err := mem.Open(homePath)
 	if err != nil {
@@ -369,7 +478,7 @@ func seedAuthorizedRelease(t *testing.T) (string, *mem.Store, ProductReleasePlan
 		ID:              plan.ReviewDraft.ReviewID,
 		ProductID:       plan.ProductID,
 		PlanID:          plan.ID,
-		Decision:        "authorize_release",
+		Decision:        decision,
 		Rationale:       "Authorize only the exact verified candidate.",
 		Confidence:      0.95,
 		ReviewedBy:      "operator:test",

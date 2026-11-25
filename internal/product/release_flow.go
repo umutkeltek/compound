@@ -305,6 +305,53 @@ func RecordReleasePlan(homePath string, plan ProductReleasePlan) (ProductRelease
 	if strings.TrimSpace(plan.ID) == "" {
 		return ProductReleasePlanPaths{}, fmt.Errorf("product release plan id required")
 	}
+	existing, err := loadReleasePlan(homePath, plan.ID)
+	if err == nil && strings.TrimSpace(existing.ReviewID) != "" {
+		return ProductReleasePlanPaths{}, fmt.Errorf("release plan %s stays reviewed as %s; store facts attach onto that plan", plan.ID, existing.ReviewID)
+	}
+	if err != nil && !os.IsNotExist(err) {
+		return ProductReleasePlanPaths{}, err
+	}
+	paths, err := writeReleasePlanBody(homePath, plan)
+	if err != nil {
+		return ProductReleasePlanPaths{}, err
+	}
+	if _, err := reviewartifact.WriteRaw(homePath, ProductReleaseReviewArea, plan.ID+".review.yaml", []byte(RenderReleaseReviewYAML(plan))); err != nil {
+		return ProductReleasePlanPaths{}, err
+	}
+	return paths, nil
+}
+
+func CommitReleasePlan(homePath string, store *mem.Store, input ReleasePlanInput, now time.Time) (ProductReleasePlan, ProductReleasePlanPaths, error) {
+	plan, err := BuildReleasePlan(homePath, store, input, now)
+	if err != nil {
+		return ProductReleasePlan{}, ProductReleasePlanPaths{}, err
+	}
+	existing, err := loadReleasePlan(homePath, plan.ID)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return ProductReleasePlan{}, ProductReleasePlanPaths{}, err
+		}
+		paths, recErr := RecordReleasePlan(homePath, plan)
+		return plan, paths, recErr
+	}
+	if strings.TrimSpace(existing.ReviewID) == "" {
+		paths, recErr := RecordReleasePlan(homePath, plan)
+		return plan, paths, recErr
+	}
+	if existing.ReviewDecision != "authorize_release" {
+		return ProductReleasePlan{}, ProductReleasePlanPaths{}, fmt.Errorf("release plan %s review %s is %s; store facts attach only onto an authorization", existing.ID, existing.ReviewID, existing.ReviewDecision)
+	}
+	merged, err := mergeReleaseAdmission(existing.Admission, plan.Admission)
+	if err != nil {
+		return ProductReleasePlan{}, ProductReleasePlanPaths{}, err
+	}
+	existing.Admission = merged
+	paths, err := writeReleasePlanBody(homePath, existing)
+	return existing, paths, err
+}
+
+func writeReleasePlanBody(homePath string, plan ProductReleasePlan) (ProductReleasePlanPaths, error) {
 	dir, err := reviewartifact.Dir(homePath, ProductReleaseReviewArea)
 	if err != nil {
 		return ProductReleasePlanPaths{}, err
@@ -317,10 +364,42 @@ func RecordReleasePlan(homePath string, plan ProductReleasePlan) (ProductRelease
 	if _, err := reviewartifact.Write(homePath, ProductReleaseReviewArea, plan.ID, plan, " ", RenderReleasePlan(plan)); err != nil {
 		return ProductReleasePlanPaths{}, err
 	}
-	if _, err := reviewartifact.WriteRaw(homePath, ProductReleaseReviewArea, plan.ID+".review.yaml", []byte(RenderReleaseReviewYAML(plan))); err != nil {
-		return ProductReleasePlanPaths{}, err
-	}
 	return paths, nil
+}
+
+func mergeReleaseAdmission(current, incoming *work.EvidenceAdmission) (*work.EvidenceAdmission, error) {
+	merged := &work.EvidenceAdmission{Move: "release"}
+	if current != nil {
+		copied := *current
+		merged = &copied
+		merged.Move = "release"
+	}
+	if incoming == nil {
+		return merged, nil
+	}
+	if err := overlayReleaseFact(&merged.VersionIDState, &merged.VersionID, incoming.VersionIDState, incoming.VersionID, "version_id"); err != nil {
+		return nil, err
+	}
+	if err := overlayReleaseFact(&merged.BuildIDState, &merged.BuildID, incoming.BuildIDState, incoming.BuildID, "build_id"); err != nil {
+		return nil, err
+	}
+	if err := overlayReleaseFact(&merged.ReleaseTypeState, &merged.ReleaseType, incoming.ReleaseTypeState, incoming.ReleaseType, "release_type"); err != nil {
+		return nil, err
+	}
+	return merged, nil
+}
+
+func overlayReleaseFact(state, value *string, nextState, nextValue, name string) error {
+	if strings.TrimSpace(nextState) == "" && strings.TrimSpace(nextValue) == "" {
+		return nil
+	}
+	parsedState, parsedValue, err := releaseFact(nextState, nextValue, name)
+	if err != nil {
+		return err
+	}
+	*state = parsedState
+	*value = parsedValue
+	return nil
 }
 
 func RenderReleasePlan(plan ProductReleasePlan) string {
