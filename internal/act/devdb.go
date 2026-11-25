@@ -168,11 +168,11 @@ func sqlIdent(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""`) +
 
 func devIsolationSQL() string {
 	group := sqlLiteral("+" + DevDatabaseGroup)
-	return "coalesce((select min(line_number) from pg_hba_file_rules where error is null and type like 'host%' and " +
-		group + " = any(user_name) and 'all' = any(database) and auth_method = 'reject'), 2147483647) < " +
-		"coalesce((select min(line_number) from pg_hba_file_rules where error is null and type like 'host%' and auth_method <> 'reject' and " +
+	reject := "(select min(line_number) from pg_hba_file_rules where error is null and type like 'host%' and " +
+		group + " = any(user_name) and 'all' = any(database) and auth_method = 'reject')"
+	return "coalesce(" + reject + " is not null and not exists(select 1 from pg_hba_file_rules where error is null and type like 'host%' and auth_method <> 'reject' and " +
 		"('all' = any(user_name) or " + group + " = any(user_name)) and database <> array[" + sqlLiteral("/^"+DevDatabasePrefix) + "] and " +
-		"coalesce(address, '') not in ('127.0.0.1', '::1')), 2147483647)"
+		"coalesce(address, '') not in ('127.0.0.1', '::1') and line_number < " + reject + "), false)"
 }
 
 func devReadSQL(role string) string {
