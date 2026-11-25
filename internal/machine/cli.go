@@ -165,10 +165,10 @@ func tailJSONL[T any](path string, n int) []T {
 
 func StatusText(s Sample, r Reading, st State, l Limits, actions []Outcome, now time.Time) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Machine: %s (for %d check(s), since %s)\n", st.Level, st.Streak, st.Since.Local().Format("15:04"))
+	fmt.Fprintf(&b, "Machine: %s (for %d check(s), since %s)\n", st.Level, st.Streak, clock(st.Since, "15:04"))
 	if st.Level == LevelRecovering {
 		fmt.Fprintf(&b, "  It was overloaded at %s; heavy work restarts one at a time until %d minutes pass without overload.\n",
-			st.LastOverloadedAt.Local().Format("15:04"), l.CooldownMinutes)
+			clock(st.LastOverloadedAt, "15:04"), l.CooldownMinutes)
 	}
 	if reasons := r.Reasons(); len(reasons) > 0 {
 		b.WriteString("Why:\n")
@@ -206,13 +206,13 @@ func StatusText(s Sample, r Reading, st State, l Limits, actions []Outcome, now 
 	if len(actions) > 0 {
 		b.WriteString("Recent actions (newest first):\n")
 		for _, a := range actions {
-			fmt.Fprintf(&b, "  %s %s %s: %s; %s (receipt %s)\n", a.At.Local().Format("01-02 15:04"), a.Result, words(a.Step.Action), a.Step.Label, a.Step.Why, a.ReceiptID)
+			fmt.Fprintf(&b, "  %s %s %s: %s; %s (receipt %s)\n", clock(a.At, "01-02 15:04"), a.Result, words(a.Step.Action), a.Step.Label, a.Step.Why, a.ReceiptID)
 		}
 	}
 	if st.Incident != nil {
-		fmt.Fprintf(&b, "Open incident: %s since %s, %d action(s), %d start(s) told to wait\n", st.Incident.ID, st.Incident.StartedAt.Local().Format("15:04"), len(st.Incident.Actions), st.Incident.Refusals)
+		fmt.Fprintf(&b, "Open incident: %s since %s, %d action(s), %d start(s) told to wait\n", st.Incident.ID, clock(st.Incident.StartedAt, "15:04"), len(st.Incident.Actions), st.Incident.Refusals)
 	} else if st.ClosedIncident != nil {
-		fmt.Fprintf(&b, "Last incident: %s, %s to %s, %d action(s)\n", st.ClosedIncident.ID, st.ClosedIncident.StartedAt.Local().Format("01-02 15:04"), st.ClosedIncident.EndedAt.Local().Format("15:04"), len(st.ClosedIncident.Actions))
+		fmt.Fprintf(&b, "Last incident: %s, %s to %s, %d action(s)\n", st.ClosedIncident.ID, clock(st.ClosedIncident.StartedAt, "01-02 15:04"), clock(st.ClosedIncident.EndedAt, "15:04"), len(st.ClosedIncident.Actions))
 	}
 	return b.String()
 }

@@ -240,7 +240,7 @@ func (svc Service) Contain(ctx context.Context, apply bool, workID string) (Cont
 			case ActionSimulatorShutdown:
 				delete(st.Undriven, o.Step.Target)
 			}
-			line := fmt.Sprintf("%s %s: %s", o.At.Local().Format("15:04"), words(o.Step.Action), o.Step.Label)
+			line := fmt.Sprintf("%s %s: %s", clock(o.At, "15:04"), words(o.Step.Action), o.Step.Label)
 			if st.Incident != nil {
 				st.Incident.Actions = append(st.Incident.Actions, line)
 			} else if st.ClosedIncident != nil && st.ClosedIncident.ID != st.ReportedIncident {
@@ -286,7 +286,7 @@ func (svc Service) reportIncident(workID string, inc Incident) error {
 func IncidentStory(inc Incident) string {
 	var b strings.Builder
 	dur := inc.EndedAt.Sub(inc.StartedAt).Round(time.Minute)
-	fmt.Fprintf(&b, "Machine overload %s to %s (%s).\n\n", inc.StartedAt.Local().Format("2006-01-02 15:04"), inc.EndedAt.Local().Format("15:04"), dur)
+	fmt.Fprintf(&b, "Machine overload %s to %s (%s).\n\n", clock(inc.StartedAt, "2006-01-02 15:04"), clock(inc.EndedAt, "15:04"), dur)
 	fmt.Fprintf(&b, "Worst point: load %.0f, swap %.1f GB, wired memory %.1f GB, %d simulators running", inc.PeakLoad, inc.PeakSwapGB, inc.PeakWired, inc.MaxSims)
 	if inc.MinDiskGB >= 0 {
 		fmt.Fprintf(&b, ", %.1f GB free on the internal disk", inc.MinDiskGB)

@@ -63,6 +63,8 @@ type Sample struct {
 
 const gib = int64(1) << 30
 
+func clock(t time.Time, layout string) string { return t.In(time.Local).Format(layout) }
+
 func (s Sample) Booted(udid string) bool {
 	for _, sim := range s.Simulators {
 		if strings.EqualFold(sim.UDID, udid) {
