@@ -9,6 +9,7 @@ import (
 	browsercli "compound/internal/browser"
 	interestcli "compound/internal/interest"
 	lanematrixcli "compound/internal/lanematrix"
+	machinecli "compound/internal/machine"
 	noticecli "compound/internal/operatornotice"
 	"compound/internal/policy"
 	schedulecli "compound/internal/schedule"
@@ -210,6 +211,11 @@ func compoundCommandRegistry() map[string]compoundCommand {
 			withSubcommandAdmission("route", policy.FirstPartyCommandRead).withSubcommandAdmission("goal", policy.FirstPartyCommandGoverned).withSubcommandAdmission("settings", policy.FirstPartyCommandRead).
 			withSubcommandAdmission("provider-pricing", policy.FirstPartyCommandGoverned).withSubcommandAdmission("credential-set", policy.FirstPartyCommandGoverned).withSubcommandAdmission("credential-rotate", policy.FirstPartyCommandGoverned).
 			withSubcommandFlagAdmission("settings", "--enable", policy.FirstPartyCommandGoverned).withSubcommandFlagAdmission("settings", "--disable", policy.FirstPartyCommandGoverned).withSubcommandFlagAdmission("doctor", "--fix", policy.FirstPartyCommandGoverned),
+		"machine": heldCommand(machinecli.Run).
+			withSubcommandAdmission("status", policy.FirstPartyCommandRead).
+			withSubcommandAdmission("admit", policy.FirstPartyCommandGoverned).
+			withSubcommandAdmission("contain", policy.FirstPartyCommandRead).
+			withSubcommandFlagAdmission("contain", "--apply", policy.FirstPartyCommandHold),
 	}
 }
 

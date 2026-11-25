@@ -35,6 +35,37 @@ entries:
       - are any launch agents broken
       - why did the scheduled job not run
     aliases: [failing job, job error, exit code]
+  - id: machine.status
+    command: machine
+    line: compound machine status
+    run: true
+    summary: whether this machine has room for more heavy work, why not, and what Compound did about overload
+    questions:
+      - is the machine overloaded
+      - can I start another simulator
+      - why is the load so high
+      - what did compound shut down
+    aliases: [load, swap, memory pressure, overload, simulator limit, resource admission, capacity, disk full]
+  - id: machine.admit
+    command: machine
+    line: compound machine admit --kind {thing} --holder <name>
+    run: false
+    summary: ask before starting heavy work (simulator, build, agent, browser, model, maintenance); exit 0 start, 75 wait
+    questions:
+      - may I boot a simulator now
+      - is there room for another agent lane
+      - should this build wait
+    aliases: [admission, wait for room, lane guard, start heavy work]
+  - id: machine.contain
+    command: machine
+    line: compound machine contain
+    run: true
+    summary: reversible steps Compound would take against overload now (dry run); the containment tick applies them with receipts
+    questions:
+      - what would compound do about the overload
+      - which simulators are idle
+      - are there orphan simulator helpers
+    aliases: [containment, idle simulator, orphan helper, cpu hog]
   - id: retention.classes
     command: retention
     line: compound retention classes

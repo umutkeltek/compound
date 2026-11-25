@@ -182,6 +182,7 @@ var mintHomes = map[string]MintHome{
 	// imports and lane-belief mutation remain experimental previews. Dry-run is
 	// the default; apply requires --confirm plus a maintenance work identity.
 	"organ:promotedriver": {Class: MintEnforcement},
+	"organ:machine":       {Class: MintEnforcement},
 	// verdictflow is the shared plan->record->render->load->annotate scaffolding the three
 	// panel-verdict review bridges had copy-pasted. It writes review artifacts through reviewartifact
 	// and reads them back, but touches no ledger/store/writeback surface and performs no terminal
