@@ -18,10 +18,10 @@ import (
 )
 
 const (
-	udidA = "AAAAAAAA-1111-2222-3333-444444444444"
-	udidB = "BBBBBBBB-1111-2222-3333-444444444444"
-	udidC = "CCCCCCCC-1111-2222-3333-444444444444"
-	udidX = "DDDDDDDD-1111-2222-3333-444444444444"
+	udidA = "AAAAAAAA-FACE-BEEF-CAFE-AAAAAAAAAAAA"
+	udidB = "BBBBBBBB-FACE-BEEF-CAFE-BBBBBBBBBBBB"
+	udidC = "CCCCCCCC-FACE-BEEF-CAFE-CCCCCCCCCCCC"
+	udidX = "DDDDDDDD-FACE-BEEF-CAFE-DDDDDDDDDDDD"
 )
 
 var t0 = time.Date(2026, 3, 4, 10, 0, 0, 0, time.UTC)
@@ -38,12 +38,14 @@ Swapouts:                               %d.
 }
 
 const sysctlOut = `hw.ncpu: 16
-hw.memsize: 68719476736
+hw.memsize: MEMSIZE
 kern.memorystatus_vm_pressure_level: 1
 kern.memorystatus_level: 79
 vm.loadavg: { 198.02 292.39 431.13 }
 vm.swapusage: total = 33792.00M  used = 32933.12M  free = 858.88M  (encrypted)
 `
+
+func sysctlText() string { return strings.Replace(sysctlOut, "MEMSIZE", fmt.Sprint(64*gib), 1) }
 
 const dfOut = `Filesystem 1024-blocks      Used Available Capacity  Mounted on
 /dev/disk3s5 971000000 852000000 57671680    94%    /System/Volumes/Data
@@ -114,7 +116,7 @@ func (f *fakeRunner) Run(_ context.Context, _ time.Duration, name string, args .
 
 func newRunner(sims ...string) *fakeRunner {
 	return &fakeRunner{out: map[string]string{
-		"sysctl":    sysctlOut,
+		"sysctl":    sysctlText(),
 		"df":        dfOut,
 		"ps pid=,p": psStatsOut(),
 		"ps pid=,a": psArgsOut(),
@@ -209,7 +211,7 @@ func TestSlowProbeIsOverloadEvidence(t *testing.T) {
 func incidentSample() Sample {
 	sims := make([]Simulator, 7)
 	for i := range sims {
-		sims[i] = Simulator{UDID: fmt.Sprintf("%08d-0000-0000-0000-000000000000", i), Name: fmt.Sprintf("dev-%d", i), BootedSeconds: int64(600 * (i + 1))}
+		sims[i] = Simulator{UDID: fmt.Sprintf("SIM-%c", rune('A'+i)), Name: fmt.Sprintf("dev-%d", i), BootedSeconds: int64(600 * (i + 1))}
 	}
 	return Sample{CPUs: 16, MemoryBytes: 64 * gib, PressureLevel: 2, FreePercent: 19, WiredBytes: 30 * gib,
 		SwapUsedBytes: 85 * gib, Load1: 562.17, Load5: 680.63, Load15: 414.78, DataFreeBytes: gib * 26 / 10, Simulators: sims}
@@ -612,7 +614,7 @@ func TestContainTickEndToEndClosesTheIncidentWithAFinding(t *testing.T) {
 		t.Fatalf("first tick stops only the orphan helper; the idle device is just noticed: %+v %v", rep.Steps, err)
 	}
 	ex.done = nil
-	r.out["sysctl"] = strings.Replace(sysctlOut, "{ 198.02 292.39 431.13 }", "{ 600.0 700.0 400.0 }", 1)
+	r.out["sysctl"] = strings.Replace(sysctlText(), "{ 198.02 292.39 431.13 }", "{ 600.0 700.0 400.0 }", 1)
 	for i := 0; i < 4; i++ {
 		clock = clock.Add(time.Minute)
 		r.vm = []string{vmStatOut(476438, 1000)}
@@ -626,7 +628,7 @@ func TestContainTickEndToEndClosesTheIncidentWithAFinding(t *testing.T) {
 	if got := actionsOf(ex.done)[ActionSimulatorShutdown]; len(got) != 1 || got[0] != udidA {
 		t.Fatalf("sustained overload shuts the idle device exactly once: %+v", ex.done)
 	}
-	r.out["sysctl"] = strings.Replace(sysctlOut, "{ 198.02 292.39 431.13 }", "{ 20.0 40.0 60.0 }", 1)
+	r.out["sysctl"] = strings.Replace(sysctlText(), "{ 198.02 292.39 431.13 }", "{ 20.0 40.0 60.0 }", 1)
 	r.out["xcrun"] = simctlOut()
 	clock = clock.Add(time.Duration(l.CooldownMinutes+1) * time.Minute)
 	rep, err = svc.Contain(context.Background(), true, workID)
