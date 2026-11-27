@@ -4148,7 +4148,10 @@ func cmdOrient(args []string) {
 		picker := contract.StartOrientBriefPicker(homePath, in)
 		result, err := materializeOrientContextPackDetailed(homePath, in, bodyBudget, now)
 		die(err)
-		fmt.Print(contract.RenderOrientBrief(contract.OrientBriefInput{HomePath: homePath, Input: in, Pack: result.Pack, FullCommand: contract.OrientFullPackCommand(args), Now: now, MemoryView: result.MemoryView, Meaning: meaning, Picker: picker}))
+		briefIn := contract.OrientBriefInput{HomePath: homePath, Input: in, Pack: result.Pack, FullCommand: contract.OrientFullPackCommand(args), Now: now, MemoryView: result.MemoryView, Meaning: meaning, Picker: picker}
+		brief, served := contract.RenderOrientBriefServed(briefIn)
+		fmt.Print(brief)
+		contract.RecordBriefServed(briefIn, served, brief, os.Stderr)
 		return
 	}
 	pack, err := materializeOrientContextPack(homePath, in, bodyBudget, now)

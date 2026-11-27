@@ -92,6 +92,11 @@ type OrientBriefInput struct {
 // OrientBriefMaxBytes. Order: repo facts, task-matched memory, capability
 // offers, then one line naming the command for the full pack.
 func RenderOrientBrief(in OrientBriefInput) string {
+	brief, _ := RenderOrientBriefServed(in)
+	return brief
+}
+
+func RenderOrientBriefServed(in OrientBriefInput) (string, OrientBriefServed) {
 	var body []string
 	body = append(body, orientBriefFacts(in)...)
 	body = append(body, "")
@@ -146,10 +151,12 @@ func RenderOrientBrief(in OrientBriefInput) string {
 		keptNotes-- // the notes are best first: the lowest-ranked one goes
 		notes = orientBriefNotes(baseNotes[:keptNotes])
 	}
+	shown := baseNotes[:keptNotes]
 	if recall.NotesBeforePicker != nil {
-		notes = orientBriefNotes(fitPickedNotes(recall.Notes, baseNotes, baseNotes[:keptNotes], func(trial []BriefNote) bool {
+		shown = fitPickedNotes(recall.Notes, baseNotes, baseNotes[:keptNotes], func(trial []BriefNote) bool {
 			return !overWith(memory, orientBriefNotes(trial))
-		}))
+		})
+		notes = orientBriefNotes(shown)
 	}
 	// The picker's notice is the first line to give way: at the cap it is
 	// left out rather than cost a note or a memory line.
@@ -160,6 +167,7 @@ func RenderOrientBrief(in OrientBriefInput) string {
 	}
 	body = append(body, memory...)
 	body = append(body, "")
+	notesAt := len(body)
 	if len(notes) > 0 {
 		body = append(body, notes...)
 		body = append(body, "")
@@ -168,15 +176,17 @@ func RenderOrientBrief(in OrientBriefInput) string {
 	body = append(body, "")
 	body = withNoteCorrections(body, notes, offers, recall.NoteCorrections, budget-len(orientBriefTruncatedLine)-1)
 	var b strings.Builder
+	written := 0
 	for _, line := range body {
 		if b.Len()+len(line)+1 > budget-len(orientBriefTruncatedLine)-1 {
 			b.WriteString(orientBriefTruncatedLine + "\n")
 			break
 		}
 		b.WriteString(line + "\n")
+		written++
 	}
 	b.WriteString(footer + "\n")
-	return b.String()
+	return b.String(), orientBriefServed(*recall, shown, body[:written], written-notesAt)
 }
 
 func orientBriefFacts(in OrientBriefInput) []string {
@@ -291,18 +301,13 @@ func orientBriefMemory(in Input, pack envelope.ContextPack, recall OrientBriefRe
 	compoundRepo := strings.EqualFold(strings.TrimSpace(in.RepoKind), orientBriefControlPlane)
 	var lines []string
 	for _, d := range recall.Decisions {
-		lines = append(lines, clipBytes(sanitizeBriefText("His decision ["+d.Ref+"]: "+d.Text), orientBriefDecisionLineMax))
+		lines = append(lines, briefDecisionLine(d))
 	}
 	for _, r := range recall.Rules {
 		lines = append(lines, clipBytes(sanitizeBriefText("His standing rule: "+r.Text), briefRuleLineMax))
 	}
 	for _, l := range recall.Lessons {
-		label := "Lesson: "
-		if l.AgentJudged {
-			// Promoted by agents under the two-judge rule, not his words.
-			label = "Agent-judged lesson: "
-		}
-		lines = append(lines, briefLine(label+l.Text+" ["+l.Ref+"]"))
+		lines = append(lines, briefLessonLine(l))
 	}
 	more := recall.More
 	query := briefQueryTokens(in)
