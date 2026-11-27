@@ -347,3 +347,27 @@ func TestDecodedRunAttemptValidationRejectsInvalidNestedTerminalizationIntent(t 
 		})
 	}
 }
+
+func TestWorkCloseTargetValidatedIndependentlyOfPanelTarget(t *testing.T) {
+	for _, input := range []string{"", "closed", "Completed", " completed ", "succeeded"} {
+		if got := StatusForWorkCloseOutcome(input); got != "" {
+			t.Errorf("StatusForWorkCloseOutcome(%q) = %q, want empty", input, got)
+		}
+	}
+	expected := map[string]string{"completed": StatusSucceeded, "failed": StatusFailed, "cancelled": StatusAbandoned}
+	for outcome, want := range expected {
+		for _, status := range []string{StatusSucceeded, StatusFailed, StatusAbandoned, StatusSuperseded} {
+			intent := terminalizationIntentForTest(time.Now())
+			intent.Owner = TerminalizationOwnerWorkClose
+			intent.Outcome = outcome
+			intent.TargetStatus = status
+			if err := intent.Validate(); (err == nil) != (status == want) {
+				t.Errorf("work close %s to %s: %v", outcome, status, err)
+			}
+			intent.Owner = TerminalizationOwnerPanelApply
+			if err := intent.Validate(); err != nil {
+				t.Errorf("panel apply %s to %s: %v", outcome, status, err)
+			}
+		}
+	}
+}

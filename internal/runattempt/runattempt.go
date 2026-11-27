@@ -13,9 +13,8 @@ import (
 	"sync"
 	"time"
 
-	homepkg "compound/internal/home"
-
 	"compound/internal/envelope"
+	homepkg "compound/internal/home"
 )
 
 // Status enumerates the lifecycle of a RunAttempt. S1 only ever produces "pending" /
@@ -177,6 +176,19 @@ type TerminalizationIntent struct {
 	PreparedAt                 time.Time `json:"prepared_at"`
 }
 
+func StatusForWorkCloseOutcome(outcome string) string {
+	switch outcome {
+	case "completed":
+		return StatusSucceeded
+	case "failed":
+		return StatusFailed
+	case "cancelled":
+		return StatusAbandoned
+	default:
+		return ""
+	}
+}
+
 // Validate rejects partial or open-vocabulary terminalization intents. The
 // optional run-attempt and expected-generation action/policy ids are absent
 // only for legacy records that never carried those bindings.
@@ -234,7 +246,7 @@ func (in TerminalizationIntent) Validate() error {
 		return fmt.Errorf("terminalization intent target_status %q is invalid", in.TargetStatus)
 	}
 	if in.Owner == TerminalizationOwnerWorkClose {
-		want := map[string]string{"completed": StatusSucceeded, "failed": StatusFailed, "cancelled": StatusAbandoned}[in.Outcome]
+		want := StatusForWorkCloseOutcome(in.Outcome)
 		if in.TargetStatus != want {
 			return fmt.Errorf("work.close terminalization target_status %q does not match outcome %q (want %q)", in.TargetStatus, in.Outcome, want)
 		}

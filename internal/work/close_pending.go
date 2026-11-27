@@ -574,7 +574,7 @@ func validateClosePendingRunAttempts(p closePending, completedAt time.Time) erro
 		} else {
 			switch frozen.Intent.Owner {
 			case runattempt.TerminalizationOwnerWorkClose:
-				if frozen.Intent.TargetStatus != runAttemptStatusForCloseOutcome(p.Authority.Outcome) ||
+				if frozen.Intent.TargetStatus != runattempt.StatusForWorkCloseOutcome(p.Authority.Outcome) ||
 					frozen.Intent.TerminalizationReason != "" {
 					return fmt.Errorf("frozen RunAttempt %s work-close target differs from outcome", frozen.Attempt.ID)
 				}

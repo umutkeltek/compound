@@ -1367,7 +1367,7 @@ func TestTerminalWorkStatesHaveNoNextTransition(t *testing.T) {
 		if _, hasReceiptOutcome := receiptOutcome[state]; hasReceiptOutcome != terminal {
 			t.Errorf("receipt mapping for state %q disagrees with close vocabulary", state)
 		}
-		if (runAttemptStatusForCloseOutcome(state) != "") != terminal {
+		if (runattempt.StatusForWorkCloseOutcome(state) != "") != terminal {
 			t.Errorf("attempt mapping for state %q disagrees with close vocabulary", state)
 		}
 	}

@@ -2536,14 +2536,6 @@ type CloseResult struct {
 
 var receiptOutcome = map[string]string{"completed": "completed", "failed": "failed", "cancelled": "no_op"}
 
-func runAttemptStatusForCloseOutcome(outcome string) string {
-	return map[string]string{
-		"completed": runattempt.StatusSucceeded,
-		"failed":    runattempt.StatusFailed,
-		"cancelled": runattempt.StatusAbandoned,
-	}[outcome]
-}
-
 type runAttemptTerminalizationPlan struct {
 	Attempt    runattempt.RunAttempt
 	Intent     runattempt.TerminalizationIntent
@@ -3145,7 +3137,7 @@ func (s *Store) buildRunAttemptTerminalizationPlans(
 		requests[request.RunAttemptID] = request
 	}
 
-	workTarget := runAttemptStatusForCloseOutcome(in.Outcome)
+	workTarget := runattempt.StatusForWorkCloseOutcome(in.Outcome)
 	preparedAt := now.UTC()
 	var plans []runAttemptTerminalizationPlan
 	seen := map[string]bool{}
@@ -4029,7 +4021,7 @@ func (s *Store) ReconcileRunAttemptsForTerminalWork(workID string, now time.Time
 		return report, err
 	}
 	report.Outcome = w.State
-	report.TargetStatus = runAttemptStatusForCloseOutcome(w.State)
+	report.TargetStatus = runattempt.StatusForWorkCloseOutcome(w.State)
 	if !envelope.IsTerminalWorkState(w.State) {
 		return report, fmt.Errorf("work %s is %q, not terminal", workID, w.State)
 	}

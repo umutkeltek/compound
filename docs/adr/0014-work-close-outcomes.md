@@ -7,3 +7,5 @@ The work envelope owns the vocabulary of states that close a work item. Go embed
 A receipt records the effect of closing work. A cancelled item can yield a no_op receipt and an abandoned attempt. Those records have their own status vocabularies. The machine containment reader also recognizes the historical closed spelling when deciding whether it can attach a receipt.
 
 Keeping the vocabulary as a small data file lets the console consume the same values without a runtime query. The alternatives were a second hand-maintained UI list or moving the work store into a shared service. The former requires coordinated edits and the latter adds an execution dependency to presentation.
+
+The attempt store translates work closure into an execution status. The work store uses that translation when closing, recovering or checking execution history. Panel-owned attempts can report their own valid execution status for the same work outcome.

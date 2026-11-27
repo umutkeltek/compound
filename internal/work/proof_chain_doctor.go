@@ -546,7 +546,7 @@ func (s *Store) checkRunAttemptProof(w envelope.WorkEnvelope, events []Event, ra
 			}
 			continue
 		}
-		want := runAttemptStatusForCloseOutcome(w.State)
+		want := runattempt.StatusForWorkCloseOutcome(w.State)
 		historicalOutcomeCompatibleAttempt := historicalRunAttemptOutcomeCompatible(w.State, rattID, history)
 		verificationRejected := closeEvidenceErr == nil && verificationRejectedOutcomeCompatible(w, ra, closeEvidence)
 		failedAcknowledged := closeEvidenceErr == nil && failedAckOutcomeCompatible(w, ra, closeEvidence)
