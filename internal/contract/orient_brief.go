@@ -158,6 +158,9 @@ func RenderOrientBrief(in OrientBriefInput) string {
 			memory = withNotice
 		}
 	}
+	if withLine := append(notes[:len(notes):len(notes)], recall.NoteCorrections); recall.NoteCorrections != "" && !overWith(memory, withLine) {
+		notes = withLine
+	}
 	body = append(body, memory...)
 	body = append(body, "")
 	if len(notes) > 0 {
