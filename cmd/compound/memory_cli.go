@@ -19,6 +19,7 @@ import (
 	"compound/internal/contract"
 	"compound/internal/doctor/exitcode"
 	"compound/internal/home"
+	"compound/internal/hook"
 	"compound/internal/mem"
 	"compound/internal/promotedriver"
 	"compound/internal/retrievalparity"
@@ -81,6 +82,8 @@ func memoryUsage(sub string) string {
 		return "usage: compound memory digest-doctor --path <file> [--json]"
 	case "promote-driver":
 		return promotedriver.Usage
+	case "note-use":
+		return hook.NoteUseUsage
 	default:
 		return "usage: compound memory <candidate <trace.json>|candidates --json|import-page <markdown>|import-topics <topics.json>|confirmation <candidate_id> --quote <text> --reviewed-by operator:<id>|adjudicate <id> --verdict V|recall [entity] [--as-of N] [--topic topic-slug] [--include-needs-review] [--include-evidence]|timeline <entity>|fold [--entity E] [--json]|position <entity> [--as-of N] [--topic topic-slug] [--json]|graph <seed> [--direction up|down] [--kind K]|write-plan --candidate C --target brain.md|query <text>|search <query> [--lane L]|show-output <cid>|canon [--json]|aliases <show|rebuild|expand Q>|engine-doctor <text>|engine-compare <text> [--allow-expansion]|engine-config|bakeoff <init|seed|run>|concur --claim C --content Q --lanes a,b [--threshold N] [--json]|parity-replay --fixture F --consumer orient|query [--resume-from checkpoint.json]|parity-freeze --from-journal --window-days N --control-report report.json|temperature [--rebuild]|observation [--json] [--record]|render-harness-digest --harness H --out FILE|digest-doctor --path FILE|promote-driver [--confirm] [--json]|lesson --why W --how H --by A [--skill S] [--trigger TOOL:REGEX]|lesson retire/amend/restore <claim_id> --by A|doctor>"
 	}
@@ -98,6 +101,14 @@ func cmdMemory(args []string) {
 		homePath, err := home.Resolve("")
 		die(err)
 		os.Exit(contract.RunMemoryValidityCLI(homePath, args, os.Stdout, os.Stderr))
+	}
+	if args[0] == "note-use" {
+		homePath, err := home.Resolve("")
+		die(err)
+		if code := hook.RunNoteUse(args[1:], homePath, time.Now(), os.Stdout, os.Stderr); code != 0 {
+			os.Exit(code)
+		}
+		return
 	}
 	if hasUsageFlag(args) {
 		fmt.Println(memoryUsage(args[0]))
