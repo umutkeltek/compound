@@ -53,7 +53,7 @@ func cmdProofCheck(args []string) {
 		fmt.Println("  --presubmit   non-certifying pre-landing gate; go-test scope derived from --base FULL_SHA...HEAD")
 		fmt.Println("  --redact-review ACT_ID exact native public-content review for the complete source snapshot (canonical full proof only)")
 		fmt.Println("  --ci          run only the fresh-clone-portable gate subset (bare Go gates; what CI runs on push/PR)")
-		fmt.Println("  --ci-console  run console/TypeScript gates (needs bun + console/node_modules; CI console job, not bare-clone --ci); otherwise they run only when console/ changed in --base...HEAD or with --with-console")
+		fmt.Println("  --ci-console  run console/TypeScript gates (needs bun + console/node_modules; CI console job, not bare-clone --ci); the full battery includes them when the console or its shared work-state inputs change in --base...HEAD, or with --with-console")
 		fmt.Println("  --out FILE    write full JSON and print final 'battery: ok|FAILED'; exit code stays truthful (0/1/2)")
 		fmt.Println("  --timings     report the recorded per-gate duration history instead of running the battery")
 		fmt.Println("                (--dev or --presubmit selects that lane, --window N the sample depth)")

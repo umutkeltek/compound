@@ -6,18 +6,6 @@ import (
 	"strings"
 )
 
-// Console gate selection for the canonical Compound battery.
-//
-// The console gates (the console type check and every console smoke) are
-// opt-in. The local console is not the operator's dashboard, so a battery that
-// proves a change outside console/ does not run them (operator decision,
-// 2026-11-03). They run when the proved range touches console/, when
-// --with-console asks for them, or under --ci-console, which is the console
-// subset by definition. The gate definitions and their tests stay; only the
-// default selection changed.
-
-// ProofCheckWithConsoleFlag asks a canonical or dry-run proof-check to run the
-// console gates even when console/ did not change in the proved range.
 const ProofCheckWithConsoleFlag = "--with-console"
 
 // Stable selection reasons.

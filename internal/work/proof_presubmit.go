@@ -257,7 +257,7 @@ func presubmitDropNoGoFiles(ctx context.Context, repo string, plan *proofscope.P
 // ProofCheckPresubmitGates is the ordered gate list for one plan: build and
 // vet of the Git source inventory sealed to the head commit (testbattery
 // refuses a dirty or drifted tree), format/whitespace/architecture, the
-// derived go-test runs, the console type check when console changed, and the
+// derived go-test runs, the type check when any console input changed, and the
 // public redaction of the changed files.
 func ProofCheckPresubmitGates(base, head, compoundExe string, plan proofscope.PresubmitPlan, changed []string) []ProofCheckStep {
 	steps := []ProofCheckStep{
