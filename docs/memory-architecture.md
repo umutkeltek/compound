@@ -682,3 +682,33 @@ reserves the same maintenance work and probes or recovers its existing backend w
 indexing. Recovery defers while an observed corpus refresh or manual index is active,
 including a global home argument or the configured binary path. This bounded process
 observation is not an atomic guarantee against a process starting immediately afterward.
+
+## Note verdicts: when a memory note stopped being true
+
+Memory notes have no end date, so age alone used to decide how much a note counted. Compound now keeps an
+append-only verdict per note under `observed/note-validity/` (one NDJSON file per month, schema
+`compound.note-validity.v1`). A record never edits or deletes a note and is never rewritten. It carries two
+clocks: `since` and `ended_on` are world time (when the note stopped being true), `at` is when the verdict was
+recorded.
+
+- **Current verdict.** A note's verdict is its newest record whose `note_hash` (sha256 of the whole file)
+  matches the note now. A note edited after its verdict has no verdict and is served as current until it is
+  judged again.
+- **Judging.** `compound memory note-validity judge` asks two judges from two different companies (the
+  `validity:` section of `config/memory-notes.yaml`; one company twice is refused). Each judge sees the note, up
+  to 8 later neighbours from the meaning index plus later notes that link to it, and the paths the note names
+  that no longer exist (found by code). The instruction holds one value at a time: two notes about two
+  different things are never a replacement, added detail is not a replacement, a past event stays current,
+  unsure means current. Only two sure, agreeing judges record `replaced`, `partly` or `ended`; both `current`
+  records `current`; anything else, or a judge that fails, records `unknown` and the run ends non-zero.
+  Personal notes (`type: user`) are never sent, and outgoing text goes through the `redact` secret scan first.
+  A note whose hash and neighbour set are unchanged is not asked again.
+- **Undo.** `note-validity undo <note> --by A --reason R` appends a `current` record that pins the note until
+  the note itself changes. `note-validity show` lists the verdicts.
+- **Brief.** Only with a `validity:` section (without it the brief is byte-identical) and with no model call:
+  a replaced note gives its place to its replacement (chains of up to 3 hops, never into a missing, personal or
+  dead-end note, a loop stops); a note replaced with nothing to point to, partly out of date, or ended stays
+  with a short marker before its description; one line counts the corrections of the last 7 days.
+- **What changed.** `compound memory changes --since <RFC3339|Nd|Nh>` is read-only: corrections first (note
+  verdicts, then facts replaced or retired, status rows excluded), then new or changed notes, 40 per page with
+  `next_offset`.
