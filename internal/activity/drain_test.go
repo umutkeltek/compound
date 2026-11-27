@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -212,5 +213,34 @@ func TestFalsifier1_DrainRefusesBadLineButKeepsGood(t *testing.T) {
 	seg, _ := os.ReadFile(SegmentPath(h, "2026-07-15"))
 	if contains(string(seg), "leak") {
 		t.Fatalf("refused content leaked into segment: %s", seg)
+	}
+}
+
+func TestFalsifier4_DrainMintsZeroCandidates(t *testing.T) {
+	h := newTestHome(t)
+	now := time.Date(2026, 7, 15, 12, 0, 0, 0, time.UTC)
+	cfg := enableSensor(t, h, now)
+	spool := writeSpool(t, drainEvents)
+
+	rep, err := Drain(h, spool, cfg, "work_drain", now)
+	if err != nil {
+		t.Fatalf("drain err: %v", err)
+	}
+	if rep.SegmentLinesAdded == 0 {
+		t.Fatal("precondition: drain should have ingested events")
+	}
+	candDir := h + "/inbox/memory-candidates"
+	entries, err := os.ReadDir(candDir)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatalf("read candidate inbox: %v", err)
+	}
+	count := 0
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".json") {
+			count++
+		}
+	}
+	if count != 0 {
+		t.Fatalf("activity drain minted %d memory candidate(s); must be zero", count)
 	}
 }

@@ -11,8 +11,7 @@
 //
 // It is content-free BY SCHEMA (no title/url/document field exists), day/size-rotated
 // (never per-event files — the eventstore 53k-file lesson), and mints ZERO automatic
-// memory candidates. Deliberate non-imports (enforced by imports_test.go, extended in
-// Phase 5 to walk subpackages): internal/mem, internal/candidates, internal/eventstore.
+// memory candidates. The architecture suite enforces the import boundary defined in ADR-0003.
 // Governance (enable/disable/drain/tier1-collect grant-gate) rides the generic
 // internal/act + internal/policy seams; this package writes segment/span files directly.
 package activity
