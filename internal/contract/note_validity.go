@@ -493,3 +493,30 @@ func (v *noteValidityView) resolve(path string) noteResolution {
 	}
 	return out
 }
+
+func UndoNoteVerdict(dir, note, by, reason string, now time.Time) (NoteValidityRecord, error) {
+	if strings.TrimSpace(by) == "" || strings.TrimSpace(reason) == "" {
+		return NoteValidityRecord{}, errors.New("undo needs --by and --reason")
+	}
+	abs, err := filepath.Abs(strings.TrimSpace(note))
+	if err != nil {
+		return NoteValidityRecord{}, err
+	}
+	hash, err := NoteFileHash(abs)
+	if err != nil {
+		return NoteValidityRecord{}, err
+	}
+	ledger, err := LoadNoteValidityLedger(dir)
+	if err != nil {
+		return NoteValidityRecord{}, err
+	}
+	prev, ok := ledger.NewestForHash(abs, hash)
+	if !ok || prev.UndoOf != "" || prev.Status == NoteStatusCurrent {
+		return NoteValidityRecord{}, fmt.Errorf("no verdict to undo for %s as it is now", abs)
+	}
+	return AppendNoteValidityRecord(dir, NoteValidityRecord{
+		Note: abs, NoteHash: hash, Status: NoteStatusCurrent, CandidatesHash: prev.CandidatesHash,
+		Evidence: NoteValidityEvidence{Candidates: prev.Evidence.Candidates, MissingPaths: prev.Evidence.MissingPaths},
+		By:       strings.TrimSpace(by), UndoOf: prev.ID, Reason: clipBytes(sanitizeBriefText(reason), 500),
+	}, now)
+}

@@ -389,9 +389,17 @@ func buildPickerRequest(cfg PickerConfig, task, instruction string, part []picke
 }
 
 func askPicker(ctx context.Context, cfg PickerConfig, key string, body []byte, byName map[string]string, budget time.Duration) ([]pickerPick, string) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")+"/chat/completions", bytes.NewReader(body))
+	raw, reason := postChatCompletion(ctx, cfg.BaseURL, key, body, budget, "picker")
+	if reason != "" {
+		return nil, reason
+	}
+	return parsePickerAnswer(raw, byName)
+}
+
+func postChatCompletion(ctx context.Context, baseURL, key string, body []byte, budget time.Duration, who string) ([]byte, string) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(strings.TrimSpace(baseURL), "/")+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
-		return nil, "picker address unusable"
+		return nil, who + " address unusable"
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if key != "" {
@@ -402,7 +410,7 @@ func askPicker(ctx context.Context, cfg PickerConfig, key string, body []byte, b
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return nil, pickerSlowReason(budget)
 		}
-		return nil, "picker unavailable"
+		return nil, who + " unavailable"
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, pickerMaxAnswerBytes))
@@ -410,12 +418,12 @@ func askPicker(ctx context.Context, cfg PickerConfig, key string, body []byte, b
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return nil, pickerSlowReason(budget)
 		}
-		return nil, "picker unavailable"
+		return nil, who + " unavailable"
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Sprintf("picker answered HTTP %d", resp.StatusCode)
+		return nil, fmt.Sprintf("%s answered HTTP %d", who, resp.StatusCode)
 	}
-	return parsePickerAnswer(raw, byName)
+	return raw, ""
 }
 
 func parsePickerAnswer(raw []byte, byName map[string]string) ([]pickerPick, string) {
