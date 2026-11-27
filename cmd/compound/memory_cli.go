@@ -16,6 +16,7 @@ import (
 
 	"compound/internal/candidates"
 	"compound/internal/capgraph"
+	"compound/internal/contract"
 	"compound/internal/doctor/exitcode"
 	"compound/internal/home"
 	"compound/internal/mem"
@@ -92,6 +93,11 @@ func cmdMemory(args []string) {
 	if args[0] == "meaning-index" {
 		cmdMemoryMeaningIndex(args[1:]) // in main.go beside cmdOrient, the brief's owner
 		return
+	}
+	if args[0] == "note-validity" || args[0] == "changes" {
+		homePath, err := home.Resolve("")
+		die(err)
+		os.Exit(contract.RunMemoryValidityCLI(homePath, args, os.Stdout, os.Stderr))
 	}
 	if hasUsageFlag(args) {
 		fmt.Println(memoryUsage(args[0]))
