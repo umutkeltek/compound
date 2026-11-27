@@ -140,13 +140,16 @@ collapse governance.
 `workspace_ref`, `surface_ref`, `window_ref`. The compile-time invariant guard
 `TestTier1SetsDoNotOverlap` catches any future drift between the two sets.
 
-### Imports allowlist extended
+### Activity import boundary
 
-`internal/activity/imports_test.go` (F4+F6) walked only `.` (the parent package).
-Phase 5 extended the walk to recurse one level into `awstream/`, `tier1/`,
-`tier1/source/` so the F4 (no auto-candidate minting) and F6 (no eventstore
-writes) doctrine applies to subpackages. Subpackages of subpackages are out of
-scope — those are different doctrine boundaries.
+F4 and F6 apply to four packages under `internal/` — `activity`, `activity/tier1`,
+`activity/tier1/source` and `adapter/awstream`. Each keeps production code
+independent of the memory ledger, candidate intake and event store. The adapter
+kept this contract when it moved out of the activity directory.
+
+The scoped presubmit runs `internal/arch/activity_imports_test.go`. It checks
+each package's production Go imports and requires source files in every named
+package. Test code can use the stores to verify runtime behavior.
 
 ### Doctrine consistency
 
