@@ -149,7 +149,7 @@ func (s *noteOpenScan) applyToolUse(id, name string, input map[string]any) {
 		s.open(toolInputPath(input))
 	case "grep", "glob":
 		target := s.clean(toolInputPath(input))
-		if s.dirSet[target] {
+		if s.dirSet[target] || (strings.ContainsAny(filepath.Base(target), "*?") && s.dirSet[filepath.Dir(target)]) {
 			s.pending[id] = pendingNoteResult{listsFolder: true}
 			return
 		}
@@ -188,7 +188,7 @@ func (s *noteOpenScan) applyCommand(command string) bool {
 	}
 	for _, t := range tokens {
 		p := s.clean(t)
-		if s.dirSet[p] {
+		if s.dirSet[p] || (strings.ContainsAny(filepath.Base(p), "*?") && s.dirSet[filepath.Dir(p)]) {
 			searchesFolder = true
 			continue
 		}
@@ -236,7 +236,7 @@ func (s *noteOpenScan) clean(p string) string {
 
 func (s *noteOpenScan) open(raw string) {
 	p := s.clean(raw)
-	if p == "" || !strings.HasSuffix(p, ".md") || !s.dirSet[filepath.Dir(p)] || s.seen[p] {
+	if p == "" || !strings.HasSuffix(p, ".md") || strings.ContainsAny(filepath.Base(p), "*?") || !s.dirSet[filepath.Dir(p)] || s.seen[p] {
 		return
 	}
 	s.seen[p] = true

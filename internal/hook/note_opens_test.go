@@ -111,6 +111,7 @@ func TestNoteOpensListsIndexReadsApartAndReadsShellCommands(t *testing.T) {
 	catted := filepath.Join(notes, "shelf-space.md")
 	sedded := filepath.Join(notes, "shelf-owner.md")
 	nested := filepath.Join(notes, "archive", "old-shelf.md")
+	globbed := filepath.Join(notes, "shelf-keys.md")
 	path := writeTranscript(t, t.TempDir(), strings.Join([]string{
 		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"a","name":"Read","input":{"file_path":` + jsonString(t, index) + `}}]}}`,
 		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"b","name":"Bash","input":{"command":` + jsonString(t, "cat '"+topic+"' && sed -n 1,20p "+catted+"; echo "+sedded) + `}}]}}`,
@@ -118,6 +119,8 @@ func TestNoteOpensListsIndexReadsApartAndReadsShellCommands(t *testing.T) {
 		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"d","name":"Read","input":{"file_path":` + jsonString(t, nested) + `}}]}}`,
 		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"e","name":"Bash","input":{"command":` + jsonString(t, "grep -l shelf "+notes) + `}}]}}`,
 		`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"e","content":` + jsonString(t, catted+"\n"+sedded) + `}]}}`,
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"f","name":"Bash","input":{"command":` + jsonString(t, "grep -l owner "+filepath.Join(notes, "*.md")) + `}}]}}`,
+		`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"f","content":` + jsonString(t, globbed) + `}]}}`,
 	}, "\n")+"\n")
 	packIDs, opened, indexOpened, err := scanNoteOpens(path, []string{notes})
 	if err != nil {
@@ -126,8 +129,8 @@ func TestNoteOpensListsIndexReadsApartAndReadsShellCommands(t *testing.T) {
 	if strings.Join(indexOpened, ",") != index+","+topic {
 		t.Fatalf("index opened = %v", indexOpened)
 	}
-	if strings.Join(opened, ",") != catted+","+sedded {
-		t.Fatalf("opened = %v (a reader command names both; ls is not a read; a nested file is not a note)", opened)
+	if strings.Join(opened, ",") != catted+","+sedded+","+globbed {
+		t.Fatalf("opened = %v (a reader command names both; ls is not a read; a nested file is not a note; a glob is a search whose result names the file)", opened)
 	}
 	if len(packIDs) != 0 {
 		t.Fatalf("pack ids = %v", packIDs)
