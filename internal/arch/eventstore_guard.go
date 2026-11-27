@@ -119,7 +119,11 @@ func inspectEventStoreFile(rel string, fset *token.FileSet, file *ast.File) []ev
 	globals := map[string]eventPathKind{}
 	globalStrings := map[string]string{}
 	var violations []eventStoreViolation
+	httpRoutes := eventStoreHTTPRouteNodes(rel, file, imports)
 	record := func(node ast.Node, reason string) {
+		if httpRoutes[node] {
+			return
+		}
 		violations = append(violations, eventStoreViolation{rel: rel, line: fset.Position(node.Pos()).Line, reason: reason})
 	}
 
@@ -187,6 +191,34 @@ func inspectEventStoreFile(rel string, fset *token.FileSet, file *ast.File) []ev
 		})
 	}
 	return violations
+}
+
+func eventStoreHTTPRouteNodes(rel string, file *ast.File, imports map[string]string) map[ast.Node]bool {
+	if rel != "internal/adapter/awstream/aw.go" {
+		return nil
+	}
+	routes := map[ast.Node]bool{}
+	ast.Inspect(file, func(node ast.Node) bool {
+		call, ok := node.(*ast.CallExpr)
+		if !ok || len(call.Args) != 4 {
+			return true
+		}
+		method, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || method.Sel.Name != "get" {
+			return true
+		}
+		format, ok := call.Args[1].(*ast.CallExpr)
+		if !ok || !eventStoreImportedCall(format, imports, "fmt", "Sprintf") || len(format.Args) == 0 {
+			return true
+		}
+		template, ok := eventStoreStaticString(format.Args[0], nil)
+		if ok && strings.HasPrefix(template, "/api/") {
+			routes[format] = true
+			routes[format.Args[0]] = true
+		}
+		return true
+	})
+	return routes
 }
 
 func inspectEventStoreOperation(node ast.Node, env map[string]eventPathKind, stringValues map[string]string, imports map[string]string, record func(ast.Node, string)) {

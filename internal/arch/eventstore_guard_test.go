@@ -149,6 +149,21 @@ func reopen(store *eventstore.Store, id string) ([]byte, error) {
 	}
 }
 
+func TestEventStoreOwnershipGuardDistinguishesActivityWatchHTTPFromFileAccess(t *testing.T) {
+	repo := t.TempDir()
+	const path = "internal/adapter/awstream/aw.go"
+	const header = "package awstream\nimport (\"fmt\"; \"os\"; \"net/url\")\n"
+	const route = `fmt.Sprintf("/api/0/buckets/%s/events", url.PathEscape(id))`
+	mustWriteArchFixture(t, repo, path, header+"func fetch(id string){ c.get(ctx, "+route+", q, dst) }")
+	if findings := checkEventStoreOwnership(repo); eventStoreFindingContains(findings, Fail, path) {
+		t.Fatalf("HTTP route rejected: %+v", findings)
+	}
+	mustWriteArchFixture(t, repo, path, header+"func read(id string){ os.ReadFile("+route+") }")
+	if findings := checkEventStoreOwnership(repo); !eventStoreFindingContains(findings, Fail, "event filesystem access") {
+		t.Fatalf("filesystem access went undetected: %+v", findings)
+	}
+}
+
 func TestEventStoreOwnershipGuardAllowsOwnerAndNonPhysicalVocabulary(t *testing.T) {
 	repo := t.TempDir()
 	mustWriteArchFixture(t, repo, "internal/eventstore/store.go", `package eventstore

@@ -22,7 +22,6 @@ type Normalized struct {
 
 type normalizeLogs struct {
 	DuplicateTS int
-	BannedMeta  int
 	BadEvent    int
 	Notes       []string
 }
@@ -81,8 +80,6 @@ func Normalize(in []RawEvent) (events []activity.Event, hosts []envelope.HostBin
 	return events, hosts, logs
 }
 
-const SchemaVersion = "compound.activity_observation.v0.2"
-
 const EngineID = "compound-activity-awstream"
 
 const EngineRevision = "v0.2.0"
@@ -100,7 +97,7 @@ func mapEvent(re RawEvent, logs *normalizeLogs) (Normalized, bool) {
 		return mapWindowEvent(re, logs)
 	default:
 		ev := activity.Event{
-			SchemaVersion: SchemaVersion,
+			SchemaVersion: activity.SchemaVersion,
 			TS:            re.AWEvent.Timestamp,
 			Kind:          activity.KindCaptureGap,
 			Engine:        activity.Engine{ID: EngineID, Revision: EngineRevision},
@@ -234,7 +231,7 @@ func mapWindowEvent(re RawEvent, logs *normalizeLogs) (Normalized, bool) {
 		appName = bundle
 	}
 	ev := activity.Event{
-		SchemaVersion: SchemaVersion,
+		SchemaVersion: activity.SchemaVersion,
 		TS:            re.AWEvent.Timestamp,
 		Kind:          activity.KindAppActivated,
 		BundleID:      bundle,
@@ -268,7 +265,7 @@ func mapAFKEvent(re RawEvent, logs *normalizeLogs) (Normalized, bool) {
 		return Normalized{}, false
 	}
 	ev := activity.Event{
-		SchemaVersion: SchemaVersion,
+		SchemaVersion: activity.SchemaVersion,
 		TS:            re.AWEvent.Timestamp,
 		Kind:          kind,
 		Engine:        activity.Engine{ID: EngineID, Revision: EngineRevision},

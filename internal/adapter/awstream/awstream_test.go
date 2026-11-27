@@ -3,6 +3,7 @@ package awstream
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -149,11 +150,11 @@ func TestClient_ListBucketsAndFetchEvents_AgainstFixture(t *testing.T) {
 		t.Fatalf("ListBuckets: got %d, want 2", len(gotBuckets))
 	}
 
-	gotEvents, err := c.FetchEvents(ctx, "aw-watcher-afk_host-b.example", time.Time{}, time.Time{}, 100)
+	gotEvents, skipped, err := c.FetchEvents(ctx, "aw-watcher-afk_host-b.example", time.Time{}, time.Time{}, 100)
 	if err != nil {
 		t.Fatalf("FetchEvents: %v", err)
 	}
-	if len(gotEvents) != 1 || gotEvents[0].Duration != 60 {
+	if skipped != 0 || len(gotEvents) != 1 || gotEvents[0].Duration != 60 {
 		t.Fatalf("FetchEvents: got %+v", gotEvents)
 	}
 }
@@ -414,5 +415,36 @@ func TestNormalize_AppNameToBundleIDMapping(t *testing.T) {
 		if events[i].BundleID != w {
 			t.Errorf("event[%d].BundleID = %q, want %q", i, events[i].BundleID, w)
 		}
+	}
+}
+
+func TestFetchEventsIsolatesMalformedRecords(t *testing.T) {
+	for _, tc := range []struct {
+		body    string
+		skipped int
+		failed  bool
+	}{
+		{`[{"timestamp":1},{"timestamp":"not-a-date"},{"timestamp":2}]`, 1, false},
+		{`[{"timestamp":1},{"timestamp":null},{},{"timestamp":2}]`, 2, false},
+		{`[{`, 0, true},
+		{`null`, 0, true},
+		{`{"error":"invalid bucket"}`, 0, true},
+	} {
+		t.Run(tc.body, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.EscapedPath() != "/api/0/buckets/a%2Fb/events" {
+					t.Errorf("unexpected path %q", r.URL.EscapedPath())
+				}
+				fmt.Fprint(w, tc.body)
+			}))
+			defer server.Close()
+			events, skipped, err := NewClient(server.URL).FetchEvents(context.Background(), "a/b", time.Time{}, time.Time{}, 10)
+			if (err != nil) != tc.failed || skipped != tc.skipped {
+				t.Fatalf("skipped=%d err=%v", skipped, err)
+			}
+			if !tc.failed && (len(events) != 2 || events[0].Timestamp != time.Unix(1, 0).UTC().Format(time.RFC3339Nano) || events[1].Timestamp != time.Unix(2, 0).UTC().Format(time.RFC3339Nano)) {
+				t.Fatalf("events=%+v", events)
+			}
+		})
 	}
 }

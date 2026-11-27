@@ -245,7 +245,7 @@ func TestCollectorPartialBucketFailureIsCountedWithoutFailingRun(t *testing.T) {
 		case strings.Contains(r.URL.Path, "window_bad"):
 			http.Error(w, "down", http.StatusInternalServerError)
 		case strings.Contains(r.URL.Path, "/events"):
-			_, _ = w.Write([]byte(`[]`))
+			_, _ = w.Write([]byte(`[{"timestamp":1,"data":{"app":"example.one"}},{"timestamp":"invalid"},{"timestamp":2,"data":{"app":"example.two"}}]`))
 		case strings.Contains(r.URL.Path, "buckets"):
 			_, _ = w.Write([]byte(buckets))
 		default:
@@ -265,7 +265,7 @@ func TestCollectorPartialBucketFailureIsCountedWithoutFailingRun(t *testing.T) {
 	if rep.Failed {
 		t.Fatalf("partial bucket failure must not fail the run: %+v", rep)
 	}
-	if rep.BucketsFailed != 1 {
+	if rep.BucketsFailed != 1 || rep.EventsSkipped != 1 {
 		t.Fatalf("BucketsFailed = %d, want 1: %+v", rep.BucketsFailed, rep)
 	}
 }
@@ -536,7 +536,7 @@ func TestAWMaterialize_BucketFetchFailures(t *testing.T) {
 		case strings.Contains(r.URL.Path, "window_bad"):
 			http.Error(w, "boom", http.StatusInternalServerError)
 		case strings.Contains(r.URL.Path, "/events"):
-			_, _ = w.Write([]byte(`[]`))
+			_, _ = w.Write([]byte(`[{"timestamp":1,"data":{"app":"example.one"}},{"timestamp":"invalid"},{"timestamp":2,"data":{"app":"example.two"}}]`))
 		case strings.Contains(r.URL.Path, "buckets"):
 			_, _ = w.Write([]byte(twoBuckets))
 		default:
@@ -555,7 +555,7 @@ func TestAWMaterialize_BucketFetchFailures(t *testing.T) {
 	if rep.Failed {
 		t.Fatalf("partial bucket failure must not fail the whole run: %+v", rep)
 	}
-	if rep.BucketsFailed != 1 {
+	if rep.BucketsFailed != 1 || rep.EventsSkipped != 1 || rep.EventsWritten != 2 {
 		t.Fatalf("BucketsFailed = %d, want 1: %+v", rep.BucketsFailed, rep)
 	}
 	if rep.BucketsRead != 2 {

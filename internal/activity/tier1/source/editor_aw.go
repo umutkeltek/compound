@@ -2,6 +2,7 @@ package source
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"compound/internal/adapter/awstream"
@@ -37,9 +38,12 @@ func fetchAWEventsForEditor(ctx context.Context, bucketID string, start, end tim
 			return nil, nil // no vscode bucket; graceful skip
 		}
 	}
-	raw, err := cli.FetchEvents(ctx, bucketID, start, end, limit)
+	raw, skipped, err := cli.FetchEvents(ctx, bucketID, start, end, limit)
 	if err != nil {
 		return nil, err
+	}
+	if len(raw) == 0 && skipped > 0 {
+		return nil, fmt.Errorf("editor bucket contained %d malformed events", skipped)
 	}
 	out := make([]editorEvent, len(raw))
 	for i, r := range raw {

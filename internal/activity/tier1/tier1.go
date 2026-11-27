@@ -70,6 +70,7 @@ type CollectReport struct {
 	SourcesCalled  int    `json:"sources_called"`
 	SourcesFailed  int    `json:"sources_failed"`
 	BucketsFailed  int    `json:"buckets_failed,omitempty"`
+	EventsSkipped  int    `json:"events_skipped,omitempty"`
 	BannedRefused  int    `json:"banned_refused"`
 	BytesUnderRoot int64  `json:"bytes_under_root"`
 }
@@ -160,11 +161,12 @@ func (c *Collector) Run(ctx context.Context, lookback time.Duration) CollectRepo
 				break
 			}
 		}
-		events, err := c.AW.FetchEvents(ctx, bucketID, start, now, 1000)
+		events, skipped, err := c.AW.FetchEvents(ctx, bucketID, start, now, 1000)
 		if err != nil {
 			rep.BucketsFailed++
 			continue // graceful skip per-bucket; report stays honest
 		}
+		rep.EventsSkipped += skipped
 		for _, e := range events {
 			rawEvents = append(rawEvents, awstream.RawEvent{Bucket: bucket, AWEvent: e})
 		}
@@ -536,6 +538,7 @@ type AWMaterializeReport struct {
 	EventsWritten  int    `json:"events_written"`
 	BucketsRead    int    `json:"buckets_read"`
 	BucketsFailed  int    `json:"buckets_failed,omitempty"`
+	EventsSkipped  int    `json:"events_skipped,omitempty"`
 	BytesUnderRoot int64  `json:"bytes_under_root"`
 }
 
@@ -594,18 +597,19 @@ func AWMaterialize(home, spoolDir string, cfg policy.Config, workID string, star
 	// bucket fails, the run is marked failed below so events_written=0 is never
 	// mistaken for "no activity" when really AW could not be read.
 	var rawEvents []awstream.RawEvent
-	bucketsFailed := 0
+	rep := AWMaterializeReport{BucketsRead: len(buckets)}
 	attempted := 0
 	for _, b := range buckets {
 		if b.Type != "currentwindow" && b.Type != "afkstatus" && b.Type != "app.editor.activity" {
 			continue
 		}
 		attempted++
-		evs, err := cli.FetchEvents(context.Background(), b.ID, start, end, 10000)
+		evs, skipped, err := cli.FetchEvents(context.Background(), b.ID, start, end, 10000)
 		if err != nil {
-			bucketsFailed++
+			rep.BucketsFailed++
 			continue
 		}
+		rep.EventsSkipped += skipped
 		for _, e := range evs {
 			rawEvents = append(rawEvents, awstream.RawEvent{Bucket: b, AWEvent: e})
 		}
@@ -615,14 +619,13 @@ func AWMaterialize(home, spoolDir string, cfg policy.Config, workID string, star
 	awstream.AssignSeq(events)
 
 	// Write events to spool.
-	rep := AWMaterializeReport{BucketsRead: len(buckets), BucketsFailed: bucketsFailed}
 	if err := writeEventsToSpool(spoolDir, events); err != nil {
 		rep.Failed = true
 		rep.Reason = fmt.Sprintf("spool write: %v", err)
 		return rep, nil
 	}
 	rep.EventsWritten = len(events)
-	if attempted > 0 && bucketsFailed == attempted {
+	if attempted > 0 && rep.BucketsFailed == attempted {
 		rep.Failed = true
 		rep.Reason = fmt.Sprintf("AW FetchEvents failed for all %d eligible buckets", attempted)
 	}

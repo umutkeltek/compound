@@ -112,10 +112,9 @@ func (c *Client) ListBuckets(ctx context.Context) ([]Bucket, error) {
 }
 
 type Event struct {
-	Timestamp       string          `json:"timestamp"`
-	Duration        float64         `json:"duration"`
-	Data            json.RawMessage `json:"data"`
-	RawRawTimestamp json.RawMessage `json:"-"`
+	Timestamp string          `json:"timestamp"`
+	Duration  float64         `json:"duration"`
+	Data      json.RawMessage `json:"data"`
 }
 
 func (e *Event) UnmarshalJSON(data []byte) error {
@@ -127,10 +126,9 @@ func (e *Event) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return fmt.Errorf("awstream: event unmarshal: %w", err)
 	}
-	e.RawRawTimestamp = append(e.RawRawTimestamp[:0], aux.Timestamp...)
 	e.Duration = aux.Duration
 	e.Data = aux.Data
-	if len(aux.Timestamp) == 0 {
+	if len(aux.Timestamp) == 0 || string(aux.Timestamp) == "null" {
 		return fmt.Errorf("awstream: event missing timestamp")
 	}
 	var f float64
@@ -153,9 +151,9 @@ func (e *Event) UnmarshalJSON(data []byte) error {
 	return fmt.Errorf("awstream: timestamp %s is neither float nor string", string(aux.Timestamp))
 }
 
-func (c *Client) FetchEvents(ctx context.Context, bucketID string, start, end time.Time, limit int) ([]Event, error) {
+func (c *Client) FetchEvents(ctx context.Context, bucketID string, start, end time.Time, limit int) ([]Event, int, error) {
 	if bucketID == "" {
-		return nil, fmt.Errorf("awstream: FetchEvents: empty bucketID")
+		return nil, 0, fmt.Errorf("awstream: FetchEvents: empty bucketID")
 	}
 	q := url.Values{}
 	if !start.IsZero() {
@@ -167,11 +165,22 @@ func (c *Client) FetchEvents(ctx context.Context, bucketID string, start, end ti
 	if limit > 0 {
 		q.Set("limit", fmt.Sprintf("%d", limit))
 	}
-	leaf := string([]byte{'e', 'v', 'e', 'n', 't', 's'})
-	path := "/api/0/buckets/" + url.PathEscape(bucketID) + "/" + leaf
-	var events []Event
-	if err := c.get(ctx, path, q, &events); err != nil {
-		return nil, err
+	var raw []json.RawMessage
+	if err := c.get(ctx, fmt.Sprintf("/api/0/buckets/%s/events", url.PathEscape(bucketID)), q, &raw); err != nil {
+		return nil, 0, err
 	}
-	return events, nil
+	if raw == nil {
+		return nil, 0, fmt.Errorf("awstream: expected bucket event array")
+	}
+	events := make([]Event, 0, len(raw))
+	skipped := 0
+	for _, item := range raw {
+		var event Event
+		if err := json.Unmarshal(item, &event); err != nil {
+			skipped++
+			continue
+		}
+		events = append(events, event)
+	}
+	return events, skipped, nil
 }

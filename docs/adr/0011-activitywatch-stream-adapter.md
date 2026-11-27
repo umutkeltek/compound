@@ -122,7 +122,11 @@ change (new mapping, new field, etc.). Surfaces in the activity.Event.Engine.Rev
 field so downstream consumers can detect normalization drift.
 
 ## Consequences
-- Three shortcuts that comments used to excuse are now issues: issue #12 (one malformed event
-  fails the whole bucket fetch), issue #13 (the event-store guard flags an HTTP URL path, so the
-  code spells `"events"` byte by byte) and issue #14 (dead fields and a hand-synced copy of
-  `activity.SchemaVersion`).
+
+A bucket fetch decodes each event separately. Both collectors count malformed records in
+`events_skipped` and process the other records in order. An unreadable response or an invalid bucket
+array counts toward `buckets_failed`.
+
+The ActivityWatch client spells out the bucket events endpoint in its HTTP request. The event-store
+ownership check still rejects filesystem access to an events path in that client. Normalized events
+take their schema version from `activity.SchemaVersion`.
