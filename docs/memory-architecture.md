@@ -721,3 +721,38 @@ recorded.
 - **What changed.** `compound memory changes --since <RFC3339|Nd|Nh>` is read-only: corrections first (note
   verdicts, then facts replaced or retired, status rows excluded), then new or changed notes, 40 per page with
   `next_offset`.
+
+## Recall learns from use; a slot cannot flip back by itself (2026-11-28)
+
+Recall was measured only by hand-written must-see sets. It now also leaves a record of real use.
+
+- **Served record.** Each `compound orient --brief` appends one line to
+  `observed/brief-served/YYYY-MM-DD.ndjson` (`compound.brief-served.v1`). The line holds the pack id from the
+  brief's footer, the harness, the checkout, a 16-hex hash of the task (never the task text), the note paths
+  the printed brief holds, in printed order, the subset the note picker added, the decision and lesson refs it
+  printed, and the brief's size. The render path returns these items as data (`RenderOrientBriefServed`).
+  The brief does not parse its own text to get them. A failed write prints one stderr line and never changes
+  the brief or its exit code.
+- **Opened record.** At `SessionEnd`, the hook scans the session transcript and appends one line to
+  `observed/note-opens/YYYY-MM-DD.ndjson` (`compound.note-opens.v1`). The line holds the note files the agent
+  read or searched inside the note folders the brief reads: Read, Grep and Glob targets, the files a folder
+  search listed, and reader shell commands (`cat`, `sed`, `grep`, `rg`, `head`, `tail`, `awk`, `less`) that
+  name a note. It also holds every `ctx_` pack id that appeared in a shell result. `MEMORY.md` and `index-*.md`
+  go in `index_opened`. Nothing else from the transcript is kept. Covered: Claude-format transcripts and Codex
+  rollouts, the harnesses that send `SessionEnd`.
+- **Join.** A session's briefs are the served lines whose pack id the session saw. A note opened but not served
+  is a miss. A note served and opened is a hit. A note served but never opened is unused. A session that saw no
+  brief counts as `no_brief`, not as misses. `compound memory note-use [--since <RFC3339|Nd>] [--limit N]
+  [--json] [--export-must-see FILE]` prints the counts and the most-missed and most-unused notes.
+  `--export-must-see` writes the misses as a must-see set that the existing recall measure can run: one entry
+  per (task, missed note), with the task text taken from the stored pack. An entry whose pack is gone is
+  skipped and counted.
+- **Slot guard.** In `applyPromotion`, before a replacement, an automatic promote is parked rather than
+  replacing the current claim when either of these holds. `slot_flip_back`: the new value equals a value this
+  slot already replaced. `slot_same_source_collision`: the new value differs from the current one but comes
+  from the same `page_id` or the same source evidence refs, and one page cannot give two values of a one-value
+  fact. The guard never parks status rows. It never parks an operator-provenanced promote: an operator actor
+  (`policy.HasOperatorProvenance`), an explicit operator confirmation, or a decision record. On the ledger as of
+  2026-11-28, the guard would have parked 0 of the replacements since 2026-11-03 and 7 of the 23
+  promotion-path replacements in the whole history. All 7 came from one curated page whose two host facts
+  replaced each other in one slot.
