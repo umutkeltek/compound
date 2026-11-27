@@ -24,6 +24,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1328,6 +1329,7 @@ func (s *Store) adjudicateWithFrozenBasis(candID, verdict, workID string, now ti
 		// contradiction names the current claim an agent promote would
 		// have replaced; the candidate parked instead.
 		contradiction string
+		slotGuard     string
 	)
 	applyPromotion := func(latest Candidate, writeCandidate func(Candidate) error) error {
 		c = latest
@@ -1497,6 +1499,15 @@ func (s *Store) adjudicateWithFrozenBasis(candID, verdict, workID string, now ti
 			c.Reason = "duplicate of current claim " + prior.ID
 			return writeCandidate(c)
 		}
+		if guard := slotGuardReason(c, prior, hasPrior, claims, actor); guard != "" {
+			contradiction, slotGuard = prior.ID, guard
+			parked := latest
+			parked.State = "parked"
+			stampAdjudication(&parked, actor, guard, now)
+			parked.Reason = guard + ": would replace current claim " + prior.ID + " in the same slot; parked for review"
+			c = parked
+			return writeCandidate(parked)
+		}
 		seq, err := s.nextSeq()
 		if err != nil {
 			return err
@@ -1588,6 +1599,9 @@ func (s *Store) adjudicateWithFrozenBasis(candID, verdict, workID string, now ti
 	}
 	if contradiction != "" {
 		res.Verdict, res.Candidate, res.Note = candidates.Park, c, "contradicts current claim "+contradiction+"; parked for the next agent"
+		if slotGuard != "" {
+			res.Note = slotGuard + ": would replace current claim " + contradiction + "; parked for review"
+		}
 		return res, nil
 	}
 	if dup {
@@ -3138,4 +3152,55 @@ func orDef(v, def string) string {
 		return def
 	}
 	return v
+}
+
+const (
+	SlotGuardFlipBack            = "slot_flip_back"
+	SlotGuardSameSourceCollision = "slot_same_source_collision"
+)
+
+func slotGuardReason(c Candidate, prior Claim, hasPrior bool, claims []Claim, actor string) string {
+	if !hasPrior || NormalizeClaimValue(c.ClaimType) == ClaimTypeStatus {
+		return ""
+	}
+	if policy.HasOperatorProvenance(actor) || c.PromotionBasis == candidates.BasisExplicitConfirmation || c.PromotionBasis == candidates.BasisDecisionRecord {
+		return ""
+	}
+	byID := make(map[string]Claim, len(claims))
+	for _, cl := range claims {
+		byID[cl.ID] = cl
+	}
+	seen := map[string]bool{}
+	for id := prior.Supersedes; id != "" && !seen[id]; {
+		seen[id] = true
+		replaced, ok := byID[id]
+		if !ok {
+			break
+		}
+		if SameClaimObject(replaced.Object, c.Object) {
+			return SlotGuardFlipBack
+		}
+		id = replaced.Supersedes
+	}
+	if SameClaimObject(prior.Object, c.Object) {
+		return ""
+	}
+	if page := strings.TrimSpace(c.Qualifiers["page_id"]); page != "" && page == strings.TrimSpace(prior.Qualifiers["page_id"]) {
+		return SlotGuardSameSourceCollision
+	}
+	if a, b := sourceEvidenceRefs(prior.EvidenceRefs), sourceEvidenceRefs(append([]string{c.SourceTraceRef}, c.EvidenceRefs...)); len(a) > 0 && slices.Equal(a, b) {
+		return SlotGuardSameSourceCollision
+	}
+	return ""
+}
+
+func sourceEvidenceRefs(refs []string) []string {
+	var out []string
+	for _, r := range refs {
+		if r = strings.TrimSpace(r); r != "" && !strings.HasPrefix(r, "cand_") {
+			out = append(out, r)
+		}
+	}
+	sort.Strings(out)
+	return slices.Compact(out)
 }
