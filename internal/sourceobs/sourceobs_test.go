@@ -2,8 +2,10 @@ package sourceobs
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +16,8 @@ import (
 	"compound/internal/projection"
 	"compound/internal/reviewartifact"
 	"compound/internal/tooltopology"
+
+	"gopkg.in/yaml.v3"
 )
 
 var tSource = time.Date(2026, 6, 29, 12, 0, 0, 0, time.UTC)
@@ -893,4 +897,19 @@ func readSourceVerdictGoldenFile(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return string(data)
+}
+
+func TestSourceObservationReviewErrors(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "input.yaml")
+	if _, err := LoadSourceObservationVerdictReview(path); !os.IsNotExist(err) {
+		t.Fatalf("missing file error = %v", err)
+	}
+	if err := os.WriteFile(path, []byte("id: partial\nconfidence: invalid\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	review, err := LoadSourceObservationVerdictReview(path)
+	var parseErr *yaml.TypeError
+	if !errors.As(err, &parseErr) || !strings.Contains(err.Error(), "parse source observation verdict review "+path+":") || !reflect.DeepEqual(review, SourceObservationVerdictReview{}) {
+		t.Fatalf("review=%+v error=%v", review, err)
+	}
 }

@@ -13,7 +13,6 @@ import (
 	"compound/internal/reviewartifact"
 	"compound/internal/verdictflow"
 	"compound/internal/writeback"
-	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -258,15 +257,7 @@ func RenderSourceObservationVerdictReviewYAML(plan SourceObservationVerdictPlan)
 }
 
 func LoadSourceObservationVerdictReview(path string) (SourceObservationVerdictReview, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return SourceObservationVerdictReview{}, err
-	}
-	var review SourceObservationVerdictReview
-	if err := yaml.Unmarshal(data, &review); err != nil {
-		return SourceObservationVerdictReview{}, fmt.Errorf("parse source observation verdict review %s: %w", path, err)
-	}
-	return review, nil
+	return verdictflow.LoadReviewWithContext[SourceObservationVerdictReview](path, "source observation verdict review")
 }
 
 func ApplySourceObservationVerdictReview(homePath string, review SourceObservationVerdictReview, sourcePath string, now time.Time) (SourceObservationVerdictReviewReport, error) {

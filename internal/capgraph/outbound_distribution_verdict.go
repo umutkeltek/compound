@@ -12,8 +12,6 @@ import (
 
 	"compound/internal/reviewartifact"
 	"compound/internal/verdictflow"
-
-	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -274,14 +272,8 @@ func RenderOutboundDistributionVerdictReviewYAML(plan OutboundDistributionVerdic
 
 func LoadOutboundDistributionVerdictReview(path string) (OutboundDistributionVerdictReview, error) {
 	var review OutboundDistributionVerdictReview
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return review, err
-	}
-	if err := yaml.Unmarshal(data, &review); err != nil {
-		return review, err
-	}
-	return review, nil
+	err := verdictflow.DecodeReview(path, &review, "")
+	return review, err
 }
 
 func RecordOutboundDistributionVerdictReview(homePath string, review OutboundDistributionVerdictReview, reviewPath string, now time.Time) (OutboundDistributionVerdictReviewReport, error) {

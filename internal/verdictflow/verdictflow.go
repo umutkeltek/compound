@@ -2,6 +2,7 @@ package verdictflow
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,16 +38,29 @@ func RecordPlan(homePath, area, planID, indent string, plan any, markdown, revie
 }
 
 func LoadReview[T any](path string) (T, error) {
+	return LoadReviewWithContext[T](path, "")
+}
+
+func LoadReviewWithContext[T any](path, description string) (T, error) {
 	var review T
-	data, err := os.ReadFile(path)
+	err := DecodeReview(path, &review, description)
 	if err != nil {
-		return review, err
-	}
-	if err := yaml.Unmarshal(data, &review); err != nil {
 		var zero T
 		return zero, err
 	}
 	return review, nil
+}
+
+func DecodeReview(path string, review any, description string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	err = yaml.Unmarshal(data, review)
+	if err != nil && description != "" {
+		return fmt.Errorf("parse %s %s: %w", description, path, err)
+	}
+	return err
 }
 
 func AnnotateQueue(report *reviewartifact.QueueReport, area string, annotate func(*reviewartifact.QueueItem)) {
@@ -64,6 +78,7 @@ func AnnotateQueue(report *reviewartifact.QueueReport, area string, annotate fun
 
 func LatestReviewedFromExtras[T any](paths []string, valid func(T) bool, id func(T) string, createdAt func(T) string) (T, bool) {
 	var found T
+	hasWinner := false
 	for _, path := range paths {
 		if !strings.HasSuffix(path, ".reviewed.json") {
 			continue
@@ -76,14 +91,15 @@ func LatestReviewedFromExtras[T any](paths []string, valid func(T) bool, id func
 		if err := json.Unmarshal(data, &report); err != nil {
 			continue
 		}
-		if !valid(report) {
+		if !valid(report) || id(report) == "" {
 			continue
 		}
-		if id(found) == "" || createdAt(report) > createdAt(found) {
+		if !hasWinner || createdAt(report) > createdAt(found) {
 			found = report
+			hasWinner = true
 		}
 	}
-	return found, id(found) != ""
+	return found, hasWinner
 }
 
 func Compact(values []string) []string {

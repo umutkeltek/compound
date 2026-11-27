@@ -217,21 +217,22 @@ func TestLatestReviewedFromExtras(t *testing.T) {
 		}
 	})
 
-	t.Run("an empty-id current winner is replaced by ANY later valid candidate", func(t *testing.T) {
+	t.Run("empty IDs cannot displace a valid record in either order", func(t *testing.T) {
 		dir := t.TempDir()
 		rec1 := writeFile(t, dir, "1.reviewed.json", `{"id":"","created_at":"2026-12-31","ok":true}`)
 		rec2 := writeFile(t, dir, "2.reviewed.json", `{"id":"b","created_at":"2026-01-01","ok":true}`)
-		got, ok := latest([]string{rec1, rec2})
-		if !ok || got.ID != "b" {
-			t.Errorf("got (%+v, %v), want id=b ok=true (empty-id winner replaced regardless of date)", got, ok)
+		for _, paths := range [][]string{{rec1, rec2}, {rec2, rec1}} {
+			if got, ok := latest(paths); !ok || got.ID != "b" {
+				t.Errorf("order %v: got (%+v, %v), want b", paths, got, ok)
+			}
 		}
 	})
 
 	t.Run("a sole empty-id valid record reports not-found", func(t *testing.T) {
 		dir := t.TempDir()
 		only := writeFile(t, dir, "e.reviewed.json", `{"id":"","created_at":"2026-05-05","ok":true}`)
-		if _, ok := latest([]string{only}); ok {
-			t.Error("sole empty-id record reported found=true, want false")
+		if got, ok := latest([]string{only}); ok || got != (reviewedRec{}) {
+			t.Errorf("got (%+v, %v), want zero record and false", got, ok)
 		}
 	})
 }

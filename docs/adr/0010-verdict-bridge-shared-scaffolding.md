@@ -81,5 +81,10 @@ survive renaming the copied function, catching a copy-back even when the
 author invents a fresh name.
 
 ## Consequences
-- Two known gaps that comments used to excuse are now issues: issue #9 (empty-id records in
-  `LatestReviewedFromExtras`) and issue #10 (`sourceobs` keeps its own copy of the review loader).
+
+Only domain-valid records with a nonempty ID can win the latest-review scan. Ties keep the first
+record in path order. With no eligible record the scan returns the zero value and false.
+
+All three verdict bridges use the shared YAML decoder. Source observation reviews include the file
+path in parse errors and discard partial records. The outbound distribution loader retains its
+historical partially decoded value on a YAML type error.

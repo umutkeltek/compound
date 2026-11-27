@@ -30,6 +30,7 @@ var verdictBridges = []verdictBridge{
 		path: "../sourceobs/observation_verdict.go",
 		name: "internal/sourceobs/observation_verdict.go",
 		required: []string{
+			"verdictflow.LoadReviewWithContext[SourceObservationVerdictReview](",
 			"verdictflow.RecordPlan(",
 			"verdictflow.AnnotateQueue(",
 			"verdictflow.LatestReviewedFromExtras(",
@@ -43,6 +44,7 @@ var verdictBridges = []verdictBridge{
 		path: "../capgraph/outbound_distribution_verdict.go",
 		name: "internal/capgraph/outbound_distribution_verdict.go",
 		required: []string{
+			"verdictflow.DecodeReview(",
 			"verdictflow.RecordPlan(",
 			"verdictflow.AnnotateQueue(",
 			"verdictflow.LatestReviewedFromExtras(",
@@ -56,6 +58,7 @@ var forbiddenBodyTells = []struct {
 	tell   string
 	helper string
 }{
+	{`yaml.Unmarshal(`, "DecodeReview"},
 	{`!strings.HasPrefix(value, "TODO")`, "Compact"},
 	{`strings.ReplaceAll(arg, "'", "'\"'\"'")`, "shellArg"},
 }
