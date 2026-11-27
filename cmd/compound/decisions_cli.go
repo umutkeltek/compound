@@ -63,6 +63,30 @@ func cmdDecisions(args []string) {
 	if len(args) > 0 {
 		sub = args[0]
 	}
+	if sub == "" || strings.HasPrefix(sub, "-") {
+		var listArgs []string
+		for _, arg := range args {
+			if kind, ok := strings.CutPrefix(arg, "--kind="); ok {
+				listArgs = append(listArgs, "--kind", kind)
+			} else {
+				listArgs = append(listArgs, arg)
+			}
+		}
+		decisionListFlags.require("decisions", listArgs)
+		if hasUsageFlag(args) {
+			fmt.Println(decisionListFlags.usage("decisions"))
+			return
+		}
+		store, _ := openMemStore()
+		claims, err := store.AllCurrent()
+		die(err)
+		kindFilter := ""
+		if kinds := values("--kind"); len(kinds) != 0 {
+			kindFilter = kinds[len(kinds)-1]
+		}
+		printDecisionList(claims, kindFilter, hasFlag(args, "--all"))
+		return
+	}
 	if sub == "source-doctor" {
 		templatePath := value("--template")
 		formatDocPath := value("--format-doc")
@@ -646,18 +670,8 @@ func cmdDecisions(args []string) {
 		fmt.Printf("- skipped: %d\n", len(report.Skipped))
 		fmt.Printf("- report: %s\n", reportPath)
 	default:
-		kindFilter := ""
-		for _, a := range args {
-			if strings.HasPrefix(a, "--kind=") {
-				kindFilter = strings.TrimPrefix(a, "--kind=")
-			}
-		}
-		claims, err := store.AllCurrent()
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "decisions:", err)
-			os.Exit(1)
-		}
-		printDecisionList(claims, kindFilter, hasFlag(args, "--all"))
+		fmt.Fprintf(os.Stderr, "unknown decisions subcommand %q\n", sub)
+		os.Exit(2)
 	}
 }
 

@@ -257,6 +257,8 @@ func hasUsageFlag(args []string) bool {
 
 func routeUsage(sub string) string {
 	switch sub {
+	case "evidence-authority":
+		return evidenceAuthorityFlags.usage("route evidence-authority")
 	case "cost-doctor":
 		return "usage: compound route cost-doctor <provider-calls.ndjson> [--limit N|--tail N] [--record]"
 	case "model-capabilities":
@@ -881,6 +883,9 @@ func cmdRoute(args []string) {
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, routeUsage(""))
 		os.Exit(2)
+	}
+	if args[0] == "evidence-authority" {
+		evidenceAuthorityFlags.require("route evidence-authority", args[1:])
 	}
 	if hasUsageFlag(args) {
 		fmt.Println(routeUsage(args[0]))
@@ -2264,6 +2269,52 @@ func flagCSVValues(args []string, names ...string) []string {
 		i++
 	}
 	return out
+}
+
+type commandFlags []string
+
+func (flags commandFlags) usage(command string) string {
+	text := "usage: compound " + command
+	for _, spec := range flags {
+		text += " [" + spec + "]"
+	}
+	return text
+}
+
+func (flags commandFlags) validate(command string, args []string) error {
+	values := make(map[string]bool)
+	switches := map[string]bool{"--help": true, "-h": true}
+	for _, spec := range flags {
+		name, _, takesValue := strings.Cut(spec, " ")
+		if takesValue {
+			values[name] = true
+		} else {
+			switches[name] = true
+		}
+	}
+	if err := validateKnownFlags(args, values, switches); err != nil {
+		return fmt.Errorf("%w\n%s", err, flags.usage(command))
+	}
+	return nil
+}
+
+func (flags commandFlags) require(command string, args []string) {
+	if err := flags.validate(command, args); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+}
+
+var transportFlags commandFlags
+var versionFlags = commandFlags{"--json", "--challenge VALUE"}
+var decisionListFlags = commandFlags{"--kind KIND", "--all"}
+var doctorFlags = commandFlags{"--base DIR", "--binary PATH", "--home P", "--json"}
+var evidenceAuthorityFlags = commandFlags{"--json", "--recent N"}
+
+var homeReadFlags = map[string]commandFlags{
+	"doctor": {"--home PATH", "--global", "--local", "--json", "--deep"},
+	"verify": {"--home PATH", "--global", "--local", "--json", "--archive PATH"},
+	"where":  {"--home PATH", "--global", "--local"},
 }
 
 func validateKnownFlags(args []string, valueFlags, boolFlags map[string]bool) error {
@@ -4138,6 +4189,14 @@ var homeMutationFlags = map[string]struct{ value, boolean map[string]bool }{
 func cmdHome(args []string) {
 	parsed := home.ParseCLIArgs(args)
 	sub, kind, restPos := parsed.Subcommand, parsed.HomeKind, parsed.RemainingPositionals
+	readSub := sub
+	if readSub == "" {
+		readSub = "doctor"
+	}
+	readFlags, readOnly := homeReadFlags[readSub]
+	if readOnly {
+		readFlags.require("home "+readSub, args)
+	}
 	if hasUsageFlag(args) {
 		switch sub {
 		case "archive-history":
@@ -4149,7 +4208,11 @@ func cmdHome(args []string) {
 		case "backup":
 			fmt.Println("usage: compound home backup --target <new-archive.tar.gz> [--format v1|streamed-v2|streamed-v3|streamed-v3-event-snapshot] [--home <path>]")
 		case "doctor":
-			fmt.Println("usage: compound home doctor [--json] [--deep] [--home <path>]; --deep verifies private artifact content digests (slow)")
+			fmt.Println(readFlags.usage("home doctor") + "\n  --deep verifies private artifact content digests (slow)")
+		case "verify":
+			fmt.Println(readFlags.usage("home verify [archive]"))
+		case "where":
+			fmt.Println(readFlags.usage("home where"))
 		default:
 			fmt.Println("usage: compound home <init|doctor|where|backup|export|verify|restore|archive-history|restore-history|compact|private-custody> [--home <path>] [--local|--global]")
 		}

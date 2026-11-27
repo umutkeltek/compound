@@ -263,12 +263,16 @@ type surfacingInjection struct {
 }
 
 func doctorUsage() string {
-	return "usage: compound doctor [--base DIR] [--binary PATH] [--home P] [--json]\n" +
+	return doctorFlags.usage("doctor") + "\n" +
 		"  read-only operator health: per-harness hook install/drift, land-lease state, pending findings, placement guard mode.\n" +
 		"  --base/--binary scope the hook check (default: user home + this binary); writes nothing."
 }
 
 func runDoctor(args []string, stdout, stderr io.Writer) int {
+	if err := doctorFlags.validate("doctor", args); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
 	if hasUsageFlag(args) {
 		fmt.Fprintln(stderr, doctorUsage())
 		return 2

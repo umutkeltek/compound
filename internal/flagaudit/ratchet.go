@@ -195,19 +195,7 @@ func EnforceCeiling(census, pinned []string) error {
 	return nil
 }
 
-var PinnedSilentAcceptors = []string{
-	"--version",
-	"-v",
-	"version",
-	"decisions",
-	"doctor",
-	"home",
-	"home doctor",
-	"home verify",
-	"home where",
-	"mcp-transport",
-	"route evidence-authority",
-}
+var PinnedSilentAcceptors = []string{}
 
 func sliceSet(items []string) map[string]struct{} {
 	set := make(map[string]struct{}, len(items))

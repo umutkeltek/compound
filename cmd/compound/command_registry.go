@@ -52,6 +52,11 @@ func (command compoundCommand) withSubcommandFlagAdmission(subcommand, flag stri
 // precomputable: comparing one is exactly the probe a stub answers correctly (see
 // internal/arch/installverify.go).
 func cmdVersion(args []string) {
+	versionFlags.require("version", args)
+	if hasUsageFlag(args) {
+		fmt.Println(versionFlags.usage("version"))
+		return
+	}
 	if !hasFlag(args, "--json") {
 		fmt.Println(versionString())
 		return

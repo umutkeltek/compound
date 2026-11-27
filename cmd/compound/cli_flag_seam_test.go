@@ -255,3 +255,15 @@ func cliFlagSeamEnv(homePath string, extra ...string) []string {
 	filtered = append(filtered, "COMPOUND_HOME="+homePath)
 	return append(filtered, extra...)
 }
+
+func TestReadCommandsReturnUsageErrorForUnknownFlags(t *testing.T) {
+	target, _ := initializedCLIFlagHomes(t)
+	for _, path := range []string{"version", "-v", "--version", "decisions", "doctor", "home", "home doctor", "home where", "home verify", "mcp-transport", "route evidence-authority"} {
+		t.Run(path, func(t *testing.T) {
+			for _, extra := range [][]string{{"--bogus"}, {"--help", "--bogus"}} {
+				args := append(strings.Fields(path), extra...)
+				assertCLIUnknownFlag(t, target, args...)
+			}
+		})
+	}
+}

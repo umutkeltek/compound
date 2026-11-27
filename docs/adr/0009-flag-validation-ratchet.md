@@ -89,6 +89,5 @@ string, validator, and handler), then remove the entry here. Entries carry
 the reason they are still on the wrong side of the ratchet.
 
 ## Consequences
-- `PinnedSilentAcceptors` now holds names only. The reason each name is still pinned moved to the
-  issue filed for it: issue #8.
+- The ceiling is empty. The version aliases, decisions list, doctor, home reports, MCP transport and route evidence report reject unknown flags with exit status 2.
 - A new pin needs an issue, not a justification comment. The `EnforceCeiling` error text says so.

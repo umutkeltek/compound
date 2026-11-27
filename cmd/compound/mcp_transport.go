@@ -1409,8 +1409,9 @@ func bytesTrim(b []byte) []byte {
 // (the test seams above let tests swap to pipes) and runs the transport loop
 // until EOF.
 func cmdMCPTransport(args []string) {
+	transportFlags.require("mcp-transport", args)
 	if hasUsageFlag(args) {
-		fmt.Fprintln(os.Stderr, "usage: compound mcp-transport")
+		fmt.Fprintln(os.Stderr, transportFlags.usage("mcp-transport"))
 		return
 	}
 	ioIn = os.Stdin
