@@ -22,32 +22,38 @@ type briefValidityInput struct {
 	now     time.Time
 }
 
-func noteReserve(docs []briefDoc, query map[string]bool, opt briefRank, sem map[string]float64) func() []briefDoc {
+var briefNoteReserveRank = briefRank{minShared: 2, relative: 0.45, normalize: true}
+
+func noteReserve(dirs []string, query map[string]bool, sem briefSemantic, now time.Time) func() []briefDoc {
 	return func() []briefDoc {
-		withMeaning := opt
-		if len(sem) > 0 {
-			withMeaning.sem, withMeaning.semGate = sem, briefNoteMeaningGate
+		docs, _, _ := readNoteDocs(dirs, now)
+		opt := briefNoteReserveRank
+		if scores := sem.scores(docs, meaningKeyNote); len(scores) > 0 {
+			opt.sem, opt.semGate = scores, briefNoteMeaningGate
 		}
-		return rankBriefDocs(docs, query, withMeaning)
+		return rankBriefDocs(docs, query, opt)
 	}
 }
 
-func applyBriefNoteValidity(set *briefNoteSet, in briefValidityInput) {
-	if in.cfg.Validity == nil {
-		return
+func applyBriefNoteValidity(homePath string, input Input, query map[string]bool, sem briefSemantic, now time.Time, set *briefNoteSet) string {
+	cfg, err := LoadMemoryNotesConfig(homePath)
+	if err != nil || cfg.Validity == nil {
+		return ""
 	}
+	dirs := briefNoteDirs(cfg, input.Cwd)
+	in := briefValidityInput{home: homePath, cfg: cfg, dirs: dirs, reserve: noteReserve(dirs, query, sem, now), now: now}
 	dir, err := NoteValidityLedgerDir(in.home, in.cfg.Validity, "")
 	if err != nil {
 		set.problems = append(set.problems, "Note verdicts unreadable: "+err.Error())
-		return
+		return ""
 	}
 	ledger, err := LoadNoteValidityLedger(dir)
 	if err != nil {
 		set.problems = append(set.problems, "Note verdicts unreadable: "+err.Error())
-		return
+		return ""
 	}
 	if len(ledger.Records) == 0 {
-		return
+		return ""
 	}
 	b := &briefValidity{view: newNoteValidityView(ledger), in: in, order: map[string]int{}}
 	for i, d := range in.dirs {
@@ -61,8 +67,9 @@ func applyBriefNoteValidity(set *briefNoteSet, in briefValidityInput) {
 		set.before = b.apply(set.before)
 	}
 	if n := recentNoteCorrections(ledger, in.now); n > 0 {
-		set.corrections = fmt.Sprintf(briefValidityCorrectionsF, n)
+		return fmt.Sprintf(briefValidityCorrectionsF, n)
 	}
+	return ""
 }
 
 type briefValidity struct {
@@ -228,4 +235,34 @@ func recentNoteCorrections(ledger *NoteValidityLedger, now time.Time) int {
 		notes[rec.Note] = true
 	}
 	return len(notes)
+}
+
+func withNoteCorrections(body, notes, offers []string, line string, budget int) []string {
+	if line == "" || len(offers) == 0 {
+		return body
+	}
+	at := -1
+	for i, l := range body {
+		if l == offers[0] {
+			at = i
+			break
+		}
+	}
+	if at < 1 || body[at-1] != "" {
+		return body
+	}
+	insert := []string{line}
+	if len(notes) > 0 {
+		at--
+	} else {
+		insert = append(insert, "")
+	}
+	size := 0
+	for _, l := range append(append([]string(nil), body...), insert...) {
+		size += len(l) + 1
+	}
+	if size > budget {
+		return body
+	}
+	return append(append(append([]string(nil), body[:at]...), insert...), body[at:]...)
 }

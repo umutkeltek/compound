@@ -54,6 +54,8 @@ const (
 
 // MemoryNotesConfig is the parsed config/memory-notes.yaml.
 type MemoryNotesConfig struct {
+	Validity *ValidityConfig `yaml:"validity"`
+
 	// Dirs are note folders read for every task.
 	Dirs []string `yaml:"dirs"`
 	// CheckoutDirsRoot holds one note folder per checkout, named after the
@@ -67,8 +69,7 @@ type MemoryNotesConfig struct {
 	Meaning MeaningConfig `yaml:"meaning"`
 	// Picker names the chat model that picks notes from the meaning
 	// ranking's candidates (orient_brief_picker.go). Absent means no picker.
-	Picker   PickerConfig    `yaml:"picker"`
-	Validity *ValidityConfig `yaml:"validity"`
+	Picker PickerConfig `yaml:"picker"`
 }
 
 // checkoutNotesDir returns the per-checkout note folder for cwd under root:
@@ -183,8 +184,9 @@ func loadOrientBriefRecall(homePath string, in Input, pack envelope.ContextPack,
 	lessons, more := briefLessons(claims, query, sem)
 	out.Lessons, out.More = lessons, out.More+more
 	notes := briefNotes(homePath, in, query, now, sem, picker)
+	out.NoteCorrections = applyBriefNoteValidity(homePath, in, query, sem, now, &notes)
 	out.Notes, out.More = notes.notes, out.More+notes.more
-	out.NotesBeforePicker, out.PickerOff, out.NoteCorrections = notes.before, notes.pickerOff, notes.corrections
+	out.NotesBeforePicker, out.PickerOff = notes.before, notes.pickerOff
 	out.Problems = append(out.Problems, notes.problems...)
 	return out
 }
@@ -289,7 +291,6 @@ type briefNoteSet struct {
 	more          int
 	problems      []string
 	pickerOff     string
-	corrections   string
 }
 
 // briefNoteDirs is the note folders read for a checkout: the configured
@@ -341,7 +342,6 @@ func briefNotes(homePath string, in Input, query map[string]bool, now time.Time,
 			set.before, set.notes = set.notes, toNotes(picked)
 		}
 	}
-	applyBriefNoteValidity(&set, briefValidityInput{home: homePath, cfg: cfg, dirs: dirs, notes: notes, reserve: noteReserve(docs, query, opt, semScores), now: now})
 	return set
 }
 

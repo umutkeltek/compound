@@ -310,3 +310,24 @@ func TestTheBriefCountsRecentCorrectionsInOneLine(t *testing.T) {
 		t.Fatalf("the line comes after the notes:\n%s", out)
 	}
 }
+
+func TestTheCorrectionsLineGoesAfterTheNotesOnlyWhenThereIsRoom(t *testing.T) {
+	offers := []string{"Capabilities: none offered for this task."}
+	line := "Memory corrections in the last 7 days: 2. compound memory changes --since 7d"
+	withNotes := []string{"facts", "", "Memory: x", "", "Notes for this task (open the file in /n before acting):", "- a.md: a", "", offers[0], ""}
+	got := withNoteCorrections(withNotes, withNotes[4:6], offers, line, 1000)
+	if strings.Join(got, "\n") != strings.Join([]string{"facts", "", "Memory: x", "", "Notes for this task (open the file in /n before acting):", "- a.md: a", line, "", offers[0], ""}, "\n") {
+		t.Fatalf("after the notes:\n%s", strings.Join(got, "\n"))
+	}
+	noNotes := []string{"facts", "", "Memory: x", "- a rule", "", offers[0], ""}
+	got = withNoteCorrections(noNotes, nil, offers, line, 1000)
+	if strings.Join(got, "\n") != strings.Join([]string{"facts", "", "Memory: x", "- a rule", "", line, "", offers[0], ""}, "\n") {
+		t.Fatalf("its own block when there are no notes:\n%s", strings.Join(got, "\n"))
+	}
+	if got := withNoteCorrections(withNotes, withNotes[4:6], offers, line, 100); len(got) != len(withNotes) {
+		t.Fatalf("no room, no line: %v", got)
+	}
+	if got := withNoteCorrections(withNotes, withNotes[4:6], offers, "", 1000); len(got) != len(withNotes) {
+		t.Fatal("no corrections, body unchanged")
+	}
+}
