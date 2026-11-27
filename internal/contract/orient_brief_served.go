@@ -150,3 +150,21 @@ func RecordBriefServed(in OrientBriefInput, served OrientBriefServed, brief stri
 		fmt.Fprintf(stderr, "compound: brief-served record not written: %v\n", err)
 	}
 }
+
+func BriefNoteDirs(homePath, cwd string) ([]string, error) {
+	cfg, err := LoadMemoryNotesConfig(homePath)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, d := range briefNoteDirs(cfg, cwd) {
+		d = filepath.Clean(strings.TrimSpace(d))
+		if d == "." || !filepath.IsAbs(d) || seen[d] {
+			continue
+		}
+		seen[d] = true
+		out = append(out, d)
+	}
+	return out, nil
+}
