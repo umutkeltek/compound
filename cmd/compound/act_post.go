@@ -243,13 +243,13 @@ func composeReceiptCard(homePath, workID string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("compose receipt card: show work %q: %w", workID, err)
 	}
-	if !terminalWorkState(w.State) {
+	if !envelope.IsTerminalWorkState(w.State) {
 		return "", fmt.Errorf("compose receipt card: work %q is not terminal (state %q)", workID, w.State)
 	}
 	var receiptID, transitionID string
 	for i := len(lifecycle) - 1; i >= 0; i-- {
 		event := lifecycle[i]
-		if event.To != w.State || !terminalWorkState(event.To) {
+		if event.To != w.State || !envelope.IsTerminalWorkState(event.To) {
 			continue
 		}
 		for _, ref := range event.Attached {
@@ -298,15 +298,6 @@ func composeReceiptCard(homePath, workID string) (string, error) {
 		fmt.Sprintf("- move: %s · receipt: %s · transition: %s", receipt.MoveType, receiptID, transitionID),
 		"- proofs: " + proofLine,
 	}, "\n"), nil
-}
-
-func terminalWorkState(state string) bool {
-	switch state {
-	case "completed", "failed", "cancelled":
-		return true
-	default:
-		return false
-	}
 }
 
 func nonEmptyCardProofs(refs []string, limit int) []string {

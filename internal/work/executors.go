@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"compound/internal/envelope"
 	"compound/internal/eventstore"
 	"compound/internal/localmodel"
 )
@@ -613,7 +614,7 @@ func (s *Store) leaseWorkTerminal(workID string) bool {
 	if err != nil {
 		return true
 	}
-	return terminalStates[w.State]
+	return envelope.IsTerminalWorkState(w.State)
 }
 
 func executorProfiles() []executorProfile {

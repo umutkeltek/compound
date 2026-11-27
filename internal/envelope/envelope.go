@@ -64,12 +64,6 @@ var (
 	FailOpenReasons = []string{FailOpenCapabilityAbsent, FailOpenContextUnavailable, FailOpenBudgetExceeded}
 	ReceiptOutcomes = []string{"completed", "blocked", "failed", "no_op"}
 	RequestedModes  = []string{"observe", "plan", "execute", "review"}
-	// CloseOutcomes is the CLOSE outcome enum (CloseInput.Outcome in internal/work): the state a
-	// work lands in, completed|failed|cancelled. It is DISTINCT from ReceiptOutcomes (the
-	// Receipt.Outcome value, mapped from a close outcome via receiptOutcome — e.g.
-	// cancelled->no_op) and from DesiredOutcome (free text staked at `create --outcome`). A staked
-	// WorkPrediction.Outcome predicts THIS enum, never the other two.
-	CloseOutcomes = []string{"completed", "failed", "cancelled"}
 	// RouteDeviationRiskGrades enumerates the three admission tiers a RouteDeviation may declare
 	// (see the RouteDeviation type). The values mirror attention.RiskGrade{Gate,Judge,Tidy};
 	// envelope keeps its OWN copy because internal/attention imports internal/envelope, so
@@ -970,13 +964,13 @@ type WorkEnvelope struct {
 }
 
 // WorkPrediction is staked at create time and predicts the CLOSE outcome enum
-// (CloseOutcomes: completed|failed|cancelled -- CloseInput.Outcome in internal/work), NEVER
+// (work close outcomes: completed|failed|cancelled -- CloseInput.Outcome in internal/work), NEVER
 // Receipt.Outcome (mapped via receiptOutcome, e.g. cancelled->no_op) and NEVER DesiredOutcome
 // (free text staked via `create --outcome`). Naming avoids both scouted landmines: "Expected*"
 // already means the legacy git-delivery contract fields, and "outcome" is triply overloaded
 // across this envelope/Receipt pair.
 type WorkPrediction struct {
-	// Outcome is REQUIRED whenever Prediction is present; must be one of CloseOutcomes.
+	// Outcome is REQUIRED whenever Prediction is present; must be a work close outcome.
 	Outcome string `json:"outcome"`
 	// MoveType is OPTIONAL; when set, must be one of MoveTypes. Left empty, the move_type
 	// dimension is simply not staked and is never compared at close (an unstaked dimension
@@ -1127,7 +1121,7 @@ func validateRunAttemptIDs(v *verr, ids []string) {
 // as any other writer: outcome REQUIRED and must be a close outcome (never a Receipt.Outcome
 // value like "no_op" or "blocked"), move_type optional but must be one of MoveTypes when set.
 func validateWorkPrediction(v *verr, p WorkPrediction) {
-	v.enum("prediction.outcome", p.Outcome, CloseOutcomes, true)
+	v.enum("prediction.outcome", p.Outcome, workCloseOutcomes, true)
 	v.enum("prediction.move_type", p.MoveType, MoveTypes, false)
 }
 

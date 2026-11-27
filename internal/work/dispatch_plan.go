@@ -1556,7 +1556,7 @@ func sourcePacketAlreadyTerminal(result DispatchClaimResult) bool {
 	if strings.TrimSpace(result.ClaimedWorkID) != "" || result.Selected != nil {
 		return false
 	}
-	return terminalStates[source.State]
+	return envelope.IsTerminalWorkState(source.State)
 }
 
 func dispatchStepRunContinuation(actor string, maxSteps int) []string {

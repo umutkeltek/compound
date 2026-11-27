@@ -275,7 +275,7 @@ func (s *Store) recordCollaborationLocked(workID string, in CollaborationInput, 
 	if err != nil {
 		return CollaborationResult{}, err
 	}
-	if terminalStates[w.State] {
+	if envelope.IsTerminalWorkState(w.State) {
 		return CollaborationResult{}, fmt.Errorf("work %s %s (terminal); cannot record collaboration", workID, w.State)
 	}
 	lease, err := s.readLease(workID)

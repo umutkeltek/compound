@@ -1,4 +1,5 @@
 import { arr, type Json, str } from "@/lib/compound";
+import { TERMINAL_WORK_STATES, isTerminalWorkState } from "@/lib/work-state";
 import { memoryReviewHref } from "@/lib/links";
 import { MOVE_TYPES } from "@/lib/move-types";
 import { memoryChoice } from "@/lib/plain-words";
@@ -38,7 +39,7 @@ export type FieldSpec = {
   defaultValue?: string;
   options?: { value: string; label: string }[];
   /** Only render this field when one of these option values is selected. */
-  showForOptions?: string[];
+  showForOptions?: readonly string[];
 };
 
 export type DecisionOption = {
@@ -170,7 +171,6 @@ export const WORK_TRANSITIONS: Record<string, string[]> = {
   held: ["ready", "cancelled"],
 };
 
-const WORK_TERMINAL = new Set(["completed", "failed", "cancelled"]);
 
 const WORK_OPTION_META: Record<string, { label: string; tone: Accent; description: string }> = {
   admitted: { label: "Add to work", tone: "green", description: "Accept this suggested task." },
@@ -204,7 +204,7 @@ export function workArgvFor(
 ): string[] | null {
   // Claim requires an executor identity; the operator-facing console cannot synthesize one.
   if (target === "claimed") return null;
-  if (WORK_TERMINAL.has(target)) {
+  if (isTerminalWorkState(target)) {
     const argv = ["work", "close", workId, "--outcome", target, "--by", "operator-console"];
     argv.push("--move-type", target === "cancelled" ? "audit_only" : moveType || "control_plane_repair");
     if (summary.trim()) argv.push("--summary", summary.trim());
@@ -641,7 +641,7 @@ export const REGISTRY: Record<string, DecisionAreaSpec> = {
         label: "Close summary",
         required: true,
         placeholder: "What was done / why it is closing. Required to complete, fail, or cancel.",
-        showForOptions: ["completed", "failed", "cancelled"],
+        showForOptions: TERMINAL_WORK_STATES,
       },
       {
         name: "move_type",

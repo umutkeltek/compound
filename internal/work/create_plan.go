@@ -334,7 +334,7 @@ func validateCreatePlanForAdmission(plan CreatePlan) error {
 	if strings.TrimSpace(plan.WorkState) != "" && plan.Work.State != plan.WorkState {
 		return fmt.Errorf("create-plan %s work.state %q does not match work_state %q", plan.ID, plan.Work.State, plan.WorkState)
 	}
-	if terminalStates[plan.Work.State] {
+	if envelope.IsTerminalWorkState(plan.Work.State) {
 		return fmt.Errorf("create-plan %s: %w", plan.ID, terminalStateRequiresClose("create-plan admission", plan.Work.State))
 	}
 	if err := plan.Work.Validate(); err != nil {
@@ -424,7 +424,7 @@ func sameStringSlice(a, b []string) bool {
 }
 
 func (s *Store) createPlanForWork(w envelope.WorkEnvelope, now time.Time, opts CreatePlanOptions) (CreatePlan, error) {
-	if terminalStates[w.State] {
+	if envelope.IsTerminalWorkState(w.State) {
 		return CreatePlan{}, terminalStateRequiresClose("create", w.State)
 	}
 	if err := w.Validate(); err != nil {
@@ -545,7 +545,7 @@ func (s *Store) admitWork(plan CreatePlan, now time.Time, note string, extraAtta
 
 func (s *Store) admitWorkLocked(plan CreatePlan, now time.Time, note string, extraAttached []string) (envelope.WorkEnvelope, error) {
 	w := plan.Work
-	if terminalStates[w.State] {
+	if envelope.IsTerminalWorkState(w.State) {
 		return w, terminalStateRequiresClose("create-plan admission", w.State)
 	}
 	if err := validateDirectorProposalInitialState(w); err != nil {

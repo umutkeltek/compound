@@ -13,11 +13,6 @@ import (
 	"compound/internal/home"
 )
 
-// terminalWorkStates mirrors internal/work's terminalStates (completed,
-// failed, cancelled) — duplicated because internal/arch must not import the
-// work store for a single state check.
-var terminalWorkStates = map[string]bool{"completed": true, "failed": true, "cancelled": true}
-
 // proveable-pair pair-state: one work may emit any subset of {Receipt, Transition}.
 // An orphan (one without the other) is a violation of the proveable-pair law.
 type pairState struct {
@@ -210,7 +205,7 @@ func checkProveablePairLaw(homePath string, strict bool) []Finding {
 			continue
 		}
 		var w envelope.WorkEnvelope
-		if err := json.Unmarshal(body, &w); err != nil || !terminalWorkStates[w.State] {
+		if err := json.Unmarshal(body, &w); err != nil || !envelope.IsTerminalWorkState(w.State) {
 			exempt++ // live work: the pair is not due yet
 			continue
 		}

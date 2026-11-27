@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"compound/internal/envelope"
 	"compound/internal/policy"
 	"compound/internal/runattempt"
 )
@@ -171,7 +172,7 @@ func TestCloseResumesExactPreparedGenerationAfterCrash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if terminalStates[reserved.State] {
+	if envelope.IsTerminalWorkState(reserved.State) {
 		t.Fatalf("pre-publication crash terminalized work: %+v", reserved)
 	}
 	prepared, err := runattempt.Open(s.home).Get(runAttemptIDs[0])

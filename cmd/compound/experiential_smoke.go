@@ -43,6 +43,7 @@ import (
 
 	"compound/internal/attention"
 	"compound/internal/director"
+	"compound/internal/envelope"
 	"compound/internal/home"
 	"compound/internal/work"
 )
@@ -451,7 +452,7 @@ func measureFriction(surface attention.Report, store *work.Store) (frictionMetri
 	}
 	ledgerOpen := map[string]bool{}
 	for _, w := range all {
-		if !isTerminalWorkState(w.State) {
+		if !envelope.IsTerminalWorkState(strings.TrimSpace(w.State)) {
 			ledgerOpen[w.ID] = true
 		}
 	}
@@ -476,15 +477,6 @@ func measureFriction(surface attention.Report, store *work.Store) (frictionMetri
 		BeliefLedgerDiff:    diff,
 		ComprehensionMisses: comprehensionMisses,
 	}, nil
-}
-
-func isTerminalWorkState(state string) bool {
-	switch strings.TrimSpace(state) {
-	case "completed", "failed", "cancelled":
-		return true
-	default:
-		return false
-	}
 }
 
 // gradeFriction reports which dimensions got strictly worse than baseline.

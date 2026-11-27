@@ -590,7 +590,7 @@ func ReportRevokedExecutionAttempt(store *work.Store, workID, executionAttemptID
 	if err != nil {
 		return []string{fmt.Sprintf("report revoked execution attempt %s: read work: %v", executionAttemptID, err)}
 	}
-	if current.State == "completed" || current.State == "failed" || current.State == "cancelled" {
+	if envelope.IsTerminalWorkState(current.State) {
 		return []string{fmt.Sprintf(
 			"execution attempt %s remains reverse-linked only: work %s became terminal (%s), terminal receipt/work hashes are immutable, and the newer lifecycle generation is preserved",
 			executionAttemptID,

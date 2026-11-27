@@ -1,5 +1,22 @@
 import assert from "node:assert/strict";
 import { workNextStep } from "../src/lib/work-next-step.ts";
+import { buildActionRow, buildBoard } from "../src/lib/work-pipeline.ts";
+import { isTerminalWorkState } from "../src/lib/work-state.ts";
+
+const closingStates = ["completed", "failed", "cancelled"];
+for (const state of closingStates) {
+  const from = state === "cancelled" ? "ready" : "running";
+  const option = buildActionRow("work_example", from).options.find((entry) => entry.value === state);
+  assert.deepEqual(option?.argv?.slice(0, 5), ["work", "close", "work_example", "--outcome", state]);
+  assert.equal(option.needsSummary, true);
+  assert.equal(option.needsMoveType, state !== "cancelled");
+  assert.equal(workNextStep({ state }).next, "");
+}
+const recent = [...closingStates, "running", "succeeded", "no_op", "closed", " completed "];
+assert.deepEqual(recent.filter(isTerminalWorkState), closingStates);
+const done = buildBoard([], recent.map((state, i) => ({ id: "work_example_" + i, state }))).find((column) => column.key === "done");
+assert.deepEqual(done.cards.map((card) => card.state), closingStates);
+
 
 const work = {
   state: "held", owner: "fixture-agent",

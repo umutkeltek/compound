@@ -4,11 +4,19 @@
  * these rules and re-exports them, so a page, a client component and the
  * read layer all ask the same question the same way.
  *
- * Client-safe and dependency-free: no reads, no imports. `lib/counts.ts`
+ * Client-safe. The close vocabulary ships with the bundle. `lib/counts.ts`
  * itself cannot be imported by a client component (it re-exports the
  * attention reader), and `lib/compound.ts` loads its imports under the
  * node strip-types runner, so the rules live here.
  */
+
+import closeOutcomes from "../../../internal/envelope/work-close-outcomes.json" with { type: "json" };
+
+export const TERMINAL_WORK_STATES: readonly string[] = Object.freeze(closeOutcomes);
+
+export function isTerminalWorkState(state: string): boolean {
+  return TERMINAL_WORK_STATES.includes(state);
+}
 
 const DAY_MS = 86_400_000;
 

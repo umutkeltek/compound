@@ -77,7 +77,7 @@ func LoadRuntimeSources(homePath, workID string) (LLMExtractionSources, error) {
 	}
 	src.Extra = append(src.Extra, hookSideEffects...)
 
-	if terminalWork(w.State) && strings.TrimSpace(w.IDs.TransitionID) == "" {
+	if envelope.IsTerminalWorkState(w.State) && strings.TrimSpace(w.IDs.TransitionID) == "" {
 		return src, fmt.Errorf("closed work %s missing transition_id", workID)
 	}
 	if trID := strings.TrimSpace(w.IDs.TransitionID); trID != "" {
@@ -353,13 +353,4 @@ func transitionReceiptID(tr envelope.Transition) string {
 		}
 	}
 	return ""
-}
-
-func terminalWork(state string) bool {
-	switch state {
-	case "completed", "failed", "cancelled":
-		return true
-	default:
-		return false
-	}
 }

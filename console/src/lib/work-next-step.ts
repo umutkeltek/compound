@@ -1,3 +1,4 @@
+import { isTerminalWorkState } from "@/lib/work-state";
 import { agentDisplayName } from "@/lib/harness-label";
 import { plainState, plainWorkStep } from "@/lib/plain-words";
 
@@ -43,7 +44,7 @@ export function workNextStep(work: Record<string, unknown>): WorkNextStep {
     const check = text(work.success_predicate);
     return step(check ? `The check must show: ${check}` : "", "What the check must show was not recorded.", "It closes when its proof is accepted.");
   }
-  if (["completed", "failed", "cancelled"].includes(state)) {
+  if (isTerminalWorkState(state)) {
     return step(recordedReason, "No closing note was recorded.", "");
   }
   if (state === "running" || state === "in_progress") {

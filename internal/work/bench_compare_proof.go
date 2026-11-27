@@ -79,7 +79,7 @@ func (s *Store) RecordBenchCompare(workID string, proof BenchCompareProof) (path
 	if err != nil {
 		return "", "", err
 	}
-	if terminalStates[w.State] {
+	if envelope.IsTerminalWorkState(w.State) {
 		return "", "", fmt.Errorf("work %s is already %s; a comparison cannot prove a closed edit", workID, w.State)
 	}
 	if strings.TrimSpace(w.TargetSurface) == "" {

@@ -1357,3 +1357,18 @@ func TestSupersededReservationIsNotConfusableWithAnAbandonedRun(t *testing.T) {
 		t.Fatal("dead run and superseded reservation share a status again — the collision is back")
 	}
 }
+
+func TestTerminalWorkStatesHaveNoNextTransition(t *testing.T) {
+	for _, state := range envelope.WorkStates {
+		terminal := envelope.IsTerminalWorkState(state)
+		if (len(transitions[state]) == 0) != terminal {
+			t.Errorf("state %q terminal=%t, transitions=%v", state, terminal, transitions[state])
+		}
+		if _, hasReceiptOutcome := receiptOutcome[state]; hasReceiptOutcome != terminal {
+			t.Errorf("receipt mapping for state %q disagrees with close vocabulary", state)
+		}
+		if (runAttemptStatusForCloseOutcome(state) != "") != terminal {
+			t.Errorf("attempt mapping for state %q disagrees with close vocabulary", state)
+		}
+	}
+}

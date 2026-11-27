@@ -6,7 +6,7 @@ import { shortText, workId } from "@/lib/work-data";
 import { agentNameFor, plainWorkStep } from "@/lib/plain-words";
 import { workTitle } from "@/lib/work-title";
 import { agentDisplayName } from "@/lib/harness-label";
-import { isStale } from "@/lib/work-state";
+import { isStale, isTerminalWorkState } from "@/lib/work-state";
 
 /**
  * Name each card's owner the way Live names agents: the executor lane that
@@ -159,8 +159,6 @@ export type WorkActionRowData = {
   options: ActionOption[];
 };
 
-const TERMINAL_TARGETS = new Set(["completed", "failed", "cancelled"]);
-
 /**
  * Build the contextual action row for a work id + state directly from the
  * EXISTING work-advance state machine (WORK_TRANSITIONS / workOptionsFor in
@@ -175,8 +173,8 @@ export function buildActionRow(id: string, state: string): WorkActionRowData {
     tone: option.tone,
     description: option.description,
     argv: option.argv ?? null,
-    terminal: TERMINAL_TARGETS.has(option.value),
-    needsSummary: TERMINAL_TARGETS.has(option.value),
+    terminal: isTerminalWorkState(option.value),
+    needsSummary: isTerminalWorkState(option.value),
     needsMoveType: option.value === "completed" || option.value === "failed",
   }));
   return {
@@ -276,7 +274,7 @@ export function buildBoard(open: Json[], recent: Json[]): BoardColumnModel[] {
     emptyCopy: col.empty,
     cards: byStates(col.states).map((w) => workCard(w)),
   }));
-  const done = recent.filter((w) => ["completed", "failed", "cancelled"].includes(str(w.state)));
+  const done = recent.filter((w) => isTerminalWorkState(str(w.state)));
   board.push({
     key: "done",
     label: "Done",

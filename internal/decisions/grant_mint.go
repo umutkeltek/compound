@@ -21,6 +21,7 @@ import (
 	"os"
 	"strings"
 
+	"compound/internal/envelope"
 	"compound/internal/mem"
 	"compound/internal/reviewartifact"
 	"compound/internal/work"
@@ -139,7 +140,7 @@ func waitingDirectorClassCounts(homePath string) map[string]int {
 		return counts
 	}
 	for _, w := range works {
-		if workStateTerminalForGrantMint(w.State) {
+		if envelope.IsTerminalWorkState(strings.TrimSpace(w.State)) {
 			continue
 		}
 		if class := directorTriggerClass(w.EvidenceRefs); class != "" {
@@ -168,19 +169,6 @@ func directorTriggerClass(refs []string) string {
 		}
 	}
 	return ""
-}
-
-// workStateTerminalForGrantMint mirrors the work state machine's terminal set
-// (internal/work.transitions comment: completed/failed/cancelled are terminal).
-// Duplicated deliberately: the internal/work helper is unexported and this
-// read-only annotator must not reach into a mutation seam.
-func workStateTerminalForGrantMint(state string) bool {
-	switch strings.TrimSpace(state) {
-	case "completed", "failed", "cancelled":
-		return true
-	default:
-		return false
-	}
 }
 
 // autonomyGrantMintItem synthesizes the operator-facing queue item: an operator

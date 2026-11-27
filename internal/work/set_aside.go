@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"compound/internal/envelope"
 )
 
 // set-aside is the tool-owned scoped-stash play: it stashes a bounded set of
@@ -116,7 +118,7 @@ func (s *Store) SetAsideBegin(opts SetAsideBeginOptions, now time.Time) (SetAsid
 		}
 		return SetAsideRecord{}, err
 	}
-	if terminalStates[w.State] {
+	if envelope.IsTerminalWorkState(w.State) {
 		return SetAsideRecord{}, fmt.Errorf("set-aside begin: work %s is %s (terminal); nothing to set aside", workID, w.State)
 	}
 	if w.GitDelivery == nil {

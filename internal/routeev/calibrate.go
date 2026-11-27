@@ -9,7 +9,7 @@ package routeev
 
 // ActualOutcome* names the close-outcome domain the spec closes over: actualOutcome ∈
 // completed|failed|cancelled — the same three-value domain internal/work's CloseInput.Outcome /
-// WorkPrediction.Outcome owns (envelope.CloseOutcomes). Calibrate does not import that enum and
+// WorkPrediction.Outcome owns (the work envelope close vocabulary). Calibrate does not import that enum and
 // does not validate actualOutcome against it: it trusts the caller-supplied string as a pass-
 // through and interprets exactly one value, ActualOutcomeCompleted, the same way Compose (above,
 // riskGradeJudge) interprets exactly one value out of RiskGrade's larger caller-owned domain —

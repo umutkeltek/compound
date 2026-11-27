@@ -314,12 +314,12 @@ func Compile(homePath string, grant GrantSnapshot, plan RoutePlanSnapshot, now t
 		}
 		class, classErr := autonomyClassOf(ws.Work)
 		if classErr != nil {
-			if terminalWorkState(ws.Work.State) && autonomyTriggerMentionsClass(ws.Work, artifact.Class) {
+			if envelope.IsTerminalWorkState(ws.Work.State) && autonomyTriggerMentionsClass(ws.Work, artifact.Class) {
 				return Artifact{}, classErr
 			}
 			continue
 		}
-		if class != artifact.Class || !terminalWorkState(ws.Work.State) {
+		if class != artifact.Class || !envelope.IsTerminalWorkState(ws.Work.State) {
 			continue
 		}
 		sample := buildSample(homePath, ws, receipts[ws.Work.ID], routes, artifact.Class, plan)
@@ -814,7 +814,7 @@ func loadWorks(homePath string) ([]workSnapshot, map[string]bool, error) {
 		if archiveRel != expectedArchivePath {
 			return nil, nil, fmt.Errorf("operational archive work %s archive path does not match original path", entry.ID)
 		}
-		if !terminalWorkState(strings.TrimSpace(entry.Status)) {
+		if !envelope.IsTerminalWorkState(strings.TrimSpace(entry.Status)) {
 			return nil, nil, fmt.Errorf("operational archive work %s status %q is not terminal", entry.ID, entry.Status)
 		}
 		if strings.TrimSpace(entry.SHA256) == "" {
@@ -871,7 +871,7 @@ func loadWorks(homePath string) ([]workSnapshot, map[string]bool, error) {
 			return nil, nil, fmt.Errorf("decode work %s: %w", location.Path, err)
 		}
 		if err := work.Validate(); err != nil {
-			if strings.HasPrefix(work.ID, "work_live_") && terminalWorkState(strings.TrimSpace(work.State)) {
+			if strings.HasPrefix(work.ID, "work_live_") && envelope.IsTerminalWorkState(strings.TrimSpace(work.State)) {
 				excludedLegacy[work.ID] = true
 				// A legacy ephemeral record persisted to a durable store. It can never be
 				// a durable envelope or an eligibility sample; exclude it visibly instead
@@ -910,12 +910,12 @@ func reconcileRecentTerminalSnapshots(homePath string, works []workSnapshot, rec
 	for _, work := range works {
 		class, classErr := autonomyClassOf(work.Work)
 		if classErr != nil {
-			if terminalWorkState(work.Work.State) && autonomyTriggerMentionsClass(work.Work, cohortClass) {
+			if envelope.IsTerminalWorkState(work.Work.State) && autonomyTriggerMentionsClass(work.Work, cohortClass) {
 				return 0, sealSkipped, classErr
 			}
 			continue
 		}
-		if class != cohortClass || !terminalWorkState(work.Work.State) {
+		if class != cohortClass || !envelope.IsTerminalWorkState(work.Work.State) {
 			continue
 		}
 		if len(receipts[work.Work.ID].Terminals) == 0 {
@@ -987,7 +987,7 @@ func reconcileRecentTerminalSnapshots(homePath string, works []workSnapshot, rec
 		if len(snapshots) != 1 {
 			return excluded, sealSkipped, fmt.Errorf("recent terminal work %s has %d snapshots; exactly one required", workID, len(snapshots))
 		}
-		if !terminalWorkState(snapshots[0].Work.State) {
+		if !envelope.IsTerminalWorkState(snapshots[0].Work.State) {
 			if verifiedOffClass {
 				excluded++
 				continue
@@ -1089,7 +1089,7 @@ func receiptEvidenceByWork(homePath string) (map[string]receiptEvidence, error) 
 		// receipt. Counting them as closes made one steered work look like it had
 		// several conflicting terminal events and no custody hash, which failed the
 		// whole eligibility compilation closed.
-		terminal := terminalWorkState(event.To) && strings.TrimSpace(event.From) != strings.TrimSpace(event.To)
+		terminal := envelope.IsTerminalWorkState(event.To) && strings.TrimSpace(event.From) != strings.TrimSpace(event.To)
 		if terminal && strings.TrimSpace(event.TS) != "" {
 			evidence.Terminals = append(evidence.Terminals, terminalEvidence{
 				At:            normalizedEvidenceTime(event.TS),
@@ -1520,10 +1520,6 @@ func autonomyTriggerMentionsClass(work envelope.WorkEnvelope, class string) bool
 		}
 	}
 	return false
-}
-
-func terminalWorkState(state string) bool {
-	return state == "completed" || state == "failed" || state == "cancelled"
 }
 
 func containsExact(values []string, want string) bool {

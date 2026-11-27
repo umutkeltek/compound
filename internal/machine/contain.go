@@ -279,8 +279,6 @@ func Apply(ctx context.Context, home, workID string, steps []Step, ex Executor, 
 	return outcomes, nil
 }
 
-var closedWorkStates = map[string]bool{"completed": true, "failed": true, "cancelled": true, "closed": true}
-
 func requireOpenWork(home, workID string) error {
 	store, err := work.OpenReadOnly(home)
 	if err != nil {
@@ -290,7 +288,7 @@ func requireOpenWork(home, workID string) error {
 	if err != nil {
 		return fmt.Errorf("containment work %s: %w", workID, err)
 	}
-	if closedWorkStates[w.State] {
+	if w.State == "closed" || envelope.IsTerminalWorkState(w.State) {
 		return fmt.Errorf("containment work %s is %s; receipts need an open work item", workID, w.State)
 	}
 	return nil

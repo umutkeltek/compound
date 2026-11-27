@@ -57,7 +57,7 @@ func (s *Store) preflightActionDeliveryBinding(w envelope.WorkEnvelope, actor, t
 			return nil, err
 		}
 	}
-	if terminalStates[w.State] || to != w.State {
+	if envelope.IsTerminalWorkState(w.State) || to != w.State {
 		return nil, fmt.Errorf("non-source delivery binding requires a nonterminal same-state advance")
 	}
 	if request.Kind != envelope.DeliveryPrivateRuntime && request.Kind != envelope.DeliveryWorktreeRetirement && request.Kind != envelope.DeliveryInstalledPackage {

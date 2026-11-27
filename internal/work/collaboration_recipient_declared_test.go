@@ -250,7 +250,7 @@ func (s *Store) nonTerminalWorkByID(t *testing.T) map[string]envelope.WorkEnvelo
 	}
 	byID := make(map[string]envelope.WorkEnvelope, len(works))
 	for _, item := range works {
-		if terminalStates[item.State] {
+		if envelope.IsTerminalWorkState(item.State) {
 			continue
 		}
 		byID[item.ID] = item

@@ -14,6 +14,7 @@ import (
 
 	"compound/internal/authority"
 	"compound/internal/decisions"
+	"compound/internal/envelope"
 	"compound/internal/home"
 	"compound/internal/work"
 )
@@ -78,7 +79,7 @@ func loadWorktreeInventoryEnvelopeArtifacts(homePath string) []authority.Worktre
 	}
 	var out []authority.WorktreeEnvelopeArtifact
 	for _, w := range envs {
-		if worktreeInventoryTerminalState(w.State) {
+		if envelope.IsTerminalWorkState(strings.TrimSpace(w.State)) {
 			continue
 		}
 		targetRoot := ""
@@ -120,17 +121,6 @@ func parseWorktreeBranchArtifact(artifact string) (string, bool) {
 		return "", false
 	}
 	return ref, true
-}
-
-// worktreeInventoryTerminalState mirrors the work state machine's terminal set
-// (completed/failed/cancelled): only nonterminal envelopes carry a live lane.
-func worktreeInventoryTerminalState(state string) bool {
-	switch strings.TrimSpace(state) {
-	case "completed", "failed", "cancelled":
-		return true
-	default:
-		return false
-	}
 }
 
 const executorsWorktreesUsage = "usage: compound executors worktrees [--json] [--repo PATH] [--activity-window-min N]"

@@ -40,7 +40,7 @@ func resolvePanelWorkBinding(homePath, workID string) (panelWorkBinding, error) 
 	if err := w.Validate(); err != nil {
 		return panelWorkBinding{}, fmt.Errorf("panel work_id %q invalid: %w", workID, err)
 	}
-	if panelWorkTerminal(w.State) {
+	if envelope.IsTerminalWorkState(strings.TrimSpace(w.State)) {
 		return panelWorkBinding{}, fmt.Errorf("panel work_id %q is terminal (%s)", workID, w.State)
 	}
 	task := taskContractFromWork(w)
@@ -106,13 +106,4 @@ func firstPanelTaskText(task envelope.TaskContract) string {
 		}
 	}
 	return ""
-}
-
-func panelWorkTerminal(state string) bool {
-	switch strings.TrimSpace(state) {
-	case "completed", "failed", "cancelled":
-		return true
-	default:
-		return false
-	}
 }

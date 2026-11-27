@@ -1371,7 +1371,7 @@ func loadDuplicateIndex(homePath string, store *work.Store) (duplicateIndex, []s
 			warnings = append(warnings, "open work duplicate scan skipped: "+err.Error())
 		} else {
 			for _, item := range works {
-				if workStateTerminal(item.State) {
+				if envelope.IsTerminalWorkState(item.State) {
 					continue
 				}
 				for _, ref := range item.EvidenceRefs {
@@ -1569,15 +1569,6 @@ func reviewSourceID(item reviewartifact.QueueItem) string {
 
 func reviewStatusTerminal(status string) bool {
 	return reviewartifact.TerminalStatus(status)
-}
-
-func workStateTerminal(state string) bool {
-	switch state {
-	case "completed", "failed", "cancelled":
-		return true
-	default:
-		return false
-	}
 }
 
 func triggerRefFor(cand candidate) string {

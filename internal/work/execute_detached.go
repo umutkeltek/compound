@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"compound/internal/envelope"
 	"compound/internal/runattempt"
 )
 
@@ -772,7 +773,7 @@ func (s *Store) reconcileDetachedLaunches(launches []DetachedLaunch, now time.Ti
 		case launch.Explicit && w.State != "running" && !s.detachedHasNewTerminalAttempt(launch, w.RunAttemptIDs):
 			launch.Outcome = DetachedOutcomeDoorLost
 			launch.OutcomeDetail = "explicit door exited without a new linked terminal attempt; source work retained, no execution success inferred"
-		case w.State == "verifying" || w.State == "completed" || w.State == "failed" || w.State == "cancelled":
+		case w.State == "verifying" || envelope.IsTerminalWorkState(w.State):
 			launch.Outcome = DetachedOutcomeDoorFinalized
 			launch.OutcomeDetail = "door exited after finalizing; envelope " + w.State
 		case w.State == "running":

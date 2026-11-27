@@ -351,7 +351,7 @@ func (s *Store) validateClosePendingAuthority(p closePending) error {
 		authority.StealReason != strings.TrimSpace(authority.StealReason) {
 		return errors.New("frozen close authority is not normalized")
 	}
-	if !terminalStates[authority.Outcome] || !oneOf(authority.MoveType, envelope.MoveTypes) {
+	if !envelope.IsTerminalWorkState(authority.Outcome) || !oneOf(authority.MoveType, envelope.MoveTypes) {
 		return errors.New("frozen close authority outcome or move_type is invalid")
 	}
 	if p.FinalWork.State != authority.Outcome || p.Receipt.Outcome != receiptOutcome[authority.Outcome] ||
@@ -948,7 +948,7 @@ func (s *Store) refreshClosePendingAfterSweptClaim(pending closePending) (closeP
 	}
 	for _, event := range events {
 		if sameCanonicalCloseJSON(event, pending.Event) || event.WorkSHA256 == pending.FinalWorkSHA256 ||
-			(event.PreviousWorkSHA256 == pending.SourceWorkSHA256 && terminalStates[event.To]) {
+			(event.PreviousWorkSHA256 == pending.SourceWorkSHA256 && envelope.IsTerminalWorkState(event.To)) {
 			return pending, nil
 		}
 	}

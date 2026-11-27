@@ -3419,7 +3419,7 @@ func recordReviewFinding(in recordReviewFindingInput, now time.Time) (reviewFind
 		if err != nil {
 			return reviewFindingRecord{}, err
 		}
-		if w.State == "completed" || w.State == "failed" || w.State == "cancelled" {
+		if envelope.IsTerminalWorkState(w.State) {
 			return reviewFindingRecord{}, fmt.Errorf("work %s is %s (terminal); cannot record review finding", workID, w.State)
 		}
 	}

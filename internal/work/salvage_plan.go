@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"compound/internal/envelope"
 )
 
 // SalvagePlanSchemaVersion identifies the shape of a SalvagePlan.
@@ -107,7 +109,7 @@ func (s *Store) SalvagePlan(workID string, opts SalvagePlanOptions, now time.Tim
 	if w.GitDelivery == nil {
 		return SalvagePlan{}, fmt.Errorf("work %s has no git_delivery contract; salvage-plan requires a bound target repository to compute a true delta against", workID)
 	}
-	if terminalStates[w.State] {
+	if envelope.IsTerminalWorkState(w.State) {
 		return SalvagePlan{}, fmt.Errorf("work %s is %s (terminal); salvage-plan only serves stale in-flight work, not closed work", workID, w.State)
 	}
 	branch := strings.TrimSpace(opts.Branch)

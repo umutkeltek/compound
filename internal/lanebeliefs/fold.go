@@ -70,7 +70,7 @@ const (
 	// is byte-identical under any receipt-discovery order.
 	completionObjectAttempt = "attempt"
 	// completionOutcomeCompleted is the single terminal work state that scores a completion hit; the
-	// denominator (failed/cancelled) is every other terminal state (see laneBeliefTerminalState).
+	// denominator (failed/cancelled) is every other terminal state.
 	completionOutcomeCompleted = "completed"
 	// capabilityClassUnknown is the explicit sentinel class a completion trial buckets into when its
 	// receipt declares no capability class. It is its OWN bucket: a KNOWN class is NEVER pooled
@@ -262,7 +262,7 @@ func Fold(homePath string, opts FoldOptions) (FoldReport, error) {
 
 	groups := map[string]*receiptGroup{}
 	for _, ev := range events {
-		if !laneBeliefTerminalState(ev.Event.To) {
+		if !envelope.IsTerminalWorkState(strings.TrimSpace(ev.Event.To)) {
 			continue
 		}
 		transitionCount := countAttachedPrefix(ev.Event.Attached, "tr_")
@@ -502,11 +502,6 @@ func newObservationRecord(group *receiptGroup, key string, now time.Time) observ
 // task-class slug. move_type is a closed enum field, never free text.
 func taskClassDomain(rec envelope.Receipt) string {
 	return slug(strings.TrimSpace(rec.MoveType))
-}
-
-func laneBeliefTerminalState(state string) bool {
-	state = strings.TrimSpace(state)
-	return state == "completed" || state == "failed" || state == "cancelled"
 }
 
 // List returns the fold's proposed lane-belief candidates. Discrimination is TAG-FREE: the B1

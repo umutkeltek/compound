@@ -148,7 +148,7 @@ func (s *Store) SaveExecutionSelection(workID string, expectedPrevRevision int, 
 		if getErr != nil {
 			return getErr
 		}
-		if cur.State == "completed" || cur.State == "failed" || cur.State == "cancelled" {
+		if envelope.IsTerminalWorkState(cur.State) {
 			return fmt.Errorf("save execution selection %q: work is %s (terminal); cannot replace saved selection", workID, cur.State)
 		}
 		if sel.Source != "explicit" {

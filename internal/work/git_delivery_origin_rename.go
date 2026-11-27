@@ -47,7 +47,7 @@ func (s *Store) preflightOriginRename(w envelope.WorkEnvelope, to string, reques
 	if w.GitDelivery == nil || gitDeliveryRequiresRepositoryIdentityMigration(w.GitDelivery) {
 		return nil, nil, fmt.Errorf("work %s has no bound repository fingerprint to migrate; --previous-origin only follows an origin rename of an existing binding", w.ID)
 	}
-	if terminalStates[w.State] {
+	if envelope.IsTerminalWorkState(w.State) {
 		return nil, nil, fmt.Errorf("work is terminal in state %q; cannot migrate git_delivery", w.State)
 	}
 	if to != w.State {

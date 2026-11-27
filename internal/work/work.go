@@ -45,9 +45,6 @@ var transitions = map[string][]string{
 	"held":      {"ready", "cancelled"},
 }
 
-// terminalStates may not advance further; close lands a work in one of them.
-var terminalStates = map[string]bool{"completed": true, "failed": true, "cancelled": true}
-
 // ErrExecutionReservationChanged is returned when a governed executor tries
 // to start or finalize against a running state/policy/action generation that
 // another lifecycle mutation has superseded.
@@ -1403,7 +1400,7 @@ func (s *Store) recoverPendingClaimBeforeLifecycleMutation(workID string, allowP
 			return current, fmt.Errorf("work %s claimed authority is inconsistent: %w", workID, err)
 		}
 	}
-	if !allowPreparedClose && !terminalStates[current.State] {
+	if !allowPreparedClose && !envelope.IsTerminalWorkState(current.State) {
 		intent, err := s.preparedCloseIntentForWork(workID)
 		if err != nil {
 			return current, err
@@ -1809,13 +1806,13 @@ func (s *Store) advanceLocked(workID string, in AdvanceInput, now time.Time) (en
 	if pendingActionID != "" {
 		return w, fmt.Errorf("work %s has pending receipted action %s; recover it before another lifecycle mutation", workID, pendingActionID)
 	}
-	if terminalStates[w.State] {
+	if envelope.IsTerminalWorkState(w.State) {
 		return w, fmt.Errorf("work %s is %s (terminal); cannot advance", workID, w.State)
 	}
 	if in.To == "" {
 		return w, fmt.Errorf("advance requires --to <state>")
 	}
-	if terminalStates[in.To] {
+	if envelope.IsTerminalWorkState(in.To) {
 		return w, terminalStateRequiresClose("advance", in.To)
 	}
 	if err := crossStateClaimedAdvanceError(w.State, in.To); err != nil {
@@ -2373,7 +2370,7 @@ func (s *Store) recordActionLocked(workID string, ai envelope.ActionIntent, pd e
 	if pendingActionID != "" {
 		return w, fmt.Errorf("work %s has pending receipted action %s; recover it before another lifecycle mutation", workID, pendingActionID)
 	}
-	if terminalStates[w.State] {
+	if envelope.IsTerminalWorkState(w.State) {
 		return w, fmt.Errorf("work %s is %s (terminal); cannot record an action", workID, w.State)
 	}
 	if ai.IDs.WorkID != workID {
@@ -3395,7 +3392,7 @@ func (s *Store) closeLocked(workID string, in CloseInput, now time.Time) (CloseR
 	if pendingActionID != "" {
 		return res, fmt.Errorf("work %s has pending receipted action %s; recover it before another lifecycle mutation", workID, pendingActionID)
 	}
-	if !terminalStates[in.Outcome] {
+	if !envelope.IsTerminalWorkState(in.Outcome) {
 		return res, fmt.Errorf("close --outcome must be completed|failed|cancelled, got %q", in.Outcome)
 	}
 	if err := s.validateVerificationRejectedRequests(w, in); err != nil {
@@ -4033,7 +4030,7 @@ func (s *Store) ReconcileRunAttemptsForTerminalWork(workID string, now time.Time
 	}
 	report.Outcome = w.State
 	report.TargetStatus = runAttemptStatusForCloseOutcome(w.State)
-	if !terminalStates[w.State] {
+	if !envelope.IsTerminalWorkState(w.State) {
 		return report, fmt.Errorf("work %s is %q, not terminal", workID, w.State)
 	}
 	closeEvidence, err := s.loadExactTerminalClose(w)
@@ -4147,7 +4144,7 @@ func (s *Store) WriteResidualLeaseForTerminalWork(workID, by string, at time.Tim
 	if err != nil {
 		return err
 	}
-	if !terminalStates[w.State] {
+	if !envelope.IsTerminalWorkState(w.State) {
 		return fmt.Errorf("residual-lease fixture needs terminal work, %s is %q", workID, w.State)
 	}
 	lease := Lease{WorkID: workID, By: by, ClaimAt: ts(at)}

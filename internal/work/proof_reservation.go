@@ -1664,7 +1664,7 @@ func (s *Store) reserveProofResourceLocked(workID string, in ProofResourceReserv
 			)
 		}
 	}
-	if terminalStates[w.State] {
+	if envelope.IsTerminalWorkState(w.State) {
 		return ProofResourceReserveResult{}, fmt.Errorf("work %s %s (terminal); cannot reserve proof resource", workID, w.State)
 	}
 	claim, err := s.readLease(workID)
@@ -2112,7 +2112,7 @@ func (s *Store) RefreshProofResource(workID, reservationID, actor string, ttl ti
 		if err != nil {
 			return err
 		}
-		if terminalStates[w.State] {
+		if envelope.IsTerminalWorkState(w.State) {
 			return fmt.Errorf("work %s is terminal", workID)
 		}
 		claim, err := s.readLease(workID)

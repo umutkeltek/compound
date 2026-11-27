@@ -14,6 +14,8 @@ import (
 	"time"
 
 	homepkg "compound/internal/home"
+
+	"compound/internal/envelope"
 )
 
 // Status enumerates the lifecycle of a RunAttempt. S1 only ever produces "pending" /
@@ -225,9 +227,7 @@ func (in TerminalizationIntent) Validate() error {
 	if in.CloseActionIntentID == "" || in.ClosePolicyDecisionID == "" {
 		return errors.New("terminalization intent close action and policy ids are required")
 	}
-	switch in.Outcome {
-	case "completed", "failed", "cancelled":
-	default:
+	if !envelope.IsTerminalWorkState(in.Outcome) {
 		return fmt.Errorf("terminalization intent outcome %q is invalid", in.Outcome)
 	}
 	if !IsTerminal(in.TargetStatus) {

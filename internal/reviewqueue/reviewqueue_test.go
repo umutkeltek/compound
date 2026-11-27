@@ -90,8 +90,10 @@ func closeWorkAs(t *testing.T, homePath, workID, outcome string) string {
 	if _, err := workStore.Claim(workID, "codex", stampFixtureNow); err != nil {
 		t.Fatalf("claim work: %v", err)
 	}
-	if _, err := workStore.Advance(workID, work.AdvanceInput{Actor: "codex", To: "running"}, stampFixtureNow); err != nil {
-		t.Fatalf("advance work to running: %v", err)
+	if outcome != "cancelled" {
+		if _, err := workStore.Advance(workID, work.AdvanceInput{Actor: "codex", To: "running"}, stampFixtureNow); err != nil {
+			t.Fatalf("advance work to running: %v", err)
+		}
 	}
 	if _, err := workStore.Close(workID, work.CloseInput{Actor: "codex", Outcome: outcome, MoveType: "audit_only", Summary: "close for terminal-state fixture"}, stampFixtureNow); err != nil {
 		t.Fatalf("close work as %s: %v", outcome, err)
@@ -308,12 +310,13 @@ func TestStampReviewActionAuthorityAllowsValidNonTerminalWork(t *testing.T) {
 }
 
 func TestStampReviewActionAuthoritySkipsIneligibleActions(t *testing.T) {
-	tests := []struct {
+	type stampCase struct {
 		name          string
 		needsWork     bool
 		terminalState string // non-empty closes the minted work with this outcome first
 		buildAction   func(t *testing.T, workID string) reviewartifact.Action
-	}{
+	}
+	tests := []stampCase{
 		{
 			name:      "action intent nil",
 			needsWork: true,
@@ -367,17 +370,17 @@ func TestStampReviewActionAuthoritySkipsIneligibleActions(t *testing.T) {
 				return reviewartifact.Action{ID: "a", ActionIntent: &ai, AuthorityContext: ctx}
 			},
 		},
-		{
-			name:          "work is terminal (completed)",
-			needsWork:     true,
-			terminalState: "completed",
+	}
+
+	for _, outcome := range []string{"completed", "failed", "cancelled"} {
+		tests = append(tests, stampCase{
+			name: "work is terminal (" + outcome + ")", needsWork: true, terminalState: outcome,
 			buildAction: func(t *testing.T, workID string) reviewartifact.Action {
 				ai, ctx := newValidStampAction(workID)
 				return reviewartifact.Action{ID: "a", ActionIntent: &ai, AuthorityContext: ctx}
 			},
-		},
+		})
 	}
-
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			homePath := newStampWorkspace(t)
@@ -398,29 +401,5 @@ func TestStampReviewActionAuthoritySkipsIneligibleActions(t *testing.T) {
 				t.Fatalf("expected action to stay unstamped, got PolicyDecision=%+v PolicyAuthority=%+v", got.PolicyDecision, got.PolicyAuthority)
 			}
 		})
-	}
-}
-
-// --- reviewAuthorityTerminalWorkState ---
-
-func TestReviewAuthorityTerminalWorkState(t *testing.T) {
-	tests := []struct {
-		state string
-		want  bool
-	}{
-		{"completed", true},
-		{"failed", true},
-		{"cancelled", true},
-		{"  completed  ", true}, // trimmed
-		{"ready", false},
-		{"running", false},
-		{"blocked", false},
-		{"", false},
-		{"Completed", false}, // case-sensitive, not normalized
-	}
-	for _, tc := range tests {
-		if got := reviewAuthorityTerminalWorkState(tc.state); got != tc.want {
-			t.Errorf("reviewAuthorityTerminalWorkState(%q) = %v, want %v", tc.state, got, tc.want)
-		}
 	}
 }

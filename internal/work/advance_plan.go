@@ -114,7 +114,7 @@ func (s *Store) AdvancePlan(workID string, now time.Time, opts AdvancePlanOption
 	if err != nil {
 		return AdvancePlan{}, err
 	}
-	if terminalStates[to] {
+	if envelope.IsTerminalWorkState(to) {
 		return AdvancePlan{}, terminalStateRequiresClose("advance-plan", to)
 	}
 	ai := s.advanceActionIntent(w, actor, to, now, opts)
@@ -179,7 +179,7 @@ func (s *Store) AdvancePlan(workID string, now time.Time, opts AdvancePlanOption
 		plan.NoAction = directorReleaseErr.Error()
 	case leaseStatus.Blocked:
 		plan.NoAction = leaseStatus.Message
-	case terminalStates[w.State]:
+	case envelope.IsTerminalWorkState(w.State):
 		plan.NoAction = fmt.Sprintf("work is terminal in state %q", w.State)
 	case to == w.State || canTransition(w.State, to):
 		plan.AdvanceCommand = []string{"compound", "work", "advance", w.ID, "--to", to, "--by", actor}
@@ -254,7 +254,7 @@ func (s *Store) preflightGitDeliveryBinding(w envelope.WorkEnvelope, actor, to s
 	if !policy.HasOperatorProvenance(actor) {
 		return nil, nil, fmt.Errorf("git_delivery binding requires explicit operator provenance; actor %q is an executor", actor)
 	}
-	if terminalStates[w.State] {
+	if envelope.IsTerminalWorkState(w.State) {
 		return nil, nil, fmt.Errorf("work is terminal in state %q; cannot bind git_delivery", w.State)
 	}
 	if to != w.State {

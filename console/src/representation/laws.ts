@@ -5,6 +5,7 @@
  *   FR2 (pf2): the home number IS the count of actionable cards.
  *   FR3 (pf3): an unclosed goal is labelled, never rendered as a fact.
  */
+import { isTerminalWorkState } from "../lib/work-state.ts";
 import { ago } from "@/lib/time";
 
 import type { ActResult, BoardHeadline, Evidence, HomeAccount, RepresentationCard, StateChip } from "./types";
@@ -57,8 +58,6 @@ export function resolveCard(account: HomeAccount, id: string): HomeAccount {
 
 /* ------------------------------------------------------------------ FR3 --- */
 
-/** Lifecycle states that mean the envelope is genuinely finished. */
-const CLOSED = new Set(["completed", "promoted", "filed", "cancelled", "failed"]);
 /** States (or a present predicate) that assert activity/outcome and thus need receipts to be a fact. */
 const ASSERTS_OUTCOME = new Set(["running", "in_progress", "verifying", "completed", "promoted", "needs_claim", "claimed"]);
 
@@ -94,7 +93,7 @@ export function boardHeadline(evidence: Evidence): BoardHeadline {
   const subject = evidence.subject || evidence.id;
   const receipts = evidence.receipt_refs ?? [];
   const hasReceipts = receipts.length > 0;
-  const closed = CLOSED.has(state);
+  const closed = isTerminalWorkState(state) || state === "promoted" || state === "filed";
   const predicate = evidence.success_predicate?.trim() || "";
 
   // A fact requires BOTH closure and receipts. Anything else may not be stated

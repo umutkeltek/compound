@@ -432,7 +432,7 @@ func (s *Store) workbench(now time.Time, opts WorkbenchOptions, mode workbenchBu
 		item.ObservatoryTags = workbenchObservatoryTags(item)
 		report.Counts.RunObservations += len(item.RunObservations)
 		report.Counts.ByState[w.State]++
-		if terminalStates[w.State] {
+		if envelope.IsTerminalWorkState(w.State) {
 			report.Counts.Terminal++
 			if terminalProofRequired(w.State) && item.ReceiptID == "" {
 				report.Counts.MissingReceipt++
@@ -979,7 +979,7 @@ func (s *Store) workbenchItemWithCaches(w envelope.WorkEnvelope, events []Event,
 		item.ClaimedBy = lease.By
 		item.ClaimedAt = lease.ClaimAt
 	}
-	if terminalStates[w.State] {
+	if envelope.IsTerminalWorkState(w.State) {
 		if item.TransitionID != "" {
 			var tr envelope.Transition
 			readErr := s.readEnvelopeJSON(caches.EnvelopeMemo, item.TransitionID, &tr)
@@ -1038,7 +1038,7 @@ func (s *Store) applyWorkbenchGitDeliveryWithFacts(item *WorkbenchItem, w envelo
 	if item == nil {
 		return
 	}
-	terminal := terminalStates[w.State]
+	terminal := envelope.IsTerminalWorkState(w.State)
 	_, tip, found, valid := latestCommitArtifact(w.ArtifactIDs)
 	item.CandidateTipSHA = tip
 	if w.GitDelivery == nil {
@@ -2182,7 +2182,7 @@ func (s *Store) terminalWorkRefs(workIDs []string, archiveIndex []home.Operation
 		}
 		seen[workID] = true
 		w, err := s.getWithArchiveIndex(workID, archiveIndex)
-		if err != nil || !terminalStates[w.State] {
+		if err != nil || !envelope.IsTerminalWorkState(w.State) {
 			return nil, false
 		}
 		refs = append(refs, "work.terminal:"+workID)
@@ -2727,6 +2727,9 @@ func lastAttachedWithPrefix(events []Event, prefix string) string {
 }
 
 func nextWorkAction(state string) string {
+	if envelope.IsTerminalWorkState(state) {
+		return "terminal; mine receipt and transition if useful"
+	}
 	switch state {
 	case "proposed":
 		return "admit or cancel after owner review"
@@ -2744,8 +2747,6 @@ func nextWorkAction(state string) string {
 		return "resolve policy/source-control hold, then ready or cancel"
 	case "blocked":
 		return "resolve blocker, then running, failed, or cancel"
-	case "completed", "failed", "cancelled":
-		return "terminal; mine receipt and transition if useful"
 	default:
 		return "inspect work state"
 	}
@@ -2784,7 +2785,7 @@ func workbenchObservatoryTags(item WorkbenchItem) []string {
 	addFacet("state", item.State)
 	if item.OpenReason != "" {
 		addFacet("attention", item.OpenReason)
-	} else if terminalStates[item.State] {
+	} else if envelope.IsTerminalWorkState(item.State) {
 		add("attention:terminal")
 	}
 	if item.Owner != "" {

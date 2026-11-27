@@ -10,6 +10,7 @@
  * here now.
  */
 
+import { TERMINAL_WORK_STATES } from "@/lib/work-state";
 import type { AttentionGroup } from "@/lib/attention";
 import { arr, num, str, type Json, type ProjectionStatus, type ProjectionRead } from "@/lib/compound";
 import { parseActionAuthorityBundle } from "@/lib/action-authority";
@@ -188,7 +189,7 @@ export function pipelineStages(workbench: Json | null): PipelineStage[] {
   const byState = (counts.by_state ?? {}) as Record<string, number>;
   const st = (k: string): number => num(byState[k]);
   const execute = st("running") + st("verifying") || num(counts.in_progress);
-  const terminal = num(counts.terminal) || st("completed") + st("failed") + st("cancelled");
+  const terminal = num(counts.terminal) || TERMINAL_WORK_STATES.reduce((sum, state) => sum + st(state), 0);
 
   return [
     { key: "signal", label: "Signal", count: num(counts.admission_previews), tone: "draft", hint: "Suggested work offered, not yet prepared" },

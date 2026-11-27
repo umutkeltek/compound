@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"compound/internal/envelope"
 	"compound/internal/home"
 )
 
@@ -202,7 +203,7 @@ func TestCloseCrashBeforeLeaseReleaseLeavesSweepableResidueNeverALiveWorkWithNoL
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !terminalStates[crashed.State] {
+	if !envelope.IsTerminalWorkState(crashed.State) {
 		t.Fatalf("close must publish the terminal WorkEnvelope before releasing the lease, state = %q", crashed.State)
 	}
 	// The forbidden inverse never happens: the lease is not released ahead of

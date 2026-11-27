@@ -5,6 +5,7 @@ import {
   type DecisionAreaSpec,
   specFor,
 } from "@/lib/decision-registry";
+import { isTerminalWorkState } from "@/lib/work-state";
 import {
   arr,
   compoundFailure,
@@ -509,8 +510,6 @@ async function resolveItem(spec: DecisionAreaSpec, itemId: string): Promise<Json
   return null;
 }
 
-const TERMINAL_WORK_STATES = new Set(["completed", "failed", "cancelled"]);
-
 /** The page's cached workbench copies (never runs compound). */
 async function cachedWorkbenches(): Promise<Json[]> {
   const reads = await Promise.all([
@@ -563,7 +562,7 @@ function latestClaimant(work: Json): string {
 export async function resolveWorkItem(itemId: string): Promise<Json | null> {
   const [work, cached] = await Promise.all([runJson(["work", "show", itemId, "--json"]), cachedWorkbenchItem(itemId)]);
   if (work && str(work.id) === itemId) {
-    if (TERMINAL_WORK_STATES.has(str(work.state))) return null;
+    if (isTerminalWorkState(str(work.state))) return null;
     return {
       ...(cached ?? {}),
       ...work,

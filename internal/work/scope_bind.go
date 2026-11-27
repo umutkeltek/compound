@@ -139,7 +139,7 @@ func (s *Store) PlanScopeBinding(resolve AppScopeResolver, actor string, now tim
 	}
 	sort.Slice(works, func(i, j int) bool { return works[i].ID < works[j].ID })
 	for _, w := range works {
-		if terminalStates[w.State] {
+		if envelope.IsTerminalWorkState(w.State) {
 			continue
 		}
 		plan.Open++
@@ -221,7 +221,7 @@ func (s *Store) BindScope(workID string, scope envelope.Scope, key, expectedSHA2
 		if err != nil {
 			return err
 		}
-		if terminalStates[cur.State] {
+		if envelope.IsTerminalWorkState(cur.State) {
 			return fmt.Errorf("bind scope %s: work is %s; closed history stays as it is", workID, cur.State)
 		}
 		if cur.Scope != (envelope.Scope{}) {

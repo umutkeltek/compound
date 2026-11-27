@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"compound/internal/candidates"
+	"compound/internal/envelope"
 
 	"gopkg.in/yaml.v3"
 )
@@ -1418,7 +1419,7 @@ func terminalWorkCandidates(homePath string, scan operationalArchiveScan) ([]ope
 		if err != nil {
 			return nil, err
 		}
-		if terminalWorkStatus(status) {
+		if envelope.IsTerminalWorkState(strings.TrimSpace(status)) {
 			out = append(out, operationalCandidate{Kind: "work", Status: status, OriginalPath: rel})
 		}
 	}
@@ -1492,7 +1493,7 @@ func staleLeaseCandidatesWithLiveness(homePath string, scan operationalArchiveSc
 		}
 		state, err := jsonStringField(filepath.Join(homePath, "work", "work", workID+".json"), "state")
 		switch {
-		case err == nil && !terminalWorkStatus(state):
+		case err == nil && !envelope.IsTerminalWorkState(strings.TrimSpace(state)):
 			continue // live work: its lease must survive the sweep
 		case err == nil:
 			out = append(out, operationalCandidate{Kind: "lease", Status: state, OriginalPath: rel})
@@ -3934,15 +3935,6 @@ func validateArchivePath(name string) error {
 		}
 	}
 	return nil
-}
-
-func terminalWorkStatus(status string) bool {
-	switch strings.TrimSpace(status) {
-	case "completed", "failed", "cancelled":
-		return true
-	default:
-		return false
-	}
 }
 
 // terminalReviewStatus deliberately re-lists what reviewartifact.TerminalStatus

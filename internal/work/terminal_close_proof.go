@@ -1,6 +1,10 @@
 package work
 
-import "fmt"
+import (
+	"fmt"
+
+	"compound/internal/envelope"
+)
 
 // TerminalCloseProof authenticates the current terminal envelope against its
 // native closing action, policy, receipt, transition and lifecycle event. It is
@@ -19,7 +23,7 @@ func (s *Store) ReadTerminalCloseProof(workID string) (TerminalCloseProof, error
 	if err != nil {
 		return TerminalCloseProof{}, err
 	}
-	if !terminalStates[w.State] {
+	if !envelope.IsTerminalWorkState(w.State) {
 		return TerminalCloseProof{}, fmt.Errorf("work %s is not terminal", workID)
 	}
 	close, err := s.loadExactTerminalClose(w)

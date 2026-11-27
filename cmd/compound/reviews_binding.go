@@ -191,8 +191,7 @@ func authorizeReviewBindingRecord(homePath, workID, actor string, item reviewart
 	if err != nil || owner.ID != workID || owner.Validate() != nil {
 		return envelope.ActionIntent{}, envelope.PolicyDecision{}, policy.AuthorityFace{}, fmt.Errorf("governed work %s missing or invalid", workID)
 	}
-	switch owner.State {
-	case "completed", "failed", "cancelled":
+	if envelope.IsTerminalWorkState(owner.State) {
 		return envelope.ActionIntent{}, envelope.PolicyDecision{}, policy.AuthorityFace{}, fmt.Errorf("governed work %s is terminal", workID)
 	}
 	intent := envelope.ActionIntent{

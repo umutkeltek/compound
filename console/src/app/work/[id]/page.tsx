@@ -22,7 +22,7 @@ import { workNextStep } from "@/lib/work-next-step";
 import { buildActionRow } from "@/lib/work-pipeline";
 import { catalogFromGrowth, inventoryFromJson, resolveProject, type WorkProject } from "@/lib/work-project";
 import { selectedContinueView, selectedWorkLease } from "@/lib/work-selected-continue";
-import { isOnHold, STALE_AFTER_DAYS } from "@/lib/work-state";
+import { isOnHold, isTerminalWorkState, STALE_AFTER_DAYS } from "@/lib/work-state";
 import { workTitleFull } from "@/lib/work-title";
 
 export const dynamic = "force-dynamic";
@@ -283,7 +283,7 @@ export default async function WorkDetail({ params }: { params: Promise<{ id: str
         <div className="mt-4 grid gap-5">
           <p className="text-sm text-muted">Nothing here changes the work from this page. These are for an agent to copy.</p>
           <WorkActionRow data={actionRow} mutationsReady={mutationsReady} dense />
-          {!["completed", "failed", "cancelled"].includes(state) ? (
+          {!isTerminalWorkState(state) ? (
             <div className="max-w-read"><AgentHandoff title={workTitleFull(work)} context={nextStep.reason} reference={id} /></div>
           ) : null}
           <ReadChip read={workbenchRead} />

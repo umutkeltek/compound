@@ -76,17 +76,6 @@ type ResealReport struct {
 	UnreadableIDs []string          `json:"unreadable_ids,omitempty"`
 }
 
-// resealTerminalStates mirrors the director's terminalWorkState: only
-// terminal envelopes are custody-relevant and only they are repairable here.
-func resealTerminalState(state string) bool {
-	switch strings.TrimSpace(state) {
-	case "completed", "failed", "cancelled":
-		return true
-	default:
-		return false
-	}
-}
-
 // latestRecordedSeal walks the work's lifecycle events in ledger order and
 // returns the most recent non-empty work_sha256 — the exact "latest seal"
 // rule the autonomy director applies (see receiptEvidenceByWork in
@@ -98,7 +87,7 @@ func latestRecordedSeal(events []Event) (seal string, hasTerminalEvent bool) {
 		if h := strings.TrimSpace(event.WorkSHA256); h != "" {
 			seal = h
 		}
-		if resealTerminalState(event.To) && strings.TrimSpace(event.From) != strings.TrimSpace(event.To) {
+		if envelope.IsTerminalWorkState(strings.TrimSpace(event.To)) && strings.TrimSpace(event.From) != strings.TrimSpace(event.To) {
 			hasTerminalEvent = true
 		}
 	}
@@ -221,7 +210,7 @@ func (s *Store) resealEvaluate(apply bool, actor string, now time.Time) (ResealR
 			rep.UnreadableIDs = append(rep.UnreadableIDs, location.WorkID)
 			continue
 		}
-		if !resealTerminalState(work.State) {
+		if !envelope.IsTerminalWorkState(strings.TrimSpace(work.State)) {
 			continue
 		}
 		rep.Scanned++
@@ -277,7 +266,7 @@ func (s *Store) resealAppendSeal(candidate ResealCandidate, actor string, now ti
 		if err != nil {
 			return err
 		}
-		if !resealTerminalState(work.State) || work.State != candidate.State {
+		if !envelope.IsTerminalWorkState(strings.TrimSpace(work.State)) || work.State != candidate.State {
 			return fmt.Errorf("work %s state changed from %q to %q between reseal diagnosis and repair; refusing (next pass re-diagnoses)", work.ID, candidate.State, work.State)
 		}
 		events, err := s.readEventsStrictUnlocked(work.ID)

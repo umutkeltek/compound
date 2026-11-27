@@ -342,7 +342,7 @@ func resolveReviewWorkAuthority(homePath string, workStore reviewWorkReader, ite
 		if source.ID != result.SourceWorkID || source.Validate() != nil {
 			return ReviewWorkAuthority{}, true, fmt.Errorf("declared source work %s is corrupt", result.SourceWorkID)
 		}
-		if !reviewAuthorityTerminalWorkState(source.State) {
+		if !envelope.IsTerminalWorkState(strings.TrimSpace(source.State)) {
 			result.WorkID = result.SourceWorkID
 			result.Source = ReviewAuthoritySourceWork
 			return result, true, nil
@@ -412,7 +412,7 @@ func loadReviewAreaFallback(workStore reviewWorkReader, area, workID string) (en
 	if fallback.ID != workID || fallback.Validate() != nil {
 		return envelope.WorkEnvelope{}, fmt.Errorf("review area %s fallback work %s is corrupt", area, workID)
 	}
-	if reviewAuthorityTerminalWorkState(fallback.State) {
+	if envelope.IsTerminalWorkState(strings.TrimSpace(fallback.State)) {
 		return envelope.WorkEnvelope{}, fmt.Errorf("review area %s fallback work %s is terminal", area, workID)
 	}
 	wantSurface := ReviewAreaSurface(area)
@@ -563,7 +563,7 @@ func stampReviewAction(action *reviewartifact.Action, workStore reviewWorkReader
 	if err := owner.Validate(); err != nil {
 		return fmt.Errorf("action work %s invalid: %w", workID, err)
 	}
-	if reviewAuthorityTerminalWorkState(owner.State) {
+	if envelope.IsTerminalWorkState(strings.TrimSpace(owner.State)) {
 		return fmt.Errorf("action work %s is terminal", workID)
 	}
 	evaluation := policy.EvaluateAuthority(
@@ -579,13 +579,4 @@ func stampReviewAction(action *reviewartifact.Action, workStore reviewWorkReader
 	action.PolicyDecision = &evaluation.Decision
 	action.PolicyAuthority = &evaluation.Authority
 	return nil
-}
-
-func reviewAuthorityTerminalWorkState(state string) bool {
-	switch strings.TrimSpace(state) {
-	case "completed", "failed", "cancelled":
-		return true
-	default:
-		return false
-	}
 }

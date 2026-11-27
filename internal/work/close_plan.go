@@ -266,7 +266,7 @@ func (s *Store) ClosePlan(workID string, now time.Time, opts ClosePlanOptions) (
 	}
 	heldReleaseErr := heldReleaseOperatorError(w.State, outcome, actor)
 	switch {
-	case !terminalStates[outcome]:
+	case !envelope.IsTerminalWorkState(outcome):
 		plan.NoAction = fmt.Sprintf("invalid close outcome %q", outcome)
 	case !oneOf(moveType, envelope.MoveTypes):
 		plan.NoAction = fmt.Sprintf("invalid move_type %q", moveType)
@@ -473,7 +473,7 @@ func (s *Store) closePreconditionChecks(w envelope.WorkEnvelope, outcome, moveTy
 	stateMet := w.State == outcome || canTransition(w.State, outcome)
 	stateDetail := fmt.Sprintf("work state %q can close to %q", w.State, outcome)
 	switch {
-	case !terminalStates[outcome]:
+	case !envelope.IsTerminalWorkState(outcome):
 		stateMet = false
 		stateDetail = fmt.Sprintf("outcome %q is not a terminal close outcome; close outcomes are completed, failed, cancelled", outcome)
 	case !stateMet:
