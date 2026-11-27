@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { workNextStep } from "../src/lib/work-next-step.ts";
 import { buildActionRow, buildBoard } from "../src/lib/work-pipeline.ts";
-import { isTerminalWorkState } from "../src/lib/work-state.ts";
+import { isTerminalWorkState, nextWorkStates } from "../src/lib/work-state.ts";
+
+assert.deepEqual(nextWorkStates("claimed"), ["running", "ready", "held", "cancelled"]);
+assert.deepEqual(buildActionRow("work_example", "ready").options.map((entry) => entry.value), ["held", "cancelled"]);
+for (const unavailable of ["unknown", "completed", "constructor"]) {
+  assert.equal(buildActionRow("work_example", unavailable).hasTransitions, false);
+  assert.deepEqual(buildActionRow("work_example", unavailable).options, []);
+}
 
 const closingStates = ["completed", "failed", "cancelled"];
 for (const state of closingStates) {

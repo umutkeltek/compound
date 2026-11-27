@@ -133,6 +133,7 @@ var governanceCorePaths = []string{
 	"internal/work/standing_proof*",
 	"internal/work/terminal_close_proof*",
 	"internal/work/verifier_verdict*",
+	"internal/work/transitions.json",
 	"internal/work/work.go",
 	"internal/work/worktree_retirement_source*",
 }

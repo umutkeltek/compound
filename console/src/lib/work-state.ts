@@ -11,6 +11,13 @@
  */
 
 import closeOutcomes from "../../../internal/envelope/work-close-outcomes.json" with { type: "json" };
+import transitionGraph from "../../../internal/work/transitions.json" with { type: "json" };
+
+const transitions: Readonly<Record<string, readonly string[]>> = transitionGraph;
+
+export function nextWorkStates(state: string): readonly string[] {
+  return Object.hasOwn(transitions, state) ? transitions[state] : [];
+}
 
 export const TERMINAL_WORK_STATES: readonly string[] = Object.freeze(closeOutcomes);
 

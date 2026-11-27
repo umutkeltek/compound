@@ -179,7 +179,7 @@ commits, and the build and vet gates run `go run ./scripts/testbattery build|vet
 which refuse a dirty tree. Gates, in order: build and vet of the Git source inventory, `gofmt` on
 tracked `*.go`, `git diff --check BASE...HEAD`, `architecture doctor --strict`,
 `go test -short -count=1 -timeout=30m <affected packages>` (plus the restricted CLI run below),
-`console-tsc` when `console/` changed, and `redact-public` of the changed files. The `--out` JSON
+`console-tsc` when a console input changed, and `redact-public` of the changed files. The `--out` JSON
 carries the derived scope under `presubmit.plan`.
 
 Then the redact gate (§5), unpiped, as its own command; the presubmit's `redact-public` step does
@@ -295,10 +295,10 @@ go run ./cmd/compound proof-check --json --base "$PROOF_BASE_SHA" \
 ```
 
 **Console gates are opt-in (operator decision 2026-11-03).** The `console-tsc` type check and the
-console smokes (every gate rooted in `console/`, 39 today) run only when `console/` changed in
+console smokes (every gate rooted in `console/`, 39 today) run only when a console input changed in
 `PROOF_BASE_SHA...HEAD`, or when `--with-console` is passed. Otherwise the battery runs 14 gates;
 the `--out` report's `steps` show which ran, and `--dry-run --json` with the same `--base` shows the
-plan first. The selection is sealed into the reserved profile, so a console-touching range cannot
+plan first. Console inputs include the console directory and the work close-outcome and transition JSON files imported by the UI. The selection is sealed into the reserved profile, so a console-touching range cannot
 be certified without them. `--ci-console` still runs exactly the console subset.
 
 Detached post-land form of the same command (same captured base, landed tip checked out on main).

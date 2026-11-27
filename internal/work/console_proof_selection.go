@@ -51,6 +51,23 @@ func WithoutConsoleProofGates(steps []ProofCheckStep) []ProofCheckStep {
 	return out
 }
 
+var consoleProofInputs = []string{
+	"console",
+	"internal/envelope/work-close-outcomes.json",
+	"internal/work/transitions.json",
+}
+
+func ConsoleInputsChanged(paths []string) bool {
+	for _, path := range paths {
+		for _, input := range consoleProofInputs {
+			if path == input || strings.HasPrefix(path, input+"/") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // ResolveConsoleProofSelection decides from the request and the committed range
 // alone. The same (repo, base, head, request) always gives the same answer, so
 // a sealed profile and its later re-derivation agree. Renames count on both
@@ -67,14 +84,13 @@ func ResolveConsoleProofSelection(ctx context.Context, repo, baseRef, headRef st
 	if headRef == "" {
 		headRef = "HEAD"
 	}
-	paths, err := canonicalProofGitNULListContext(ctx, repo, "diff", "--no-renames", "--name-only", "-z", baseRef+"..."+headRef, "--", "console")
+	args := append([]string{"diff", "--no-renames", "--name-only", "-z", baseRef + "..." + headRef, "--"}, consoleProofInputs...)
+	paths, err := canonicalProofGitNULListContext(ctx, repo, args...)
 	if err != nil {
 		return ConsoleProofSelection{}, fmt.Errorf("console gate selection for %s...%s: %w", baseRef, headRef, err)
 	}
-	for _, path := range paths {
-		if path == "console" || strings.HasPrefix(path, "console/") {
-			return ConsoleProofSelection{Include: true, Reason: ConsoleProofReasonChanged}, nil
-		}
+	if len(paths) > 0 {
+		return ConsoleProofSelection{Include: true, Reason: ConsoleProofReasonChanged}, nil
 	}
 	return ConsoleProofSelection{Reason: ConsoleProofReasonUnchanged}, nil
 }

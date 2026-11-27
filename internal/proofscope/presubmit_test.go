@@ -197,17 +197,19 @@ func TestPresubmitNeverNarrowsTheCertifyingScope(t *testing.T) {
 // ordinary while a proof or close file of the same package keeps the wide plan.
 func TestGovernanceCoreMatchesTheDecisionOwnersOnly(t *testing.T) {
 	for p, want := range map[string]bool{
-		"internal/landlease/lease.go":         true,
-		"internal/policy/testdata/rules.yaml": true,
-		"internal/work/work.go":               true,
-		"internal/work/proof_presubmit.go":    true,
-		"internal/work/land_check.go":         true,
-		"cmd/compound/proof_check_dev.go":     true,
-		"internal/work/dispatch.go":           false,
-		"internal/work/sub/proof_helper.go":   false,
-		"internal/workbench/proof_view.go":    false,
-		"cmd/compound/main.go":                false,
-		"docs/architecture/runtime.md":        false,
+		"internal/landlease/lease.go":                true,
+		"internal/policy/testdata/rules.yaml":        true,
+		"internal/work/transitions.json":             true,
+		"internal/envelope/work-close-outcomes.json": true,
+		"internal/work/work.go":                      true,
+		"internal/work/proof_presubmit.go":           true,
+		"internal/work/land_check.go":                true,
+		"cmd/compound/proof_check_dev.go":            true,
+		"internal/work/dispatch.go":                  false,
+		"internal/work/sub/proof_helper.go":          false,
+		"internal/workbench/proof_view.go":           false,
+		"cmd/compound/main.go":                       false,
+		"docs/architecture/runtime.md":               false,
 	} {
 		if got := firstGovernanceCorePath([]string{p}) != ""; got != want {
 			t.Errorf("%s in governance core = %v; want %v", p, got, want)
@@ -243,5 +245,22 @@ func TestPresubmitDefersAParentDirectoryLiteral(t *testing.T) {
 	scope = derive(files, files, "internal/solo/solo.go")
 	if !reflect.DeepEqual(scope.PathReaders, pkgs("guard")) || len(scope.AncestorReaders) != 0 {
 		t.Fatalf("readers = ancestor %v path %v; want guard as a path reader", scope.AncestorReaders, scope.PathReaders)
+	}
+}
+
+func TestFullPresubmitKeepsGovernanceClassification(t *testing.T) {
+	files := presubmitFixture()
+	for _, tt := range []struct {
+		changed []string
+		core    string
+	}{
+		{[]string{"internal/proofscope/presubmit.go", "internal/work/transitions.json"}, "internal/work/transitions.json"},
+		{[]string{"go.mod", "internal/envelope/work-close-outcomes.json"}, "internal/envelope/work-close-outcomes.json"},
+		{[]string{"go.mod", "docs/guide.md"}, ""},
+	} {
+		got := derive(files, files, tt.changed...)
+		if got.Mode != Full || got.GovernanceCore != tt.core {
+			t.Errorf("changes %v: got %s core %q, want full core %q", tt.changed, got.Mode, got.GovernanceCore, tt.core)
+		}
 	}
 }

@@ -1,0 +1,10 @@
+{
+  "proposed": ["admitted", "ready", "held", "cancelled"],
+  "admitted": ["ready", "held", "cancelled"],
+  "ready": ["claimed", "held", "cancelled"],
+  "claimed": ["running", "ready", "held", "cancelled"],
+  "running": ["verifying", "blocked", "held", "failed", "completed"],
+  "verifying": ["completed", "running", "failed"],
+  "blocked": ["running", "cancelled", "failed"],
+  "held": ["ready", "cancelled"]
+}

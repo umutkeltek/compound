@@ -245,16 +245,13 @@ func proofCheckDevelopmentSteps(repo, baseRef string) ([]proofCheckStep, error) 
 	if err != nil {
 		return nil, err
 	}
-	for _, path := range changedFiles {
-		if path == "console" || strings.HasPrefix(path, "console/") {
-			steps = append(steps, proofCheckStep{
-				Name:     "console-tsc",
-				Command:  []string{"./node_modules/.bin/tsc", "--noEmit"},
-				Dir:      "console",
-				ProofRef: "development:console-tsc-noemit",
-			})
-			break
-		}
+	if work.ConsoleInputsChanged(changedFiles) {
+		steps = append(steps, proofCheckStep{
+			Name:     "console-tsc",
+			Command:  []string{"./node_modules/.bin/tsc", "--noEmit"},
+			Dir:      "console",
+			ProofRef: "development:console-tsc-noemit",
+		})
 	}
 	steps = append(steps, proofCheckStep{
 		Name:     "redact-public",

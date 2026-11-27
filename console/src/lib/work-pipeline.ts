@@ -1,12 +1,12 @@
 import { arr, type Json, str } from "@/lib/compound";
 import { ago } from "@/lib/time";
 import { type StateTone, toneForState } from "@/components/kit/StateBadge";
-import { WORK_TRANSITIONS, workOptionsFor } from "@/lib/decision-registry";
+import { workOptionsFor } from "@/lib/decision-registry";
 import { shortText, workId } from "@/lib/work-data";
 import { agentNameFor, plainWorkStep } from "@/lib/plain-words";
 import { workTitle } from "@/lib/work-title";
 import { agentDisplayName } from "@/lib/harness-label";
-import { isStale, isTerminalWorkState } from "@/lib/work-state";
+import { isStale, isTerminalWorkState, nextWorkStates } from "@/lib/work-state";
 
 /**
  * Name each card's owner the way Live names agents: the executor lane that
@@ -161,7 +161,7 @@ export type WorkActionRowData = {
 
 /**
  * Build the contextual action row for a work id + state directly from the
- * EXISTING work-advance state machine (WORK_TRANSITIONS / workOptionsFor in
+ * EXISTING work-advance state machine (nextWorkStates / workOptionsFor in
  * decision-registry — consumed, never edited). Shared by the Trace API and the
  * /work/[id] page so the drawer and the detail page can never diverge on what
  * moves are legal.
@@ -181,7 +181,7 @@ export function buildActionRow(id: string, state: string): WorkActionRowData {
     area: "work-advance",
     itemId: id,
     state,
-    hasTransitions: (WORK_TRANSITIONS[state] ?? []).length > 0,
+    hasTransitions: nextWorkStates(state).length > 0,
     options,
   };
 }

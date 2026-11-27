@@ -314,16 +314,13 @@ func ProofCheckPresubmitGates(base, head, compoundExe string, plan proofscope.Pr
 			steps = append(steps, ProofCheckStep{Name: name, Command: append(command, phase.Packages...), ProofRef: ref})
 		}
 	}
-	for _, path := range changed {
-		if path == "console" || strings.HasPrefix(path, "console/") {
-			steps = append(steps, ProofCheckStep{
-				Name:     "console-tsc",
-				Command:  []string{"./node_modules/.bin/tsc", "--noEmit"},
-				Dir:      "console",
-				ProofRef: "presubmit:console-tsc-noemit",
-			})
-			break
-		}
+	if ConsoleInputsChanged(changed) {
+		steps = append(steps, ProofCheckStep{
+			Name:     "console-tsc",
+			Command:  []string{"./node_modules/.bin/tsc", "--noEmit"},
+			Dir:      "console",
+			ProofRef: "presubmit:console-tsc-noemit",
+		})
 	}
 	return append(steps, ProofCheckStep{
 		Name:     "redact-public",

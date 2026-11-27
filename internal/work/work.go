@@ -7,6 +7,7 @@ package work
 
 import (
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -34,16 +35,17 @@ import (
 
 // transitions is the work-state machine. Terminal states (completed/failed/cancelled)
 // have no outgoing edges. `claimed` is reached only via Claim (claim-before-you-touch).
-var transitions = map[string][]string{
-	"proposed":  {"admitted", "ready", "held", "cancelled"},
-	"admitted":  {"ready", "held", "cancelled"},
-	"ready":     {"claimed", "held", "cancelled"},
-	"claimed":   {"running", "ready", "held", "cancelled"},
-	"running":   {"verifying", "blocked", "held", "failed", "completed"},
-	"verifying": {"completed", "running", "failed"},
-	"blocked":   {"running", "cancelled", "failed"},
-	"held":      {"ready", "cancelled"},
-}
+//
+//go:embed transitions.json
+var transitionGraphJSON string
+
+var transitions = func() map[string][]string {
+	var graph map[string][]string
+	if err := json.Unmarshal([]byte(transitionGraphJSON), &graph); err != nil {
+		panic(err)
+	}
+	return graph
+}()
 
 // ErrExecutionReservationChanged is returned when a governed executor tries
 // to start or finalize against a running state/policy/action generation that

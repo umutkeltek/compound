@@ -15,7 +15,7 @@ import { mapEnvelopeSpine, parseWorkShow } from "@/lib/work-trace";
  * governed mutation endpoint). Built fresh from `compound work show <id>
  * --json` (envelope spine) + the workbench item (receipt_id, which work show
  * does not carry). The contextual state-transition options come from the
- * EXISTING work-advance state machine (WORK_TRANSITIONS / workOptionsFor) so
+ * EXISTING work-advance state machine (nextWorkStates / workOptionsFor) so
  * the drawer and the CLI can never disagree about what moves are legal.
  */
 

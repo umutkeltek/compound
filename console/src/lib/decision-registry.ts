@@ -1,5 +1,5 @@
 import { arr, type Json, str } from "@/lib/compound";
-import { TERMINAL_WORK_STATES, isTerminalWorkState } from "@/lib/work-state";
+import { TERMINAL_WORK_STATES, isTerminalWorkState, nextWorkStates } from "@/lib/work-state";
 import { memoryReviewHref } from "@/lib/links";
 import { MOVE_TYPES } from "@/lib/move-types";
 import { memoryChoice } from "@/lib/plain-words";
@@ -158,18 +158,9 @@ export function argvMatchesAllowlist(argv: string[], allowlist: string[][]): boo
   );
 }
 
-/* ---------- work-advance helpers (state machine mirrors internal/work) ---------- */
+/* ---------- work-advance options ---------- */
 
-export const WORK_TRANSITIONS: Record<string, string[]> = {
-  proposed: ["admitted", "ready", "held", "cancelled"],
-  admitted: ["ready", "held", "cancelled"],
-  ready: ["claimed", "held", "cancelled"],
-  claimed: ["running", "ready", "held", "cancelled"],
-  running: ["verifying", "blocked", "held", "failed", "completed"],
-  verifying: ["completed", "running", "failed"],
-  blocked: ["running", "cancelled", "failed"],
-  held: ["ready", "cancelled"],
-};
+
 
 
 const WORK_OPTION_META: Record<string, { label: string; tone: Accent; description: string }> = {
@@ -217,7 +208,7 @@ export function workArgvFor(
 export function workOptionsFor(item: Json): DecisionOption[] {
   const state = str(item.state);
   const id = str(item.work_id) || str(item.id);
-  return (WORK_TRANSITIONS[state] ?? []).flatMap((target) => {
+  return nextWorkStates(state).flatMap((target) => {
     const meta = WORK_OPTION_META[target] ?? {
       label: target,
       tone: "gray" as Accent,

@@ -151,17 +151,21 @@ type pkgFacts struct {
 
 // Derive applies the rules in order; the first match wins.
 func Derive(base, head Snapshot, changed []string) Scope {
-	full := func(reason string) Scope { return FullScope("", "", reason) }
-
-	gomod, ok := head.Source["go.mod"]
-	if !ok || moduleDirective(gomod) != modulePath {
-		return full("module-path")
-	}
 	changedSet := make(map[string]bool, len(changed))
 	for _, p := range changed {
 		changedSet[p] = true
 	}
 	changedPaths := sortedKeys(changedSet)
+	governanceCore := firstGovernanceCorePath(changedPaths)
+	full := func(reason string) Scope {
+		scope := FullScope("", "", reason)
+		scope.GovernanceCore = governanceCore
+		return scope
+	}
+	gomod, ok := head.Source["go.mod"]
+	if !ok || moduleDirective(gomod) != modulePath {
+		return full("module-path")
+	}
 	if len(changedPaths) == 0 {
 		return full("empty-diff")
 	}
@@ -302,7 +306,7 @@ func Derive(base, head Snapshot, changed []string) Scope {
 		Reason:          "diff",
 		Packages:        importPaths(all),
 		Changed:         importPaths(seeds),
-		GovernanceCore:  firstGovernanceCorePath(changedPaths),
+		GovernanceCore:  governanceCore,
 		RootReaders:     importPaths(rootReaders),
 		Reached:         importPaths(tested),
 		PathReaders:     importPaths(pathReaders),

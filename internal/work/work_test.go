@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1369,6 +1370,19 @@ func TestTerminalWorkStatesHaveNoNextTransition(t *testing.T) {
 		}
 		if (runattempt.StatusForWorkCloseOutcome(state) != "") != terminal {
 			t.Errorf("attempt mapping for state %q disagrees with close vocabulary", state)
+		}
+	}
+}
+
+func TestTransitionTableUsesRecognizedStatesAndDistinctTargets(t *testing.T) {
+	for from, targets := range transitions {
+		if !slices.Contains(envelope.WorkStates, from) || len(targets) == 0 {
+			t.Errorf("invalid source state or empty row: %q -> %v", from, targets)
+		}
+		for i, target := range targets {
+			if !slices.Contains(envelope.WorkStates, target) || slices.Contains(targets[:i], target) || target == from {
+				t.Errorf("invalid edge %q -> %q in %v", from, target, targets)
+			}
 		}
 	}
 }

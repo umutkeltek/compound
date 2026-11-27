@@ -11,7 +11,7 @@ import { WORK_COPY } from "@/lib/work-copy";
 
 /*
  * The contextual governed state-transition row (the buried-<details> fix).
- * Options are the EXISTING work-advance state machine (WORK_TRANSITIONS /
+ * Options are the EXISTING work-advance state machine (nextWorkStates /
  * workOptionsFor), resolved server-side and handed down; this component only
  * renders them and posts the human click to /api/decision/execute (area
  * work-advance) — the one governed mutation endpoint. Non-terminal moves

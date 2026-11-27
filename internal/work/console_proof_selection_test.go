@@ -57,6 +57,10 @@ func consoleSelectionRepo(t *testing.T) (repo string, commits map[string]string)
 	}
 	git("mv", "console/old.ts", "lib/old.ts")
 	commit("rename")
+	write("internal/envelope/work-close-outcomes.json", "[]")
+	commit("close outcomes")
+	write("internal/work/transitions.json", "{}")
+	commit("transitions")
 	return repo, commits
 }
 
@@ -73,6 +77,8 @@ func TestConsoleProofSelectionFollowsTheProvedRange(t *testing.T) {
 		{"range outside console", c["base"], c["docs"], false, false, ConsoleProofReasonUnchanged},
 		{"range touching console", c["docs"], c["console"], false, true, ConsoleProofReasonChanged},
 		{"rename out of console", c["console"], c["rename"], false, true, ConsoleProofReasonChanged},
+		{"close vocabulary only", c["rename"], c["close outcomes"], false, true, ConsoleProofReasonChanged},
+		{"transition graph only", c["close outcomes"], c["transitions"], false, true, ConsoleProofReasonChanged},
 		{"empty range", c["rename"], c["rename"], false, false, ConsoleProofReasonUnchanged},
 		{"no base", "", c["rename"], false, false, ConsoleProofReasonNoRange},
 		{"explicit request", c["base"], c["docs"], true, true, ConsoleProofReasonRequested},
@@ -182,5 +188,17 @@ func TestConsoleProofRequestTravelsByContext(t *testing.T) {
 	}
 	if !ConsoleProofRequested(ContextWithConsoleProofRequest(context.Background(), true)) {
 		t.Fatal("--with-console did not reach the runner context")
+	}
+}
+
+func TestConsoleInputsChangedForLocalAndSharedSources(t *testing.T) {
+	for path, want := range map[string]bool{
+		"console": true, "console/src/page.ts": true,
+		"internal/envelope/work-close-outcomes.json": true, "internal/work/transitions.json": true,
+		"consolex/page.ts": false, "internal/work/transitions.json.bak": false, "internal/work/work.go": false,
+	} {
+		if got := ConsoleInputsChanged([]string{"README.md", path}); got != want {
+			t.Errorf("ConsoleInputsChanged(%q) = %t, want %t", path, got, want)
+		}
 	}
 }
