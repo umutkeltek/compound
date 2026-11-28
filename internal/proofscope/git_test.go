@@ -83,6 +83,9 @@ func TestDeriveGitRefusesInexactOrMissingCommits(t *testing.T) {
 	repo := gitRepo(t)
 	head := commitFiles(t, repo, fixtureFiles())
 	tree := runGit(t, repo, "rev-parse", "HEAD^{tree}")
+	if _, err := DeriveGit(t.Context(), repo, " "+head+"\n", head); err == nil || !strings.Contains(err.Error(), "is not a full commit SHA") {
+		t.Fatalf("padded commit must fail syntax validation before Git lookup: %v", err)
+	}
 	for name, base := range map[string]string{
 		"short sha":    head[:12],
 		"symbolic ref": "HEAD",

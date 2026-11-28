@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
+
+	"compound/internal/envelope"
 )
 
 // Snapshot seals the immutable Git source identity certified by a proof
@@ -105,7 +107,7 @@ func readSnapshotContext(ctx context.Context, repo, baseRef string) (Snapshot, e
 		return Snapshot{}, fmt.Errorf("unsupported Git object format %q", objectFormat)
 	}
 	for _, id := range []string{baseSHA, headSHA, treeSHA} {
-		if len(id) != objectIDLength || !validObjectID(id) {
+		if len(id) != objectIDLength || !envelope.ValidFullGitObjectID(id) {
 			return Snapshot{}, fmt.Errorf("Git source identity did not resolve to full %s object IDs", objectFormat)
 		}
 	}
@@ -192,13 +194,13 @@ func ValidateSnapshotShape(snapshot Snapshot) error {
 	if len(strings.TrimSpace(snapshot.RepositoryFingerprint)) != 64 {
 		return fmt.Errorf("repository fingerprint must be SHA-256")
 	}
-	if !validObjectID(strings.TrimSpace(snapshot.BaseSHA)) {
+	if !envelope.ValidFullGitObjectID(strings.TrimSpace(snapshot.BaseSHA)) {
 		return fmt.Errorf("base SHA must be a full Git object ID")
 	}
-	if !validObjectID(strings.TrimSpace(snapshot.HeadSHA)) {
+	if !envelope.ValidFullGitObjectID(strings.TrimSpace(snapshot.HeadSHA)) {
 		return fmt.Errorf("HEAD SHA must be a full Git object ID")
 	}
-	if !validObjectID(strings.TrimSpace(snapshot.TreeSHA)) {
+	if !envelope.ValidFullGitObjectID(strings.TrimSpace(snapshot.TreeSHA)) {
 		return fmt.Errorf("tree SHA must be a full Git object ID")
 	}
 	return nil

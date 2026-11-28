@@ -3,6 +3,7 @@
 package gitrepository
 
 import (
+	"compound/internal/envelope"
 	"compound/internal/policy"
 	"crypto/sha256"
 	"encoding/hex"
@@ -200,7 +201,7 @@ func ValidateRetirementOwnerProof(proof WorktreeRetirementOwnerProof) error {
 
 func ValidateRetirementSourceProof(proof WorktreeRetirementSourceProof) error {
 	if d := proof.Delivery; d != nil {
-		if !ValidRetirementDigest(d.WorkDigest) || !filepath.IsAbs(d.TargetWorktreeRoot) || filepath.Clean(d.TargetWorktreeRoot) != d.TargetWorktreeRoot || !ValidRetirementHex(d.RepositoryFingerprint, 64) || !strings.HasPrefix(d.TargetLocalRef, "refs/heads/") || !ValidRetirementObjectID(d.ExpectedBaseSHA) {
+		if !ValidRetirementDigest(d.WorkDigest) || !filepath.IsAbs(d.TargetWorktreeRoot) || filepath.Clean(d.TargetWorktreeRoot) != d.TargetWorktreeRoot || !ValidRetirementHex(d.RepositoryFingerprint, 64) || !strings.HasPrefix(d.TargetLocalRef, "refs/heads/") || !envelope.ValidFullGitObjectID(d.ExpectedBaseSHA) {
 			return fmt.Errorf("source delivery identity invalid")
 		}
 		switch d.PublicationMode {
@@ -225,7 +226,7 @@ func ValidateRetirementSourceProof(proof WorktreeRetirementSourceProof) error {
 	if proof.ReceiptOutcome != proof.State {
 		return fmt.Errorf("terminal source state %s requires matching receipt outcome, got %s", proof.State, proof.ReceiptOutcome)
 	}
-	if !ValidRetirementObjectID(proof.CommitTip) || proof.CommitArtifactRef != "commit:"+proof.CommitTip {
+	if !envelope.ValidFullGitObjectID(proof.CommitTip) || proof.CommitArtifactRef != "commit:"+proof.CommitTip {
 		return fmt.Errorf("consistent full commit artifact required")
 	}
 	if proof.LandCheckStatus != "landed" || proof.LandCheckCandidateTip != proof.CommitTip {
@@ -241,10 +242,6 @@ func ValidateRetirementSourceProof(proof WorktreeRetirementSourceProof) error {
 // A convenience land-check containment boolean is never publication authority.
 func RetirementRequiresPublication(proof WorktreeRetirementSourceProof) bool {
 	return ValidateRetirementSourceProof(proof) != nil || proof.Delivery == nil || proof.Delivery.PublicationMode != "local_only"
-}
-
-func ValidRetirementObjectID(value string) bool {
-	return ValidRetirementHex(value, 40) || ValidRetirementHex(value, 64)
 }
 
 func ValidRetirementDigest(value string) bool {
@@ -290,14 +287,14 @@ func ValidateWorktreeRetirementPlan(plan WorktreeRetirementPlan) error {
 	if plan.ID != WorktreeRetirementPlanID(plan) {
 		return fmt.Errorf("worktree retirement plan id invalid")
 	}
-	if !ValidRetirementObjectID(plan.AuthorityTip) {
+	if !envelope.ValidFullGitObjectID(plan.AuthorityTip) {
 		return fmt.Errorf("worktree retirement plan requires full sealed authority tips")
 	}
 	if !strings.HasPrefix(plan.AuthorityRef, "refs/heads/") {
 		return fmt.Errorf("worktree retirement plan requires canonical authority/publication refs")
 	}
 	if RetirementRequiresPublication(plan.SourceProof) {
-		if !ValidRetirementObjectID(plan.PublicationTip) || !strings.HasPrefix(plan.PublicationRef, "refs/remotes/") {
+		if !envelope.ValidFullGitObjectID(plan.PublicationTip) || !strings.HasPrefix(plan.PublicationRef, "refs/remotes/") {
 			return fmt.Errorf("worktree retirement plan publication invalid")
 		}
 	} else if plan.PublicationRef != "" || plan.PublicationTip != "" {
@@ -316,7 +313,7 @@ func ValidateWorktreeRetirementPlan(plan WorktreeRetirementPlan) error {
 		if plan.Status != "review_required" || len(plan.BlockReasons) != 0 || (plan.CandidateRelation != WorktreeCandidateContained && plan.CandidateRelation != WorktreeCandidatePatchEquivalent && plan.CandidateRelation != WorktreeCandidateArchivedUnique) {
 			return fmt.Errorf("eligible worktree retirement plan has inconsistent eligibility")
 		}
-		if !ValidRetirementObjectID(plan.CandidateTip) {
+		if !envelope.ValidFullGitObjectID(plan.CandidateTip) {
 			return fmt.Errorf("eligible worktree retirement plan requires full candidate tip")
 		}
 		if err := ValidateRetirementOwnerProof(plan.OwnerProof); err != nil {

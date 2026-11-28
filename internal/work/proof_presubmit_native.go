@@ -87,7 +87,7 @@ func (s *Store) RunPresubmitProducer(ctx context.Context, request PresubmitExecu
 	if ctx == nil || produce == nil {
 		return out, fmt.Errorf("presubmit requires context and producer")
 	}
-	if request.Wait < 0 || request.Budget <= 0 || request.Budget > MaxPresubmitExecutionBudget || !presubmitFullSHA.MatchString(request.BaseRef) || request.Actor == "" || request.OutPath == "" {
+	if request.Wait < 0 || request.Budget <= 0 || request.Budget > MaxPresubmitExecutionBudget || !envelope.ValidFullGitObjectID(request.BaseRef) || request.Actor == "" || request.OutPath == "" {
 		return out, fmt.Errorf("presubmit requires exact Work, actor, full base, output and positive bounded active budget")
 	}
 	if supportErr := presubmitGroupContainmentSupported(); supportErr != nil {

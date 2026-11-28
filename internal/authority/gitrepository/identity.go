@@ -16,6 +16,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"compound/internal/envelope"
 )
 
 // Identity is stable for ordinary descendants of Ref while binding the
@@ -206,7 +208,7 @@ func lineageRootsAt(ctx context.Context, repo, ref string) ([]string, error) {
 		return nil, fmt.Errorf("repository lineage at %s has no root commit", ref)
 	}
 	for _, root := range roots {
-		if !validObjectID(root) {
+		if !envelope.ValidFullGitObjectID(root) {
 			return nil, fmt.Errorf("repository lineage contains invalid root object id %q", root)
 		}
 	}
@@ -276,18 +278,6 @@ func compactLines(value string) []string {
 		out = append(out, line)
 	}
 	return out
-}
-
-func validObjectID(value string) bool {
-	if len(value) != 40 && len(value) != 64 {
-		return false
-	}
-	for _, r := range value {
-		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
-			return false
-		}
-	}
-	return true
 }
 
 func optionalGitOutput(ctx context.Context, repo string, args ...string) (string, error) {

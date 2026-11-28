@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"compound/internal/envelope"
 )
 
 // ReferenceExpectation is one exact ref value that must remain locked while a
@@ -59,7 +61,7 @@ func PrepareReferenceTransaction(repo string, expectations []ReferenceExpectatio
 			return nil, fmt.Errorf("duplicate Git ref expectation %s", expected.Ref)
 		}
 		seen[expected.Ref] = true
-		if !validObjectID(strings.TrimSpace(expected.SHA)) {
+		if !envelope.ValidFullGitObjectID(strings.TrimSpace(expected.SHA)) {
 			return nil, fmt.Errorf("full lowercase Git object id required for %s", expected.Ref)
 		}
 		if out, err := gitCommandWithoutHooks(repo, "check-ref-format", expected.Ref).CombinedOutput(); err != nil {

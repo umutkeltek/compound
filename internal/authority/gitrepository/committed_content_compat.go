@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"compound/internal/envelope"
 )
 
 // Older Git versions lack --attr-source. Fall back only for its explicit
@@ -63,7 +65,7 @@ func committedDiffCheckOlderGit(ctx context.Context, repo, baseSHA, headSHA stri
 		return nil, err
 	}
 	base := strings.TrimSpace(string(mergeBase))
-	if !validObjectID(base) {
+	if !envelope.ValidFullGitObjectID(base) {
 		return nil, fmt.Errorf("committed diff-check merge base is not a full Git object ID")
 	}
 	return readPrivateIndex("diff", "--cached", "--check", base, "--")
