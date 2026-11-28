@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -313,7 +314,7 @@ func BuildLineage(homePath, queryID string) (LineageProjection, error) {
 		report.Found = true
 		pushEvidence(id)
 		for _, claim := range claims {
-			if containsString(rowStringSlice(claim, "evidence_refs"), id) {
+			if slices.Contains(rowStringSlice(claim, "evidence_refs"), id) {
 				pushClaim(claim)
 				if len(report.Steps) > 12 {
 					break
@@ -499,15 +500,6 @@ func firstNonEmptyString(values ...string) string {
 		}
 	}
 	return ""
-}
-
-func containsString(values []string, want string) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
-	}
-	return false
 }
 
 func firstClaimByEntity(claims []jsonRow, entity string) jsonRow {
