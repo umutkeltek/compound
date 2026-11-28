@@ -135,8 +135,8 @@ func proofAttachmentPresent(w envelope.WorkEnvelope, ref string) bool {
 
 func proofManifestBody(m ProofMemberManifest) ([]byte, string, error) {
 	if m.SchemaVersion != ProofMemberManifestSchema || !validProofWorkID(m.SourceWorkID) ||
-		!validProofDigest(m.RepositoryFingerprint) || !validLandingObjectID(m.BaseSHA) ||
-		!validLandingObjectID(m.HeadSHA) || !strings.HasPrefix(m.TargetLocalRef, "refs/heads/") ||
+		!validProofDigest(m.RepositoryFingerprint) || !envelope.ValidFullGitObjectID(m.BaseSHA) ||
+		!envelope.ValidFullGitObjectID(m.HeadSHA) || !strings.HasPrefix(m.TargetLocalRef, "refs/heads/") ||
 		len(m.Members) < 2 || len(m.Members) > 64 {
 		return nil, "", fmt.Errorf("proof manifest requires exact source, repository, base, candidate, target and 2..64 reviewed members")
 	}
@@ -144,7 +144,7 @@ func proofManifestBody(m ProofMemberManifest) ([]byte, string, error) {
 	for _, member := range m.Members {
 		if !validProofWorkID(member.WorkID) || seen[member.WorkID] || !validProofDigest(member.ContractDigest) || len(member.ReviewRefs) == 0 || len(member.ReviewRefs) > 8 ||
 			!strings.HasPrefix(member.OriginalCandidateRef, "commit:") ||
-			!validLandingObjectID(strings.TrimPrefix(member.OriginalCandidateRef, "commit:")) {
+			!envelope.ValidFullGitObjectID(strings.TrimPrefix(member.OriginalCandidateRef, "commit:")) {
 			return nil, "", fmt.Errorf("proof manifest member identity or preserved candidate is invalid")
 		}
 		seen[member.WorkID] = true

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -98,7 +99,7 @@ func ValidateRegenerationReview(review RegenerationReview) error {
 	if strings.TrimSpace(review.ProjectionID) == "" || strings.TrimSpace(review.ViewRef) == "" {
 		return fmt.Errorf("projection regeneration review projection_id and view_ref required")
 	}
-	if !reviewOneOf(review.Decision, []string{"owner_action_required", "owner_action_done", "defer", "no_action"}) {
+	if !slices.Contains([]string{"owner_action_required", "owner_action_done", "defer", "no_action"}, review.Decision) {
 		return fmt.Errorf("projection regeneration review decision must owner_action_required|owner_action_done|defer|no_action, got %q", review.Decision)
 	}
 	if strings.TrimSpace(review.Rationale) == "" {
@@ -282,13 +283,4 @@ func projectionRegenerationQueueError(err error) string {
 	}
 	msg := strings.ReplaceAll(err.Error(), "\n", " ")
 	return strings.Join(strings.Fields(msg), " ")
-}
-
-func reviewOneOf(value string, allowed []string) bool {
-	for _, candidate := range allowed {
-		if value == candidate {
-			return true
-		}
-	}
-	return false
 }

@@ -143,8 +143,14 @@ func TestHabitatCatalogClassifiesEveryKnownRootAndMakesBridgeDebtExplicit(t *tes
 		}
 	}
 	for _, entry := range entries {
-		if entry.Status == HabitatStatusBridge && (entry.CanonicalPrefix == "" || entry.RetirementCondition == "") {
-			t.Fatalf("bridge %s hides migration debt: %+v", entry.ID, entry)
+		if entry.Status == HabitatStatusBridge {
+			if entry.RetirementCondition == "" {
+				t.Fatalf("bridge %s lacks a retirement condition", entry.ID)
+			}
+			target, ok := HabitatForPath(entry.CanonicalPrefix)
+			if !ok || target.Status != HabitatStatusActive {
+				t.Fatalf("bridge %s destination %q must resolve to an active owner, got %+v", entry.ID, entry.CanonicalPrefix, target)
+			}
 		}
 		if entry.Compact && entry.Class != HabitatClassRebuildable && entry.Class != HabitatClassTransient {
 			t.Fatalf("behavior-bearing habitat is compactable: %+v", entry)

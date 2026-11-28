@@ -2,6 +2,7 @@ package authority
 
 import (
 	"compound/internal/authority/gitrepository"
+	"compound/internal/envelope"
 	"context"
 	"errors"
 	"fmt"
@@ -330,7 +331,7 @@ func BuildWorktreeRetirementPlan(ctx context.Context, req WorktreeRetirementPlan
 		}
 	}
 	plan.CandidateTip = candidateTip
-	if !validRetirementObjectID(candidateTip) {
+	if !envelope.ValidFullGitObjectID(candidateTip) {
 		block("candidate_tip_missing")
 	} else {
 		relation, relationErr := classifyRetirementCandidate(ctx, deps.Git, root, candidateTip, authorityTip, publicationTip)
@@ -384,7 +385,7 @@ func BuildWorktreeRetirementPlan(ctx context.Context, req WorktreeRetirementPlan
 	return plan, nil
 }
 func retirementBundleContainsCandidate(ctx context.Context, git WorktreeRetirementGit, repo string, proofs []WorktreeRetirementRecoveryProof, ref, tip string) (bool, error) {
-	if strings.TrimSpace(ref) == "" || !validRetirementObjectID(tip) {
+	if strings.TrimSpace(ref) == "" || !envelope.ValidFullGitObjectID(tip) {
 		return false, nil
 	}
 	for _, proof := range proofs {
@@ -496,7 +497,7 @@ func retirementResolveCommit(ctx context.Context, git WorktreeRetirementGit, rep
 	if err != nil {
 		return "", err
 	}
-	if !validRetirementObjectID(out) {
+	if !envelope.ValidFullGitObjectID(out) {
 		return "", fmt.Errorf("ref %s did not resolve to a full commit id", ref)
 	}
 	return out, nil
@@ -538,7 +539,7 @@ func parseRetirementWorktrees(raw string) ([]retirementWorktreeRecord, error) {
 	}
 	flush()
 	for _, record := range records {
-		if strings.TrimSpace(record.Path) == "" || !validRetirementObjectID(record.Head) {
+		if strings.TrimSpace(record.Path) == "" || !envelope.ValidFullGitObjectID(record.Head) {
 			return nil, fmt.Errorf("registered worktree has incomplete identity")
 		}
 	}
@@ -723,10 +724,6 @@ func containsStringValue(values []string, target string) bool {
 		}
 	}
 	return false
-}
-
-func validRetirementObjectID(value string) bool {
-	return gitrepository.ValidRetirementObjectID(value)
 }
 
 func validRetirementDigest(value string) bool {

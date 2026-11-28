@@ -3,11 +3,11 @@ package proofscope
 import (
 	"bytes"
 	"compound/internal/authority/gitrepository"
+	"compound/internal/envelope"
 	"context"
 	"errors"
 	"fmt"
 	"os/exec"
-	"regexp"
 	"strconv"
 	"strings"
 )
@@ -15,13 +15,11 @@ import (
 // MaxGoSourceBytes bounds the head Go source DeriveGit reads.
 const MaxGoSourceBytes = 256 << 20
 
-var fullSHA = regexp.MustCompile("^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
-
 // DeriveGit derives the scope from git objects in repoDir: never the worktree,
 // never COMPOUND_HOME. It returns errors and lets the caller decide.
 func DeriveGit(ctx context.Context, repoDir, baseSHA, headSHA string) (Scope, error) {
 	for _, sha := range []string{baseSHA, headSHA} {
-		if !fullSHA.MatchString(sha) {
+		if !envelope.ValidFullGitObjectID(sha) {
 			return Scope{}, fmt.Errorf("proofscope: %q is not a full commit SHA", sha)
 		}
 		out, err := gitOutput(ctx, repoDir, nil, "rev-parse", "--verify", "--quiet", sha+"^{commit}")

@@ -8,18 +8,13 @@ import { isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
 import { consoleChildEnv } from "./console-child-env.ts";
+import { resolveConsoleHome } from "./console-home.ts";
 import { buildWorkProjectIndex, catalogFromGrowth, inventoryFromJson } from "./work-project.ts";
 import type { WorkProjectIndex } from "./work-project.ts";
 
 const exec = promisify(execFile);
 
-/** Runtime home: never repo. Resolved to an absolute path ONCE at module load
- * (process start) so it is the frozen instance pin — no per-request value can
- * retarget the home a mutation writes. Mirrors instance-pin.ts's resolution;
- * the instance-pin smoke asserts the two never drift. */
-export const COMPOUND_HOME = resolve(
-  (process.env.COMPOUND_HOME ?? "").trim() || `${homedir()}/.compound`,
-);
+export const COMPOUND_HOME = resolveConsoleHome(process.env.COMPOUND_HOME).home;
 
 /** Direct private readers are retired. The legacy fallback environment cannot
  * reactivate them, so every standard consumer remains projection-only. */
@@ -242,7 +237,14 @@ type RunJsonInflightEntry = {
  */
 type ReadLane = "heavy" | "light";
 
-type ReadJob = { key: string; args: string[]; timeoutMs: number; lane: ReadLane; missing: boolean };
+type ReadJob = {
+  key: string;
+  args: string[];
+  timeoutMs: number;
+  lane: ReadLane;
+  missing: boolean;
+  start?: typeof startRunJsonInflight;
+};
 
 type RunJsonCacheGlobals = {
   cache: Map<string, RunJsonCacheEntry>;
@@ -824,9 +826,10 @@ function pumpReadQueue(): void {
     const job = queue.shift()!;
     queued.delete(job.key);
     // Never start the same read twice: a blocking caller may have started it.
-    if (runJsonInflight.has(job.key)) continue;
+    const start = job.start ?? (job.key === runJsonKey(job.args) ? startRunJsonInflight : undefined);
+    if (!start || runJsonInflight.has(job.key)) continue;
     const release = claimReadSlot(job.lane)!;
-    startRunJsonInflight(job.key, job.args, job.timeoutMs).then(release, release);
+    start(job.key, job.args, job.timeoutMs).then(release, release);
   }
 }
 
@@ -834,7 +837,7 @@ function enqueueRead(key: string, args: string[], timeoutMs: number, entry: RunJ
   const { queue, queued } = runJsonGlobals;
   if (queued.has(key) || runJsonInflight.has(key)) return;
   const missing = !entry || entry.storedAt === null;
-  const job: ReadJob = { key, args, timeoutMs, lane: readLane(entry, timeoutMs), missing };
+  const job: ReadJob = { key, args, timeoutMs, lane: readLane(entry, timeoutMs), missing, start: startRunJsonInflight };
   // Stable priority insert: missing before refresh, quick before heavy.
   const rank = jobRank(job);
   const at = queue.findIndex((queuedJob) => jobRank(queuedJob) > rank);

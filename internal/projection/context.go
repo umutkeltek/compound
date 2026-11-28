@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -77,7 +78,7 @@ func LoadContext(homePath, repoKind string) ([]ContextRecord, error) {
 		if rec.SchemaVersion != ContextRecordSchemaVersion {
 			return nil, fmt.Errorf("projection context %s schema %q, want %q", path, rec.SchemaVersion, ContextRecordSchemaVersion)
 		}
-		if containsKind(rec.RepoKinds, repoKind) {
+		if slices.Contains(rec.RepoKinds, repoKind) {
 			out = append(out, rec)
 		}
 	}
@@ -124,15 +125,6 @@ func normalizeRepoKinds(values []string) []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-func containsKind(values []string, want string) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
-	}
-	return false
 }
 
 func contextDir(homePath string) string {

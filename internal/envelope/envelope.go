@@ -1028,7 +1028,7 @@ func (e *WorkEnvelope) Validate() error {
 	v.enum("proposal_kind", e.ProposalKind, ProposalKinds, false)
 	v.req("owner", e.Owner)
 	v.req("success_predicate", e.SuccessPredicate)
-	if base := strings.TrimSpace(e.ExpectedBaseSHA); base != "" && !validFullGitObjectID(base) {
+	if base := strings.TrimSpace(e.ExpectedBaseSHA); base != "" && !ValidFullGitObjectID(base) {
 		v.addf("expected_base_sha must be a lowercase full Git object id (40 or 64 hex characters)")
 	}
 	if e.GitDelivery != nil {
@@ -1181,7 +1181,7 @@ func validateGitDeliveryContract(v *verr, contract GitDeliveryContract) {
 	if !validBoundGitRef(localRef, "refs/heads/") {
 		v.addf("git_delivery.target_local_ref must be a canonical refs/heads/* ref")
 	}
-	if !validFullGitObjectID(strings.TrimSpace(contract.ExpectedBaseSHA)) {
+	if !ValidFullGitObjectID(strings.TrimSpace(contract.ExpectedBaseSHA)) {
 		v.addf("git_delivery.expected_base_sha must be a lowercase full Git object id (40 or 64 hex characters)")
 	}
 	switch strings.TrimSpace(contract.PublicationMode) {
@@ -1215,7 +1215,7 @@ func validBoundGitRef(value, prefix string) bool {
 	return true
 }
 
-func validFullGitObjectID(value string) bool {
+func ValidFullGitObjectID(value string) bool {
 	if len(value) != 40 && len(value) != 64 {
 		return false
 	}

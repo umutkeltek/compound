@@ -128,7 +128,7 @@ func (s *Store) SetAsideBegin(opts SetAsideBeginOptions, now time.Time) (SetAsid
 	repoPath := strings.TrimSpace(contract.TargetWorktreeRoot)
 	expectedBase := strings.TrimSpace(contract.ExpectedBaseSHA)
 
-	if !validLandingObjectID(candidate) {
+	if !envelope.ValidFullGitObjectID(candidate) {
 		return SetAsideRecord{}, fmt.Errorf("set-aside begin: --candidate %q must be a full lowercase Git object id (40 or 64 hex characters)", candidate)
 	}
 	if _, err := setAsideGit(repoPath, "rev-parse", "--verify", "--quiet", candidate+"^{commit}"); err != nil {

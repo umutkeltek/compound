@@ -1,7 +1,7 @@
 import { arr, num, runJson, str, type Json, type ProjectionStatus } from "@/lib/compound";
 import type { AttentionReport } from "@/lib/attention";
 import { buildDecideGroups, type DecideGroup } from "@/lib/decide-model";
-import { areaOf, groupsForBand } from "@/lib/review-data";
+import { areaOf, groupsForBand, reviewGroupCreatedAt, reviewGroupSample, reviewItemIndex } from "@/lib/review-data";
 
 /**
  * Routing & cost server model. The screen answers ONE question — "is routing
@@ -143,54 +143,6 @@ export async function getRouteTraffic(): Promise<RouteTrafficReport | null> {
   };
 }
 
-/* ---------- promotion band (attention + reviews → decide-model) ----------
- * Ports the minimal glue from app/reviews/page.tsx (buildItemIndex /
- * sampleForGroup / orderByAttention) so route promotion/remorse groups build
- * into the exact same DecideGroup shape the Decide queue renders — the
- * judgment (which act, in what mode) stays in decide-model, never here.
- */
-
-function buildItemIndex(reviews: Json | null): Map<string, Json> {
-  const map = new Map<string, Json>();
-  for (const item of arr(reviews?.items)) {
-    const id = str(item.id) || str(item.review_id);
-    if (id) map.set(id, item);
-  }
-  return map;
-}
-
-function groupCreatedAt(group: Json, itemByID: Map<string, Json>): string {
-  const sample = group.sample;
-  const sampleCreated = sample && typeof sample === "object" ? str((sample as Json).created_at) : "";
-  if (sampleCreated) return sampleCreated;
-  let min = "";
-  for (const id of arr(group.item_ids).map(String)) {
-    const created = str(itemByID.get(id)?.created_at);
-    if (created && (!min || created < min)) min = created;
-  }
-  return min || str(group.created_at);
-}
-
-function sampleForGroup(group: Json, itemByID: Map<string, Json>): Json {
-  const sample = group.sample;
-  if (sample && typeof sample === "object") return sample as Json;
-  for (const id of arr(group.item_ids).map(String)) {
-    const item = itemByID.get(id);
-    if (item) return item;
-  }
-  return {
-    id: str(group.key),
-    area: areaOf(group),
-    readiness: str(group.readiness),
-    status: str(group.status),
-    next_action: str(group.operator_summary),
-    operator_summary: str(group.operator_summary),
-    operator_unlock: str(group.operator_unlock),
-    group_key: str(group.key),
-    evidence_refs: arr(group.evidence_refs),
-  };
-}
-
 function orderByAttention(groups: Json[], attention: AttentionReport | null, itemByID: Map<string, Json>): Json[] {
   const rankByKey = new Map<string, number>();
   const rankByArea = new Map<string, number>();
@@ -210,8 +162,8 @@ function orderByAttention(groups: Json[], attention: AttentionReport | null, ite
     .map((group, index) => ({ group, index, rank: rankOf(group) }))
     .sort((a, b) => {
       if (a.rank !== b.rank) return a.rank - b.rank;
-      const ageA = groupCreatedAt(a.group, itemByID) || "9999";
-      const ageB = groupCreatedAt(b.group, itemByID) || "9999";
+      const ageA = reviewGroupCreatedAt(a.group, itemByID) || "9999";
+      const ageB = reviewGroupCreatedAt(b.group, itemByID) || "9999";
       if (ageA !== ageB) return ageA.localeCompare(ageB);
       return a.index - b.index;
     })
@@ -239,7 +191,7 @@ function buildBand(
 ): DecideGroup[] {
   const routeGroups = groupsForBand(reviews, band, attention).filter((g) => isRouteArea(areaOf(g)));
   const ordered = orderByAttention(routeGroups, attention, itemByID);
-  return buildDecideGroups(ordered, itemByID, attention, (g) => sampleForGroup(g, itemByID), projectionStatus).filter((g) =>
+  return buildDecideGroups(ordered, itemByID, attention, (g) => reviewGroupSample(g, itemByID), projectionStatus).filter((g) =>
     isRouteArea(g.area),
   );
 }
@@ -249,7 +201,7 @@ export function buildRoutePromotionModel(
   attention: AttentionReport | null,
   projectionStatus?: ProjectionStatus,
 ): RoutePromotionModel {
-  const itemByID = buildItemIndex(reviews);
+  const itemByID = reviewItemIndex(reviews);
   const needsYou = buildBand("needs_you", reviews, attention, itemByID, projectionStatus);
   const watching = buildBand("watching", reviews, attention, itemByID, projectionStatus);
 

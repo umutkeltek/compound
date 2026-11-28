@@ -130,14 +130,14 @@ func (s *Store) SalvagePlan(workID string, opts SalvagePlanOptions, now time.Tim
 	if err != nil {
 		return SalvagePlan{}, fmt.Errorf("resolve target branch %s: %w", targetRef, err)
 	}
-	if !validLandingObjectID(targetSHA) {
+	if !envelope.ValidFullGitObjectID(targetSHA) {
 		return SalvagePlan{}, fmt.Errorf("target branch %s did not resolve to a full Git object id", targetRef)
 	}
 	branchSHA, err := runSalvageGitOutput(repoPath, "rev-parse", "--verify", branch+"^{commit}")
 	if err != nil {
 		return SalvagePlan{}, fmt.Errorf("branch %s does not resolve in %s: %w", branch, repoPath, err)
 	}
-	if !validLandingObjectID(branchSHA) {
+	if !envelope.ValidFullGitObjectID(branchSHA) {
 		return SalvagePlan{}, fmt.Errorf("branch %s did not resolve to a full Git object id", branch)
 	}
 
@@ -145,7 +145,7 @@ func (s *Store) SalvagePlan(workID string, opts SalvagePlanOptions, now time.Tim
 	if err != nil {
 		return SalvagePlan{}, fmt.Errorf("compute merge-base of %s and %s: %w", targetRef, branch, err)
 	}
-	if !validLandingObjectID(mergeBase) {
+	if !envelope.ValidFullGitObjectID(mergeBase) {
 		return SalvagePlan{}, fmt.Errorf("merge-base of %s and %s did not resolve to a full Git object id", targetRef, branch)
 	}
 

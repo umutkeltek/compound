@@ -12,6 +12,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"compound/internal/envelope"
 )
 
 // WorktreeInventorySchemaVersion versions the read-only worktree inventory
@@ -1068,7 +1070,7 @@ func worktreeUnlandedCount(ctx context.Context, git WorktreeRetirementGit, root,
 			return 0, 0, fmt.Errorf("read merge ancestry: %w", mergeErr)
 		}
 		if merge := strings.TrimSpace(merges); merge != "" {
-			if !validRetirementObjectID(merge) {
+			if !envelope.ValidFullGitObjectID(merge) {
 				return 0, 0, fmt.Errorf("invalid merge ancestry result")
 			}
 			return 0, landed, fmt.Errorf("uncontained merge %s requires exact containment; patch IDs omit merge resolutions", merge)

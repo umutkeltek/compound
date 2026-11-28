@@ -250,6 +250,9 @@ async function scopedEvidenceCases() {
   // The opened decision's own read, when it is old too, is refused the same way.
   const ownItems = new Map([["scr_a", item("scr_a")], ["scr_b", item("scr_b")]]);
   const own = (status) => ({ key: "scr|a", status, group: groups[0], itemByID: ownItems, generatedAt: new Date().toISOString(), source: "compound reviews --json --area source-control-cleanup", checking: false });
+  const [missingOwn] = build("live", { ...own("live"), itemByID: new Map() });
+  assert.equal(missingOwn.sampleId, groups[0].key, "a missing scoped member must not borrow the list sample");
+  assert.equal(offered(missingOwn), false, "a missing scoped member must not enable the list action");
   const staleOwn = build("stale", own("stale"));
   assert.equal(offered(staleOwn[0]), false, "a stale scoped read never offers the action");
 

@@ -8,7 +8,10 @@
 // internal, so nothing can create an import cycle through it.
 package candidates
 
-import "sort"
+import (
+	"slices"
+	"sort"
+)
 
 // Kind is a typed candidate kind. These are the ONLY values that may key an inbox path — a Kind
 // keys a filesystem directory, so an unknown kind must never reach disk (path-traversal guard).
@@ -54,16 +57,13 @@ const (
 )
 
 // PromotionBases is the allowlist; an empty or unknown basis means "no basis" (parks in live mode).
-var PromotionBases = []string{BasisExplicitConfirmation, BasisCuratedPage, BasisDecisionRecord, BasisRuntimeProof, BasisTrustedDeterministic}
+func PromotionBases() []string {
+	return []string{BasisExplicitConfirmation, BasisCuratedPage, BasisDecisionRecord, BasisRuntimeProof, BasisTrustedDeterministic}
+}
 
-// ValidBasis reports whether s is a recognized promotion basis.
-func ValidBasis(s string) bool {
-	for _, b := range PromotionBases {
-		if b == s {
-			return true
-		}
-	}
-	return false
+// ValidBasis reports whether the supplied basis is recognized.
+func ValidBasis(basis string) bool {
+	return slices.Contains(PromotionBases(), basis)
 }
 
 // Spec is everything the kernel needs to know about one candidate kind: where it lands, which
@@ -106,7 +106,11 @@ func InboxDir(k Kind) string {
 func Known(k Kind) bool { _, ok := specs[k]; return ok }
 
 // SpecFor returns the full spec and whether it exists.
-func SpecFor(k Kind) (Spec, bool) { s, ok := specs[k]; return s, ok }
+func SpecFor(k Kind) (Spec, bool) {
+	spec, ok := specs[k]
+	spec.Verdicts = slices.Clone(spec.Verdicts)
+	return spec, ok
+}
 
 // AllInboxDirs returns every canonical inbox directory, sorted (for HabitatCatalog to create).
 func AllInboxDirs() []string {

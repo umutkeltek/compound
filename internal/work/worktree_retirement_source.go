@@ -104,7 +104,7 @@ func latestWorktreeRetirementCommit(refs []string) (string, string, error) {
 			continue
 		}
 		sha := strings.TrimPrefix(refs[i], "commit:")
-		if !gitrepository.ValidRetirementObjectID(sha) {
+		if !envelope.ValidFullGitObjectID(sha) {
 			return "", "", fmt.Errorf("source work latest commit artifact malformed")
 		}
 		return refs[i], sha, nil

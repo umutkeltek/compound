@@ -15,7 +15,7 @@ import { workTitle } from "@/lib/work-title";
 import { DECIDE_ANSWERED_ANCHOR, DECIDE_SET_ASIDE_ANCHOR, decideAnsweredHref, workItemHref, workListHref } from "@/lib/links";
 import { decisionKindWords } from "@/lib/decision-registry";
 import { ATTENTION_SOURCED_GENERIC_AREAS } from "@/lib/generic-actions";
-import { areaOf, bandOf, enrichAttentionGroups, externalReviewRows, groupsForBand } from "@/lib/review-data";
+import { areaOf, bandOf, enrichAttentionGroups, externalReviewRows, groupsForBand, reviewGroupCreatedAt, reviewGroupSample, reviewItemIndex } from "@/lib/review-data";
 import { plainArea, plainText, TERMS } from "@/lib/plain-words";
 
 export const dynamic = "force-dynamic";
@@ -50,54 +50,6 @@ function FiledRow({ item, filed }: { item: Json; filed: ReturnType<typeof filedO
       </span>
     </li>
   );
-}
-
-/* ---------- item index + sample resolution (unchanged data contract) ----------
- * The Decide page renders the SAME ordered needs-you group set as
- * `compound attention --json`. Reviews only enrich those identities with item
- * detail. Phase 3b only changes how those groups are PRESENTED and ACTED on
- * (kit cards, honest batch modes, keyboard triage) — not which groups show.
- */
-
-function buildItemIndex(reviews: Json | null): Map<string, Json> {
-  const map = new Map<string, Json>();
-  for (const item of arr(reviews?.items)) {
-    const id = str(item.id) || str(item.review_id);
-    if (id) map.set(id, item);
-  }
-  return map;
-}
-
-function sampleForGroup(group: Json, itemByID: Map<string, Json>): Json {
-  const sample = group.sample;
-  if (sample && typeof sample === "object") return sample as Json;
-  for (const id of arr(group.item_ids).map(String)) {
-    const item = itemByID.get(id);
-    if (item) return item;
-  }
-  return {
-    id: str(group.key),
-    area: areaOf(group),
-    readiness: str(group.readiness),
-    status: str(group.status),
-    next_action: str(group.operator_summary),
-    operator_summary: str(group.operator_summary),
-    operator_unlock: str(group.operator_unlock),
-    group_key: str(group.key),
-    evidence_refs: arr(group.evidence_refs),
-  };
-}
-
-function groupCreatedAt(group: Json, itemByID: Map<string, Json>): string {
-  const sample = group.sample;
-  const sampleCreated = sample && typeof sample === "object" ? str((sample as Json).created_at) : "";
-  if (sampleCreated) return sampleCreated;
-  let min = "";
-  for (const id of arr(group.item_ids).map(String)) {
-    const created = str(itemByID.get(id)?.created_at);
-    if (created && (!min || created < min)) min = created;
-  }
-  return min || str(group.created_at);
 }
 
 /* ---------- send the browser only what it shows ----------
@@ -145,7 +97,7 @@ async function scopedEvidence(
       key: group.key,
       status: read.status as ProjectionStatus,
       group: enriched ?? null,
-      itemByID: buildItemIndex(read.value),
+      itemByID: reviewItemIndex(read.value),
       generatedAt: read.generatedAt ?? read.lastGoodAt ?? "",
       source: read.source,
       checking,
@@ -207,7 +159,7 @@ export default async function Decide({
   const reviews = reviewsRead.value;
   const { read: attentionRead, report: attention } = attentionProjection;
   const waiting = waitingOnYou(attention);
-  const itemByID = buildItemIndex(reviews);
+  const itemByID = reviewItemIndex(reviews);
   // No live decision button: a paired browser is a connection, not proof that a
   // click is the operator's, so readiness is the shared projection-only
   // conjunction (scripts/mutation-readiness-consumers-smoke.mjs).
@@ -233,7 +185,7 @@ export default async function Decide({
     orderedGroups,
     itemByID,
     attention,
-    (g) => sampleForGroup(g, itemByID),
+    (g) => reviewGroupSample(g, itemByID),
     attentionRead.status === "loading" ? "unreachable" : attentionRead.status,
     scoped?.evidence ?? null,
   );
@@ -265,7 +217,7 @@ export default async function Decide({
       area: areaOf(row),
       ...watchingOf(row),
       count: num(row.count) || arr(row.item_ids).length || 1,
-      createdAt: groupCreatedAt(row, itemByID),
+      createdAt: reviewGroupCreatedAt(row, itemByID),
     }))
     .sort((a, b) => (a.createdAt || "9999").localeCompare(b.createdAt || "9999"));
 
