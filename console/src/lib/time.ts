@@ -2,8 +2,7 @@
  * Pure, client-safe time helpers. Extracted from `@/lib/compound` (which pulls
  * in node:child_process/fs and therefore cannot be imported by a client
  * component) so the kit — FreshnessChip et al. — can render relative times in
- * both server and client bundles. `@/lib/compound` re-exports these so every
- * existing `import { ago, toDate } from "@/lib/compound"` keeps working.
+ * both server and client bundles.
  */
 
 function fromEpoch(n: number): Date {
@@ -32,4 +31,13 @@ export function ago(value: unknown): string {
   if (seconds < 90 * 60) return `${Math.round(seconds / 60)}m ago`;
   if (seconds < 36 * 3600) return `${Math.round(seconds / 3600)}h ago`;
   return `${Math.round(seconds / 86400)}d ago`;
+}
+
+export function plainAge(ms: number): string {
+  if (ms < 60_000) return "just now";
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `${hours} h ago`;
+  return `${Math.floor(hours / 24)} days ago`;
 }

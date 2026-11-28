@@ -10,6 +10,33 @@ import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { FreshnessChip } from "../src/components/kit/FreshnessChip.tsx";
+import { plainAge, ReadFailedBanner } from "../src/components/kit/ReadState.tsx";
+
+const realNow = Date.now;
+const fixedNow = realNow();
+try {
+  Date.now = () => fixedNow;
+  for (const [age, expected] of [
+    [-1, "just now"], [59_999, "just now"], [60_000, "1 min ago"],
+    [3_599_999, "59 min ago"], [3_600_000, "1 h ago"],
+    [172_799_999, "47 h ago"], [172_800_000, "2 days ago"],
+  ]) {
+    assert.equal(plainAge(age), expected);
+    const generatedAt = new Date(fixedNow - age).toISOString();
+    const chip = renderToStaticMarkup(createElement(FreshnessChip, { generatedAt }));
+    assert.ok(chip.includes(`updated ${expected}`), chip);
+  }
+  assert.match(renderToStaticMarkup(createElement(FreshnessChip)), /age unknown/);
+  const read = { status: "stale", error: "Fixture read failed", ageMs: 172_800_000 };
+  const banner = renderToStaticMarkup(createElement(ReadFailedBanner, { read, label: "fixture" }));
+  assert.match(banner, /Last good copy is from earlier \(2 days ago\)/);
+} finally {
+  Date.now = realNow;
+}
+
 const scratch = await mkdtemp(join(tmpdir(), "compound-read-queue-"));
 const bin = join(scratch, "compound-stub");
 const state = join(scratch, "state");
@@ -91,8 +118,6 @@ try {
   assert.equal((await api.readProjection(["alpha", "--json"], { timeoutMs: HEAVY })).queued, false, "a running read is not queued");
   assert.ok(waiting.some((read) => read.queued === true && read.updating === true), "a read behind the two running ones is queued, not running");
   {
-    const { createElement } = await import("react");
-    const { renderToStaticMarkup } = await import("react-dom/server");
     const { ReadChip, ReadNotice } = await import("../src/components/kit/ReadState.tsx");
     const queuedRead = waiting.find((read) => read.queued);
     const chip = renderToStaticMarkup(createElement(ReadChip, { read: queuedRead }));

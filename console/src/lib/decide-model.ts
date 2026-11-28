@@ -1,6 +1,6 @@
 import { arr, num, reviewCommand, str, type Json, type ProjectionStatus } from "@/lib/compound";
 import { parseActionAuthorityBundle } from "@/lib/action-authority";
-import { ago, toDate } from "@/lib/time";
+import { ago, plainAge, toDate } from "@/lib/time";
 import type { AttentionReport } from "@/lib/attention";
 import { decisionKindWords, recommendationSaysDone, recommendedOptionWords, type DecisionEffectKind, type DecisionOption, type FieldSpec, specFor } from "@/lib/decision-registry";
 import { humanizeProductId } from "@/lib/app-identity";
@@ -12,7 +12,6 @@ import { timestampMs } from "@/lib/work-state";
 import { genericActionEffectKind, genericActionProjectionEligible, genericActionRevision, reviewResolutionRevision, OPERATOR_INPUTS } from "@/lib/generic-actions";
 import { areaPlain } from "@/lib/glossary";
 import { areaOf, findReviewSample, reviewGroupCreatedAt } from "@/lib/review-data";
-import { plainAge } from "@/components/kit/ReadState";
 import type { DecisionStanding } from "@/lib/plain-words";
 import type { WorkProjectIndex } from "@/lib/work-project";
 import type { AuthorityFace, ObjectFace } from "@/representation";

@@ -1,3 +1,5 @@
+import { plainAge } from "@/lib/time";
+
 /**
  * Every card declares provenance (DESIGN.md §3/§7.8): dot + mono label,
  * `title` = source command. The label is always the plain age of the copy
@@ -18,16 +20,6 @@ function ageMs(generatedAt: string | undefined): number | null {
   const t = new Date(generatedAt).getTime();
   if (Number.isNaN(t)) return null;
   return Math.max(0, Date.now() - t);
-}
-
-/** "just now", "3 min ago", "2 h ago", "3 days ago". */
-function plainAge(ms: number): string {
-  if (ms < 60_000) return "just now";
-  const minutes = Math.floor(ms / 60_000);
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 48) return `${hours} h ago`;
-  return `${Math.floor(hours / 24)} days ago`;
 }
 
 const DOT_TONE: Record<FreshnessStatus, string> = {
