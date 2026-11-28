@@ -59,6 +59,11 @@ const HEAVY = 180_000;
 
 try {
   const api = await import("../src/lib/compound.ts");
+  process.env.COMPOUND_HOME = join(scratch, "pin-home");
+  const { INSTANCE_PIN } = await import("../src/lib/instance-pin.ts");
+  assert.equal(INSTANCE_PIN.home, process.env.COMPOUND_HOME, "loading the reader must not initialize the mutation pin");
+  assert.equal(api.COMPOUND_HOME, join(scratch, "home-a"));
+  process.env.COMPOUND_HOME = api.COMPOUND_HOME;
 
   // 1. A missing value returns at once as "loading" and its read starts.
   const started = performance.now();

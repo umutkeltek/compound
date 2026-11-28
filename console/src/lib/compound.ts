@@ -8,18 +8,13 @@ import { isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
 import { consoleChildEnv } from "./console-child-env.ts";
+import { resolveConsoleHome } from "./console-home.ts";
 import { buildWorkProjectIndex, catalogFromGrowth, inventoryFromJson } from "./work-project.ts";
 import type { WorkProjectIndex } from "./work-project.ts";
 
 const exec = promisify(execFile);
 
-/** Runtime home: never repo. Resolved to an absolute path ONCE at module load
- * (process start) so it is the frozen instance pin — no per-request value can
- * retarget the home a mutation writes. Mirrors instance-pin.ts's resolution;
- * the instance-pin smoke asserts the two never drift. */
-export const COMPOUND_HOME = resolve(
-  (process.env.COMPOUND_HOME ?? "").trim() || `${homedir()}/.compound`,
-);
+export const COMPOUND_HOME = resolveConsoleHome(process.env.COMPOUND_HOME).home;
 
 /** Direct private readers are retired. The legacy fallback environment cannot
  * reactivate them, so every standard consumer remains projection-only. */

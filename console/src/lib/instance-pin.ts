@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { homedir } from "node:os";
-import { basename, resolve } from "node:path";
+import { basename } from "node:path";
+import { resolveConsoleHome } from "./console-home.ts";
 
 /**
  * Instance pin — the ONE COMPOUND_HOME a console server process is bound to,
@@ -17,12 +17,7 @@ import { basename, resolve } from "node:path";
  *      otherwise write the canonical home the operator never selected.
  *   2. `home` is absolute (resolved once), so two spellings of the same path
  *      cannot be confused and the badge/exec always agree on one identity.
- *
- * Node builtins only: this module is imported by the `node --experimental-strip-
- * types` console smokes, which cannot resolve local extensionless TS imports.
  */
-
-const HOME_ENV = "COMPOUND_HOME";
 
 export type InstancePin = {
   /** Absolute path of the bound home. */
@@ -50,9 +45,7 @@ export type ConsoleMutationReadiness = {
  * (pinned / unpinned) without reloading the module.
  */
 export function computeInstancePin(env: NodeJS.ProcessEnv = process.env): InstancePin {
-  const raw = (env[HOME_ENV] ?? "").trim();
-  const explicit = raw.length > 0;
-  const home = resolve(explicit ? raw : `${homedir()}/.compound`);
+  const { home, explicit } = resolveConsoleHome(env.COMPOUND_HOME);
   const homeHash = createHash("sha256").update(home).digest("hex").slice(0, 7);
   const rawBuildKind = (env.COMPOUND_CONSOLE_BUILD_KIND ?? "").trim();
   const buildKind = rawBuildKind === "development" || rawBuildKind === "production" ? rawBuildKind : "unknown";
