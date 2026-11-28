@@ -3,6 +3,7 @@ package panel
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -222,19 +223,32 @@ func TestGatewayCallerMalformedJSONBody(t *testing.T) {
 	}
 }
 
-func TestGatewayCallerContextTimeout(t *testing.T) {
-	started := make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		close(started)
-		time.Sleep(100 * time.Millisecond)
-	}))
-	defer server.Close()
+type gatewayDeadlineTransport struct {
+	wantDeadline time.Time
+	received     bool
+}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+func (tr *gatewayDeadlineTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	tr.received = true
+	if req.Body != nil {
+		defer req.Body.Close()
+	}
+	deadline, ok := req.Context().Deadline()
+	if !ok || !deadline.Equal(tr.wantDeadline) {
+		return nil, errors.New("request did not inherit the caller deadline")
+	}
+	<-req.Context().Done()
+	return nil, req.Context().Err()
+}
+
+func TestGatewayCallerContextTimeout(t *testing.T) {
+	deadline := time.Now().Add(10 * time.Millisecond)
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
-	_, err := (GatewayCaller{BaseURL: server.URL, HTTPClient: server.Client()}).Call(ctx, CallRequest{Lane: LaneRef{ModelID: "model"}})
-	<-started
-	if err == nil {
-		t.Fatalf("expected context timeout error")
+	transport := &gatewayDeadlineTransport{wantDeadline: deadline}
+	caller := GatewayCaller{BaseURL: "https://gateway.invalid", HTTPClient: &http.Client{Transport: transport}}
+	_, err := caller.Call(ctx, CallRequest{Lane: LaneRef{ModelID: "model"}})
+	if !transport.received || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("request received = %t, error = %v, want the caller deadline to expire during the request", transport.received, err)
 	}
 }
