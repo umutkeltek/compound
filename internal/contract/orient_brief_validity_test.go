@@ -56,6 +56,15 @@ func recordVerdict(t *testing.T, ledger, note, status string, replacedBy []strin
 	return rec
 }
 
+func recordChecked(t *testing.T, ledger, note, status string, replacedBy []string, nowTrue, since string, at time.Time) NoteValidityRecord {
+	t.Helper()
+	rec, err := MarkNoteVerdict(ledger, NoteMark{Note: note, Status: status, ReplacedBy: replacedBy, NowTrue: nowTrue, Since: since, By: "agent:test", Evidence: "read the real file"}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rec
+}
+
 var validityTestInput = Input{Cwd: "/nonexistent/checkout", Task: "prepare the next Acme release"}
 
 func validityBrief(home string) string {
@@ -139,7 +148,7 @@ func TestReplacedNoteServesItsReplacementInItsPlace(t *testing.T) {
 		t.Fatalf("fixture: the old note matches by words, the new one does not:\n%s", before)
 	}
 	setValiditySection(t, home, "  min_confidence: 0.8\n")
-	recordVerdict(t, defaultLedger(home), filepath.Join(notes, "acme-release-steps.md"), NoteStatusReplaced, []string{filepath.Join(notes, "shipping-checklist-v2.md")}, "one script does every step", "2026-02-20", briefTestNow.Add(-time.Hour))
+	recordChecked(t, defaultLedger(home), filepath.Join(notes, "acme-release-steps.md"), NoteStatusReplaced, []string{filepath.Join(notes, "shipping-checklist-v2.md")}, "one script does every step", "2026-02-20", briefTestNow.Add(-time.Hour))
 	out := validityBrief(home)
 	if strings.Contains(out, "acme-release-steps.md") {
 		t.Fatalf("the replaced note must not be served:\n%s", out)
@@ -183,7 +192,7 @@ func TestReplacementAlreadyChosenGivesThePlaceToTheNextRankedNote(t *testing.T) 
 		}
 	}
 	setValiditySection(t, home, "  min_confidence: 0.8\n")
-	recordVerdict(t, defaultLedger(home), filepath.Join(notes, old+".md"), NoteStatusReplaced, []string{filepath.Join(notes, replacement+".md")}, "", "", briefTestNow.Add(-time.Hour))
+	recordChecked(t, defaultLedger(home), filepath.Join(notes, old+".md"), NoteStatusReplaced, []string{filepath.Join(notes, replacement+".md")}, "", "", briefTestNow.Add(-time.Hour))
 	out := validityBrief(home)
 	if strings.Contains(out, old+".md") || strings.Count(out, replacement+".md: ") != 1 || !strings.Contains(out, reserve+".md: ") {
 		t.Fatalf("old %s gone, %s once, the next ranked %s in:\n%s", old, replacement, reserve, out)
@@ -273,13 +282,13 @@ func TestReplacementChainsResolveAndALoopStopsWithAMarker(t *testing.T) {
 	writeNote(t, notes, "shipping-script-v3.md", "shipping-script-v3", "the shipping script now runs in the build server", "v3")
 	setValiditySection(t, home, "  min_confidence: 0.8\n")
 	a, b, c := filepath.Join(notes, "acme-release-steps.md"), filepath.Join(notes, "shipping-checklist-v2.md"), filepath.Join(notes, "shipping-script-v3.md")
-	recordVerdict(t, defaultLedger(home), a, NoteStatusReplaced, []string{b}, "", "", briefTestNow.Add(-3*time.Hour))
-	recordVerdict(t, defaultLedger(home), b, NoteStatusReplaced, []string{c}, "", "", briefTestNow.Add(-2*time.Hour))
+	recordChecked(t, defaultLedger(home), a, NoteStatusReplaced, []string{b}, "", "", briefTestNow.Add(-3*time.Hour))
+	recordChecked(t, defaultLedger(home), b, NoteStatusReplaced, []string{c}, "", "", briefTestNow.Add(-2*time.Hour))
 	out := validityBrief(home)
 	if strings.Contains(out, "acme-release-steps.md") || strings.Contains(out, "shipping-checklist-v2.md") || !strings.Contains(out, "- shipping-script-v3.md: the shipping script") {
 		t.Fatalf("A -> B -> C serves C:\n%s", out)
 	}
-	recordVerdict(t, defaultLedger(home), b, NoteStatusReplaced, []string{a}, "", "", briefTestNow.Add(-time.Hour))
+	recordChecked(t, defaultLedger(home), b, NoteStatusReplaced, []string{a}, "", "", briefTestNow.Add(-time.Hour))
 	done := make(chan string, 1)
 	go func() { done <- validityBrief(home) }()
 	select {
@@ -287,7 +296,7 @@ func TestReplacementChainsResolveAndALoopStopsWithAMarker(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("a replacement loop must not hang the brief")
 	}
-	if !strings.Contains(out, "- acme-release-steps.md: [OUT OF DATE] acme release steps") {
+	if !strings.Contains(out, "- acme-release-steps.md: [OUT OF DATE (checked)] acme release steps") {
 		t.Fatalf("A -> B -> A stops and serves A with a marker:\n%s", out)
 	}
 }

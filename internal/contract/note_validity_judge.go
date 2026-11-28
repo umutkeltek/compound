@@ -250,7 +250,7 @@ func RunNoteValidityJudge(ctx context.Context, opts NoteValidityJudgeOptions) (N
 		job := judgeJob{note: n, hash: hash, candidates: judgeCandidates(n, all, index, v.candidateLimit()), missing: missingNotePaths(n.path, opts.RepoRoot)}
 		job.candHash = candidatesHash(job.candidates, job.missing)
 		if prev, ok := ledger.NewestForHash(n.path, hash); ok {
-			if prev.UndoOf != "" {
+			if prev.UndoOf != "" || prev.Basis == NoteBasisChecked {
 				report.Pinned++
 				continue
 			}
@@ -807,6 +807,17 @@ func combineNoteVotes(rec *NoteValidityRecord, votes []NoteValidityVote, min flo
 	case sure && (a.Status == NoteStatusPartly || a.Status == NoteStatusReplaced) && (b.Status == NoteStatusPartly || b.Status == NoteStatusReplaced):
 		rec.Status = NoteStatusPartly
 	default:
+		if noteStatusCorrects(a.Status) && noteStatusCorrects(b.Status) {
+			rec.Status = NoteStatusCheck
+			best, other := a, b
+			if b.Confidence > a.Confidence {
+				best, other = b, a
+			}
+			rec.NowTrue = best.NowTrue
+			if rec.NowTrue == "" {
+				rec.NowTrue = other.NowTrue
+			}
+		}
 		return
 	}
 	inB := map[string]bool{}

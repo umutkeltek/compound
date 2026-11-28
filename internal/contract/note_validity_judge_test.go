@@ -180,8 +180,8 @@ func TestTwoJudgesAgreeingRecordAReplacementTheBriefFollows(t *testing.T) {
 		}
 	}
 	out := RenderOrientBrief(OrientBriefInput{HomePath: f.home, Input: validityTestInput, Pack: briefTestPack(), Now: briefTestNow})
-	if strings.Contains(out, "acme-release-steps.md") || !strings.Contains(out, "acme-release-script.md: the acme release now runs from one script") {
-		t.Fatalf("brief follows the verdict:\n%s", out)
+	if !strings.Contains(out, "- acme-release-steps.md: [OUT OF DATE since 2026-02-20, see acme-release-script.md] ") {
+		t.Fatalf("a judged verdict marks the note and points at the newer one; it never hides the note:\n%s", out)
 	}
 }
 
@@ -216,10 +216,12 @@ func TestCombineNoteVotesNeedsBothJudgesSure(t *testing.T) {
 		want string
 	}{
 		{vote(NoteStatusReplaced, 0.9), vote(NoteStatusReplaced, 0.85), NoteStatusReplaced},
-		{vote(NoteStatusReplaced, 0.9), vote(NoteStatusReplaced, 0.7), NoteStatusUnknown},
+		{vote(NoteStatusReplaced, 0.9), vote(NoteStatusReplaced, 0.7), NoteStatusCheck},
 		{vote(NoteStatusEnded, 0.9), vote(NoteStatusEnded, 0.9), NoteStatusEnded},
 		{vote(NoteStatusPartly, 0.9), vote(NoteStatusReplaced, 0.9), NoteStatusPartly},
-		{vote(NoteStatusEnded, 0.9), vote(NoteStatusReplaced, 0.9), NoteStatusUnknown},
+		{vote(NoteStatusEnded, 0.9), vote(NoteStatusReplaced, 0.9), NoteStatusCheck},
+		{vote(NoteStatusPartly, 0.5), vote(NoteStatusPartly, 0.6), NoteStatusCheck},
+		{vote(NoteStatusPartly, 0.99), vote(NoteStatusCurrent, 0.1), NoteStatusUnknown},
 		{vote(NoteStatusCurrent, 0.2), vote(NoteStatusCurrent, 0.3), NoteStatusCurrent},
 		{vote(NoteStatusReplaced, 0.99), vote(NoteStatusCurrent, 0.99), NoteStatusUnknown},
 		{vote(NoteStatusReplaced, 0.99), NoteValidityVote{Status: NoteStatusUnknown, Error: "judge unavailable"}, NoteStatusUnknown},

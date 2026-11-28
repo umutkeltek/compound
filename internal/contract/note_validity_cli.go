@@ -16,9 +16,9 @@ import (
 )
 
 const (
-	noteValidityUsage       = "usage: compound memory note-validity <judge|show|undo> (verdicts on whether a memory note is still true; see each verb's --help)"
-	noteValidityJudgeUsage  = "usage: compound memory note-validity judge [--limit N] [--note PATH] [--older-than DAYS] [--ledger DIR] [--dry-run] [--json] (two judges from two companies; only two sure, agreeing judges record replaced, partly or ended)"
-	noteValidityShowUsage   = "usage: compound memory note-validity show [--status current|replaced|partly|ended|unknown|changed] [--note PATH] [--ledger DIR] [--json]"
+	noteValidityUsage       = "usage: compound memory note-validity <judge|show|mark|undo> (verdicts on whether a memory note is still true; see each verb's --help)"
+	noteValidityJudgeUsage  = "usage: compound memory note-validity judge [--limit N] [--note PATH] [--older-than DAYS] [--ledger DIR] [--dry-run] [--json] (two judges from two companies; two sure, agreeing judges record replaced, partly or ended; two judges that both doubt the note record check; a judged verdict only marks the note in the brief)"
+	noteValidityShowUsage   = "usage: compound memory note-validity show [--status current|replaced|partly|ended|check|unknown|changed] [--note PATH] [--ledger DIR] [--json]"
 	noteValidityUndoUsage   = "usage: compound memory note-validity undo <note path> --by ACTOR --reason TEXT [--ledger DIR] (pins the note current until it changes)"
 	MemoryChangesUsage      = "usage: compound memory changes --since <RFC3339|Nd|Nh> [--kinds notes,verdicts,facts] [--limit N] [--offset N] [--json] (read-only: corrections first, then new or changed notes)"
 	memoryChangesLineMax    = 200
@@ -94,6 +94,8 @@ func RunMemoryValidityCLI(homePath string, args []string, stdout, stderr io.Writ
 		return runNoteShowCLI(homePath, rest[1:], stdout, stderr)
 	case "undo":
 		return runNoteUndoCLI(homePath, rest[1:], stdout, stderr)
+	case "mark":
+		return runNoteMarkCLI(homePath, rest[1:], stdout, stderr)
 	case "--help", "-h":
 		fmt.Fprintln(stdout, noteValidityUsage)
 		return 0

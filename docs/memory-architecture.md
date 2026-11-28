@@ -705,10 +705,19 @@ recorded.
   A note whose hash and neighbour set are unchanged is not asked again.
 - **Undo.** `note-validity undo <note> --by A --reason R` appends a `current` record that pins the note until
   the note itself changes. `note-validity show` lists the verdicts.
-- **Brief.** Only with a `validity:` section (without it the brief is byte-identical) and with no model call:
-  a replaced note gives its place to its replacement (chains of up to 3 hops, never into a missing, personal or
-  dead-end note, a loop stops); a note replaced with nothing to point to, partly out of date, or ended stays
-  with a short marker before its description; one line counts the corrections of the last 7 days.
+- **Two kinds of verdict.** A verdict from the judges (`basis` empty or `judged`) is a reading of text: it
+  can be wrong when the real system moved on and no note says so. A verdict recorded with
+  `note-validity mark <note> --status S --by A --evidence E` (`basis: checked`) is one that somebody checked
+  against the real system; it needs evidence text, judges do not overwrite it until the note changes, and it
+  is how an agent that finds a stale note while working records what it saw.
+- **Doubt.** Two judges that both think the note is out of date but are not sure, or do not agree on how,
+  record `check`. It marks the note and is not counted as a correction.
+- **Brief.** Only with a `validity:` section (without it the brief is byte-identical) and with no model call.
+  A judged verdict never removes a note from the brief: the note stays with a short marker before its
+  description (`OUT OF DATE since D, see <newer note>`, `PARTLY OUT OF DATE`, `MAY BE OUT OF DATE`, `ENDED D`).
+  Only a checked `replaced` verdict gives the note's place to its replacement (chains of checked verdicts up
+  to 3 hops, never into a missing, personal or dead-end note; a loop stops with a marker). One line counts
+  the corrections of the last 7 days.
 - **What changed.** `compound memory changes --since <RFC3339|Nd|Nh>` is read-only: corrections first (note
   verdicts, then facts replaced or retired, status rows excluded), then new or changed notes, 40 per page with
   `next_offset`.

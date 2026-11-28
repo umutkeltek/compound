@@ -27,6 +27,10 @@ const (
 	NoteStatusPartly   = "partly"
 	NoteStatusEnded    = "ended"
 	NoteStatusUnknown  = "unknown"
+	NoteStatusCheck    = "check"
+
+	NoteBasisJudged  = "judged"
+	NoteBasisChecked = "checked"
 
 	noteValidityNowTrueMax     = 160
 	noteValidityLineMaxBytes   = 1 << 20
@@ -135,6 +139,7 @@ type NoteValidityRecord struct {
 	Evidence       NoteValidityEvidence `json:"evidence"`
 	By             string               `json:"by"`
 	UndoOf         string               `json:"undo_of"`
+	Basis          string               `json:"basis,omitempty"`
 	Reason         string               `json:"reason,omitempty"`
 }
 
@@ -145,7 +150,7 @@ func (r NoteValidityRecord) atTime() time.Time {
 
 func validNoteStatus(status string) bool {
 	switch status {
-	case NoteStatusCurrent, NoteStatusReplaced, NoteStatusPartly, NoteStatusEnded, NoteStatusUnknown:
+	case NoteStatusCurrent, NoteStatusReplaced, NoteStatusPartly, NoteStatusEnded, NoteStatusUnknown, NoteStatusCheck:
 		return true
 	}
 	return false
@@ -172,7 +177,7 @@ func AppendNoteValidityRecord(dir string, rec NoteValidityRecord, now time.Time)
 	}
 	rec.Schema = NoteValiditySchema
 	if !validNoteStatus(rec.Status) {
-		return rec, fmt.Errorf("note verdict status %q is not one of current, replaced, partly, ended, unknown", rec.Status)
+		return rec, fmt.Errorf("note verdict status %q is not one of current, replaced, partly, ended, check, unknown", rec.Status)
 	}
 	if !filepath.IsAbs(rec.Note) || strings.TrimSpace(rec.NoteHash) == "" {
 		return rec, fmt.Errorf("note verdict needs an absolute note path and its hash")
@@ -458,6 +463,7 @@ type noteResolution struct {
 	verdict     NoteValidityRecord
 	hasVerdict  bool
 	replacement string
+	pointer     string
 	loop        bool
 }
 
@@ -466,6 +472,10 @@ func (v *noteValidityView) resolve(path string) noteResolution {
 	out := noteResolution{}
 	out.verdict, out.hasVerdict = v.verdict(path)
 	if !out.hasVerdict || out.verdict.Status != NoteStatusReplaced {
+		return out
+	}
+	if out.verdict.Basis != NoteBasisChecked {
+		out.pointer = v.usableTarget(out.verdict)
 		return out
 	}
 	visited := map[string]bool{path: true}
@@ -483,7 +493,7 @@ func (v *noteValidityView) resolve(path string) noteResolution {
 		visited[next] = true
 		cur = next
 		nextRec, ok := v.verdict(cur)
-		if !ok || nextRec.Status != NoteStatusReplaced {
+		if !ok || nextRec.Status != NoteStatusReplaced || nextRec.Basis != NoteBasisChecked {
 			break
 		}
 		rec = nextRec

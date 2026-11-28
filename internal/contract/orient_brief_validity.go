@@ -9,6 +9,7 @@ import (
 
 const (
 	briefValidityNowTrueMax   = 60
+	briefValidityPointerMax   = 80
 	briefValidityCorrectDays  = 7
 	briefValidityCorrectionsF = "Memory corrections in the last 7 days: %d. compound memory changes --since 7d"
 )
@@ -196,12 +197,24 @@ func noteValidityMarker(res noteResolution, now time.Time) string {
 		if res.replacement != "" && !res.loop {
 			return ""
 		}
-		if since := validNoteDate(rec.Since); since != "" {
-			return withNowTrue("OUT OF DATE since " + since)
+		head := "OUT OF DATE"
+		if rec.Basis == NoteBasisChecked {
+			head = "OUT OF DATE (checked)"
 		}
-		return withNowTrue("OUT OF DATE")
+		if since := validNoteDate(rec.Since); since != "" {
+			head += " since " + since
+		}
+		if res.pointer != "" {
+			return "[" + head + ", see " + clipBytes(filepath.Base(res.pointer), briefValidityPointerMax) + "]"
+		}
+		return withNowTrue(head)
 	case NoteStatusPartly:
+		if rec.Basis == NoteBasisChecked {
+			return withNowTrue("PARTLY OUT OF DATE (checked)")
+		}
 		return withNowTrue("PARTLY OUT OF DATE")
+	case NoteStatusCheck:
+		return withNowTrue("MAY BE OUT OF DATE")
 	case NoteStatusEnded:
 		day := validNoteDate(rec.EndedOn)
 		if day == "" {
