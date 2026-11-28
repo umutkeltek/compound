@@ -32,13 +32,19 @@ const overlap = readdirSync(join(state, "running")).length;
 const peakFile = join(state, "peak");
 const peak = existsSync(peakFile) ? Number(readFileSync(peakFile, "utf8")) : 0;
 if (overlap > peak) writeFileSync(peakFile, String(overlap));
+if (process.argv[2] === "hold-slot") {
+  const release = join(state, "release-slots");
+  const deadline = Date.now() + 20_000;
+  while (!existsSync(release) && Date.now() < deadline) await Bun.sleep(20);
+  if (!existsSync(release)) throw new Error("fixture did not release the read slot");
+}
 await Bun.sleep(Number(process.env.READ_QUEUE_SLEEP_MS ?? "800"));
 rmSync(join(state, "running", name), { force: true });
 const failFile = join(state, "fail");
 if (existsSync(failFile)) { console.error("stub failure"); process.exit(3); }
 const payloadFile = join(state, "payload", process.argv.slice(2).join("_") + ".json");
 if (existsSync(payloadFile)) { console.log(JSON.stringify({ generated_at: new Date().toISOString(), ...JSON.parse(readFileSync(payloadFile, "utf8")) })); process.exit(0); }
-console.log(JSON.stringify({ generated_at: new Date().toISOString(), argv: process.argv.slice(2), marker: "ok" }));
+console.log(JSON.stringify({ generated_at: new Date().toISOString(), argv: process.argv.slice(2), marker: "ok", readerHome: process.env.COMPOUND_HOME }));
 `,
   "utf8",
 );
@@ -59,6 +65,11 @@ const HEAVY = 180_000;
 
 try {
   const api = await import("../src/lib/compound.ts");
+  process.env.COMPOUND_HOME = join(scratch, "pin-home");
+  const { INSTANCE_PIN } = await import("../src/lib/instance-pin.ts");
+  assert.equal(INSTANCE_PIN.home, process.env.COMPOUND_HOME, "loading the reader must not initialize the mutation pin");
+  assert.equal(api.COMPOUND_HOME, join(scratch, "home-a"));
+  process.env.COMPOUND_HOME = api.COMPOUND_HOME;
 
   // 1. A missing value returns at once as "loading" and its read starts.
   const started = performance.now();
@@ -207,9 +218,34 @@ try {
   process.env.COMPOUND_HOME = join(scratch, "home-b");
   const other = await import("../src/lib/compound.ts?home-b");
   assert.notEqual(other.COMPOUND_HOME, api.COMPOUND_HOME, "the second instance must pin the second home");
-  const otherRead = await other.readProjection(["gamma", "--json"], { timeoutMs: HEAVY });
-  assert.equal(otherRead.value, null, "a value read for one home must never be served for another");
-  await other.settleProjectionReads();
+  const prior = await api.readProjection(["gamma", "--json"], { enabled: false });
+  assert.equal(prior.value?.readerHome, api.COMPOUND_HOME);
+  const releaseSlots = join(state, "release-slots");
+  try {
+    await api.readProjection(["hold-slot", "first"]);
+    await api.readProjection(["hold-slot", "second"]);
+    const otherRead = await other.readProjection(["gamma", "--json"], { timeoutMs: HEAVY });
+    assert.equal(otherRead.value, null, "a value read for one home must never be served for another");
+    assert.equal(otherRead.queued, true, "both readers share the same process limit");
+    for (const [reader, name] of [[api, "legacy-first"], [other, "legacy-second"]]) {
+      assert.equal((await reader.readProjection([name])).queued, true);
+      const job = globalThis.__compoundConsoleRunJson.queue.find((item) => item.args[0] === name);
+      assert.ok(job);
+      delete job.start;
+    }
+  } finally {
+    await writeFile(releaseSlots, "");
+    await other.settleProjectionReads();
+  }
+  const completed = await other.readProjection(["gamma", "--json"], { enabled: false });
+  assert.equal(completed.value?.readerHome, other.COMPOUND_HOME, "queued work must run with its original reader");
+
+  const legacyFirst = await api.readProjection(["legacy-first"], { enabled: false });
+  assert.equal(legacyFirst.value?.readerHome, api.COMPOUND_HOME);
+  const legacySecond = await other.readProjection(["legacy-second"], { enabled: false });
+  assert.equal(legacySecond.value, null, "an old job with no matching reader stays a cache miss");
+  assert.equal(legacySecond.updating, false);
+  assert.equal((await other.runProjection(["legacy-second"])).value?.readerHome, other.COMPOUND_HOME);
 
   // 11. Open work grouped by app or codebase (readWorkProjectIndex): one read
   // over the three cached projections the pages already make. It never waits
