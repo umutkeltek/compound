@@ -184,7 +184,7 @@ func Validate(obs SourceObservation) Report {
 	add("evidence", len(obs.EvidenceRefs) > 0, strings.Join(obs.EvidenceRefs, ","))
 	add("maps", len(obs.MapsTo) > 0, fmt.Sprintf("%d", len(obs.MapsTo)))
 	for _, m := range obs.MapsTo {
-		_, known := candidates.SpecFor(candidates.Kind(m.CandidateKind))
+		known := candidates.Known(candidates.Kind(m.CandidateKind))
 		add("candidate_kind:"+m.CandidateKind, known, m.EntityHint)
 		add("map_target:"+m.EntityHint, strings.TrimSpace(m.ObjectFamily) != "" && strings.TrimSpace(m.EntityHint) != "", m.ObjectFamily)
 	}
@@ -787,7 +787,7 @@ func NoPromoteDecision(obs SourceObservation, c CandidateRecord, now time.Time) 
 }
 
 func WriteCandidate(homePath string, c CandidateRecord) error {
-	if _, ok := candidates.SpecFor(candidates.Kind(c.Kind)); !ok {
+	if !candidates.Known(candidates.Kind(c.Kind)) {
 		return fmt.Errorf("candidate kind %q unknown", c.Kind)
 	}
 	return candidates.WriteCandidate(homePath, candidates.Kind(c.Kind), c.ID, c)

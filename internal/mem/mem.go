@@ -1389,7 +1389,7 @@ func (s *Store) adjudicateWithFrozenBasis(candID, verdict, workID string, now ti
 			c.PromotionBasis = basis
 		}
 		if agentBasis == nil && !candidates.ValidBasis(c.PromotionBasis) {
-			return fmt.Errorf("candidate %s cannot promote without valid promotion_basis (got %q; allowed: %v)", candID, c.PromotionBasis, candidates.PromotionBases)
+			return fmt.Errorf("candidate %s cannot promote without valid promotion_basis (got %q; allowed: %v)", candID, c.PromotionBasis, candidates.PromotionBases())
 		}
 		// Defense-in-depth for the single claim-append door: a clockless or
 		// doctrine-class volatile candidate that predates the Capture guard (or was
