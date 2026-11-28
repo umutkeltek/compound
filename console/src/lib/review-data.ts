@@ -26,6 +26,55 @@ export function areaOf(row: Json): string {
   return str(row.area) || str(row.review_area);
 }
 
+export function reviewItemIndex(reviews: Json | null): Map<string, Json> {
+  const map = new Map<string, Json>();
+  for (const item of arr(reviews?.items)) {
+    const id = str(item.id) || str(item.review_id);
+    if (id) map.set(id, item);
+  }
+  return map;
+}
+
+export function findReviewSample(group: Json, itemByID: ReadonlyMap<string, Json>): Json | undefined {
+  const sample = group.sample;
+  if (sample && typeof sample === "object") return sample as Json;
+  for (const id of arr(group.item_ids).map(String)) {
+    const item = itemByID.get(id);
+    if (item) return item;
+  }
+  return undefined;
+}
+
+export function reviewGroupSample(group: Json, itemByID: ReadonlyMap<string, Json>): Json {
+  return findReviewSample(group, itemByID) ?? {
+    id: str(group.key),
+    area: areaOf(group),
+    readiness: str(group.readiness),
+    status: str(group.status),
+    next_action: str(group.operator_summary),
+    operator_summary: str(group.operator_summary),
+    operator_unlock: str(group.operator_unlock),
+    group_key: str(group.key),
+    evidence_refs: arr(group.evidence_refs),
+  };
+}
+
+export function reviewGroupCreatedAt(
+  group: Json,
+  itemByID: ReadonlyMap<string, Json>,
+  fallback = str(group.created_at),
+): string {
+  const sample = group.sample;
+  const sampleCreated = sample && typeof sample === "object" ? str((sample as Json).created_at) : "";
+  if (sampleCreated) return sampleCreated;
+  let min = "";
+  for (const id of arr(group.item_ids).map(String)) {
+    const created = str(itemByID.get(id)?.created_at);
+    if (created && (!min || created < min)) min = created;
+  }
+  return min || fallback;
+}
+
 export function bandOf(row: Json): Band {
   const b = str(row.band);
   return b === "watching" || b === "filed" ? b : "needs_you";
