@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -233,7 +234,7 @@ func (g *inventoryGraph) target(to string) string {
 			n = &inventoryNode{ID: id, Kind: kind, Label: label, Unknown: unknown, Facts: map[string]InventoryObservedFact{}}
 			g.nodes[id] = n
 		}
-		if !inventoryContains(n.Members, to) {
+		if !slices.Contains(n.Members, to) {
 			n.Members = append(n.Members, to)
 		}
 		g.resourceNode[to] = id
@@ -246,15 +247,6 @@ func (g *inventoryGraph) target(to string) string {
 		return add(to, "product", strings.TrimPrefix(to, InventoryProductPrefix), inventoryUnknownProduct)
 	}
 	return add(to, "", "", inventoryNotInInventory)
-}
-
-func inventoryContains(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
 }
 
 // unknownWhy says why a node is not known, "" for a known one.

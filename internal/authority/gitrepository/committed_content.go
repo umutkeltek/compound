@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+
+	"compound/internal/envelope"
 )
 
 // Committed content selection is the one exact inventory every committed
@@ -69,7 +71,7 @@ func CommittedAncestor(ctx context.Context, repo, ancestorSHA, descendantSHA str
 // commit. The bytes come from the object database, so a checkout that no longer
 // matches the commit can never change what a sealed proof scanned.
 func CommittedFileBody(ctx context.Context, repo, headSHA, path string) ([]byte, error) {
-	if !validObjectID(headSHA) {
+	if !envelope.ValidFullGitObjectID(headSHA) {
 		return nil, fmt.Errorf("committed content head must be a full Git object ID")
 	}
 	if path == "" || strings.ContainsRune(path, 0) {
@@ -116,7 +118,7 @@ func CommittedDiffCheck(ctx context.Context, repo, baseSHA, headSHA string) erro
 // committed content.
 func requireCommittedCommits(ctx context.Context, repo, baseSHA, headSHA string) error {
 	for _, sha := range []string{baseSHA, headSHA} {
-		if !validObjectID(sha) {
+		if !envelope.ValidFullGitObjectID(sha) {
 			return fmt.Errorf("committed content range must use full Git object IDs")
 		}
 		resolved, err := committedGitOutput(ctx, repo, "rev-parse", "--verify", sha+"^{commit}")

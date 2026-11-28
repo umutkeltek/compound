@@ -1,6 +1,6 @@
 import { arr, num, reviewCommand, str, type Json, type ProjectionStatus } from "@/lib/compound";
 import { parseActionAuthorityBundle } from "@/lib/action-authority";
-import { ago, toDate } from "@/lib/time";
+import { ago, plainAge, toDate } from "@/lib/time";
 import type { AttentionReport } from "@/lib/attention";
 import { decisionKindWords, recommendationSaysDone, recommendedOptionWords, type DecisionEffectKind, type DecisionOption, type FieldSpec, specFor } from "@/lib/decision-registry";
 import { humanizeProductId } from "@/lib/app-identity";
@@ -11,8 +11,7 @@ import { workTitle } from "@/lib/work-title";
 import { timestampMs } from "@/lib/work-state";
 import { genericActionEffectKind, genericActionProjectionEligible, genericActionRevision, reviewResolutionRevision, OPERATOR_INPUTS } from "@/lib/generic-actions";
 import { areaPlain } from "@/lib/glossary";
-import { areaOf } from "@/lib/review-data";
-import { plainAge } from "@/components/kit/ReadState";
+import { areaOf, findReviewSample, reviewGroupCreatedAt } from "@/lib/review-data";
 import type { DecisionStanding } from "@/lib/plain-words";
 import type { WorkProjectIndex } from "@/lib/work-project";
 import type { AuthorityFace, ObjectFace } from "@/representation";
@@ -845,18 +844,6 @@ function readonlyMembers(group: Json, itemByID: Map<string, Json>): DecideMember
     });
 }
 
-function groupCreatedAt(group: Json, itemByID: Map<string, Json>): string {
-  const sample = group.sample;
-  const sampleCreated = sample && typeof sample === "object" ? str((sample as Json).created_at) : "";
-  if (sampleCreated) return sampleCreated;
-  let min = "";
-  for (const id of arr(group.item_ids).map(String)) {
-    const created = str(itemByID.get(id)?.created_at);
-    if (created && (!min || created < min)) min = created;
-  }
-  return min || str(group.oldest_created_at) || str(group.created_at);
-}
-
 function isOldAge(createdAt: string): boolean {
   const d = toDate(createdAt);
   return d ? Date.now() - d.getTime() > 48 * 3600 * 1000 : false;
@@ -1541,7 +1528,7 @@ export function buildDecideGroups(
                 reason: "No complete current owner authority bundle is available.",
               }
         : resolvedAct;
-    const createdAt = groupCreatedAt(group, itemByID);
+    const createdAt = reviewGroupCreatedAt(group, itemByID, str(group.oldest_created_at) || str(group.created_at));
     const count = num(group.count) || arr(group.item_ids).length || 1;
     const representedMemberIDs = [...new Set(arr(group.item_ids).map(String).filter(Boolean))];
     const soleReviewItem = representedMemberIDs.length === 1
@@ -1842,13 +1829,7 @@ export function buildDecideGroups(
 
 /** The scoped read's own sample for a group (mirrors the page's list sample rule). */
 function ownSample(group: Json, itemByID: Map<string, Json>): Json {
-  const sample = group.sample;
-  if (sample && typeof sample === "object") return sample as Json;
-  for (const id of arr(group.item_ids).map(String)) {
-    const item = itemByID.get(id);
-    if (item) return item;
-  }
-  return { id: str(group.key), area: areaOf(group) };
+  return findReviewSample(group, itemByID) ?? { id: str(group.key), area: areaOf(group) };
 }
 
 /* ---------- what happened: filed items lead with their outcome ---------- */

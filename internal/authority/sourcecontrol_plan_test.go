@@ -687,6 +687,12 @@ func TestRecordSourceControlReviewPlanRejectsStructurallyInvalidPlan(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
+	padded := valid
+	padded.Head = "\t" + valid.Head + "\n"
+	padded.PlanDigest = SourceControlReviewPlanDigest(padded)
+	if err := ValidateSourceControlReviewPlan(padded); err != nil {
+		t.Fatalf("validate a recorded plan with a padded head: %v", err)
+	}
 	tests := []struct {
 		name   string
 		want   string

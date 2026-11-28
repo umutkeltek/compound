@@ -1498,20 +1498,28 @@ func TestMCPTransportToolResultShapeMatchesAdvertisedCapabilities(t *testing.T) 
 func TestMCPTransportFindingSchemaAndRuntimeBoundariesMatch(t *testing.T) {
 	homePath := initMCPTestHome(t)
 	properties := mcpFindingRecordDescriptor().InputSchema["properties"].(map[string]interface{})
-	checks := map[string]int{
-		"topic": mcpMaxFindingTopicChars, "body": mcpMaxFindingBodyChars,
-		"work_id": mcpMaxFindingWorkIDChars, "produced_by": mcpMaxFindingProducerChars,
-		"supersedes": mcpMaxFindingSupersedesChars,
-	}
-	for field, want := range checks {
-		schema := properties[field].(map[string]interface{})
-		if got := schema["maxLength"]; got != want {
-			t.Fatalf("schema %s maxLength = %v, want %d", field, got, want)
+	for _, tc := range []struct {
+		field   string
+		max     int
+		pattern string
+	}{
+		{"topic", mcpMaxFindingTopicChars, `^\S(?:[\s\S]*\S)?$`},
+		{"body", mcpMaxFindingBodyChars, `\S`},
+		{"work_id", mcpMaxFindingWorkIDChars, `^work_[A-Za-z0-9][A-Za-z0-9._:-]*$`},
+		{"produced_by", mcpMaxFindingProducerChars, `^[A-Za-z0-9][A-Za-z0-9._:/-]*$`},
+		{"supersedes", mcpMaxFindingSupersedesChars, `^find_[a-f0-9]{12}$`},
+		{"evidence_refs", mcpMaxEvidenceRefChars, `^[A-Za-z][A-Za-z0-9+.-]*:\S+$`},
+	} {
+		schema := properties[tc.field].(map[string]interface{})
+		if tc.field == "evidence_refs" {
+			schema = schema["items"].(map[string]interface{})
 		}
-	}
-	items := properties["evidence_refs"].(map[string]interface{})["items"].(map[string]interface{})
-	if got := items["maxLength"]; got != mcpMaxEvidenceRefChars {
-		t.Fatalf("evidence ref maxLength = %v, want %d", got, mcpMaxEvidenceRefChars)
+		if got := schema["maxLength"]; got != tc.max {
+			t.Errorf("schema %s maxLength = %v, want %d", tc.field, got, tc.max)
+		}
+		if got := schema["pattern"]; got != tc.pattern {
+			t.Errorf("schema %s pattern = %q, want %q", tc.field, got, tc.pattern)
+		}
 	}
 	bodySchema := properties["body"].(map[string]interface{})
 	if got := bodySchema["x-maxBytes"]; got != mcpMaxFindingBodyBytes {

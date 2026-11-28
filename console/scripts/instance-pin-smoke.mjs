@@ -14,9 +14,6 @@ import "./console-readiness.test.ts";
  * nothing refused the mutation. This proves the pin: an instance is bound to ONE
  * explicit home at start, an unpinned instance CANNOT mutate (fails closed), and
  * a scratch-A pin never resolves to scratch-B or the canonical default.
- *
- * Runs under `node --experimental-strip-types`, so instance-pin.ts must import
- * only node: builtins (no local extensionless imports it cannot resolve).
  */
 
 const { computeInstancePin, computeConsoleMutationReadiness, instanceUnpinnedBlockedResponse, INSTANCE_PIN } =
@@ -84,6 +81,13 @@ const pinnedB = computeInstancePin({ COMPOUND_HOME: scratchB });
 assert.notEqual(pinnedA.homeHash, pinnedB.homeHash, "distinct homes must hash distinct");
 assert.ok(/^[0-9a-f]+$/.test(pinnedA.homeHash), "home hash is short hex");
 assert.equal(pinnedA.homeBasename, ".compound", "basename surfaces the home leaf");
+const blank = computeInstancePin({ COMPOUND_HOME: "   " });
+assert.equal(blank.home, canonical);
+assert.equal(blank.explicit, false);
+assert.equal(instanceUnpinnedBlockedResponse(blank)?.status, 409);
+const relative = computeInstancePin({ COMPOUND_HOME: " fixture/../second  " });
+assert.equal(relative.home, resolve("second"));
+assert.equal(relative.explicit, true);
 const pinnedARel = computeInstancePin({ COMPOUND_HOME: "/scratch/A/../A/.compound" });
 assert.equal(pinnedARel.homeHash, pinnedA.homeHash, "same absolute home => same hash regardless of spelling");
 

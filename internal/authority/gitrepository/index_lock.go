@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"compound/internal/envelope"
 )
 
 const IndexLockMinimumAge = 15 * time.Minute
@@ -142,7 +144,7 @@ func inspectIndexLock(ctx context.Context, repo string, now time.Time, idle Inde
 		return state, fmt.Errorf("Git directory mismatch")
 	}
 	head, err := git("rev-parse", "--verify", "HEAD^{commit}")
-	if err != nil || !validObjectID(strings.TrimSpace(head)) {
+	if err != nil || !envelope.ValidFullGitObjectID(strings.TrimSpace(head)) {
 		return state, fmt.Errorf("committed HEAD required")
 	}
 	state.Snapshot.Head = strings.TrimSpace(head)

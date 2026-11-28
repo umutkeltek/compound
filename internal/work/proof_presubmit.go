@@ -3,12 +3,12 @@ package work
 import (
 	"bytes"
 	"compound/internal/authority/gitrepository"
+	"compound/internal/envelope"
 	"compound/internal/proofscope"
 	"context"
 	"fmt"
 	"os"
 	"os/exec"
-	"regexp"
 	"slices"
 	"strings"
 )
@@ -23,8 +23,6 @@ const (
 	// ProofCheckPresubmitTestTimeout bounds each package of a presubmit go-test run.
 	ProofCheckPresubmitTestTimeout = "-timeout=30m"
 )
-
-var presubmitFullSHA = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
 // ProofCheckPresubmit records how the gate derived its go-test scope.
 type ProofCheckPresubmit struct {
@@ -164,7 +162,7 @@ func ProofCheckPresubmitSteps(ctx context.Context, repo, base string) ([]ProofCh
 		return nil, nil, err
 	}
 	base = strings.TrimSpace(base)
-	if !presubmitFullSHA.MatchString(base) {
+	if !envelope.ValidFullGitObjectID(base) {
 		return nil, nil, fmt.Errorf("--presubmit --base must be a full lowercase commit SHA, captured with git rev-parse --verify; got %q", base)
 	}
 	head, err := presubmitGit(ctx, repo, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")

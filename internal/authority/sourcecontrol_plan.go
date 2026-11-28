@@ -301,7 +301,7 @@ func ValidateSourceControlReviewPlan(plan SourceControlReviewPlan) error {
 	if plan.SourceStatus != "dirty" {
 		return fmt.Errorf("source-control review plan source_status must be dirty, got %q", plan.SourceStatus)
 	}
-	if !validGitObjectID(plan.Head) {
+	if !envelope.ValidFullGitObjectID(strings.TrimSpace(plan.Head)) {
 		return fmt.Errorf("source-control review plan head must be a full git object id")
 	}
 	if !validSHA256(plan.ChangedStateFingerprint) {
@@ -406,19 +406,6 @@ func ValidateSourceControlReviewPlan(plan SourceControlReviewPlan) error {
 		return fmt.Errorf("source-control review plan plan_digest invalid")
 	}
 	return nil
-}
-
-func validGitObjectID(value string) bool {
-	value = strings.TrimSpace(value)
-	if len(value) != 40 && len(value) != 64 {
-		return false
-	}
-	for _, r := range value {
-		if !strings.ContainsRune("0123456789abcdef", r) {
-			return false
-		}
-	}
-	return true
 }
 
 func validSourceControlMutationClass(value string) bool {

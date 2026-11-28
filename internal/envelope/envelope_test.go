@@ -153,6 +153,34 @@ func TestAllKindsValidateAndRoundTrip(t *testing.T) {
 	}
 }
 
+func TestFullGitObjectIDSyntax(t *testing.T) {
+	id40 := strings.Repeat("0123456789abcdef", 2) + "01234567"
+	id64 := strings.Repeat("0123456789abcdef", 4)
+	for _, tc := range []struct {
+		value string
+		valid bool
+	}{
+		{id40, true},
+		{id64, true},
+		{strings.Repeat("0", 40), true},
+		{"", false},
+		{"HEAD", false},
+		{id40[:39], false},
+		{id40 + "0", false},
+		{id64[:63], false},
+		{id64 + "0", false},
+		{strings.ToUpper(id40), false},
+		{id64[:63] + "g", false},
+		{" " + id40, false},
+		{id40 + "\n", false},
+		{"sha256:" + id64, false},
+	} {
+		if got := ValidFullGitObjectID(tc.value); got != tc.valid {
+			t.Errorf("full Git object ID %q = %t, want %t", tc.value, got, tc.valid)
+		}
+	}
+}
+
 func TestWorkEnvelopeGitDeliveryRoundTripsAndLegacyMissingFieldLoads(t *testing.T) {
 	const baseSHA = "0123456789abcdef0123456789abcdef01234567"
 	const repositoryFingerprint = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"

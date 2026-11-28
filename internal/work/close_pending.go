@@ -470,7 +470,7 @@ func (s *Store) validateClosePendingGit(p closePending) error {
 		return errors.New("Git repository/ref expectations do not derive from the frozen landing proof")
 	}
 	for i, expectation := range p.Git.Expectations {
-		if expectation.Ref != wantRefs[i] || !validLandingObjectID(expectation.SHA) {
+		if expectation.Ref != wantRefs[i] || !envelope.ValidFullGitObjectID(expectation.SHA) {
 			return errors.New("Git repository/ref/SHA expectations do not derive from the frozen landing proof")
 		}
 		currentSHA, err := runLandingGitOutput(

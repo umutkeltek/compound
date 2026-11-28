@@ -1237,31 +1237,28 @@ func mcpFindingRecordDescriptor() mcpToolDescriptor {
 		InputSchema: map[string]interface{}{
 			"type": "object", "additionalProperties": false, "required": []string{"topic", "body"},
 			"properties": map[string]interface{}{
-				"topic": map[string]interface{}{
-					"type": "string", "minLength": 1, "maxLength": mcpMaxFindingTopicChars,
-					"pattern": `^\S(?:[\s\S]*\S)?$`,
-				},
+				"topic": boundedNonBlankSchema(mcpMaxFindingTopicChars),
 				"body": map[string]interface{}{
 					"type": "string", "minLength": 1, "maxLength": mcpMaxFindingBodyChars,
 					"pattern": `\S`, "x-maxBytes": mcpMaxFindingBodyBytes,
 				},
 				"work_id": map[string]interface{}{
 					"type": "string", "minLength": 6, "maxLength": mcpMaxFindingWorkIDChars,
-					"pattern": `^work_[A-Za-z0-9][A-Za-z0-9._:-]*$`,
+					"pattern": mcpWorkIDPattern.String(),
 				},
 				"produced_by": map[string]interface{}{
 					"type": "string", "minLength": 1, "maxLength": mcpMaxFindingProducerChars,
-					"pattern": `^[A-Za-z0-9][A-Za-z0-9._:/-]*$`,
+					"pattern": mcpProducerPattern.String(),
 				},
 				"supersedes": map[string]interface{}{
 					"type": "string", "minLength": mcpMaxFindingSupersedesChars, "maxLength": mcpMaxFindingSupersedesChars,
-					"pattern": `^find_[a-f0-9]{12}$`,
+					"pattern": mcpFindingIDPattern.String(),
 				},
 				"evidence_refs": map[string]interface{}{
 					"type": "array", "maxItems": mcpMaxEvidenceRefs,
 					"items": map[string]interface{}{
 						"type": "string", "minLength": 3, "maxLength": mcpMaxEvidenceRefChars,
-						"pattern": `^[A-Za-z][A-Za-z0-9+.-]*:\S+$`,
+						"pattern": mcpEvidenceRefPattern.String(),
 					},
 				},
 			},

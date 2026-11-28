@@ -5,11 +5,11 @@ import {
   type AgentCount,
   type InProgressCount,
 } from "@/lib/counts";
-import { plainAge } from "@/components/kit/ReadState";
 import { NO_AGENT_KEY, OPERATOR_AGENT_KEY } from "@/lib/harness-label";
 import { workItemHref, workListHref } from "@/lib/links";
 import { plainState, plainWorkStep } from "@/lib/plain-words";
 import { isInProgress, isOnHold, isStale, timestampMs, type WaitingWorkIds } from "@/lib/work-state";
+import { plainAge } from "@/lib/time";
 import { workTitle } from "@/lib/work-title";
 
 import type { ExecutorRow, ExecutorWorkRef } from "./executor-model";

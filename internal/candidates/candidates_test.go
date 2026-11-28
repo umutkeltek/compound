@@ -1,6 +1,9 @@
 package candidates
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 // Every kind maps to exactly one non-empty inbox dir, and no two kinds share a dir — this is the
 // invariant whose absence WAS the "three folder names for one concept" bug.
@@ -80,6 +83,9 @@ func TestRelationIsStructuralNotCandidateKind(t *testing.T) {
 
 func TestUnknownKindHasNoDir(t *testing.T) {
 	for _, k := range []Kind{"bogus", "../../evil", ""} {
+		if spec, ok := SpecFor(k); ok || spec.Verdicts != nil || spec.Kind != "" || spec.InboxDir != "" || spec.Consumer != "" {
+			t.Errorf("unknown kind %q returned %+v, ok=%v", k, spec, ok)
+		}
 		if InboxDir(k) != "" || Known(k) {
 			t.Errorf("unknown kind %q must have no dir and not be Known", k)
 		}
@@ -103,5 +109,37 @@ func TestMemoryCandidateKindIsCanonicalProjectionSource(t *testing.T) {
 	}
 	if spec.Consumer != "compound memory adjudicate" {
 		t.Fatalf("memory consumer drifted: %q", spec.Consumer)
+	}
+}
+
+func TestVerdictReadIsIndependent(t *testing.T) {
+	first, ok := SpecFor(Memory)
+	if !ok || len(first.Verdicts) < 2 {
+		t.Fatal("memory requires multiple verdicts")
+	}
+	original := first.Verdicts[0]
+	first.Verdicts[0] = first.Verdicts[1]
+	second, _ := SpecFor(Memory)
+	if second.Verdicts[0] != original {
+		t.Fatal("editing a returned verdict changed the next read")
+	}
+}
+
+func TestPromotionBasisReadIsIndependent(t *testing.T) {
+	bases := PromotionBases()
+	if len(bases) < 2 {
+		t.Fatal("expected the ordered promotion bases")
+	}
+	original := bases[0]
+	bases[0] = bases[1]
+	if !ValidBasis(original) {
+		t.Error("editing the displayed bases changed the allowed bases")
+	}
+	want := []string{"explicit_confirmation", "curated_page", "decision_record", "runtime_proof", "trusted_deterministic_import"}
+	if got := PromotionBases(); !slices.Equal(got, want) {
+		t.Errorf("displayed promotion bases = %v, want %v", got, want)
+	}
+	if ValidBasis("unknown") || ValidBasis("") {
+		t.Error("unknown or empty basis was accepted")
 	}
 }

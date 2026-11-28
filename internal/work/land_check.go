@@ -201,7 +201,7 @@ func (s *Store) evaluateLandCheckWithFacts(w envelope.WorkEnvelope, opts LandChe
 		now = time.Now()
 	}
 	candidate := strings.TrimSpace(opts.CandidateTipSHA)
-	if !validLandingObjectID(candidate) {
+	if !envelope.ValidFullGitObjectID(candidate) {
 		return LandCheckReport{}, fmt.Errorf("candidate tip SHA must be a lowercase full Git object id (40 or 64 hex characters)")
 	}
 	if strings.TrimSpace(opts.ExpectedMainSHA) != "" {
@@ -249,7 +249,7 @@ func (s *Store) evaluateLandCheckWithFacts(w envelope.WorkEnvelope, opts LandChe
 	if err != nil {
 		return LandCheckReport{}, fmt.Errorf("resolve target branch %s: %w", targetRef, err)
 	}
-	if !validLandingObjectID(targetSHA) {
+	if !envelope.ValidFullGitObjectID(targetSHA) {
 		return LandCheckReport{}, fmt.Errorf("target branch %s did not resolve to a full Git object id", targetRef)
 	}
 	currentBranchRef, err := facts.currentBranchRef(repoPath)
@@ -688,7 +688,7 @@ func latestCommitArtifact(artifactIDs []string) (ref, sha string, found, valid b
 			continue
 		}
 		sha = strings.TrimPrefix(candidate, "commit:")
-		return candidate, sha, true, validLandingObjectID(sha)
+		return candidate, sha, true, envelope.ValidFullGitObjectID(sha)
 	}
 	return "", "", false, false
 }
@@ -843,7 +843,7 @@ func validateRecordedLandCheck(w envelope.WorkEnvelope, evidenceRef, id, proofPa
 	if !found || !valid || report.CandidateArtifactRef != artifactRef || report.AttachedCandidateTipSHA != attachedTip || report.CandidateTipSHA != attachedTip {
 		return fmt.Errorf("recorded land-check %s candidate artifact no longer matches the latest verified commit attached to work %s", id, w.ID)
 	}
-	if !validLandingObjectID(report.CandidateTipSHA) || strings.TrimSpace(report.RepoPath) == "" || strings.TrimSpace(report.TargetRef) == "" {
+	if !envelope.ValidFullGitObjectID(report.CandidateTipSHA) || strings.TrimSpace(report.RepoPath) == "" || strings.TrimSpace(report.TargetRef) == "" {
 		return fmt.Errorf("recorded land-check %s is missing exact repository, candidate, or target identity", id)
 	}
 	switch {
@@ -1114,16 +1114,4 @@ func runLandingGitOutput(repoPath string, args ...string) (string, error) {
 	// and TrimSpace corrupts the first path in a dirty worktree report. Git's
 	// textual commands terminate with newlines, so strip only line endings.
 	return strings.TrimRight(string(out), "\r\n"), nil
-}
-
-func validLandingObjectID(value string) bool {
-	if len(value) != 40 && len(value) != 64 {
-		return false
-	}
-	for _, r := range value {
-		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
-			return false
-		}
-	}
-	return true
 }

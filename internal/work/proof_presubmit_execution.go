@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"compound/internal/envelope"
 )
 
 // MaxPresubmitExecutionBudget is an upper ceiling, not an expected wait.
@@ -59,7 +61,7 @@ func ParsePresubmitExecutionRequest(args []string) (PresubmitExecutionRequest, e
 			return r, fmt.Errorf("unsupported governed presubmit argument %q", flag)
 		}
 	}
-	if !seen["--presubmit"] || !validProofWorkID(values["--work"]) || values["--actor"] == "" || values["--out"] == "" || !presubmitFullSHA.MatchString(values["--base"]) {
+	if !seen["--presubmit"] || !validProofWorkID(values["--work"]) || values["--actor"] == "" || values["--out"] == "" || !envelope.ValidFullGitObjectID(values["--base"]) {
 		return r, fmt.Errorf("governed presubmit requires --presubmit --work WORK --actor ACTOR --base FULL_SHA --out FILE --execution-timeout DURATION")
 	}
 	budget, err := time.ParseDuration(values["--execution-timeout"])
