@@ -93,8 +93,6 @@ func orientBriefServed(recall OrientBriefRecall, shown []BriefNote, written []st
 	return out
 }
 
-func briefNoteKey(n BriefNote) string { return filepath.Join(n.Dir, n.File) }
-
 func NewBriefServedRecord(in OrientBriefInput, served OrientBriefServed, brief string) BriefServedRecord {
 	sum := sha256.Sum256([]byte(in.Input.Task))
 	rec := BriefServedRecord{
