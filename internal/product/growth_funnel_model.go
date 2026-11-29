@@ -135,9 +135,9 @@ func (c growthCtx) funnelDefs(g *growthGroup) map[string]growthFunnelDef {
 			if r, ok := c.funnelTotal(g, appFunnelMetricPrefix+"first_open"); ok {
 				return r, "Opened the app", "first opens", "Counted by app-funnel (first open of each install).", true
 			}
-			r, ok := c.funnelTotal(g, growthSessionsMetric)
+			r, ok := c.funnelTotal(g, growthInstallsMetric)
 			r.sample = true
-			return r, "Opened the app", "sessions", growthSessionsNote, ok
+			return r, "Opened the app", "installs", growthInstallsNote, ok
 		}},
 		"activation": {"activation", "Activation", false, eventsBlind("Lights up when the app sends its value moment to app-funnel."),
 			events("activated", "Activation", "activations", reading("posthog_*activation*", "posthog_*onboarding*"))},
@@ -170,7 +170,8 @@ func (c growthCtx) funnelDefs(g *growthGroup) map[string]growthFunnelDef {
 }
 
 const (
-	growthSessionsNote           = "Sessions from Apple's App Sessions report: only people who share data with developers, so a sample and a count of sessions, not of people."
+	growthInstallsMetric         = "app_store_connect_app_installs"
+	growthInstallsNote           = "Installs from Apple's Installs and deletions report: only people who share data with developers, so a sample and a lower bound."
 	growthSubscriptionEventsNote = "Counted by Apple's Subscription event report (noised)."
 )
 
