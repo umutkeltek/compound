@@ -90,6 +90,10 @@ PY
     esac
     ;;
   director)
+    if [ -n "${FAKE_SIGNAL_DIR:-}" ]; then
+      : > "$FAKE_SIGNAL_DIR/director-started"
+      while [ ! -e "$FAKE_SIGNAL_DIR/director-release" ]; do sleep .02; done
+    fi
     # FAKE_DIRECTOR_STDERR_LINE: emit a Go-style log line on STDERR before
     # the JSON, mimicking e.g. internal/eventstore logging "rebuilt index"
     # mid-run. The heartbeat must parse stdout only and keep this line as
@@ -101,6 +105,7 @@ PY
     exit 0
     ;;
   home)
+    if [ -n "${FAKE_SIGNAL_DIR:-}" ]; then : > "$FAKE_SIGNAL_DIR/later-stage-started"; fi
     printf -- '- archived: 0\n- dry_run: false\n'
     exit 0
     ;;
@@ -262,3 +267,33 @@ echo ""
 echo "==========================================="
 echo "  ALL E2E TESTS PASSED"
 echo "==========================================="
+
+signal_home="$TMPDIR/signal-home"
+signal_dir="$TMPDIR/signal-barrier"
+mkdir -p "$signal_home/.compound" "$signal_home/.local/bin" "$signal_dir"
+ln -s "$FAKE_BIN/compound" "$signal_home/.local/bin/compound"
+FAKE_SIGNAL_DIR="$signal_dir" HOME="$signal_home" sh "$SCRIPT" >/dev/null 2>&1 &
+signal_pid=$!
+signal_tries=0
+while [ ! -e "$signal_dir/director-started" ]; do
+  signal_tries=$((signal_tries + 1))
+  if [ "$signal_tries" -ge 100 ]; then
+    : > "$signal_dir/director-release"
+    kill -TERM "$signal_pid" 2>/dev/null || :
+    wait "$signal_pid" || :
+    echo "FAIL: director did not reach the signal barrier" >&2
+    exit 1
+  fi
+  sleep .02
+done
+kill -TERM "$signal_pid"
+: > "$signal_dir/director-release"
+signal_rc=0
+wait "$signal_pid" || signal_rc=$?
+if [ "$signal_rc" -ne 143 ] ||
+   [ -e "$signal_dir/later-stage-started" ] ||
+   ! grep -q 'interrupted signal=TERM rc=143' "$signal_home/.compound/autonomy-heartbeat.log"; then
+  echo "FAIL: terminated tick must stop before the next stage and record the signal, got rc=$signal_rc" >&2
+  exit 1
+fi
+echo "ok: SIGTERM stops the tick before the next stage"

@@ -53,7 +53,19 @@ STAGE_STDERR_DIR=$(mktemp -d "${TMPDIR:-/tmp}/compound-heartbeat-stderr.XXXXXX")
   echo "$TS preflight rc=70 ERR: cannot create stage stderr dir; no stages executed" >> "$LOG"
   exit 70
 }
-trap 'rm -rf "$STAGE_STDERR_DIR"' EXIT HUP INT TERM
+PD_TMP=
+cleanup_tick() {
+  rm -rf "$STAGE_STDERR_DIR"
+  if [ -n "$PD_TMP" ]; then rm -rf "$PD_TMP"; fi
+}
+interrupt_tick() {
+  printf '%s interrupted signal=%s rc=%s promote_work=%s\n' "$TS" "$1" "$2" "${PD_WORK_ID:-none}" >> "$LOG"
+  exit "$2"
+}
+trap cleanup_tick EXIT
+trap 'interrupt_tick HUP 129' HUP
+trap 'interrupt_tick INT 130' INT
+trap 'interrupt_tick TERM 143' TERM
 
 log_stage_stderr() {
   stderr_stage=$1
@@ -124,7 +136,6 @@ PD_ACTOR="scheduler:autonomy-heartbeat"
 PD_RC=0
 PD_SUM="not-run"
 PD_TMP=$(mktemp -d "${TMPDIR:-/tmp}/compound-promote-heartbeat.XXXXXX") || exit 70
-trap 'rm -rf "$PD_TMP" "$STAGE_STDERR_DIR"' EXIT HUP INT TERM
 
 terminalize_failed_work() {
   failure_summary=$1
