@@ -325,7 +325,7 @@ func workCommandNeedsWritableStore(sub string, args []string) bool {
 	if sub == "bind-app" {
 		return slices.Contains(args, "--apply")
 	}
-	if sub == "execution-authority" {
+	if sub == "execution-authority" || sub == "list" || sub == "show" {
 		return false
 	}
 	if sub == "proof-manifest" || sub == "proof-adopt" || sub == "proof-review" {
