@@ -1,14 +1,9 @@
 package hook
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"hash/fnv"
-	"io/fs"
 	"math/rand/v2"
 	"os"
-	"path/filepath"
-	"sort"
 	"strconv"
 	"testing"
 )
@@ -52,15 +47,6 @@ func (c *hlawCase) fatalf(format string, args ...any) {
 	c.t.Fatalf("[law seed=%d; rerun with COMPOUND_LAW_SEED=%d] "+format, append([]any{c.seed, c.seed}, args...)...)
 }
 
-func (c *hlawCase) hex(n int) string {
-	const digits = "0123456789abcdef"
-	out := make([]byte, n)
-	for i := range out {
-		out[i] = digits[c.rng.IntN(len(digits))]
-	}
-	return string(out)
-}
-
 func (c *hlawCase) token(minLen, maxLen int) string {
 	const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789_-"
 	n := minLen + c.rng.IntN(maxLen-minLen+1)
@@ -77,51 +63,4 @@ func (c *hlawCase) pick(options ...string) string {
 
 func (c *hlawCase) coin() bool {
 	return c.rng.IntN(2) == 0
-}
-
-func hlawTreeDigest(t *testing.T, root string) map[string]string {
-	t.Helper()
-	out := map[string]string{}
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, relErr := filepath.Rel(root, path)
-		if relErr != nil {
-			return relErr
-		}
-		if d.IsDir() {
-			out[rel+"/"] = "dir"
-			return nil
-		}
-		data, readErr := os.ReadFile(path)
-		if readErr != nil {
-			return readErr
-		}
-		sum := sha256.Sum256(data)
-		out[rel] = hex.EncodeToString(sum[:])
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("digest tree %s: %v", root, err)
-	}
-	return out
-}
-
-func hlawTreeDiff(before, after map[string]string) []string {
-	var diff []string
-	for path, sum := range before {
-		if other, ok := after[path]; !ok {
-			diff = append(diff, "removed "+path)
-		} else if other != sum {
-			diff = append(diff, "changed "+path)
-		}
-	}
-	for path := range after {
-		if _, ok := before[path]; !ok {
-			diff = append(diff, "added "+path)
-		}
-	}
-	sort.Strings(diff)
-	return diff
 }
