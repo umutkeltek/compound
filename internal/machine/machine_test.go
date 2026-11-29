@@ -419,9 +419,41 @@ func TestHeldSimulatorsSurviveUntilOverloadIsSustainedThenOldestKeepsGoing(t *te
 	if steps := Plan(context.Background(), s, Reading{}, observed(LevelOverloaded, 1), l, nil, t0); len(steps) != 0 {
 		t.Fatalf("one overloaded check is not sustained: %+v", steps)
 	}
-	got := actionsOf(Plan(context.Background(), s, Reading{}, observed(LevelOverloaded, l.OverloadTicks), l, nil, t0))[ActionSimulatorShutdown]
+	swap := Reading{Signals: []Signal{{Name: "swap_used", Dimension: "memory", Level: LevelOverloaded, Words: "9.6 GB of swap is in use"}}}
+	steps := Plan(context.Background(), s, swap, observed(LevelOverloaded, l.OverloadTicks), l, nil, t0)
+	got := actionsOf(steps)[ActionSimulatorShutdown]
 	if len(got) != 2 || got[0] != udidC || got[1] != udidB {
-		t.Fatalf("sustained overload keeps only the oldest device and stops the others newest last: %v", got)
+		t.Fatalf("sustained memory overload keeps only the oldest device and stops the others newest last: %v", got)
+	}
+	if !strings.Contains(steps[1].Why, "held by lane-b") || !strings.Contains(steps[1].Why, "9.6 GB of swap") {
+		t.Fatalf("a stopped held device names its holder and the harm that outweighed it: %q", steps[1].Why)
+	}
+}
+
+func TestLaw_Contain_LoadAloneNeverStopsADeviceInUse(t *testing.T) {
+	l := DefaultLimits()
+	s := Sample{Simulators: []Simulator{
+		{UDID: udidA, Name: "old", BootedSeconds: 7200},
+		{UDID: udidB, Name: "held", BootedSeconds: 60, Holder: "release-qa"},
+		{UDID: udidC, Name: "driven", BootedSeconds: 300, Drivers: []string{"xcodebuild(5)"}},
+		{UDID: udidX, Name: "spare", BootedSeconds: 600},
+	}}
+	cpu := Reading{Signals: []Signal{{Name: "cpu_load", Dimension: "cpu", Level: LevelOverloaded, Words: "load is 450 on 16 cores"}}}
+	for streak := l.OverloadTicks; streak <= l.OverloadTicks+5; streak++ {
+		got := actionsOf(Plan(context.Background(), s, cpu, observed(LevelOverloaded, streak), l, nil, t0))[ActionSimulatorShutdown]
+		if len(got) != 1 || got[0] != udidX {
+			t.Fatalf("streak %d: CPU load alone stops only the device no job uses, never one a job holds or drives: %v", streak, got)
+		}
+	}
+	for _, harm := range []Signal{
+		{Name: "memory_pressure", Dimension: "memory", Level: LevelOverloaded, Words: "kernel memory pressure is critical"},
+		{Name: "disk_free", Dimension: "disk", Level: LevelOverloaded, Words: "4.0 GB is free on the internal disk"},
+		{Name: "slow_probe", Dimension: "responsiveness", Level: LevelOverloaded, Words: "the machine did not answer in time"},
+	} {
+		r := Reading{Signals: append([]Signal{harm}, cpu.Signals...)}
+		if got := actionsOf(Plan(context.Background(), s, r, observed(LevelOverloaded, l.OverloadTicks), l, nil, t0))[ActionSimulatorShutdown]; len(got) != 3 {
+			t.Fatalf("%s overload still keeps only the oldest device: %v", harm.Dimension, got)
+		}
 	}
 }
 
