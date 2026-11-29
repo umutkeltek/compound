@@ -21,6 +21,7 @@ type presubmitRemoteGoScriptFixture struct {
 	t        *testing.T
 	repo     string
 	root     string
+	hostHome string
 	goBinary string
 	tree     string
 	source   []byte
@@ -53,10 +54,13 @@ if [ "$1" = env ]; then
     esac
     exit 0
 fi
+slot=${PWD%/src}
+expected_home="$PRESUBMIT_TEST_HOST_HOME/.cache/compound-presubmit/${slot##*/}"
 [ "$1" = test ] && [ "$GOTOOLCHAIN" = local ] && [ -z "$GOFLAGS" ] &&
-    [ -z "${COMPOUND_HOME+x}" ] && [ "$HOME" = "${PWD%/*}/home" ] &&
-    [ "$TMPDIR" = "${PWD%/*}/tmp" ] || exit 98
-echo "fake-slot=${PWD%/src}"
+    [ -z "${COMPOUND_HOME+x}" ] && [ "$HOME" = "$expected_home" ] &&
+    [ "$(stat -c %a "$HOME")" = 700 ] && [ "$TMPDIR" = "$slot/tmp" ] || exit 98
+echo "fake-slot=$slot"
+echo "fake-home=$HOME"
 : > file-mode
 printf 'fake-mode=%s\n' "$(stat -c %a file-mode)"
 if [ "${2:-}" = ignored ]; then
@@ -74,7 +78,7 @@ wait "$child"
 		t.Fatal(err)
 	}
 	return presubmitRemoteGoScriptFixture{
-		t: t, repo: repo, root: filepath.Join(root, "runs"), goBinary: fakeGo,
+		t: t, repo: repo, root: filepath.Join(root, "runs"), hostHome: t.TempDir(), goBinary: fakeGo,
 		tree: strings.TrimSpace(string(gitOutput("rev-parse", "HEAD^{tree}"))), source: gitOutput("archive", "--format=tar", "HEAD"),
 	}
 }
@@ -89,7 +93,8 @@ func (f presubmitRemoteGoScriptFixture) run(run, tree string, body []byte, mode 
 		args = append(args, mode)
 	}
 	cmd := exec.CommandContext(testCtx, "sh", args...)
-	cmd.Env = append(os.Environ(), "COMPOUND_HOME=discard", "GOFLAGS=-n")
+	cmd.Env = append(os.Environ(), "COMPOUND_HOME=discard", "GOFLAGS=-n",
+		"HOME="+f.hostHome, "PRESUBMIT_TEST_HOST_HOME="+f.hostHome)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
@@ -165,6 +170,14 @@ func (f presubmitRemoteGoScriptFixture) assertRootEntries(want ...string) {
 	if !slices.Equal(names, want) {
 		f.t.Fatalf("remote root entries = %q, want %q", names, want)
 	}
+	homes, err := os.ReadDir(f.slotHomes())
+	if err != nil || len(homes) != 0 {
+		f.t.Fatalf("isolated home survived remote exit: %v, %v", homes, err)
+	}
+}
+
+func (f presubmitRemoteGoScriptFixture) slotHomes() string {
+	return filepath.Join(f.hostHome, ".cache", "compound-presubmit")
 }
 
 func (f presubmitRemoteGoScriptFixture) lockSlot(slot int) {
@@ -205,7 +218,8 @@ func TestPresubmitRemoteGoLinuxLifelineAndCleanup(t *testing.T) {
 		if output, code, _ := f.run("normal", f.tree, f.source, ""); code != 0 ||
 			!strings.Contains(output, "presubmit-remote: start tree="+f.tree) ||
 			!strings.Contains(output, "presubmit-remote: end exit=0 ") ||
-			!strings.Contains(output, "fake-mode=644") {
+			!strings.Contains(output, "fake-mode=644") ||
+			!strings.Contains(output, "fake-home="+filepath.Join(f.slotHomes(), "slot-0")) {
 			t.Fatalf("normal remote run exit=%d output=%s", code, output)
 		}
 		f.assertRootEntries("slot-0.lock")
@@ -213,6 +227,7 @@ func TestPresubmitRemoteGoLinuxLifelineAndCleanup(t *testing.T) {
 	t.Run("wipe free slot leftovers", func(t *testing.T) {
 		f := newPresubmitRemoteGoScriptFixture(t)
 		writeCeremonyInput(t, filepath.Join(f.root, "slot-0", "src", "leftover"), "old run")
+		writeCeremonyInput(t, filepath.Join(f.slotHomes(), "slot-0", "leftover"), "old home")
 		if output, code, _ := f.run("reuse", f.tree, f.source, ""); code != 0 ||
 			!strings.Contains(output, "fake-slot="+filepath.Join(f.root, "slot-0")) {
 			t.Fatalf("free slot was not reused: exit=%d output=%s", code, output)

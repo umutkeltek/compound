@@ -6,10 +6,12 @@ trap '' PIPE
 case "$root" in /*) ;; *) echo "presubmit-remote: root must be absolute"; exit 96 ;; esac
 case "$run" in ''|*[!A-Za-z0-9_.-]*) echo "presubmit-remote: bad run id"; exit 96 ;; esac
 mkdir -p -m 700 "$root" || exit 96
+homes=$HOME/.cache/compound-presubmit
+mkdir -p -m 700 "$homes" || exit 96
 dir=
 for slot in 0 1 2 3; do
   exec 9>"$root/slot-$slot.lock" || exit 96
-  if flock -n 9; then dir=$root/slot-$slot; break; fi
+  if flock -n 9; then dir=$root/slot-$slot; home=$homes/slot-$slot; break; fi
   exec 9>&-
 done
 [ -n "$dir" ] || { echo "presubmit-remote: every slot is busy"; exit 96; }
@@ -17,25 +19,25 @@ sweep() {
   for p in /proc/[0-9]*; do
     for link in cwd exe; do
       target=$(readlink "$p/$link" 2>/dev/null) || continue
-      case "$target" in "$dir"|"$dir"/*) kill -KILL "${p#/proc/}" 2>/dev/null ;; esac
+      case "$target" in "$dir"|"$dir"/*|"$home"|"$home"/*) kill -KILL "${p#/proc/}" 2>/dev/null ;; esac
     done
   done
 }
 wipe() {
   cd / 2>/dev/null
   sweep
-  chmod -R u+w "$dir" 2>/dev/null
-  rm -rf "$dir"
+  chmod -R u+w "$dir" "$home" 2>/dev/null
+  rm -rf "$dir" "$home"
 }
 wipe
 trap wipe EXIT
 trap 'exit 143' TERM INT HUP
-mkdir -m 700 "$dir" && mkdir "$dir/src" "$dir/tmp" "$dir/home" || exit 95
+mkdir -m 700 "$dir" "$home" && mkdir "$dir/src" "$dir/tmp" || exit 95
 echo "$run" > "$dir/run"
 head -c "$bytes" | tar -xif - -C "$dir/src" || { echo "presubmit-remote: source transfer failed"; exit 95; }
 cd "$dir/src" || exit 95
 gocache=$("$gobin" env GOCACHE) && gomodcache=$("$gobin" env GOMODCACHE) && gopath=$("$gobin" env GOPATH) || { echo "presubmit-remote: go env failed"; exit 95; }
-export HOME="$dir/home" GOCACHE="$gocache" GOMODCACHE="$gomodcache" GOPATH="$gopath" GOTOOLCHAIN=local GOFLAGS= TMPDIR="$dir/tmp"
+export HOME="$home" GOCACHE="$gocache" GOMODCACHE="$gomodcache" GOPATH="$gopath" GOTOOLCHAIN=local GOFLAGS= TMPDIR="$dir/tmp"
 unset COMPOUND_HOME
 git init -q . && git add -A . && git -c user.name=presubmit -c user.email=presubmit@example.invalid commit -q -m source || { echo "presubmit-remote: source commit failed"; exit 95; }
 got_tree=$(git rev-parse 'HEAD^{tree}')

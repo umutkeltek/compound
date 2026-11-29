@@ -1769,9 +1769,10 @@ A native presubmit can route all of its `go-test*` gates to a Linux host through
 the attempt and keeps tests local for a macOS-specific source change, a local
 Go version mismatch, or a failed host probe. Each remote gate sends the tracked
 tree from the sealed HEAD and checks the reconstructed tree before running the
-same test arguments in a locked, reusable slot directory. The SSH stdin stays
-open until the SSH child exits. Loss of that stream stops the remote test and
-cleans the run directory. A remote failure fails the gate directly.
+same test arguments in a locked, reusable slot directory. The run gets a private
+home beneath the remote account's cache. The SSH stdin stays open until the SSH
+child exits. Loss of that stream stops the remote test and cleans the run
+directory and its home. A remote failure fails the gate directly.
 
 This execution is non-certifying. The local presubmit process still owns the
 proof slot, and routing writes no coordination or proof-domain record. It needs
