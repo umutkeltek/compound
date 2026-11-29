@@ -1226,6 +1226,61 @@ func TestPromotionRevertCompensatesWhenTheLedgerHeadCannotBeUpdated(t *testing.T
 	}
 }
 
+func TestPromotionRevertCompensationRequiresItsExactTargetAndCurrentGrant(t *testing.T) {
+	for _, change := range []string{"replace target", "withdraw grant"} {
+		t.Run(change, func(t *testing.T) {
+			home, revision := promotionApplyHome(t)
+			review := promotionReviewFile(t, home, revision, fixturePromoteReviewID, promotionRecommendationPromote, "synthetic-judge.invalid", "classify-extract", "capable", "primary")
+			plan, err := PlanPromotionApply(home, review, "reviewed")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, pd := allowingDecision(t, home, "work_compensate", plan, t0)
+			applied, err := ApplyPromotionReview(home, "work_compensate", plan, pd, t0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			revertPlan, err := PlanPromotionRevert(home, PromotionAppliedRecordPath(home, fixturePromoteReviewID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg, _, err := policy.LoadConfig(home)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ai := PromotionRevertIntent("work_compensate", applied.Record, t0)
+			grant := policy.Evaluate(ai, cfg, t0)
+			original := appendPromotionAuthorityRecordFn
+			t.Cleanup(func() { appendPromotionAuthorityRecordFn = original })
+			var expected []byte
+			appendPromotionAuthorityRecordFn = func(string, string, string, string, string, act.Result) error {
+				if change == "replace target" {
+					if err := os.WriteFile(ModelCapabilitiesPath(home), []byte("newer owner"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					if err := os.Remove(policy.StandingGrantsPath(home)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				expected, err = os.ReadFile(ModelCapabilitiesPath(home))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return errors.New("injected ledger failure")
+			}
+			_, err = RevertPromotionApply(home, "work_compensate", revertPlan, grant, t0)
+			if err == nil || !strings.Contains(err.Error(), "MANUAL RECOVERY REQUIRED") || expected == nil {
+				t.Fatalf("expected recovery finding, got %v", err)
+			}
+			got, err := os.ReadFile(ModelCapabilitiesPath(home))
+			if err != nil || string(got) != string(expected) {
+				t.Fatalf("compensation changed the target after %s: %v", change, err)
+			}
+		})
+	}
+}
+
 // FALSIFIER 5 (forged-revision attack) — the decisive control. The drift guard
 // exists to stop a stale pre-image being waved over a newer change. If it trusted
 // the record's own authority_revision_after, an attacker could simply set that

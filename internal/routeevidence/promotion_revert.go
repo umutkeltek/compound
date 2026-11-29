@@ -10,6 +10,7 @@ import (
 	"compound/internal/envelope"
 	"compound/internal/eventstore"
 	"compound/internal/finding"
+	"compound/internal/policy"
 	"compound/internal/reviewartifact"
 )
 
@@ -405,21 +406,19 @@ func sameGovernedIntentBody(want, got envelope.ActionIntent) error {
 // though the revert failed. Restoring agreement is the point: a home where the
 // ledger head names a revision the YAML no longer carries is one where route
 // planning and promotion review both refuse.
-//
-// The compensating write goes through the SAME act seam under the SAME decision
-// that authorized this restore. If it fails, a durable recovery finding is
-// recorded so an unreconciled authority/ledger split is never silent.
-func compensateToLedgerRevision(homePath string, store *act.ArtifactStore, adapter act.Adapter, record PromotionAppliedRecord, pd envelope.PolicyDecision, targetImageRef string, cause error, now time.Time) error {
+func compensateToLedgerRevision(homePath string, store *act.ArtifactStore, adapter act.Adapter, record PromotionAppliedRecord, revert envelope.ActionIntent, restored act.Result, cause error, now time.Time) error {
+	targetImageRef := restored.PreImageRef
 	image, gerr := store.Get(targetImageRef)
 	if gerr != nil {
 		return recordAuthorityLedgerSplit(homePath, record, targetImageRef, cause,
 			fmt.Errorf("compensating image %s could not be read: %w", targetImageRef, gerr), now)
 	}
-	base := expectedApplyIntent(record)
-	ai := act.RevertIntent(base, act.Result{PreImageRef: targetImageRef, PostImageRef: targetImageRef}, now)
-	ai.Preview = "restore authority to the revision named by the source-authority ledger head"
-	cpd := pd
-	cpd.ActionIntentID = ai.ID
+	ai := act.RevertIntent(revert, restored, now)
+	cfg, _, err := policy.LoadConfig(homePath)
+	if err != nil {
+		return recordAuthorityLedgerSplit(homePath, record, targetImageRef, cause, err, now)
+	}
+	cpd := policy.Evaluate(ai, cfg, now)
 	if _, cerr := act.ExecuteRevert(store, adapter, ai, cpd, image, now); cerr != nil {
 		return recordAuthorityLedgerSplit(homePath, record, targetImageRef, cause, cerr, now)
 	}
@@ -522,7 +521,7 @@ func RevertPromotionApply(homePath, workID string, plan PromotionRevertPlan, pd 
 		// not acceptable to simply return. Compensate by putting the authority back
 		// to the POST image the ledger already describes, restoring agreement, and
 		// report the revert as failed with nothing changed.
-		return PromotionRevertResult{}, compensateToLedgerRevision(homePath, store, adapter, record, pd, plan.PostImageRef, lerr, now)
+		return PromotionRevertResult{}, compensateToLedgerRevision(homePath, store, adapter, record, ai, res, lerr, now)
 	}
 	record.Status = "reverted"
 	record.UndoCommand = ""
