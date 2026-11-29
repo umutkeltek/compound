@@ -128,7 +128,7 @@ func TestProofCheckPresubmitDerivesGatesFromTheDiff(t *testing.T) {
 	}
 	// internal/landlease is governance core: presubmit says so and the land
 	// ceremony requires the full pre-land battery.
-	if !strings.HasPrefix(verdict, "presubmit: planned non_certifying=true scope=affected reason=diff packages=4 deferred=0 governance_core=internal/landlease/lease.go planned=10 total=10 out=") || !strings.HasSuffix(verdict, " go_test_host=none") {
+	if !strings.HasPrefix(verdict, "presubmit: planned non_certifying=true scope=affected reason=diff packages=4 deferred=0 governance_core=internal/landlease/lease.go planned=10 total=10 go_test_host=none out=") || !strings.HasSuffix(verdict, "/presubmit.json") {
 		t.Fatalf("verdict line = %q", verdict)
 	}
 	if report.Presubmit.Plan.Scope.GovernanceCore != "internal/landlease/lease.go" || report.Presubmit.TestBudget != "10m0s" {

@@ -34,6 +34,10 @@ type presubmitRemoteGoFake struct {
 	probeExit       int
 	gateOutput      string
 	gateExit        int
+	localExit       int
+	localArgs       [][]string
+	localOutput     string
+	truncateArchive bool
 	gateBlock       bool
 	realArchive     bool
 	trackedTarBytes int64
@@ -57,7 +61,7 @@ func (f *presubmitRemoteGoFake) run(ctx context.Context, cmd *exec.Cmd) error {
 	f.commands = append(f.commands, slices.Clone(args))
 	switch {
 	case args[0] == "git" && args[1] == "-C" && args[3] == "diff":
-		want := []string{"diff", "--name-only", "-z", "--no-renames", f.source.BaseSHA, f.source.HeadSHA, "--"}
+		want := []string{"diff", "--name-only", "-z", "--no-renames", "--diff-filter=d", f.source.BaseSHA, f.source.HeadSHA, "--"}
 		if !slices.Equal(args[3:], want) {
 			f.t.Fatalf("diff args = %q, want %q", args[3:], want)
 		}
@@ -92,10 +96,14 @@ func (f *presubmitRemoteGoFake) run(ctx context.Context, cmd *exec.Cmd) error {
 	case args[0] == "tar":
 		f.t.Fatalf("ignored input archiving launched a child: %q", args)
 	case args[0] == "ssh":
-		if !slices.Contains(args, "ServerAliveInterval=15") {
-			if !slices.Equal(args[1:7], []string{"-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "example-host", "--"}) {
-				f.t.Fatalf("unexpected probe args %q", args)
-			}
+		wantSSH := []string{"-T", "-e", "none", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+			"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4", "-o", "ControlMaster=no",
+			"-o", "ControlPath=none", "-o", "ClearAllForwardings=yes", "-o", "PermitLocalCommand=no",
+			"-o", "ForwardAgent=no", "-o", "LogLevel=ERROR", "example-host", "--"}
+		if !slices.Equal(args[1:len(args)-1], wantSSH) {
+			f.t.Fatalf("SSH args = %q, want %q before remote command", args, wantSSH)
+		}
+		if cmd.Stdin == nil {
 			if until, exists := ctx.Deadline(); !exists || time.Until(until) > 20*time.Second {
 				f.t.Fatalf("probe lacks 20-second deadline: %v %t", until, exists)
 			}
@@ -109,13 +117,7 @@ func (f *presubmitRemoteGoFake) run(ctx context.Context, cmd *exec.Cmd) error {
 
 func (f *presubmitRemoteGoFake) runGate(ctx context.Context, cmd *exec.Cmd) error {
 	f.t.Helper()
-	args := cmd.Args
-	wantSSH := []string{"-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15",
-		"-o", "ServerAliveCountMax=4", "example-host", "--"}
-	if !slices.Equal(args[1:11], wantSSH) {
-		f.t.Fatalf("SSH args = %q, want %q", args[1:11], wantSSH)
-	}
-	parsed := presubmitRemoteGoParseShellArgs(f.t, args[11])
+	parsed := presubmitRemoteGoParseShellArgs(f.t, cmd.Args[len(cmd.Args)-1])
 	if len(parsed) < 11 || parsed[0] != "sh" || parsed[1] != "-c" || parsed[2] != presubmitRemoteGoScript ||
 		parsed[3] != "compound-presubmit" || parsed[7] != f.source.TreeSHA || parsed[8] != "5400" || parsed[10] != "--" {
 		f.t.Fatalf("invalid remote invocation: %q", parsed)
@@ -129,7 +131,22 @@ func (f *presubmitRemoteGoFake) runGate(ctx context.Context, cmd *exec.Cmd) erro
 	if err != nil {
 		f.t.Fatal(err)
 	}
+	if f.truncateArchive {
+		if err := pipe.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+			f.t.Fatal(err)
+		}
+	}
 	payload, err := io.ReadAll(io.LimitReader(pipe, size))
+	if f.truncateArchive {
+		if err != nil {
+			return fmt.Errorf("short archive did not close the pipe: %w", err)
+		}
+		if int64(len(payload)) >= size {
+			f.t.Fatal("archive was not truncated")
+		}
+		_, _ = io.WriteString(cmd.Stderr, "presubmit-remote: source transfer failed\n")
+		return presubmitRemoteGoExit(95)
+	}
 	if err != nil || int64(len(payload)) != size {
 		f.t.Fatalf("transfer got %d bytes, want %d: %v", len(payload), size, err)
 	}
@@ -151,7 +168,8 @@ func (f *presubmitRemoteGoFake) runGate(ctx context.Context, cmd *exec.Cmd) erro
 		case <-time.After(2 * time.Second):
 		}
 	}
-	_, _ = io.WriteString(cmd.Stderr, f.gateOutput)
+	output := strings.Replace(f.gateOutput, "ok test\n", fakePresubmitGoResultLines(parsed[12:]), 1)
+	_, _ = io.WriteString(cmd.Stderr, output)
 	return presubmitRemoteGoExit(f.gateExit)
 }
 
@@ -232,15 +250,53 @@ func (f *presubmitRemoteGoFake) context(body []byte, native bool) (context.Conte
 			SourceSnapshot: f.source, RunAttemptID: "ratt_example",
 		})
 	}
-	return ContextWithPresubmitRemoteGo(ctx, home)
+	ctx, err := ContextWithPresubmitRemoteGo(ctx, home)
+	if state, ok := ctx.Value(presubmitRemoteGoKey{}).(*presubmitRemoteGoState); ok {
+		state.localPlatform = presubmitGoPlatform{"darwin", "arm64"}
+	}
+	return ctx, err
+}
+
+func fakePresubmitGoResultLines(argv []string) string {
+	var output strings.Builder
+	for _, arg := range argv {
+		if strings.HasPrefix(arg, "compound/") {
+			fmt.Fprintf(&output, "ok  %s 0.01s\n", arg)
+		}
+	}
+	return output.String()
+}
+
+func (f *presubmitRemoteGoFake) command(ctx context.Context, name string, argv ...string) *exec.Cmd {
+	if f.truncateArchive && name == "ssh" && strings.Contains(argv[len(argv)-1], " 'compound-presubmit' ") {
+		if err := os.Truncate(f.archives[len(f.archives)-1], 1); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	return exec.CommandContext(ctx, name, argv...)
+}
+
+func (f *presubmitRemoteGoFake) runLocal(_ context.Context, _ string, step ProofCheckStep) ([]byte, error) {
+	f.localArgs = append(f.localArgs, step.Command)
+	if f.localOutput == "" {
+		return []byte(fakePresubmitGoResultLines(step.Command)), presubmitRemoteGoExit(f.localExit)
+	}
+	return []byte(f.localOutput), presubmitRemoteGoExit(f.localExit)
 }
 
 func (f *presubmitRemoteGoFake) step(repo string) func(context.Context, ProofCheckStep) ProofCheckStep {
 	return func(ctx context.Context, step ProofCheckStep) ProofCheckStep {
 		var output []byte
 		var err error
-		if route, ok := PresubmitRemoteGoGate(ctx, repo, step, exec.CommandContext); ok {
-			output, step.PresubmitRemote, err = RunPresubmitRemoteGoGate(ctx, repo, step, route, exec.CommandContext)
+		if route, ok := PresubmitRemoteGoGate(ctx, repo, step, f.command); ok {
+			for _, arg := range step.Command {
+				if relative, ok := strings.CutPrefix(arg, "compound/"); ok {
+					if err := os.MkdirAll(filepath.Join(repo, relative), 0o700); err != nil {
+						f.t.Fatal(err)
+					}
+				}
+			}
+			output, step.PresubmitRemote, err = RunPresubmitRemoteGoGate(ctx, repo, step, route, f.command, f.runLocal)
 		} else {
 			cmd := exec.CommandContext(ctx, step.Command[0], step.Command[1:]...)
 			cmd.Dir = repo
@@ -271,8 +327,8 @@ func (f *presubmitRemoteGoFake) report(ctx context.Context, repo string, steps [
 func assertPresubmitRemoteGoVerdict(t *testing.T, report ProofCheckReport, host string) {
 	t.Helper()
 	out := filepath.Join(t.TempDir(), "report.json")
-	if line := ProofCheckPresubmitVerdictLine(report, out); !strings.HasSuffix(line, " out="+out+" go_test_host="+host) {
-		t.Fatalf("verdict = %q, want go_test_host=%s at the end", line, host)
+	if line := ProofCheckPresubmitVerdictLine(report, out); !strings.HasSuffix(line, " go_test_host="+host+" out="+out) {
+		t.Fatalf("verdict = %q, want go_test_host=%s before out", line, host)
 	}
 }
 
@@ -336,7 +392,7 @@ func TestPresubmitRemoteGoRoutesAllAndOnlyGoTests(t *testing.T) {
 			continue
 		}
 		if tests == 0 {
-			wantOwned = append(wantOwned, "git diff", "go env", "ssh probe")
+			wantOwned = append(wantOwned, "go env", "ssh probe", "git diff")
 		}
 		wantOwned = append(wantOwned, "git archive", "ssh gate")
 		if step.PresubmitRemote == nil || *step.PresubmitRemote != wantEvidence || tests >= len(fake.gateArgs) {
@@ -355,7 +411,7 @@ func TestPresubmitRemoteGoRoutesAllAndOnlyGoTests(t *testing.T) {
 	for _, cmd := range fake.commands {
 		switch {
 		case cmd[0] == "ssh":
-			if slices.Contains(cmd, "ServerAliveInterval=15") {
+			if strings.Contains(cmd[len(cmd)-1], " 'compound-presubmit' ") {
 				gotOwned = append(gotOwned, "ssh gate")
 			} else {
 				gotOwned = append(gotOwned, "ssh probe")
@@ -395,20 +451,20 @@ func TestPresubmitRemoteGoShellQuoting(t *testing.T) {
 
 func TestPresubmitRemoteGoProbeFallback(t *testing.T) {
 	for _, test := range []struct {
-		name, local, output, reason string
-		exit                        int
+		name, localVersion, output, reason string
+		exit                               int
 	}{
 		{name: "transport", output: "example-host says error", exit: 255, reason: "probe failed"},
 		{name: "version", output: "go1.28\nlinux\narm64\n", reason: "host Go version"},
 		{name: "os", output: "go1.27.4\ndarwin\narm64\n", reason: "GOOS"},
 		{name: "low disk", exit: 1, reason: "probe failed"},
-		{name: "local version", local: "go1.28", reason: "local Go version"},
+		{name: "local version", localVersion: "go1.28", reason: "local Go version"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			fake := newPresubmitRemoteGoFake(t)
 			fake.probeExit, fake.probeOutput = test.exit, test.output
-			if test.local != "" {
-				fake.localVersion = test.local
+			if test.localVersion != "" {
+				fake.localVersion = test.localVersion
 			}
 			ctx, err := fake.context(presubmitRemoteGoJSON(t, presubmitRemoteGoFixtureRoute(t)), true)
 			if err != nil {
@@ -425,7 +481,7 @@ func TestPresubmitRemoteGoProbeFallback(t *testing.T) {
 				}
 			}
 			wantProbes := 1
-			if test.local != "" {
+			if test.localVersion != "" {
 				wantProbes = 0
 			}
 			if report.Status != "ok" || probes != wantProbes || locals != 3 || len(fake.gateArgs) != 0 ||
@@ -438,36 +494,8 @@ func TestPresubmitRemoteGoProbeFallback(t *testing.T) {
 	}
 }
 
-func TestPresubmitRemoteGoDarwinDiffKeepsMacTestsLocal(t *testing.T) {
-	for _, file := range []string{"leaf_darwin.go", "leaf_darwin_test.go"} {
-		t.Run(file, func(t *testing.T) {
-			fake := newPresubmitRemoteGoFake(t)
-			file = "internal/fixture/" + file
-			fake.diff = "internal/fixture/common.go\x00" + file + "\x00internal/fixture/z_darwin.go\x00"
-			ctx, err := fake.context(presubmitRemoteGoJSON(t, presubmitRemoteGoFixtureRoute(t)), true)
-			if err != nil {
-				t.Fatal(err)
-			}
-			report := fake.report(ctx, t.TempDir(), presubmitBudgetSteps(), time.Minute)
-			locals := 0
-			for _, cmd := range fake.commands {
-				if cmd[0] == "ssh" || cmd[0] == "go" && cmd[1] == "env" {
-					t.Fatalf("Darwin diff did not short circuit the probe: %q", cmd)
-				}
-				if cmd[0] == "go" && cmd[1] == "test" {
-					locals++
-				}
-			}
-			if locals != 3 || len(report.Warnings) != 1 || !strings.Contains(report.Warnings[0], file) {
-				t.Fatalf("ran %d local tests with warnings %q", locals, report.Warnings)
-			}
-			assertPresubmitRemoteGoVerdict(t, report, "local_fallback")
-		})
-	}
-}
-
 func TestPresubmitRemoteGoFailuresNeverRerunLocally(t *testing.T) {
-	for _, code := range []int{94, 95, 96, 255} {
+	for _, code := range []int{93, 94, 95, 96, 255} {
 		t.Run(strconv.Itoa(code), func(t *testing.T) {
 			fake := newPresubmitRemoteGoFake(t)
 			fake.gateExit = code
@@ -679,43 +707,76 @@ func TestPresubmitRemoteGoTarPicksOwnedIgnoredInputs(t *testing.T) {
 	}
 }
 
-func TestPresubmitRemoteGoProbeChecksCacheFilesystem(t *testing.T) {
-	root := t.TempDir()
-	bin := filepath.Join(root, "bin")
+func TestPresubmitRemoteGoProbeChecksSpaceAndFreeSlot(t *testing.T) {
+	base := t.TempDir()
+	bin := filepath.Join(base, "bin")
 	if err := os.Mkdir(bin, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	goPath := filepath.Join(bin, "go")
-	cache := filepath.Join(root, "cache")
+	cache := filepath.Join(base, "cache")
 	if err := os.Mkdir(cache, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	goStub := "case \"$2\" in GOCACHE) printf '%s\\n' \"$TEST_PROBE_CACHE\" ;; *) printf 'go1.27.4\\nlinux\\narm64\\n' ;; esac"
-	dfStub := `[ "$1" = -Pk ] && [ "$2" = "$TEST_PROBE_CACHE" ] || exit 42
+	goStub := `case "$2" in GOCACHE) printf '%s\n' "$TEST_PROBE_CACHE" ;; *) printf 'go1.27.4\nlinux\narm64\n' ;; esac`
+	dfStub := `[ "$1" = -Pk ] || exit 42
+case "$2" in
+    "$TEST_PROBE_CACHE") space=$TEST_PROBE_CACHE_SPACE ;;
+    "$TEST_PROBE_ROOT") space=$TEST_PROBE_ROOT_SPACE ;;
+    *) exit 42 ;;
+esac
 printf '%s\n' 'Filesystem 1024-blocks Used Available Capacity Mounted on'
-printf 'fs 9000000 500 %s 0%% /\n' "$TEST_PROBE_SPACE"`
-	if err := os.WriteFile(goPath, []byte("#!/bin/sh\n"+goStub+"\n"), 0o700); err != nil {
-		t.Fatal(err)
+printf 'fs 9000000 500 %s 0%% /\n' "$space"`
+	flockStub := `[ "$1:$2" = -n:9 ] || exit 42
+case "$TEST_PROBE_SLOTS" in
+    busy) exit 1 ;;
+    second) [ -f "$TEST_PROBE_ROOT/slot-1.lock" ] ;;
+esac`
+	for name, stub := range map[string]string{"go": goStub, "df": dfStub, "flock": flockStub} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+stub+"\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.WriteFile(filepath.Join(bin, "df"), []byte("#!/bin/sh\n"+dfStub+"\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for _, tool := range []string{"git", "tar", "flock", "timeout", "head", "find", "readlink", "cut"} {
+	for _, tool := range []string{"git", "tar", "timeout", "head", "find", "readlink", "cut"} {
 		if err := os.Symlink("/bin/sh", filepath.Join(bin, tool)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, free := range []int{4*1024*1024 - 1, 4 * 1024 * 1024} {
-		cmd := exec.Command("sh", "-c", presubmitRemoteGoProbe, "probe", filepath.Join(root, "runs"), goPath, strconv.Itoa(4*1024*1024))
-		cmd.Env = append(os.Environ(), "PATH="+bin, "TEST_PROBE_CACHE="+cache, "TEST_PROBE_SPACE="+strconv.Itoa(free))
-		out, err := cmd.CombinedOutput()
-		if free < 4*1024*1024 {
-			if err == nil {
-				t.Fatalf("probe passed with too little space: %s", out)
+	if err := os.Symlink("/bin/mkdir", filepath.Join(bin, "mkdir")); err != nil {
+		t.Fatal(err)
+	}
+	const cacheMin, rootMin = 4 * 1024 * 1024, 2 * 1024 * 1024
+	for _, tt := range []struct {
+		name, slots          string
+		cacheSpace, runSpace int
+		ok                   bool
+	}{
+		{"cache full", "", cacheMin - 1, rootMin, false},
+		{"root full", "", cacheMin, rootMin - 1, false},
+		{"all slots busy", "busy", cacheMin, rootMin, false},
+		{"first slot free", "", cacheMin, rootMin, true},
+		{"second slot free", "second", cacheMin, rootMin, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "runs")
+			cmd := exec.Command("sh", "-c", presubmitRemoteGoProbe, "probe", root, goPath, strconv.Itoa(cacheMin))
+			cmd.Env = append(os.Environ(), "PATH="+bin, "TEST_PROBE_CACHE="+cache, "TEST_PROBE_ROOT="+root,
+				"TEST_PROBE_CACHE_SPACE="+strconv.Itoa(tt.cacheSpace), "TEST_PROBE_ROOT_SPACE="+strconv.Itoa(tt.runSpace),
+				"TEST_PROBE_SLOTS="+tt.slots)
+			out, err := cmd.CombinedOutput()
+			if (err == nil) != tt.ok || tt.ok && string(out) != "go1.27.4\nlinux\narm64\n" {
+				t.Fatalf("probe output = %q, err = %v, wanted success=%t", out, err, tt.ok)
 			}
-		} else if err != nil || string(out) != "go1.27.4\nlinux\narm64\n" {
-			t.Fatalf("probe refused available space: %s %v", out, err)
-		}
+			if tt.slots == "second" || tt.slots == "busy" {
+				last := "slot-1.lock"
+				if tt.slots == "busy" {
+					last = "slot-3.lock"
+				}
+				if _, err := os.Stat(filepath.Join(root, last)); err != nil {
+					t.Fatalf("probe did not try %s: %v", last, err)
+				}
+			}
+		})
 	}
 }
 

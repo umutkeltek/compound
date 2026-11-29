@@ -14,7 +14,9 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"compound/internal/authority/gitrepository"
@@ -48,13 +50,14 @@ type presubmitRemoteGoCommand func(context.Context, string, ...string) *exec.Cmd
 type presubmitRemoteGoKey struct{}
 
 type presubmitRemoteGoState struct {
-	route        presubmitRemoteGoRoute
-	digest       string
-	authority    PresubmitExecutionAuthority
-	decided      bool
-	localReason  string
-	decisionErr  error
-	mainCheckout string
+	route                       presubmitRemoteGoRoute
+	digest                      string
+	authority                   PresubmitExecutionAuthority
+	decided                     bool
+	localReason                 string
+	decisionErr                 error
+	mainCheckout                string
+	localPlatform, hostPlatform presubmitGoPlatform
 }
 
 func ContextWithPresubmitRemoteGo(ctx context.Context, home string) (context.Context, error) {
@@ -63,14 +66,29 @@ func ContextWithPresubmitRemoteGo(ctx context.Context, home string) (context.Con
 		return ctx, nil
 	}
 	label := "presubmit-remote-go.json"
-	file, err := os.Open(filepath.Join(home, "config", label))
+	routePath := filepath.Join(home, "config", label)
+	info, err := os.Lstat(routePath)
 	if errors.Is(err, os.ErrNotExist) {
 		return ctx, nil
 	}
 	if err != nil {
 		return ctx, fmt.Errorf("read %s: %w", label, err)
 	}
+	if !info.Mode().IsRegular() {
+		return ctx, fmt.Errorf("%s must be a regular file", label)
+	}
+	file, err := os.OpenFile(routePath, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return ctx, fmt.Errorf("read %s: %w", label, err)
+	}
 	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil {
+		return ctx, fmt.Errorf("stat %s: %w", label, err)
+	}
+	if !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+		return ctx, fmt.Errorf("%s changed before it could be read", label)
+	}
 	body, err := io.ReadAll(io.LimitReader(file, presubmitRemoteGoRouteLimit+1))
 	if err != nil {
 		return ctx, fmt.Errorf("read %s: %w", label, err)
@@ -82,6 +100,7 @@ func ContextWithPresubmitRemoteGo(ctx context.Context, home string) (context.Con
 	digest := sha256.Sum256(body)
 	return context.WithValue(ctx, presubmitRemoteGoKey{}, &presubmitRemoteGoState{
 		route: route, digest: hex.EncodeToString(digest[:]), authority: authority,
+		localPlatform: presubmitGoPlatform{runtime.GOOS, runtime.GOARCH},
 	}), nil
 }
 
@@ -159,17 +178,6 @@ func (state *presubmitRemoteGoState) decide(ctx context.Context, repo string, co
 	if source == nil || !envelope.ValidFullGitObjectID(source.BaseSHA) || !envelope.ValidFullGitObjectID(source.HeadSHA) || !envelope.ValidFullGitObjectID(source.TreeSHA) {
 		return "", fmt.Errorf("presubmit remote go requires the sealed source snapshot")
 	}
-	diff := command(ctx, "git", "-C", repo, "diff", "--name-only", "-z", "--no-renames", source.BaseSHA, source.HeadSHA, "--")
-	changed, err := gitrepository.CommandOutput(ctx, diff, false)
-	if err != nil {
-		return "", fmt.Errorf("presubmit remote go read changed paths: %w", err)
-	}
-	for file := range strings.SplitSeq(string(changed), "\x00") {
-		name := path.Base(file)
-		if strings.HasSuffix(name, "_darwin.go") || strings.HasSuffix(name, "_darwin_test.go") {
-			return fmt.Sprintf("macOS-only path changed (%q)", file), nil
-		}
-	}
 	local := command(ctx, "go", "env", "GOVERSION")
 	local.Dir = repo
 	local.Env = append(os.Environ(), "GOTOOLCHAIN=local")
@@ -189,35 +197,54 @@ func (state *presubmitRemoteGoState) decide(ctx context.Context, repo string, co
 			return "", err
 		}
 	}
-	reason := state.probe(ctx, command)
+	host, reason := state.probe(ctx, command)
 	if ctx.Err() != nil {
 		return "", context.Cause(ctx)
 	}
-	return reason, nil
+	if reason != "" {
+		return reason, nil
+	}
+	state.hostPlatform = host
+	if state.localPlatform == state.hostPlatform {
+		return "", nil
+	}
+	diff := command(ctx, "git", "-C", repo, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=d", source.BaseSHA, source.HeadSHA, "--")
+	changed, err := gitrepository.CommandOutput(ctx, diff, false)
+	if err != nil {
+		return "", fmt.Errorf("presubmit remote go read changed paths: %w", err)
+	}
+	return state.platformFallback(repo, string(changed))
 }
 
-func (state *presubmitRemoteGoState) probe(ctx context.Context, command presubmitRemoteGoCommand) string {
+func (state *presubmitRemoteGoState) probe(ctx context.Context, command presubmitRemoteGoCommand) (presubmitGoPlatform, string) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	route := state.route
 	remote := presubmitRemoteGoShellArgs("sh", "-c", presubmitRemoteGoProbe, "compound-presubmit-probe",
 		route.Root, route.Go, fmt.Sprint(int64(route.MinFreeGB)*1024*1024))
-	probe := command(ctx, "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", route.Host, "--", remote)
+	probe := presubmitRemoteGoSSH(ctx, command, route.Host, remote)
 	output, err := gitrepository.CommandOutput(ctx, probe, false)
 	if err != nil {
-		return fmt.Sprintf("Linux host probe failed (exit %d)", ExitCodeFromRunErr(err))
+		return presubmitGoPlatform{}, fmt.Sprintf("Linux host probe failed (exit %d)", ExitCodeFromRunErr(err))
 	}
 	fields := strings.Fields(string(output))
 	if len(fields) != 3 {
-		return "Linux host probe returned invalid Go environment"
+		return presubmitGoPlatform{}, "Linux host probe returned invalid Go environment"
 	}
 	if fields[0] != route.GoVersion {
-		return "Linux host Go version differs from go_version"
+		return presubmitGoPlatform{}, "Linux host Go version differs from go_version"
 	}
 	if fields[1] != "linux" {
-		return "probe host GOOS is not linux"
+		return presubmitGoPlatform{}, "probe host GOOS is not linux"
 	}
-	return ""
+	return presubmitGoPlatform{fields[1], fields[2]}, ""
+}
+
+func presubmitRemoteGoSSH(ctx context.Context, command presubmitRemoteGoCommand, host, remote string) *exec.Cmd {
+	return command(ctx, "ssh", "-T", "-e", "none", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4", "-o", "ControlMaster=no",
+		"-o", "ControlPath=none", "-o", "ClearAllForwardings=yes", "-o", "PermitLocalCommand=no",
+		"-o", "ForwardAgent=no", "-o", "LogLevel=ERROR", host, "--", remote)
 }
 
 const presubmitRemoteGoProbe = `set -eu
@@ -225,16 +252,29 @@ export GOTOOLCHAIN=local GOFLAGS= LC_ALL=C
 for tool in git tar flock timeout head find readlink cut; do command -v "$tool" >/dev/null || exit 1; done
 parent=${1%/*}
 [ -d "$parent" ] && [ -w "$parent" ]
+mkdir -p -m 700 "$1"
+available=
+for slot in 0 1 2 3; do
+    if ( flock -n 9 ) 9>>"$1/slot-$slot.lock"; then
+        available=yes
+        break
+    fi
+done
+[ "$available" = yes ]
+require_space() {
+    space=$(df -Pk "$1") || return 1
+    printf '%s\n' "$space" | (
+        read -r header
+        read -r fs size used free rest
+        [ "$free" -ge "$2" ]
+    )
+}
+require_space "$1" 2097152
 cache=$("$2" env GOCACHE)
 case "$cache" in /*) ;; *) exit 1 ;; esac
 while [ ! -e "$cache" ]; do
     cache=${cache%/*}
     cache=${cache:-/}
 done
-space=$(df -Pk "$cache")
-printf '%s\n' "$space" | (
-    read -r header
-    read -r fs size used free rest
-    [ "$free" -ge "$3" ]
-)
+require_space "$cache" "$3"
 "$2" env GOVERSION GOOS GOARCH`

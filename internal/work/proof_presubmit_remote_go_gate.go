@@ -16,14 +16,15 @@ import (
 )
 
 type PresubmitRemoteEvidence struct {
-	RouteDigest string `json:"route_digest"`
-	TreeSHA     string `json:"tree_sha"`
-	GOOS        string `json:"goos"`
-	GOARCH      string `json:"goarch"`
-	GoVersion   string `json:"go_version"`
-	LoadStart   string `json:"load_start,omitempty"`
-	LoadEnd     string `json:"load_end,omitempty"`
-	TarBytes    int64  `json:"tar_bytes"`
+	RouteDigest    string `json:"route_digest"`
+	TreeSHA        string `json:"tree_sha"`
+	GOOS           string `json:"goos"`
+	GOARCH         string `json:"goarch"`
+	GoVersion      string `json:"go_version"`
+	LoadStart      string `json:"load_start,omitempty"`
+	LoadEnd        string `json:"load_end,omitempty"`
+	TarBytes       int64  `json:"tar_bytes"`
+	LocalOnlyTests int    `json:"local_only_tests,omitempty"`
 }
 
 //go:embed proof_presubmit_remote_go.sh
@@ -32,13 +33,21 @@ var presubmitRemoteGoScript string
 var (
 	presubmitRemoteGoUnsafeID = regexp.MustCompile(`[^A-Za-z0-9_.-]`)
 	presubmitRemoteGoStart    = regexp.MustCompile(`(?m)^presubmit-remote: start tree=([0-9a-f]+) goos=(\S+) goarch=(\S+) go=(\S+) load=(\S+)$`)
-	presubmitRemoteGoEnd      = regexp.MustCompile(`(?m)^presubmit-remote: end exit=[0-9]+ load=(\S+)$`)
+	presubmitRemoteGoEnd      = regexp.MustCompile(`(?m)^presubmit-remote: end exit=([0-9]+) load=(\S+)$`)
 )
 
-func RunPresubmitRemoteGoGate(ctx context.Context, repo string, step ProofCheckStep, state *presubmitRemoteGoState, command presubmitRemoteGoCommand) ([]byte, *PresubmitRemoteEvidence, error) {
+func RunPresubmitRemoteGoGate(ctx context.Context, repo string, step ProofCheckStep, state *presubmitRemoteGoState, command presubmitRemoteGoCommand, runLocal func(context.Context, string, ProofCheckStep) ([]byte, error)) ([]byte, *PresubmitRemoteEvidence, error) {
 	evidence := &PresubmitRemoteEvidence{RouteDigest: state.digest}
 	if state.decisionErr != nil {
 		return nil, evidence, state.decisionErr
+	}
+	testCommand, err := parsePresubmitGoTestCommand(step.Command)
+	if err != nil {
+		return nil, evidence, err
+	}
+	localArgv, localPackages, localTests, err := state.localTests(ctx, repo, testCommand)
+	if err != nil {
+		return nil, evidence, fmt.Errorf("find local-only Go tests: %w", err)
 	}
 	source := state.authority.SourceSnapshot
 	runID := presubmitRemoteGoUnsafeID.ReplaceAllString(state.authority.RunAttemptID+"-"+step.Name, "_")
@@ -69,8 +78,7 @@ func RunPresubmitRemoteGoGate(ctx context.Context, repo string, step ProofCheckS
 	route := state.route
 	args := []string{"sh", "-c", presubmitRemoteGoScript, "compound-presubmit", route.Root, runID,
 		strconv.FormatInt(evidence.TarBytes, 10), source.TreeSHA, strconv.Itoa(route.GateTimeout), route.Go, "--"}
-	ssh := command(ctx, "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15",
-		"-o", "ServerAliveCountMax=4", route.Host, "--", presubmitRemoteGoShellArgs(append(args, step.Command[1:]...)...))
+	ssh := presubmitRemoteGoSSH(ctx, command, route.Host, presubmitRemoteGoShellArgs(append(args, step.Command[1:]...)...))
 	readEnd, writeEnd, err := os.Pipe()
 	if err != nil {
 		return nil, evidence, err
@@ -81,6 +89,9 @@ func RunPresubmitRemoteGoGate(ctx context.Context, repo string, step ProofCheckS
 	transfer := make(chan error, 1)
 	go func() {
 		_, err := io.CopyN(writeEnd, tarFile, evidence.TarBytes)
+		if err != nil {
+			_ = writeEnd.Close()
+		}
 		transfer <- err
 	}()
 	output, runErr := gitrepository.CommandOutput(ctx, ssh, true)
@@ -93,8 +104,9 @@ func RunPresubmitRemoteGoGate(ctx context.Context, repo string, step ProofCheckS
 		evidence.TreeSHA, evidence.GOOS, evidence.GOARCH, evidence.GoVersion, evidence.LoadStart =
 			string(start[1]), string(start[2]), string(start[3]), string(start[4]), string(start[5])
 	}
-	if end := presubmitRemoteGoEnd.FindSubmatch(output); end != nil {
-		evidence.LoadEnd = string(end[1])
+	end := presubmitRemoteGoEnd.FindSubmatch(output)
+	if end != nil {
+		evidence.LoadEnd = string(end[2])
 	}
 	if runErr != nil {
 		if ExitCodeFromRunErr(runErr) == 255 {
@@ -105,10 +117,70 @@ func RunPresubmitRemoteGoGate(ctx context.Context, repo string, step ProofCheckS
 	if transferErr != nil {
 		return output, evidence, fmt.Errorf("presubmit remote go transfer: %w", transferErr)
 	}
-	if evidence.TreeSHA != source.TreeSHA || evidence.GOOS != "linux" || evidence.GoVersion != route.GoVersion {
-		return output, evidence, fmt.Errorf("presubmit remote go missing start marker for the expected tree and Linux Go version")
+	if evidence.TreeSHA != source.TreeSHA || evidence.GOOS != state.hostPlatform.os ||
+		evidence.GOARCH != state.hostPlatform.arch || evidence.GoVersion != route.GoVersion {
+		err := fmt.Errorf("presubmit remote go missing start marker for the expected tree, Go version and Linux platform")
+		return appendPresubmitGoDiagnostic(output, err), evidence, err
 	}
-	return output, evidence, nil
+	if end == nil || string(end[1]) != "0" {
+		err := fmt.Errorf("presubmit remote go missing end marker with exit=0")
+		return appendPresubmitGoDiagnostic(output, err), evidence, err
+	}
+	if err := validatePresubmitGoResults(output, testCommand.packages); err != nil {
+		return appendPresubmitGoDiagnostic(output, err), evidence, err
+	}
+	if localTests == 0 {
+		return output, evidence, nil
+	}
+	evidence.LocalOnlyTests = localTests
+	output = appendPresubmitGoLine(output, fmt.Sprintf("presubmit-remote: local-only tests=%d packages=%d", localTests, len(localPackages)))
+	step.Command = localArgv
+	localOutput, err := runLocal(ctx, repo, step)
+	output = append(output, localOutput...)
+	if err == nil {
+		if err = validatePresubmitGoResults(localOutput, localPackages); err != nil {
+			output = appendPresubmitGoDiagnostic(output, err)
+		}
+	} else if len(localOutput) == 0 {
+		output = appendPresubmitGoDiagnostic(output, err)
+	}
+	return output, evidence, err
+}
+
+func validatePresubmitGoResults(output []byte, packages []string) error {
+	results := make(map[string]bool, len(packages))
+	for line := range bytes.Lines(output) {
+		if !bytes.HasPrefix(line, []byte("ok")) && !bytes.HasPrefix(line, []byte("?")) {
+			continue
+		}
+		fields := bytes.Fields(line)
+		if len(fields) < 2 || !bytes.Equal(fields[0], []byte("ok")) &&
+			!(bytes.Equal(fields[0], []byte("?")) && bytes.HasSuffix(bytes.TrimSpace(line), []byte("[no test files]"))) {
+			continue
+		}
+		pkg := string(fields[1])
+		if bytes.Contains(line, []byte("[no tests to run]")) {
+			return fmt.Errorf("Go package %s reported [no tests to run]", pkg)
+		}
+		results[pkg] = true
+	}
+	for _, pkg := range packages {
+		if !results[pkg] {
+			return fmt.Errorf("missing Go test result for package %s", pkg)
+		}
+	}
+	return nil
+}
+
+func appendPresubmitGoDiagnostic(output []byte, err error) []byte {
+	return appendPresubmitGoLine(output, err.Error())
+}
+
+func appendPresubmitGoLine(output []byte, line string) []byte {
+	if len(output) != 0 && output[len(output)-1] != '\n' {
+		output = append(output, '\n')
+	}
+	return append(append(output, line...), '\n')
 }
 
 func presubmitRemoteGoShellArgs(args ...string) string {

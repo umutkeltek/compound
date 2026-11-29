@@ -1373,24 +1373,15 @@ func runProofCheckStepContext(ctx context.Context, repo string, step proofCheckS
 	} else if runner, owns := proofCheckHomeOwningGates[step.Name]; owns {
 		output, err = runner(ctx, repo, step)
 	} else if route, ok := work.PresubmitRemoteGoGate(ctx, repo, step, proofCheckCommandContext); ok {
-		output, result.PresubmitRemote, err = work.RunPresubmitRemoteGoGate(ctx, repo, step, route, proofCheckCommandContext)
+		output, result.PresubmitRemote, err = work.RunPresubmitRemoteGoGate(ctx, repo, step, route, proofCheckCommandContext, runProofCheckLocalStepContext)
 	} else {
-		executable, executableErr := work.ProofRuntimeExecutable(ctx, step.Command[0], proofCheckRuntimeExecutable)
+		cmd, executableErr := proofCheckStepCommand(ctx, repo, step)
 		if executableErr != nil {
 			result.Status = "failed"
 			result.OutputTail = executableErr.Error()
 			result.FailureFacts = work.CanonicalProofFailureFacts(repo, step.Name, []byte(executableErr.Error()), executableErr)
 			result.ExitCode = 1
 			return result
-		}
-		cmd := proofCheckCommandContext(ctx, executable, step.Command[1:]...)
-		cmd.Dir = repo
-		if step.Dir != "" {
-			cmd.Dir = filepath.Join(repo, step.Dir)
-		}
-		cmd.Env = os.Environ()
-		if proofCheckUsesGo(step) {
-			cmd.Env = proofCheckCommandEnv(ctx, repo)
 		}
 		output, err = gitrepository.CommandOutput(ctx, cmd, true)
 	}

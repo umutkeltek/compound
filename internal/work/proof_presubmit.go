@@ -367,11 +367,10 @@ func ProofCheckPresubmitVerdictLine(report ProofCheckReport, path string) string
 			scope += " governance_core=" + core
 		}
 	}
-	out := ""
+	out := " go_test_host=" + presubmitRemoteGoVerdict(report)
 	if strings.TrimSpace(path) != "" {
-		out = " out=" + path
+		out += " out=" + path
 	}
-	out += " go_test_host=" + presubmitRemoteGoVerdict(report)
 	total := len(report.Steps)
 	switch {
 	case report.DryRun:

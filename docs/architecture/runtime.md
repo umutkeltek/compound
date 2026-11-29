@@ -1764,20 +1764,31 @@ execution claim follows from configuration alone.
 
 ### Presubmit remote Go test gates
 
-A native presubmit can route all of its `go-test*` gates to a Linux host through
-`$COMPOUND_HOME/config/presubmit-remote-go.json`. It checks the route once for
-the attempt and keeps tests local for a macOS-specific source change, a local
-Go version mismatch, or a failed host probe. Each remote gate sends the tracked
-tree from the sealed HEAD and checks the reconstructed tree before running the
-same test arguments in a locked, reusable slot directory. The run gets a private
-home beneath the remote account's cache. The SSH stdin stays open until the SSH
-child exits. Loss of that stream stops the remote test and cleans the run
-directory and its home. A remote failure fails the gate directly.
+A native presubmit can route its `go-test*` gates to Linux through
+`$COMPOUND_HOME/config/presubmit-remote-go.json`. It chooses once per attempt.
+A changed Go file that compiles only on the local platform or a changed non-test
+Go file that branches on the platform keeps the attempt local. The local Go
+version and Linux probe also qualify the route.
 
-This execution is non-certifying. The local presubmit process still owns the
-proof slot, and routing writes no coordination or proof-domain record. It needs
-no v0.3 cutover. The report records the route digest and observed execution
-evidence; the verdict ends with `go_test_host=remote|local|local_fallback|none`.
+Each remote gate transfers the tracked tree from the sealed HEAD to a locked
+slot with a private home. The reconstructed tree must match before any tests
+start. Changes caused by `.gitattributes` `export-ignore` or `export-subst`,
+submodules, or inputs Git does not ignore fail the tree check with exit 94.
+The Linux run must return a result line for every package. After Linux succeeds,
+the same gate runs tests that only the local platform compiles and tests in
+files that branch on the platform locally. The local part also needs a result
+line for each of its packages.
+
+The local execution barrier proves local quiescence. The host slot lock,
+SSH lifeline, and host-side time limit bound work left on Linux. The lifeline
+depends on SSH closing the connection. Configure `ClientAliveInterval` on
+the host's `sshd` so it drops dead clients.
+
+The local process still owns the proof slot. Routing writes no coordination
+or proof-domain record and needs no v0.3 cutover. Certifying readers do not
+accept `presubmit_remote` evidence. The report records the route digest and
+observed execution evidence. The verdict puts `go_test_host=` before `out=`.
+The decision is recorded in [ADR-0017](../adr/0017-native-presubmit-platform-tests.md).
 
 ### Source-derived proof capacities and conflict FIFO
 

@@ -14,6 +14,8 @@ import (
 	"time"
 )
 
+const presubmitRemoteGoInputLimit = 4 << 20
+
 func appendPresubmitRemoteGoInputs(ctx context.Context, repo, mainCheckout, tarPath string, inputs []string) (err error) {
 	if len(inputs) == 0 {
 		return nil
@@ -24,11 +26,12 @@ func appendPresubmitRemoteGoInputs(ctx context.Context, repo, mainCheckout, tarP
 	}
 	defer func() { err = errors.Join(err, archive.Close()) }()
 	var writer *tar.Writer
+	remaining := int64(presubmitRemoteGoInputLimit)
 	if err := visitPresubmitRemoteGoInputs(repo, mainCheckout, inputs, func(root, input string, source fs.FileInfo) error {
 		if writer == nil {
 			writer = tar.NewWriter(archive)
 		}
-		return writePresubmitRemoteGoInput(ctx, writer, root, input, source)
+		return writePresubmitRemoteGoInput(ctx, writer, root, input, source, &remaining)
 	}); err != nil {
 		return err
 	}
@@ -39,8 +42,9 @@ func appendPresubmitRemoteGoInputs(ctx context.Context, repo, mainCheckout, tarP
 }
 
 func validatePresubmitRemoteGoInputs(ctx context.Context, repo, mainCheckout string, inputs []string) error {
+	remaining := int64(presubmitRemoteGoInputLimit)
 	return visitPresubmitRemoteGoInputs(repo, mainCheckout, inputs, func(root, input string, source fs.FileInfo) error {
-		return writePresubmitRemoteGoInput(ctx, nil, root, input, source)
+		return writePresubmitRemoteGoInput(ctx, nil, root, input, source, &remaining)
 	})
 }
 
@@ -80,7 +84,7 @@ func presubmitRemoteGoInputInfo(repo, input string) (fs.FileInfo, error) {
 	return os.Lstat(filepath.Join(repo, parts[len(parts)-1]))
 }
 
-func writePresubmitRemoteGoInput(ctx context.Context, writer *tar.Writer, repo, input string, source fs.FileInfo) error {
+func writePresubmitRemoteGoInput(ctx context.Context, writer *tar.Writer, repo, input string, source fs.FileInfo, remaining *int64) error {
 	directory, start := filepath.Join(repo, filepath.FromSlash(input)), "."
 	if !source.IsDir() {
 		directory, start = filepath.Split(directory)
@@ -91,7 +95,7 @@ func writePresubmitRemoteGoInput(ctx context.Context, writer *tar.Writer, repo, 
 	}
 	defer root.Close()
 	if !source.IsDir() {
-		return writePresubmitRemoteGoEntry(ctx, writer, root, input, start, source)
+		return writePresubmitRemoteGoEntry(ctx, writer, root, input, start, source, remaining)
 	}
 	return fs.WalkDir(root.FS(), start, func(relative string, _ fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -104,14 +108,19 @@ func writePresubmitRemoteGoInput(ctx context.Context, writer *tar.Writer, repo, 
 		if err != nil {
 			return err
 		}
-		return writePresubmitRemoteGoEntry(ctx, writer, root, path.Join(input, relative), relative, info)
+		return writePresubmitRemoteGoEntry(ctx, writer, root, path.Join(input, relative), relative, info, remaining)
 	})
 }
 
-func writePresubmitRemoteGoEntry(ctx context.Context, writer *tar.Writer, root *os.Root, name, relative string, info fs.FileInfo) error {
+func writePresubmitRemoteGoEntry(ctx context.Context, writer *tar.Writer, root *os.Root, name, relative string, info fs.FileInfo, remaining *int64) error {
 	var link string
 	switch mode := info.Mode(); {
-	case mode.IsRegular(), mode.IsDir():
+	case mode.IsRegular():
+		if info.Size() > *remaining {
+			return fmt.Errorf("ignored inputs exceed the 4 MiB limit")
+		}
+		*remaining -= info.Size()
+	case mode.IsDir():
 	case mode&os.ModeSymlink != 0:
 		target, err := root.Readlink(relative)
 		if err != nil {

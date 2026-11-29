@@ -1,11 +1,13 @@
 package main
 
 import (
+	"compound/internal/authority/gitrepository"
 	"compound/internal/home"
 	"compound/internal/work"
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -289,4 +291,29 @@ func cmdProofCheckNativePresubmit(args []string) {
 			return proofCheckWriteReportFileWithCustody(target, report, custody)
 		})
 	}))
+}
+
+func runProofCheckLocalStepContext(ctx context.Context, repo string, step proofCheckStep) ([]byte, error) {
+	cmd, err := proofCheckStepCommand(ctx, repo, step)
+	if err != nil {
+		return nil, err
+	}
+	return gitrepository.CommandOutput(ctx, cmd, true)
+}
+
+func proofCheckStepCommand(ctx context.Context, repo string, step proofCheckStep) (*exec.Cmd, error) {
+	executable, err := work.ProofRuntimeExecutable(ctx, step.Command[0], proofCheckRuntimeExecutable)
+	if err != nil {
+		return nil, err
+	}
+	cmd := proofCheckCommandContext(ctx, executable, step.Command[1:]...)
+	cmd.Dir = repo
+	if step.Dir != "" {
+		cmd.Dir = filepath.Join(repo, step.Dir)
+	}
+	cmd.Env = os.Environ()
+	if proofCheckUsesGo(step) {
+		cmd.Env = proofCheckCommandEnv(ctx, repo)
+	}
+	return cmd, nil
 }
