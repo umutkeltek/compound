@@ -93,6 +93,8 @@ func TestLaw_StandingGrant_TighteningNeverAddsPermission(t *testing.T) {
 
 			lowerUSD := float64(rng.IntN(int(usd*100+0.5))) / 100
 			lowerTokens := rng.IntN(tokens)
+			justUnderUSD := float64(int(usd*100+0.5)-1) / 100
+			justUnderTokens := tokens - 1
 			for _, tightened := range []struct {
 				usd    *float64
 				tokens *int
@@ -102,6 +104,8 @@ func TestLaw_StandingGrant_TighteningNeverAddsPermission(t *testing.T) {
 				{&lowerUSD, &tokens},
 				{&usd, &lowerTokens},
 				{&lowerUSD, &lowerTokens},
+				{&justUnderUSD, &tokens},
+				{&usd, &justUnderTokens},
 			} {
 				grant.MaxUSD, grant.MaxTokens = tightened.usd, tightened.tokens
 				if decision := Evaluate(intent, cfg, fixedNow); Allowed(decision) || decision.StandingGrantID != "" {
