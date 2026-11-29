@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/p
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { installOpenCode } from "./install.ts"
+import { installFileOperations, installOpenCode } from "./install.ts"
 
 test("installer backs up and registers the local plugin without clobbering other config", async () => {
   const home = await mkdtemp(join(tmpdir(), "compound-opencode-install-"))
@@ -194,5 +194,24 @@ test("a second development installer refuses while the first publishes authority
     } finally {
       await rm(home, { recursive: true, force: true })
     }
+  }
+})
+
+test("publication and removal preserve a file replaced after inspection", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "compound-opencode-generation-"))
+  const path = join(directory, "settings")
+  try {
+    await writeFile(path, "reviewed")
+    const reviewed = installFileOperations.snapshot(path)!
+    await writeFile(join(directory, "replacement"), "intervening")
+    await rename(join(directory, "replacement"), path)
+    expect(() => installFileOperations.replaceIfCurrent(path, reviewed, Buffer.from("candidate"), 0o600)).toThrow()
+    expect(await readFile(path, "utf8")).toBe("intervening")
+    expect(() => installFileOperations.removeIfCurrent(path, reviewed)).toThrow()
+    expect(await readFile(path, "utf8")).toBe("intervening")
+    expect(() => installFileOperations.replaceIfCurrent(path, null, Buffer.from("candidate"), 0o600)).toThrow()
+    expect(await readFile(path, "utf8")).toBe("intervening")
+  } finally {
+    await rm(directory, { recursive: true, force: true })
   }
 })

@@ -43,7 +43,8 @@ It copies the plugin to $HOME/.config/opencode/plugins/compound.ts, registers th
 path in opencode.jsonc, then invokes compound contract import-hooks --hook-registration-ts with this
 adapter's registration source. If the import fails, the installer restores the prior files while
 their installed generations still match. It reports any intervening edit and preserves both files
-for reconciliation. If a future OpenCode version gains a callback that can deny
+for reconciliation. Updates exchange whole files on Darwin and Linux. A create requires an unused
+path. If a writer races with recovery, the error names the retained copy. If a future OpenCode version gains a callback that can deny
 execution, its adapter attestation and compiler mapping change here. Until then,
 `guard_mutation=unsupported` keeps delegated mutation readiness closed.
 

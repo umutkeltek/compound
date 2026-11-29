@@ -1,8 +1,9 @@
 import {
   chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync,
-  readFileSync, renameSync, rmSync, unlinkSync, writeFileSync, type BigIntStats,
+  linkSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeFileSync, type BigIntStats,
 } from "node:fs"
 import { dirname, join } from "node:path"
+import { dlopen, FFIType } from "bun:ffi"
 import { fileURLToPath } from "node:url"
 
 const adapterDir = dirname(fileURLToPath(import.meta.url))
@@ -83,26 +84,102 @@ function backupOnce(path: string, prior: FileSnapshot | null): string | undefine
   return backup
 }
 
+function exchangeNames(left: string, right: string): void {
+  const leftPath = Buffer.from(left + "\0")
+  const rightPath = Buffer.from(right + "\0")
+  const { i32, ptr, u32 } = FFIType
+  let result: number
+  if (process.platform === "darwin") {
+    const lib = dlopen("/usr/lib/libSystem.B.dylib", { renamex_np: { args: [ptr, ptr, u32], returns: i32 } })
+    try { result = lib.symbols.renamex_np(leftPath, rightPath, 2) } finally { lib.close() }
+  } else if (process.platform === "linux") {
+    const symbols = { renameat2: { args: [i32, ptr, i32, ptr, u32], returns: i32 } } as const
+    const lib = (() => {
+      try { return dlopen("libc.so.6", symbols) } catch { return dlopen("libc.so", symbols) }
+    })()
+    try { result = lib.symbols.renameat2(-100, leftPath, -100, rightPath, 2) } finally { lib.close() }
+  } else {
+    throw new Error("OpenCode installation requires atomic exchange on Darwin or Linux")
+  }
+  if (result !== 0) throw new Error("could not exchange " + left + " and " + right)
+}
+
+function movedFileMatches(path: string, expected: FileSnapshot): boolean {
+  const current = snapshot(path)
+  return Boolean(current && current.info.dev === expected.info.dev && current.info.ino === expected.info.ino &&
+    current.info.uid === expected.info.uid && current.info.gid === expected.info.gid &&
+    current.info.mode === expected.info.mode && current.info.mtimeNs === expected.info.mtimeNs &&
+    current.bytes.equals(expected.bytes))
+}
+
 function replaceIfCurrent(path: string, expected: FileSnapshot | null, contents: Buffer, mode: number): FileSnapshot {
   mkdirSync(dirname(path), { recursive: true })
   const stage = mkdtempSync(join(dirname(path), ".compound-install-"))
   const temporary = join(stage, "candidate")
+  let preserve = false
   try {
     writeFileSync(temporary, contents, { mode })
     chmodSync(temporary, mode)
-    const prepared = lstatSync(temporary, { bigint: true })
-    if (!matches(path, expected)) throw new Error(path + " changed before install publication")
-    renameSync(temporary, path)
+    const prepared = snapshot(temporary)!
+    if (expected) {
+      exchangeNames(temporary, path)
+      preserve = true
+      if (!movedFileMatches(temporary, expected)) {
+        if (movedFileMatches(path, prepared)) {
+          exchangeNames(temporary, path)
+          preserve = !movedFileMatches(temporary, prepared)
+        }
+        throw new Error(path + " changed at publication")
+      }
+      if (!movedFileMatches(path, prepared)) throw new Error(path + " changed after publication")
+    } else {
+      linkSync(temporary, path)
+    }
+    unlinkSync(temporary)
+    preserve = false
     const published = snapshot(path)
-    if (!published || published.info.dev !== prepared.dev || published.info.ino !== prepared.ino ||
-      published.info.mode !== prepared.mode || !published.bytes.equals(contents)) {
+    if (!published || published.info.dev !== prepared.info.dev || published.info.ino !== prepared.info.ino ||
+      published.info.mode !== prepared.info.mode || !published.bytes.equals(contents)) {
       throw new Error(path + " changed during install publication")
     }
     return published
+  } catch (error) {
+    if (preserve) throw new Error(path + " needs reconciliation with " + temporary, { cause: error })
+    throw error
   } finally {
-    rmSync(stage, { recursive: true, force: true })
+    if (!preserve) {
+      try { unlinkSync(temporary) } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+      }
+      rmdirSync(stage)
+    }
   }
 }
+
+function removeIfCurrent(path: string, expected: FileSnapshot): void {
+  const stage = mkdtempSync(join(dirname(path), ".compound-install-"))
+  const displaced = join(stage, "displaced")
+  let preserve = false
+  try {
+    renameSync(path, displaced)
+    preserve = true
+    if (!movedFileMatches(displaced, expected)) {
+      linkSync(displaced, path)
+      unlinkSync(displaced)
+      preserve = false
+      throw new Error("preserved intervening edits to " + path)
+    }
+    unlinkSync(displaced)
+    preserve = false
+  } catch (error) {
+    if (preserve) throw new Error(path + " needs reconciliation with " + displaced, { cause: error })
+    throw error
+  } finally {
+    if (!preserve) rmdirSync(stage)
+  }
+}
+
+export const installFileOperations = { snapshot, removeIfCurrent, replaceIfCurrent }
 
 function rollbackInstall(changes: InstallChange[]): void {
   const edited = changes.filter(({ path, after }) => !matches(path, after))
@@ -111,8 +188,7 @@ function rollbackInstall(changes: InstallChange[]): void {
     if (before) {
       replaceIfCurrent(path, after, before.bytes, Number(before.info.mode & 0o777n))
     } else {
-      if (!matches(path, after)) throw new Error("preserved intervening edits to " + path)
-      unlinkSync(path)
+      removeIfCurrent(path, after)
     }
   }
 }
