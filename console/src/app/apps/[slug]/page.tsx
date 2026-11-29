@@ -120,7 +120,7 @@ export default async function AppPage({ params }: { params: Promise<{ slug: stri
 
       <AppNeedsYou name={app.name} work={work} verdicts={verdicts} />
 
-      <AppNumbers app={app} />
+      <AppNumbers app={app} board={model.funnelBoard} />
 
       <AppWork
         name={app.name}

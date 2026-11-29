@@ -2,6 +2,8 @@ import Link from "next/link";
 
 import { DivergingBars, Legend, LineChart } from "@/components/charts/Charts";
 import { KpiTile, Panel } from "@/components/growth/GrowthKit";
+import { AdsSalesCard, AppFunnelNote, BiggestDropCard, NeedsNewerData, StepByStep, VolumeCard, appFunnelState, appFunnelSubtitle, boardWindow } from "@/components/growth/Funnel";
+import { entryFor, type FunnelBoard } from "@/lib/funnel";
 import { adsHref } from "@/lib/links";
 import { STATUS_META, formatValue, funnelPeriods, seriesPeriod, shortDate, type FunnelStep, type GrowthApp } from "@/lib/growth";
 
@@ -60,6 +62,41 @@ export function funnelSubtitle(steps: FunnelStep[]): string {
   return `From being seen to paying again${shared ? `, ${shared}` : ""}. A dashed card means nothing measures that step yet.`;
 }
 
+export function AppFunnel({ app, board }: { app: GrowthApp; board: FunnelBoard | null }) {
+  const state = appFunnelState(app, board);
+  if (state === "undated" || state === "fallback" || !board) {
+    return (
+      <Panel title="Funnel" subtitle={funnelSubtitle(app.funnel)}>
+        <div className="flex flex-col gap-3">
+          {state === "fallback" ? <NeedsNewerData /> : null}
+          <FunnelStrip steps={app.funnel} />
+        </div>
+      </Panel>
+    );
+  }
+  const entry = state === "full" ? entryFor(board, app.productId, app.aliases) : null;
+  const side = [
+    entry ? <BiggestDropCard key="drop" entry={entry} window={boardWindow(board)} /> : null,
+    <VolumeCard key="volume" app={app} />,
+    <AdsSalesCard key="ads" app={app} />,
+  ];
+  return (
+    <section id="app-funnel" className="flex scroll-mt-24 flex-col gap-3" aria-labelledby="app-funnel-title">
+      <div>
+        <h3 id="app-funnel-title" className="text-md font-semibold tracking-tight text-ink">{app.name}, step by step</h3>
+        <p className="mt-0.5 max-w-3xl text-sm text-muted">{appFunnelSubtitle(app, board)}</p>
+      </div>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
+        <div className="flex min-w-0 flex-col gap-3 rounded-2xl border border-hair bg-panel p-4 lg:col-span-3">
+          {entry ? null : <AppFunnelNote app={app} board={board} />}
+          <StepByStep steps={app.funnel} entry={entry} />
+        </div>
+        <div className="flex min-w-0 flex-col gap-4 lg:col-span-2">{side}</div>
+      </div>
+    </section>
+  );
+}
+
 /** Ads ran for this app: a spend series or a spend tile with data. */
 export function appHasAds(app: GrowthApp): boolean {
   return (app.series.ad_spend_usd ?? []).some((p) => p.value != null) || app.kpis.ad_spend_usd?.hasData === true;
@@ -102,7 +139,7 @@ export function AppAds({ app }: { app: GrowthApp }) {
  * funnel and the daily charts with their days. Ads have their own block
  * (`AppAds`).
  */
-export function AppNumbers({ app }: { app: GrowthApp }) {
+export function AppNumbers({ app, board = null }: { app: GrowthApp; board?: FunnelBoard | null }) {
   const hasAds = appHasAds(app);
   const hasWeb = (app.series.web_clicks ?? []).some((p) => p.value != null);
   const hasSales = (app.series.proceeds_usd ?? []).some((p) => p.value != null);
@@ -138,9 +175,7 @@ export function AppNumbers({ app }: { app: GrowthApp }) {
             <KpiTile kpiKey="web_clicks" kpi={app.kpis.web_clicks} color="var(--cap-fg)" />
           </div>
 
-          <Panel title="Funnel" subtitle={funnelSubtitle(app.funnel)}>
-            <FunnelStrip steps={app.funnel} />
-          </Panel>
+          <AppFunnel app={app} board={board} />
 
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
             {hasSales || hasAds ? (

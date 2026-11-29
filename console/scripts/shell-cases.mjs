@@ -80,6 +80,7 @@ const expected = {
   "/reviews": ["today", "All decisions"],
   "/apps": ["apps", "All apps"],
   "/apps/sample-app": ["apps", "All apps"],
+  "/apps/funnel": ["apps", "Funnel"],
   "/growth": ["apps", "Growth gaps"],
   "/loops": ["apps", "Results"],
   "/ads": ["apps", "Ads"],
@@ -141,7 +142,7 @@ assert.equal(table.length, Object.keys(expected).length);
 // Tabs: one row per multi-page section; Work has one page and no row; the
 // Settings back room holds the pages agents use; Projects left the menu.
 assert.deepEqual(sectionTabs(NAV_SECTIONS[0]).main.map((p) => p.label), ["Today", "All decisions"]);
-assert.deepEqual(sectionTabs(NAV_SECTIONS[1]).main.map((p) => p.label), ["All apps", "Growth gaps", "Results", "Ads"]);
+assert.deepEqual(sectionTabs(NAV_SECTIONS[1]).main.map((p) => p.label), ["All apps", "Funnel", "Growth gaps", "Results", "Ads"]);
 assert.deepEqual(sectionTabs(NAV_SECTIONS[2]).main, [], "a one-page section shows no tab row");
 assert.deepEqual(sectionTabs(NAV_SECTIONS[3]).main.map((p) => p.label), ["Working now", "All agents", "Waiting on each other"]);
 assert.deepEqual(sectionTabs(NAV_SECTIONS[4]).main.map((p) => p.label), ["Memory", "Rules", "Sources"]);

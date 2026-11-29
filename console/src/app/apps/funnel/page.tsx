@@ -1,0 +1,73 @@
+import { FreshnessChip, HeaderStat, PageHeader } from "@/components/kit";
+import { DegradedGrowth, Panel } from "@/components/growth/GrowthKit";
+import { FoldedApps, FULL_FUNNEL_NEEDS_NEWER_DATA, FunnelCounts, FunnelLegend, LeakBoard, PortfolioFunnel, boardWindow, funnelAnswer } from "@/components/growth/Funnel";
+import { GROWTH_COMMAND, formatKpi, getGrowth, kpiPeriod } from "@/lib/growth";
+
+export const dynamic = "force-dynamic";
+
+export default async function FunnelPage() {
+  const growth = await getGrowth();
+  const model = growth.model;
+  if (!model) {
+    return (
+      <div className="flex flex-col gap-6">
+        <PageHeader name="Funnel" title="Where do people leave?" action={null} />
+        <DegradedGrowth status={growth.status} error={growth.error} />
+      </div>
+    );
+  }
+  const board = model.funnelBoard;
+  const fresh = <FreshnessChip generatedAt={model.generatedAt} source={GROWTH_COMMAND} />;
+  if (!board) {
+    return (
+      <div className="flex flex-col gap-8">
+        <PageHeader name="Funnel" title="Where do people leave?" action={null} answer={FULL_FUNNEL_NEEDS_NEWER_DATA} right={fresh} />
+        <Panel title="Each app's funnel today" subtitle="The count at every step the data measures. A dashed cell means nothing measures that step yet.">
+          <FunnelCounts apps={model.apps} />
+        </Panel>
+      </div>
+    );
+  }
+  const window = boardWindow(board);
+  const proceeds = model.portfolio.totals.proceeds_usd;
+  return (
+    <div className="flex flex-col gap-8">
+      <PageHeader
+        name="Funnel"
+        title="Where do people leave?"
+        action={null}
+        answer={funnelAnswer(board, model.apps)}
+        right={fresh}
+        stats={
+          <>
+            <HeaderStat value={board.apps.length} label={board.apps.length === 1 ? "app on the board" : "apps on the board"} />
+            {board.tooFew.length ? <HeaderStat value={board.tooFew.length} label="too few visits to judge" /> : null}
+            {proceeds?.value != null ? <HeaderStat value={formatKpi(proceeds)} label={`proceeds, ${kpiPeriod(proceeds, model.windowDays)}`} /> : null}
+          </>
+        }
+      />
+
+      <Panel
+        title="All apps, one funnel"
+        subtitle={`Every app with data${window ? `, ${window}` : ""}. Bar height uses a log scale so the small steps stay visible. A dashed bar means nothing measures that step yet.`}
+      >
+        <PortfolioFunnel board={board} apps={model.apps} />
+      </Panel>
+
+      <Panel
+        title="Which leak costs the most?"
+        subtitle={`Each app, step by step${window ? `, ${window}` : ""}, against the middle of your own apps. The biggest leak is the step furthest below that middle, or the step that fell most since the 30 days before. Apps are ranked by what fixing their leak is worth each month.`}
+      >
+        <div className="flex flex-col gap-4">
+          <LeakBoard board={board} apps={model.apps} />
+          <FunnelLegend />
+          <FoldedApps board={board} apps={model.apps} />
+        </div>
+      </Panel>
+
+      <p className="text-xs text-faint">
+        &quot;Your apps&apos; middle&quot; is the middle value across your apps with enough store views. &quot;Worth fixing&quot; assumes the leaking step reaches that middle, or its own rate from the 30 days before, and every later step stays the same. Proceeds are estimates in US dollars.
+      </p>
+    </div>
+  );
+}
