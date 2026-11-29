@@ -12,8 +12,8 @@ Accessibility or Screen Recording prompts).
 Emitted kinds: `app_activated`, `idle_started`, `idle_ended`, `screen_locked`,
 `screen_unlocked`, `capture_gap`. Fields: monotonic `seq`, RFC3339 `ts`, `bundle_id`,
 `app_name`, engine identity. Coverage honesty: a running marker + persisted `seq` detect
-unclean shutdown, and the next start emits `capture_gap` — a silent outage never reads as
-inactivity.
+unclean shutdown. A spool or sequence write error stops the process with its running marker
+intact. A process lock allows one collector on this spool. The next completed start emits `capture_gap` before normal observation resumes.
 
 Never captured, by schema (the membrane refuses unknown fields): window titles, URLs, document
 names, keystrokes, clipboard, screenshots, audio, message bodies.
@@ -21,7 +21,8 @@ names, keystrokes, clipboard, screenshots, audio, message bodies.
 ## Build
 
 ```sh
-make build            # swiftc -O -o compound-activity-sensor main.swift
+make build
+make test             # exercise spool write failure and recovery in a temporary directory
 ```
 
 ## Install (launchd)

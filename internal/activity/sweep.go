@@ -1,10 +1,13 @@
 package activity
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	homepkg "compound/internal/home"
 )
 
 // RetentionDays is the span/segment retention window. Files for a day older than this are swept.
@@ -23,6 +26,21 @@ type SweepReport struct {
 // before now, reporting bytes reclaimed. It is the remedy for the byte cap; drain never silently
 // truncates. Re-running Sweep is idempotent (a second run finds nothing older and deletes nothing).
 func Sweep(home string, now time.Time) (SweepReport, error) {
+	var report SweepReport
+	err := homepkg.WithHomeMutationGuard(home, func(*homepkg.HomeMutationGuard) error {
+		if pending, err := loadDrainJournal(home); err != nil {
+			return err
+		} else if pending != nil {
+			return fmt.Errorf("activity sweep requires finishing the pending drain first")
+		}
+		var err error
+		report, err = sweepActivity(home, now)
+		return err
+	})
+	return report, err
+}
+
+func sweepActivity(home string, now time.Time) (SweepReport, error) {
 	var report SweepReport
 	cutoff := now.UTC().AddDate(0, 0, -RetentionDays)
 	for _, dir := range []string{SegmentsRoot(home), SpansRoot(home)} {

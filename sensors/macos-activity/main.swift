@@ -42,9 +42,12 @@ struct ActivityEvent: Codable {
 let fm = FileManager.default
 let baseDir = fm.homeDirectoryForCurrentUser
     .appendingPathComponent("Library/Application Support/compound-activity", isDirectory: true)
-let spoolDir = baseDir.appendingPathComponent("spool", isDirectory: true)
-let stateURL = baseDir.appendingPathComponent("state.json")
-let markerURL = baseDir.appendingPathComponent("running.marker")
+let spool = ActivitySpool(root: baseDir)
+
+func stopWithStorageError(_ error: Error) -> Never {
+    FileHandle.standardError.write(Data(("Activity sensor storage failed: " + error.localizedDescription + "\n").utf8))
+    exit(1)
+}
 
 let isoFormatter: ISO8601DateFormatter = {
     let f = ISO8601DateFormatter()
@@ -68,73 +71,42 @@ final class Emitter {
     private var seq: Int64
     private let encoder: JSONEncoder
 
-    // seqStateLost is true when a state file existed but could not be read — the monotonic
-    // guarantee broke, which is itself a capture gap the caller must report.
-    let seqStateLost: Bool
-
-    init() {
+    init(sequence: Int64) {
         encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        var lost = false
-        var start: Int64 = 0
-        if let data = try? Data(contentsOf: stateURL) {
-            if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Int64],
-                let last = obj["last_seq"] {
-                start = last
-            } else {
-                lost = true
-            }
-        }
-        seq = start
-        seqStateLost = lost
+        seq = sequence
     }
 
     func emit(kind: String, bundleID: String = "", appName: String = "", meta: [String: String]? = nil) {
         queue.sync {
-            seq += 1
-            let event = ActivityEvent(
-                schema_version: schemaVersion, seq: seq, ts: isoFormatter.string(from: Date()),
-                kind: kind, bundle_id: bundleID, app_name: appName,
-                engine: Engine(id: engineID, revision: engineRevision), meta: meta)
-            guard var line = try? encoder.encode(event) else { return }
-            line.append(0x0A)
-            let spoolURL = spoolDir.appendingPathComponent(dayFormatter.string(from: Date()) + ".ndjson")
-            appendLine(line, to: spoolURL)
-            persistSeq()
+            do {
+                guard seq < Int64.max else { throw CocoaError(.fileWriteUnknown) }
+                seq += 1
+                let now = Date()
+                let event = ActivityEvent(
+                    schema_version: schemaVersion, seq: seq, ts: isoFormatter.string(from: now),
+                    kind: kind, bundle_id: bundleID, app_name: appName,
+                    engine: Engine(id: engineID, revision: engineRevision), meta: meta)
+                var line = try encoder.encode(event)
+                line.append(0x0A)
+                try spool.append(line, day: dayFormatter.string(from: now), sequence: seq)
+            } catch {
+                stopWithStorageError(error)
+            }
         }
-    }
-
-    private func appendLine(_ data: Data, to url: URL) {
-        if !fm.fileExists(atPath: url.path) {
-            fm.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600])
-        }
-        guard let handle = try? FileHandle(forWritingTo: url) else { return }
-        defer { try? handle.close() }
-        _ = try? handle.seekToEnd()
-        try? handle.write(contentsOf: data)
-    }
-
-    private func persistSeq() {
-        guard let data = try? JSONSerialization.data(withJSONObject: ["last_seq": seq]) else { return }
-        try? data.write(to: stateURL, options: .atomic)
-        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: stateURL.path)
     }
 }
 
-// --- startup ---
-
-try? fm.createDirectory(at: spoolDir, withIntermediateDirectories: true,
-    attributes: [.posixPermissions: 0o700])
-
-let uncleanShutdown = fm.fileExists(atPath: markerURL.path)
-let emitter = Emitter()
-
-if uncleanShutdown {
-    emitter.emit(kind: "capture_gap", meta: ["reason": "unclean_shutdown"])
-} else if emitter.seqStateLost {
-    emitter.emit(kind: "capture_gap", meta: ["reason": "seq_state_lost"])
+let startup: ActivitySpool.Start
+do {
+    startup = try spool.begin()
+} catch {
+    stopWithStorageError(error)
 }
-fm.createFile(atPath: markerURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
+let emitter = Emitter(sequence: startup.sequence)
+if let reason = startup.gapReason {
+    emitter.emit(kind: "capture_gap", meta: ["reason": reason])
+}
 
 // Anchor the session: a run starting mid-focus still knows the current foreground app.
 if let front = NSWorkspace.shared.frontmostApplication {
@@ -195,8 +167,12 @@ func handleShutdown(_ signalValue: Int32) -> DispatchSourceSignal {
     signal(signalValue, SIG_IGN)
     let source = DispatchSource.makeSignalSource(signal: signalValue, queue: .main)
     source.setEventHandler {
-        try? fm.removeItem(at: markerURL)
-        exit(0)
+        do {
+            try spool.finish()
+            exit(0)
+        } catch {
+            stopWithStorageError(error)
+        }
     }
     source.resume()
     return source
