@@ -54,14 +54,22 @@ var promptRecallSkippedSections = map[string]bool{
 	"Replaced by a newer rule (do not act on these)": true,
 }
 
+type PromptRecallOptions struct {
+	Words bool
+}
+
 func PromptRecallFor(homePath, prompt string) PromptRecall {
+	return PromptRecallWith(homePath, prompt, PromptRecallOptions{Words: true})
+}
+
+func PromptRecallWith(homePath, prompt string, opt PromptRecallOptions) PromptRecall {
 	var out PromptRecall
 	query := briefTokens(promptRecallText(prompt))
 	if len(query) < promptRecallMinTokens {
 		return out
 	}
 	cfg, err := LoadMemoryNotesConfig(homePath)
-	if err == nil {
+	if err == nil && opt.Words {
 		out.Words = FindHisWords(cfg.WordsDirs, query, promptRecallWords)
 	}
 	out.Work = findOpenWork(homePath, query, promptRecallWork)
@@ -186,13 +194,17 @@ func findOpenWork(homePath string, query map[string]bool, limit int) []WorkHit {
 			created = created[:10]
 		}
 		byID[w.ID] = WorkHit{ID: w.ID, State: w.State, Created: created, Predicate: oneLine(w.SuccessPredicate)}
-		docs = append(docs, briefDoc{key: w.ID, title: w.DesiredOutcome, text: w.SuccessPredicate, body: w.ID, seq: wordsDaySeq(created), weight: 1})
+		docs = append(docs, briefDoc{key: w.ID, title: clip(oneLine(w.DesiredOutcome), 160), text: clip(oneLine(w.SuccessPredicate), 300), body: w.ID, seq: wordsDaySeq(created), weight: 1})
 	}
 	ranked := rankBriefDocs(docs, query, briefRank{minShared: 3, relative: 0.5, normalize: true})
+	need := 3
 	var out []WorkHit
 	for _, d := range ranked {
 		if len(out) >= limit {
 			break
+		}
+		if sharedTokens(query, d.title+" "+d.text) < need {
+			continue
 		}
 		out = append(out, byID[d.key])
 	}
@@ -229,4 +241,14 @@ func (r PromptRecall) Render() string {
 		out = strings.Join(lines, "\n")
 	}
 	return clip(out, PromptRecallMaxBytes)
+}
+
+func sharedTokens(query map[string]bool, text string) int {
+	n := 0
+	for token := range briefTokens(text) {
+		if query[token] {
+			n++
+		}
+	}
+	return n
 }

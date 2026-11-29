@@ -9,6 +9,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -78,6 +79,8 @@ func memoryUsage(sub string) string {
 		return "usage: compound memory show-output <cid>  (writes the exact externalized tool-output body for sha256:<hex> to stdout)"
 	case "tree":
 		return memoryTreeUsage
+	case "prompt-check":
+		return memoryPromptCheckUsage
 	case "render-harness-digest":
 		return "usage: compound memory render-harness-digest --harness <name> --out <absolute path> [--json]"
 	case "digest-doctor":
@@ -87,7 +90,7 @@ func memoryUsage(sub string) string {
 	case "note-use":
 		return hook.NoteUseUsage
 	default:
-		return "usage: compound memory <candidate <trace.json>|candidates --json|import-page <markdown>|import-topics <topics.json>|confirmation <candidate_id> --quote <text> --reviewed-by operator:<id>|adjudicate <id> --verdict V|recall [entity] [--as-of N] [--topic topic-slug] [--include-needs-review] [--include-evidence]|timeline <entity>|fold [--entity E] [--json]|position <entity> [--as-of N] [--topic topic-slug] [--json]|graph <seed> [--direction up|down] [--kind K]|write-plan --candidate C --target brain.md|query <text>|search <query> [--lane L]|show-output <cid>|canon [--json]|aliases <show|rebuild|expand Q>|engine-doctor <text>|engine-compare <text> [--allow-expansion]|engine-config|bakeoff <init|seed|run>|concur --claim C --content Q --lanes a,b [--threshold N] [--json]|parity-replay --fixture F --consumer orient|query [--resume-from checkpoint.json]|parity-freeze --from-journal --window-days N --control-report report.json|temperature [--rebuild]|observation [--json] [--record]|tree <build|check|find WORDS>|render-harness-digest --harness H --out FILE|digest-doctor --path FILE|promote-driver [--confirm] [--json]|lesson --why W --how H --by A [--skill S] [--trigger TOOL:REGEX]|lesson retire/amend/restore <claim_id> --by A|doctor>"
+		return "usage: compound memory <candidate <trace.json>|candidates --json|import-page <markdown>|import-topics <topics.json>|confirmation <candidate_id> --quote <text> --reviewed-by operator:<id>|adjudicate <id> --verdict V|recall [entity] [--as-of N] [--topic topic-slug] [--include-needs-review] [--include-evidence]|timeline <entity>|fold [--entity E] [--json]|position <entity> [--as-of N] [--topic topic-slug] [--json]|graph <seed> [--direction up|down] [--kind K]|write-plan --candidate C --target brain.md|query <text>|search <query> [--lane L]|show-output <cid>|canon [--json]|aliases <show|rebuild|expand Q>|engine-doctor <text>|engine-compare <text> [--allow-expansion]|engine-config|bakeoff <init|seed|run>|concur --claim C --content Q --lanes a,b [--threshold N] [--json]|parity-replay --fixture F --consumer orient|query [--resume-from checkpoint.json]|parity-freeze --from-journal --window-days N --control-report report.json|temperature [--rebuild]|observation [--json] [--record]|tree <build|check|find WORDS>|prompt-check [--words] [--json] < message|render-harness-digest --harness H --out FILE|digest-doctor --path FILE|promote-driver [--confirm] [--json]|lesson --why W --how H --by A [--skill S] [--trigger TOOL:REGEX]|lesson retire/amend/restore <claim_id> --by A|doctor>"
 	}
 }
 func cmdMemory(args []string) {
@@ -101,6 +104,10 @@ func cmdMemory(args []string) {
 	}
 	if args[0] == "tree" {
 		cmdMemoryTree(args[1:])
+		return
+	}
+	if args[0] == "prompt-check" {
+		cmdMemoryPromptCheck(args[1:])
 		return
 	}
 	if args[0] == "note-validity" || args[0] == "changes" {
@@ -1130,5 +1137,40 @@ func cmdMemoryTree(args []string) {
 	default:
 		fmt.Fprintln(os.Stderr, memoryTreeUsage)
 		os.Exit(2)
+	}
+}
+
+const memoryPromptCheckUsage = "usage: compound memory prompt-check [--words] [--json] < message\n" +
+	"  reads one operator message on stdin and prints the open work items and memory tree notes that match it (at most 1,600 bytes; nothing for a short reply)\n" +
+	"  --words  also his earlier words from the his-words pages (words_dirs); off by default because the per-message hook already carries them"
+
+func cmdMemoryPromptCheck(args []string) {
+	if hasUsageFlag(args) {
+		fmt.Println(memoryPromptCheckUsage)
+		return
+	}
+	asJSON, words := false, false
+	for _, a := range args {
+		switch a {
+		case "--json":
+			asJSON = true
+		case "--words":
+			words = true
+		default:
+			fmt.Fprintln(os.Stderr, memoryPromptCheckUsage)
+			os.Exit(2)
+		}
+	}
+	message, err := io.ReadAll(io.LimitReader(os.Stdin, 256<<10))
+	die(err)
+	homePath, err := home.Resolve("")
+	die(err)
+	r := contract.PromptRecallWith(homePath, string(message), contract.PromptRecallOptions{Words: words})
+	if asJSON {
+		printJSON(map[string]any{"recall": r, "text": r.Render()})
+		return
+	}
+	if text := r.Render(); text != "" {
+		fmt.Println(text)
 	}
 }

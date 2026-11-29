@@ -784,22 +784,15 @@ note files stay the record; the tree is rebuildable and never edited by hand.
   finds it. `compound memory tree find <words>` ranks the notes with the brief's word ranking and prints each
   hit's place in the tree.
 
-## The per-message check (2026-11-29)
+## Open work and notes for one message (2026-11-29)
 
-Every message the operator sends to an interactive Claude or Codex session first passes a light check. It
-builds no ContextPack and creates no work. It ranks three things against the message with the brief's word
-ranking and prints at most about 1,600 bytes:
+`compound memory prompt-check [--words] [--json] < message` reads one operator message and prints the open work
+items and memory tree notes that match it, at most about 1,600 bytes, ending with "If one of these covers it,
+continue that one instead of starting something new." A short reply, injected text (system reminders, task
+notices, pasted blocks) and a home without config give nothing. Open work counts only when its short title or its
+done-test shares at least three words with the message, so incidental words in long briefs do not match.
+`--words` adds his earlier words from the his-words pages (`words_dirs`).
 
-- his own earlier words: the lines of the his-words pages (`words_dirs` in `config/memory-notes.yaml`), with
-  the day he said them; the sections of rules he replaced are never read;
-- open work: work items in a state that is not terminal, with their id, state and start day;
-- notes: the two best memory tree hits, with their branch and topic.
-
-The text ends with "If one of these covers it, continue that one instead of starting something new." A short
-reply ("okay go ahead"), injected text (system reminders, task notices, pasted blocks) and a home without
-config give nothing. The check is bounded at 0.7 s; past that the message goes on with no text.
-
-claude_code had no per-message hook before, so it gets this check alone. Codex and the isolated Claude lanes
-keep their full per-message ContextPack and get the same check added to its end (it is part of the persisted
-injection, so the served text and the stored one stay identical). `COMPOUND_SESSION_PACK=full` gives
-claude_code the full path too.
+There is one per-message hook: the operator's private "said before" hook finds his earlier words and how that
+attempt ended, and when it speaks it calls this command for the matching open work and notes. Compound installs
+no second per-message hook for claude_code; Codex keeps its full per-message pack.

@@ -87,7 +87,6 @@ func injIncludedHas(pack *envelope.ContextPack, ref string) bool {
 // one session injects the memory ref once, then suppresses it with an honest Excluded
 // entry — the whole point of the delta.
 func TestLiveInjectionDeltaSuppressesRepeatWithExcludedRecord(t *testing.T) {
-	t.Setenv(SessionPackEnv, "full")
 	home := t.TempDir()
 	ref := seedInjectionClaim(t, home, "alpha-widget", "alpha widget context should prefer concise progress updates")
 	deps := baseDeps()
@@ -124,7 +123,6 @@ func TestLiveInjectionDeltaSuppressesRepeatWithExcludedRecord(t *testing.T) {
 // mid-session injects, while the earlier ref stays suppressed — proving the delta
 // tracks a set, not a single high-water mark.
 func TestLiveInjectionDeltaInjectsNewEntityMidSession(t *testing.T) {
-	t.Setenv(SessionPackEnv, "full")
 	home := t.TempDir()
 	alphaRef := seedInjectionClaim(t, home, "alpha-widget", "alpha widget authority is fixed")
 	deps := baseDeps()
@@ -165,7 +163,6 @@ func TestLiveInjectionDeltaInjectsNewEntityMidSession(t *testing.T) {
 // corrupt state file yields the full-injection pack byte-for-byte (mirrors
 // TestPackWithCapabilitiesWithoutProbeTriggerMatchesFlatPackByteForByte's approach).
 func TestLiveInjectionDeltaCorruptStateFailsOpenByteForByte(t *testing.T) {
-	t.Setenv(SessionPackEnv, "full")
 	const object = "alpha widget context should prefer concise progress updates"
 	base := Fixture{
 		Hook: "user-prompt-submit", Harness: "codex", Live: true,

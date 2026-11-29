@@ -126,3 +126,24 @@ func TestPromptRecallLeavesClosedWorkOut(t *testing.T) {
 		}
 	}
 }
+
+func TestPromptRecallWithoutWordsLeavesHisWordsToTheHook(t *testing.T) {
+	f := newRecallFixture(t)
+	f.openWork(t, "ready", "lower the germany search ads budget when the spend does not earn")
+	r := PromptRecallWith(f.home, "should we lower the germany search ads budget, the ads spend more than they earn", PromptRecallOptions{})
+	if len(r.Words) != 0 {
+		t.Fatalf("words must stay off unless asked: %+v", r.Words)
+	}
+	if len(r.Work) != 1 || len(r.Notes) == 0 {
+		t.Fatalf("work and notes must still match: %+v", r)
+	}
+}
+
+func TestPromptRecallNeedsSeveralSharedWordsForOpenWork(t *testing.T) {
+	f := newRecallFixture(t)
+	f.openWork(t, "ready", "harbor crane verdict canonical proof; ten minute budget")
+	r := PromptRecallWith(f.home, "should we lower the fixture app search ads budget in germany", PromptRecallOptions{})
+	if len(r.Work) != 0 {
+		t.Fatalf("one shared word must not match open work: %+v", r.Work)
+	}
+}
