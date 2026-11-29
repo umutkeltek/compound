@@ -727,7 +727,7 @@ case "$2" in
     *) exit 42 ;;
 esac
 printf '%s\n' 'Filesystem 1024-blocks Used Available Capacity Mounted on'
-printf 'fs 9000000 500 %s 0%% /\n' "$space"`
+printf 'fs 9000 5 %s 0%% /\n' "$space"`
 	flockStub := `[ "$1:$2" = -n:9 ] || exit 42
 case "$TEST_PROBE_SLOTS" in
     busy) exit 1 ;;
