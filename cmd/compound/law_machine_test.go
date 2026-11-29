@@ -32,7 +32,9 @@ func TestLaw_CLIMachineAdmission_InvalidRequestsNeverWrite(t *testing.T) {
 				case "unknown-flag":
 					args = append(args, "--kind", "build", "--holder", holder, "--unknown-"+c.token())
 				case "duplicate-kind":
-					if i%2 == 0 {
+					if i%3 == 2 {
+						args = append(args, "--kind=build", "--holder", holder, "--kind", "build")
+					} else if i%2 == 0 {
 						args = append(args, "--kind", "build", "--kind", "build", "--holder", holder)
 					} else {
 						args = append(args, "--kind", "unknown-"+c.token(), "--kind", "build", "--holder", holder)
