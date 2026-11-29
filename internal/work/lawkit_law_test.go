@@ -8,9 +8,11 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strconv"
 	"testing"
+	"time"
 )
 
 type lawCase struct {
@@ -124,4 +126,121 @@ func lawTreeDiff(before, after map[string]string) []string {
 	}
 	sort.Strings(diff)
 	return diff
+}
+
+func (c *lawCase) fill(v reflect.Value, depth int) {
+	switch v.Kind() {
+	case reflect.String:
+		v.SetString(c.token(0, 8))
+	case reflect.Bool:
+		v.SetBool(c.coin())
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		v.SetInt(c.rng.Int64N(100))
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		v.SetUint(c.rng.Uint64N(100))
+	case reflect.Float32, reflect.Float64:
+		v.SetFloat(float64(c.rng.IntN(1000)) / 8)
+	case reflect.Slice:
+		switch {
+		case depth > 4 || c.rng.IntN(3) == 0:
+			v.SetZero()
+		case c.rng.IntN(2) == 0:
+			v.Set(reflect.MakeSlice(v.Type(), 0, 0))
+		default:
+			n := 1 + c.rng.IntN(3)
+			slice := reflect.MakeSlice(v.Type(), n, n)
+			for i := 0; i < n; i++ {
+				c.fill(slice.Index(i), depth+1)
+			}
+			v.Set(slice)
+		}
+	case reflect.Map:
+		if depth > 4 || v.Type().Key().Kind() != reflect.String || c.coin() {
+			v.SetZero()
+			return
+		}
+		m := reflect.MakeMap(v.Type())
+		for i := c.rng.IntN(3); i > 0; i-- {
+			value := reflect.New(v.Type().Elem()).Elem()
+			c.fill(value, depth+1)
+			m.SetMapIndex(reflect.ValueOf(c.token(1, 6)).Convert(v.Type().Key()), value)
+		}
+		v.Set(m)
+	case reflect.Pointer:
+		if depth > 4 || c.coin() {
+			v.SetZero()
+			return
+		}
+		ptr := reflect.New(v.Type().Elem())
+		c.fill(ptr.Elem(), depth+1)
+		v.Set(ptr)
+	case reflect.Struct:
+		if v.Type() == reflect.TypeOf(time.Time{}) {
+			v.Set(reflect.ValueOf(time.Unix(c.rng.Int64N(4_000_000_000), c.rng.Int64N(1_000_000_000)).UTC()))
+			return
+		}
+		for i := 0; i < v.NumField(); i++ {
+			field := v.Type().Field(i)
+			if field.IsExported() && field.Tag.Get("json") != "-" {
+				c.fill(v.Field(i), depth+1)
+			}
+		}
+	}
+}
+
+func lawLeaves(v reflect.Value, path string, out *[]lawLeaf) {
+	switch v.Kind() {
+	case reflect.String, reflect.Bool, reflect.Int, reflect.Int64, reflect.Float64, reflect.Slice:
+		*out = append(*out, lawLeaf{path: path, value: v})
+		if v.Kind() == reflect.Slice {
+			for i := 0; i < v.Len(); i++ {
+				lawLeaves(v.Index(i), path+"["+strconv.Itoa(i)+"]", out)
+			}
+		}
+	case reflect.Pointer:
+		if !v.IsNil() {
+			lawLeaves(v.Elem(), path, out)
+		}
+	case reflect.Struct:
+		if v.Type() == reflect.TypeOf(time.Time{}) {
+			return
+		}
+		for i := 0; i < v.NumField(); i++ {
+			field := v.Type().Field(i)
+			if field.IsExported() && field.Tag.Get("json") != "-" {
+				lawLeaves(v.Field(i), path+"."+field.Name, out)
+			}
+		}
+	}
+}
+
+type lawLeaf struct {
+	path  string
+	value reflect.Value
+}
+
+func (c *lawCase) mutateLeaf(leaf lawLeaf) {
+	v := leaf.value
+	switch v.Kind() {
+	case reflect.String:
+		current := v.String()
+		next := current
+		for next == current {
+			next = c.token(1, 9)
+		}
+		v.SetString(next)
+	case reflect.Bool:
+		v.SetBool(!v.Bool())
+	case reflect.Int, reflect.Int64:
+		v.SetInt(v.Int() + 1)
+	case reflect.Float64:
+		v.SetFloat(v.Float() + 1)
+	case reflect.Slice:
+		extra := reflect.New(v.Type().Elem()).Elem()
+		c.fill(extra, 3)
+		if extra.Kind() == reflect.String && extra.String() == "" {
+			extra.SetString("x")
+		}
+		v.Set(reflect.Append(v, extra))
+	}
 }

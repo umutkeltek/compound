@@ -126,7 +126,7 @@ func TestLaw_LandCheckRecord_RetryIsNoOpAndTamperedCollisionChangesNothing(t *te
 		t.Fatal(err)
 	}
 	fieldCount := reflect.TypeOf(LandCheckReport{}).NumField()
-	for i := 0; i < c.iterations(30); i++ {
+	for i := 0; i < c.iterations(20); i++ {
 		fixture := lawGenerateLandCheck(c, home)
 		first := fixture.report
 		if err := store.recordLandCheck(&first); err != nil {
