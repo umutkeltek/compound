@@ -53,6 +53,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args[1:]); err != nil {
 		return ExitUsage
 	}
+	if repeated := repeatedValueFlag(fs, args[1:]); repeated != "" {
+		fmt.Fprintf(stderr, "machine %s: -%s given more than once; pass it once\n%s\n", args[0], repeated, usage)
+		return ExitUsage
+	}
 	homePath, err := home.Resolve(*homeFlag)
 	if err != nil {
 		fmt.Fprintln(stderr, "machine:", err)
@@ -252,4 +256,26 @@ func ContainText(rep ContainReport) string {
 		b.WriteString("\n" + IncidentStory(*rep.Closed))
 	}
 	return b.String()
+}
+
+func repeatedValueFlag(fs *flag.FlagSet, args []string) string {
+	seen := map[string]bool{}
+	for i := 0; i < len(args) && args[i] != "--" && strings.HasPrefix(args[i], "-"); i++ {
+		name, _, inline := strings.Cut(strings.TrimLeft(args[i], "-"), "=")
+		f := fs.Lookup(name)
+		if f == nil {
+			continue
+		}
+		if boolean, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && boolean.IsBoolFlag() {
+			continue
+		}
+		if seen[name] {
+			return "-" + name
+		}
+		seen[name] = true
+		if !inline {
+			i++
+		}
+	}
+	return ""
 }
