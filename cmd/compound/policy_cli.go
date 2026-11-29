@@ -158,6 +158,10 @@ func cmdPolicy(args []string) {
 			fmt.Fprintln(os.Stderr, "error:", err)
 			os.Exit(1)
 		}
+		if _, err := os.ReadFile(args[1]); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
 		report, err := policy.ImportStandingGrants(homePath, args[1], time.Now())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
@@ -222,6 +226,14 @@ func cmdPolicy(args []string) {
 			os.Exit(2)
 		}
 		homePath, err := home.Resolve("")
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
+		_, err = policy.LoadOperatorState(args[1])
+		if strings.TrimSpace(args[1]) == "" {
+			err = fmt.Errorf("source path required")
+		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
 			os.Exit(1)
