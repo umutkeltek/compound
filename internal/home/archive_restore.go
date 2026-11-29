@@ -43,11 +43,16 @@ func RestoreArchive(archivePath, targetHome string, now time.Time) (RestoreRepor
 	return report, withManifestRecoveryGuidance(err)
 }
 
-func restoreArchiveWithLimits(archivePath, targetHome string, now time.Time, limits archiveReadLimits) (RestoreReport, error) {
-	return restoreArchiveWithStage(archivePath, targetHome, "", now, limits)
+func RestoreArchiveWithBlobStore(archivePath, targetHome, blobStore string, now time.Time) (RestoreReport, error) {
+	report, err := restoreArchiveWithStage(archivePath, targetHome, "", blobStore, now, defaultArchiveReadLimits)
+	return report, withManifestRecoveryGuidance(err)
 }
 
-func restoreArchiveWithStage(archivePath, targetHome, resumeStage string, now time.Time, limits archiveReadLimits) (report RestoreReport, resultErr error) {
+func restoreArchiveWithLimits(archivePath, targetHome string, now time.Time, limits archiveReadLimits) (RestoreReport, error) {
+	return restoreArchiveWithStage(archivePath, targetHome, "", "", now, limits)
+}
+
+func restoreArchiveWithStage(archivePath, targetHome, resumeStage, blobStore string, now time.Time, limits archiveReadLimits) (report RestoreReport, resultErr error) {
 	if strings.TrimSpace(archivePath) == "" {
 		return RestoreReport{}, fmt.Errorf("archive path required")
 	}
@@ -76,7 +81,12 @@ func restoreArchiveWithStage(archivePath, targetHome, resumeStage string, now ti
 	if err := requireAbsentRestoreTarget(parent, targetName, targetHome); err != nil {
 		return RestoreReport{}, err
 	}
-	archive, err := openVerifiedBackupArchive(archivePath, limits)
+	store, err := openArchiveBlobStore(blobStore)
+	if err != nil {
+		return RestoreReport{}, err
+	}
+	defer store.Close()
+	archive, err := openVerifiedBackupArchive(archivePath, limits, store)
 	if err != nil {
 		return RestoreReport{}, err
 	}
@@ -240,7 +250,7 @@ func restoreArchiveWithStage(archivePath, targetHome, resumeStage string, now ti
 			return RestoreReport{}, fmt.Errorf("restore published but final device flush failed; target preserved for manual verification: %w", err)
 		}
 	}
-	report = RestoreReport{ArchivePath: archivePath, TargetHome: targetHome, Kind: verify.Kind, Files: verify.Files, Bytes: verify.Bytes}
+	report = RestoreReport{ArchivePath: archivePath, TargetHome: targetHome, Kind: verify.Kind, Files: verify.Files, Bytes: verify.Bytes, Blobs: verify.Blobs, BlobBytes: verify.BlobBytes}
 	if resumeStage != "" {
 		report.RevalidatedStage = stagingPath
 		report.ArchiveSHA256 = fmt.Sprintf("%x", archive.preflightDigest)

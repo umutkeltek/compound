@@ -17,7 +17,7 @@ func ResumeRestoreArchive(archivePath, stagingPath, targetHome string, now time.
 	if strings.TrimSpace(stagingPath) == "" {
 		return RestoreReport{}, fmt.Errorf("resume stage required")
 	}
-	return restoreArchiveWithStage(archivePath, targetHome, stagingPath, now, archiveStreamTarLimits())
+	return restoreArchiveWithStage(archivePath, targetHome, stagingPath, "", now, archiveStreamTarLimits())
 }
 func openExistingRestoreStaging(parent *os.Root, parentPath, stagingPath, targetName string) (string, *os.Root, os.FileInfo, error) {
 	stage, err := filepath.Abs(expandUser(stagingPath))

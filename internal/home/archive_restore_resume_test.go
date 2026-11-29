@@ -32,7 +32,7 @@ func resumeArchiveFixture(t *testing.T) (string, string, string) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	archive, err := openVerifiedBackupArchive(archivePath, archiveStreamTarLimits())
+	archive, err := openVerifiedBackupArchive(archivePath, archiveStreamTarLimits(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

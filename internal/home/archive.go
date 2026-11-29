@@ -113,6 +113,8 @@ type ArchiveReport struct {
 	ArchivePath string
 	Files       int
 	Bytes       int64
+	Blobs       int   `json:",omitempty"`
+	BlobBytes   int64 `json:",omitempty"`
 	Skipped     []string
 }
 
@@ -122,6 +124,8 @@ type VerifyReport struct {
 	ArchivePath   string
 	Files         int
 	Bytes         int64
+	Blobs         int   `json:",omitempty"`
+	BlobBytes     int64 `json:",omitempty"`
 	OK            bool
 }
 
@@ -135,6 +139,8 @@ type RestoreReport struct {
 	Kind             string
 	Files            int
 	Bytes            int64
+	Blobs            int   `json:",omitempty"`
+	BlobBytes        int64 `json:",omitempty"`
 }
 
 type CompactOptions struct {
@@ -283,6 +289,8 @@ func BackupWithFormat(homePath, targetPath, format string, now time.Time) (Archi
 		return backupStreamedVersion(homePath, targetPath, now, ArchiveStreamSchemaV3)
 	case ArchiveFormatStreamedV3EventSnapshot:
 		return backupStreamedVersionOptions(homePath, targetPath, now, ArchiveStreamSchemaV3, true)
+	case ArchiveFormatStreamedV4BlobsApart:
+		return backupStreamedVersionOptions(homePath, targetPath, now, ArchiveStreamSchemaV4, true)
 	default:
 		return ArchiveReport{}, fmt.Errorf("unsupported home archive format %q", format)
 	}
@@ -395,10 +403,19 @@ func writePublicFixtureArchive(homePath, targetPath string, now time.Time) (Arch
 
 // VerifyArchive checks the archive manifest and file checksums.
 func VerifyArchive(archivePath string) (VerifyReport, error) {
+	return VerifyArchiveWithBlobStore(archivePath, "")
+}
+
+func VerifyArchiveWithBlobStore(archivePath, blobStore string) (VerifyReport, error) {
 	archivePath, err := filepath.Abs(expandUser(archivePath))
 	if err != nil {
 		return VerifyReport{}, err
 	}
+	store, err := openArchiveBlobStore(blobStore)
+	if err != nil {
+		return VerifyReport{}, err
+	}
+	defer store.Close()
 	f, err := openArchiveNoFollow(archivePath, defaultArchiveReadLimits.MaxSourceBytes)
 	if err != nil {
 		return VerifyReport{}, err
@@ -414,7 +431,7 @@ func VerifyArchive(archivePath string) (VerifyReport, error) {
 	var report VerifyReport
 	var readErr error
 	if streamed {
-		report, readErr = readStreamedArchive(archivePath, f, nil, nil, nil)
+		report, readErr = readStreamedArchiveFull(archivePath, f, nil, nil, nil, archiveStreamTarLimits(), defaultArchiveStreamMetadataLimits, store, nil)
 	} else {
 		var manifest ArchiveManifest
 		var actual map[string]ArchiveEntry
@@ -3548,10 +3565,11 @@ type verifiedBackupArchive struct {
 	streamedReport  VerifyReport
 	// contents is the preflight's count of files and expanded bytes, for
 	// either format; restore sizes the target volume from it.
-	contents VerifyReport
+	contents  VerifyReport
+	blobStore *archiveBlobStore
 }
 
-func openVerifiedBackupArchive(archivePath string, limits archiveReadLimits) (*verifiedBackupArchive, error) {
+func openVerifiedBackupArchive(archivePath string, limits archiveReadLimits, store *archiveBlobStore) (*verifiedBackupArchive, error) {
 	archivePath, err := filepath.Abs(expandUser(archivePath))
 	if err != nil {
 		return nil, err
@@ -3579,11 +3597,11 @@ func openVerifiedBackupArchive(archivePath string, limits archiveReadLimits) (*v
 	}
 	if streamed {
 		streamLimits := archiveStreamTarLimitsFrom(limits)
-		report, err := readStreamedArchiveWithLimits(archivePath, f, nil, nil, preflightDigest, streamLimits)
+		report, err := readStreamedArchiveFull(archivePath, f, nil, nil, preflightDigest, streamLimits, defaultArchiveStreamMetadataLimits, store, nil)
 		if err != nil {
 			return fail(err)
 		}
-		return &verifiedBackupArchive{path: archivePath, file: f, limits: streamLimits, preflightDigest: preflightDigest.Sum(nil), streamed: true, streamedReport: report, contents: report}, nil
+		return &verifiedBackupArchive{path: archivePath, file: f, limits: streamLimits, preflightDigest: preflightDigest.Sum(nil), streamed: true, streamedReport: report, contents: report, blobStore: store}, nil
 	}
 	manifest, actual, err := readOpenedArchiveWithLimits(archivePath, f, nil, limits, preflightDigest)
 	if err != nil {
@@ -3608,7 +3626,7 @@ func (a *verifiedBackupArchive) extract(restore *archiveRestoreTarget) (ArchiveM
 	}
 	restoreDigest := sha256.New()
 	if a.streamed {
-		report, err := readStreamedArchiveWithLimits(a.path, a.file, restore, nil, restoreDigest, a.limits)
+		report, err := readStreamedArchiveFull(a.path, a.file, restore, nil, restoreDigest, a.limits, defaultArchiveStreamMetadataLimits, a.blobStore, nil)
 		if err != nil {
 			return ArchiveManifest{}, nil, err
 		}

@@ -18,7 +18,7 @@ var restoreFreeBytes = volumeFreeBytes
 // unpacks to more than the volume holds would otherwise fail hours into
 // extraction and leave a partial staging tree behind.
 func requireRestoreRoom(parent *os.File, parentPath string, contents VerifyReport) error {
-	need := contents.Bytes + int64(contents.Files)*restoreBlockAllowance
+	need := contents.Bytes + contents.BlobBytes + int64(contents.Files+contents.Blobs)*restoreBlockAllowance
 	free, known, err := restoreFreeBytes(parent)
 	if err != nil {
 		return fmt.Errorf("read free space of restore target volume %s: %w", parentPath, err)

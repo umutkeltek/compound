@@ -23,7 +23,7 @@ type archiveStreamSource struct {
 }
 
 func openLiveArchiveStreamSource(homePath, schema string, snapshotEvents bool) (_ *archiveStreamSource, resultErr error) {
-	if schema == ArchiveStreamSchemaV3 {
+	if archiveSchemaHasLinks(schema) {
 		if err := validateArchiveLinkSourceHome(homePath); err != nil {
 			return nil, err
 		}

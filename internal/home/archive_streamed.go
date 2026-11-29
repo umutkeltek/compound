@@ -93,6 +93,9 @@ type archiveStreamIndex struct {
 	Chunks            []archiveStreamChunk `json:"chunks"`
 	SourceHome        string               `json:"source_home,omitempty"`
 	Links             []archiveLink        `json:"links,omitempty"`
+	Blobs             int                  `json:"blobs,omitempty"`
+	BlobBytes         int64                `json:"blob_bytes,omitempty"`
+	BlobListSHA256    string               `json:"blob_list_sha256,omitempty"`
 }
 
 func archiveStreamTarLimits() archiveReadLimits {
@@ -279,6 +282,8 @@ func writeStreamedArchiveSource(homePath, targetPath string, now time.Time, sche
 	}
 	files, bytesWritten := 1, manifestEntry.Size
 	var links []archiveLink
+	var blobs []archiveBlobRef
+	var blobBytes int64
 	seen := make(map[[sha256.Size]byte]struct{})
 	seen[sha256.Sum256([]byte(ManifestName))] = struct{}{}
 	err = source.walk(func(item archiveStreamItem) error {
@@ -292,7 +297,7 @@ func writeStreamedArchiveSource(homePath, targetPath string, now time.Time, sche
 			}
 			return nil
 		}
-		if !info.IsDir() && !info.Mode().IsRegular() && !(schema == ArchiveStreamSchemaV3 && info.Mode()&os.ModeSymlink != 0) {
+		if !info.IsDir() && !info.Mode().IsRegular() && !(archiveSchemaHasLinks(schema) && info.Mode()&os.ModeSymlink != 0) {
 			return fmt.Errorf("archive included source entry must be regular file or directory: %s", rel)
 		}
 		key := sha256.Sum256([]byte(rel))
@@ -318,6 +323,19 @@ func writeStreamedArchiveSource(homePath, targetPath string, now time.Time, sche
 		if info.IsDir() {
 			return writeDirEntry(tw, rel, info.Mode())
 		}
+		if schema == ArchiveStreamSchemaV4 {
+			if name, ok := archiveBlobName(rel); ok {
+				entry, err := item.write(hashOnlyEntryWriter{})
+				if err != nil {
+					return err
+				}
+				if entry.SHA256 == name {
+					blobs = append(blobs, archiveBlobRef{Path: rel, Size: entry.Size, SHA256: entry.SHA256, Mode: uint32(info.Mode().Perm())})
+					blobBytes += entry.Size
+					return nil
+				}
+			}
+		}
 		if err := chunks.reserve(rel, info.Size()); err != nil {
 			return err
 		}
@@ -335,6 +353,18 @@ func writeStreamedArchiveSource(homePath, targetPath string, now time.Time, sche
 	if err := chunks.flush(); err != nil {
 		return ArchiveReport{}, err
 	}
+	var blobListSHA string
+	if schema == ArchiveStreamSchemaV4 {
+		data, err := marshalArchiveBlobList(blobs)
+		if err != nil {
+			return ArchiveReport{}, err
+		}
+		if _, err := writeBytesEntry(tw, archiveStreamBlobsName, data, 0o600); err != nil {
+			return ArchiveReport{}, err
+		}
+		sum := sha256.Sum256(data)
+		blobListSHA = hex.EncodeToString(sum[:])
+	}
 	index := archiveStreamIndex{
 		SchemaVersion:     schema,
 		Kind:              ArchiveKindBackup,
@@ -345,8 +375,11 @@ func writeStreamedArchiveSource(homePath, targetPath string, now time.Time, sche
 		Bytes:             bytesWritten,
 		Members:           tw.budget.entries + 1,
 		Chunks:            chunks.chunks,
+		Blobs:             len(blobs),
+		BlobBytes:         blobBytes,
+		BlobListSHA256:    blobListSHA,
 	}
-	if schema == ArchiveStreamSchemaV3 {
+	if archiveSchemaHasLinks(schema) {
 		index.SourceHome, index.Links = homePath, links
 	}
 	indexBytes, err := json.Marshal(index)
@@ -365,7 +398,7 @@ func writeStreamedArchiveSource(homePath, targetPath string, now time.Time, sche
 	if err := aw.publish(); err != nil {
 		return ArchiveReport{}, err
 	}
-	return ArchiveReport{Kind: ArchiveKindBackup, ArchivePath: targetPath, Files: files, Bytes: bytesWritten, Skipped: index.ExcludedRoots}, nil
+	return ArchiveReport{Kind: ArchiveKindBackup, ArchivePath: targetPath, Files: files, Bytes: bytesWritten, Blobs: len(blobs), BlobBytes: blobBytes, Skipped: index.ExcludedRoots}, nil
 }
 
 func openStableArchiveRoot(path string) (*os.Root, error) {

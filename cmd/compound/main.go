@@ -2314,7 +2314,7 @@ var evidenceAuthorityFlags = commandFlags{"--json", "--recent N"}
 
 var homeReadFlags = map[string]commandFlags{
 	"doctor": {"--home PATH", "--global", "--local", "--json", "--deep"},
-	"verify": {"--home PATH", "--global", "--local", "--json", "--archive PATH"},
+	"verify": {"--home PATH", "--global", "--local", "--json", "--archive PATH", "--blob-store DIR", "--blob-list-out FILE"},
 	"where":  {"--home PATH", "--global", "--local"},
 }
 
@@ -4225,7 +4225,7 @@ func cmdHome(args []string) {
 		case "private-custody":
 			fmt.Print(home.PrivateCustodyUsage)
 		case "backup":
-			fmt.Println("usage: compound home backup --target <new-archive.tar.gz> [--format v1|streamed-v2|streamed-v3|streamed-v3-event-snapshot] [--home <path>]")
+			fmt.Println("usage: compound home backup --target <new-archive.tar.gz> [--format v1|streamed-v2|streamed-v3|streamed-v3-event-snapshot|streamed-v4-blobs-apart] [--home <path>]")
 		case "doctor":
 			fmt.Println(readFlags.usage("home doctor") + "\n  --deep verifies private artifact content digests (slow)")
 		case "verify":
@@ -4271,7 +4271,7 @@ func cmdHome(args []string) {
 		printHomeDoctor(report)
 	case "backup":
 		if hasFlag(args, "--format") && valueFlag(args, "--format") == "" {
-			fmt.Fprintln(os.Stderr, "home backup: --format requires v1, streamed-v2, streamed-v3 or streamed-v3-event-snapshot")
+			fmt.Fprintln(os.Stderr, "home backup: --format requires v1, streamed-v2, streamed-v3, streamed-v3-event-snapshot or streamed-v4-blobs-apart")
 			os.Exit(2)
 		}
 		report, err := home.BackupWithFormat(resolve(), valueFlag(args, "--target"), valueFlag(args, "--format"), time.Now())
@@ -4296,10 +4296,20 @@ func cmdHome(args []string) {
 			printHomeDoctor(home.Doctor(resolve()))
 			return
 		}
-		report, err := home.VerifyArchive(archivePath)
+		report, err := home.VerifyArchiveWithBlobStore(archivePath, valueFlag(args, "--blob-store"))
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "home verify:", err)
 			os.Exit(1)
+		}
+		if out := valueFlag(args, "--blob-list-out"); out != "" {
+			list, err := home.ArchiveBlobList(archivePath)
+			if err == nil {
+				err = writeNewFile(out, list)
+			}
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "home verify: blob list:", err)
+				os.Exit(1)
+			}
 		}
 		if hasFlag(args, "--json") {
 			printJSON(report)
@@ -4313,7 +4323,7 @@ func cmdHome(args []string) {
 		}
 		targetPath := valueFlag(args, "--target")
 		if archivePath == "" || targetPath == "" {
-			fmt.Fprintln(os.Stderr, "usage: compound home restore <archive.tar.gz> --target <new-absent-home-path> [--resume-stage <private-sibling-stage>]")
+			fmt.Fprintln(os.Stderr, "usage: compound home restore <archive.tar.gz> --target <new-absent-home-path> [--blob-store <dir>] [--resume-stage <private-sibling-stage>]")
 			os.Exit(2)
 		}
 		report, err := restoreHomeArchive(archivePath, targetPath, args, time.Now())
@@ -4728,6 +4738,9 @@ func printHomeArchiveReport(action string, r home.ArchiveReport) {
 	fmt.Printf("- archive: %s\n", r.ArchivePath)
 	fmt.Printf("- files: %d\n", r.Files)
 	fmt.Printf("- bytes: %d\n", r.Bytes)
+	if r.Blobs > 0 {
+		fmt.Printf("- blobs_apart: %d (%d bytes)\n", r.Blobs, r.BlobBytes)
+	}
 	for _, skipped := range r.Skipped {
 		fmt.Printf("- skipped_root: %s\n", skipped)
 	}
@@ -4739,6 +4752,9 @@ func printHomeVerifyReport(r home.VerifyReport) {
 	fmt.Printf("- kind: %s\n", r.Kind)
 	fmt.Printf("- files: %d\n", r.Files)
 	fmt.Printf("- bytes: %d\n- archive_sha256: %s\n", r.Bytes, r.ArchiveSHA256)
+	if r.Blobs > 0 {
+		fmt.Printf("- blobs_apart: %d (%d bytes)\n", r.Blobs, r.BlobBytes)
+	}
 	fmt.Printf("- verdict: %s\n", homeOKStr(r.OK))
 }
 
@@ -4749,6 +4765,9 @@ func printHomeRestoreReport(r home.RestoreReport) {
 	fmt.Printf("- kind: %s\n", r.Kind)
 	fmt.Printf("- files: %d\n", r.Files)
 	fmt.Printf("- bytes: %d\n", r.Bytes)
+	if r.Blobs > 0 {
+		fmt.Printf("- blobs_from_store: %d (%d bytes)\n", r.Blobs, r.BlobBytes)
+	}
 	printHomeRestoreResumeEvidence(r)
 	fmt.Println("- verdict: ok")
 }

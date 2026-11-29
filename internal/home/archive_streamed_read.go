@@ -76,6 +76,10 @@ func readStreamedArchiveWithLimits(archivePath string, f *os.File, restore, stag
 }
 
 func readStreamedArchiveWithMetadataLimits(archivePath string, f *os.File, restore, staged *archiveRestoreTarget, digest io.Writer, limits archiveReadLimits, metadataLimits archiveStreamMetadataLimits) (VerifyReport, error) {
+	return readStreamedArchiveFull(archivePath, f, restore, staged, digest, limits, metadataLimits, nil, nil)
+}
+
+func readStreamedArchiveFull(archivePath string, f *os.File, restore, staged *archiveRestoreTarget, digest io.Writer, limits archiveReadLimits, metadataLimits archiveStreamMetadataLimits, store *archiveBlobStore, blobsOut *[]archiveBlobRef) (VerifyReport, error) {
 	if err := validateArchiveReadLimits(limits); err != nil {
 		return VerifyReport{}, err
 	}
@@ -107,6 +111,10 @@ func readStreamedArchiveWithMetadataLimits(archivePath string, f *os.File, resto
 	var files, archivedDirs int
 	var bytesTotal, metaBytes, headerBytes int64
 	indexSeen := false
+	var blobs []archiveBlobRef
+	var blobBytes int64
+	var blobListSHA string
+	blobsSeen := false
 	for {
 		beforeNext := decoded.consumed
 		hdr, nextErr := tr.Next()
@@ -156,7 +164,7 @@ func readStreamedArchiveWithMetadataLimits(archivePath string, f *os.File, resto
 			if err := decodeStrictArchiveJSON(data, &header); err != nil {
 				return VerifyReport{}, fmt.Errorf("parse archive stream header: %w", err)
 			}
-			if (header.SchemaVersion != ArchiveStreamSchemaV2 && header.SchemaVersion != ArchiveStreamSchemaV3) || header.Kind != ArchiveKindBackup {
+			if (header.SchemaVersion != ArchiveStreamSchemaV2 && header.SchemaVersion != ArchiveStreamSchemaV3 && header.SchemaVersion != ArchiveStreamSchemaV4) || header.Kind != ArchiveKindBackup {
 				return VerifyReport{}, asArchiveCompatibilityError(fmt.Errorf("unsupported archive stream descriptor %q/%q", header.SchemaVersion, header.Kind))
 			}
 			streamSchema = header.SchemaVersion
@@ -168,7 +176,30 @@ func readStreamedArchiveWithMetadataLimits(archivePath string, f *os.File, resto
 		if len(pending) == metadataLimits.ChunkRecords && archiveStreamChunkName(len(chunks)) != name {
 			return VerifyReport{}, fmt.Errorf("archive manifest chunk required after %d files", metadataLimits.ChunkRecords)
 		}
+		if blobsSeen && name != archiveStreamIndexName {
+			return VerifyReport{}, fmt.Errorf("archive contains member after blob list: %s", name)
+		}
+		if name == archiveStreamBlobsName {
+			if streamSchema != ArchiveStreamSchemaV4 || len(pending) != 0 || len(chunks) == 0 || hdr.Typeflag != tar.TypeReg || hdr.Size < 2 || hdr.Size > archiveStreamBlobListBytes {
+				return VerifyReport{}, fmt.Errorf("archive blob list is misplaced, in a format without blobs apart, or over %d bytes", archiveStreamBlobListBytes)
+			}
+			data, err := io.ReadAll(io.LimitReader(tr, archiveStreamBlobListBytes+1))
+			if err != nil {
+				return VerifyReport{}, streamArchiveReadError(archivePath, source, decoded, err)
+			}
+			blobs, blobBytes, err = parseArchiveBlobList(data, seen)
+			if err != nil {
+				return VerifyReport{}, err
+			}
+			sum := sha256.Sum256(data)
+			blobListSHA = hex.EncodeToString(sum[:])
+			blobsSeen = true
+			continue
+		}
 		if name == archiveStreamIndexName {
+			if streamSchema == ArchiveStreamSchemaV4 && !blobsSeen {
+				return VerifyReport{}, fmt.Errorf("v0.4 archive blob list is missing before the index")
+			}
 			if len(pending) != 0 || len(chunks) == 0 || hdr.Typeflag != tar.TypeReg || hdr.Size < 1 || hdr.Size > metadataLimits.IndexBytes {
 				return VerifyReport{}, fmt.Errorf("archive stream index is missing chunks or exceeds %d bytes", metadataLimits.IndexBytes)
 			}
@@ -188,6 +219,9 @@ func readStreamedArchiveWithMetadataLimits(archivePath string, f *os.File, resto
 			files += len(index.Links)
 			if err := validateStreamIndex(index, chunks, files, bytesTotal, budget.entries, homeSchema, streamSchema); err != nil {
 				return VerifyReport{}, err
+			}
+			if index.Blobs != len(blobs) || index.BlobBytes != blobBytes || index.BlobListSHA256 != blobListSHA {
+				return VerifyReport{}, fmt.Errorf("archive stream index does not match the blob list")
 			}
 			indexSeen = true
 			continue
@@ -315,6 +349,23 @@ func readStreamedArchiveWithMetadataLimits(archivePath string, f *os.File, resto
 		return VerifyReport{}, fmt.Errorf("archive stream final index or home manifest is missing")
 	}
 	if restore != nil {
+		if err := restoreArchiveBlobs(restore, store, blobs); err != nil {
+			return VerifyReport{}, err
+		}
+	} else if staged == nil && store != nil {
+		if err := store.checkAll(blobs); err != nil {
+			return VerifyReport{}, err
+		}
+	}
+	if staged != nil {
+		if err := verifyStagedArchiveBlobs(staged, blobs); err != nil {
+			return VerifyReport{}, err
+		}
+	}
+	if blobsOut != nil {
+		*blobsOut = blobs
+	}
+	if restore != nil {
 		if err := createArchiveLinks(restore, index.Links); err != nil {
 			return VerifyReport{}, err
 		}
@@ -357,7 +408,7 @@ func readStreamedArchiveWithMetadataLimits(archivePath string, f *os.File, resto
 				return fmt.Errorf("restored archive contains non-regular entry %s", rel)
 			}
 			stagedCount++
-			if stagedCount > files {
+			if stagedCount > files+len(blobs) {
 				return fmt.Errorf("restored archive contains extra file %s", rel)
 			}
 			return nil
@@ -365,14 +416,14 @@ func readStreamedArchiveWithMetadataLimits(archivePath string, f *os.File, resto
 		if err != nil {
 			return VerifyReport{}, err
 		}
-		if stagedCount != files {
-			return VerifyReport{}, fmt.Errorf("restored archive file count %d differs from manifest %d", stagedCount, files)
+		if stagedCount != files+len(blobs) {
+			return VerifyReport{}, fmt.Errorf("restored archive file count %d differs from manifest %d plus %d blobs", stagedCount, files, len(blobs))
 		}
 		if stagedArchiveDirs != archivedDirs {
 			return VerifyReport{}, fmt.Errorf("restored archive directory count %d differs from archive %d", stagedArchiveDirs, archivedDirs)
 		}
 	}
-	return VerifyReport{Kind: ArchiveKindBackup, ArchivePath: archivePath, Files: files, Bytes: bytesTotal, OK: true}, nil
+	return VerifyReport{Kind: ArchiveKindBackup, ArchivePath: archivePath, Files: files, Bytes: bytesTotal, Blobs: len(blobs), BlobBytes: blobBytes, OK: true}, nil
 }
 
 func streamArchiveReadError(path string, source, decoded *boundedArchiveSource, err error) error {
