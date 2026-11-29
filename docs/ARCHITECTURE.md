@@ -25,6 +25,8 @@ becoming peer authorities): `architecture/source-adapters.md`.
 > Layers are not services, phases, owners, or an alternate architecture. They are object families
 > processed by the envelope spine.
 
+The [state and transition map](architecture/state-machines.md) identifies the writer and recovery boundary for each lifecycle.
+
 ## Reading order
 
 1. [`LAYERS.md`](./LAYERS.md) — **the canonical architecture.** Start here.
