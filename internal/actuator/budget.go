@@ -41,7 +41,7 @@ const (
 	// BudgetSchemaVersion identifies a BudgetEnvelope on disk.
 	BudgetSchemaVersion = "compound.actuator_budget.v0.1"
 	// ConsumptionSchemaVersion identifies a consumption ledger row.
-	ConsumptionSchemaVersion = "compound.actuator_consumption.v0.2"
+	ConsumptionSchemaVersion = "compound.actuator_consumption.v0.3"
 	// WildcardChannel matches every channel when no channel-specific limit exists.
 	WildcardChannel = "*"
 	// DefaultBudgetID is the id of the built-in conservative budget used when a
@@ -160,6 +160,7 @@ type Consumption struct {
 	ReceiptRef     string  `json:"receipt_ref,omitempty"`
 	ReservationID  string  `json:"reservation_id,omitempty"`
 	Reserved       bool    `json:"reserved,omitempty"`
+	Released       bool    `json:"released,omitempty"`
 	ActionIntentID string  `json:"action_intent_id,omitempty"`
 }
 
@@ -280,7 +281,7 @@ func (l *Ledger) record(c Consumption) error {
 	}
 	if c.ReservationID != "" {
 		prior, exists := reservations[c.ReservationID]
-		if exists && sameReservation(prior, c) && prior.Reserved == c.Reserved && prior.ReceiptRef == c.ReceiptRef {
+		if exists && sameReservation(prior, c) && prior.Reserved == c.Reserved && prior.Released == c.Released && prior.ReceiptRef == c.ReceiptRef {
 			// A sync/close failure after append is uncertain, not permission to
 			// append a second charge or manufacture a fresh reservation.
 			return l.syncConsumption()

@@ -1,8 +1,10 @@
 package actuator
 
 import (
+	"compound/internal/product"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -284,6 +286,83 @@ func TestWindowDuration(t *testing.T) {
 	for in, want := range cases {
 		if got := windowDuration(in); got != want {
 			t.Errorf("windowDuration(%q) = %v, want %v", in, got, want)
+		}
+	}
+}
+
+func TestPostPreservesStagedProofWhenObservationCannotSchedule(t *testing.T) {
+	homePath := t.TempDir()
+	createKnownActuatorWork(t, homePath, "work_post_observation")
+	actuatorDir := filepath.Join(homePath, "actuator")
+	if err := os.MkdirAll(actuatorDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(actuatorDir, "signal-checks"), []byte("blocked"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := Post(homePath, PostInput{
+		WorkID:    "work_post_observation",
+		ProductID: "product:demo",
+		Channel:   "distribution",
+		Surface:   "feed",
+		Content:   "An example release.",
+	}, policy.DefaultConfig(), testNow)
+	if err == nil || !strings.Contains(err.Error(), "observation incomplete") {
+		t.Fatalf("expected incomplete observation: result=%+v err=%v", result, err)
+	}
+	if !result.Executed || result.ReceiptRef == "" || result.TransitionRef == "" || result.HypothesisID == "" || result.SignalCheckID != "" {
+		t.Fatalf("staged effect and partial observation must be visible: %+v", result)
+	}
+	if _, err := os.Stat(result.PostPath); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestObservationReplayPreservesAdjudicationAndDeadline(t *testing.T) {
+	root := t.TempDir()
+	in := ObservationInput{ProductID: "fixture", WorkID: "work_fixture", Metric: "engagement", Channel: "feed", Description: strings.Repeat("x", 80), ObservationUntil: testNow.Add(24 * time.Hour), Window: "24h", EvidenceRefs: []string{"receipt:first", "post:first"}}
+	for _, legacy := range []bool{true, false} {
+		home := filepath.Join(root, fmt.Sprint(legacy))
+		if err := os.MkdirAll(home, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if legacy {
+			hyp := product.HypothesisCandidate{SchemaVersion: product.ProductHypothesisCandidate, ID: legacyObservationID(in), Kind: string(candidates.ProductHypothesis), ProductID: in.ProductID, Metrics: []string{in.Metric}, ObservationWindow: in.Window, EvidenceRefs: in.EvidenceRefs, CreatedAt: testNow.Format(time.RFC3339)}
+			if err := candidates.WriteCandidate(home, candidates.ProductHypothesis, hyp.ID, hyp); err != nil {
+				t.Fatal(err)
+			}
+		}
+		id, err := MintObservation(home, in, testNow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if legacy && id != legacyObservationID(in) {
+			t.Fatal("legacy move duplicated")
+		}
+		var hyp product.HypothesisCandidate
+		if err := candidates.ReadCandidate(home, candidates.ProductHypothesis, id, &hyp); err != nil {
+			t.Fatal(err)
+		}
+		hyp.Result = "confirmed"
+		if err := candidates.WriteCandidate(home, candidates.ProductHypothesis, id, hyp); err != nil {
+			t.Fatal(err)
+		}
+		later := in
+		later.ObservationUntil = in.ObservationUntil.Add(24 * time.Hour)
+		if again, err := MintObservation(home, later, testNow.Add(24*time.Hour)); err != nil || again != id {
+			t.Fatalf("replay %s, %v", again, err)
+		}
+		if err := candidates.ReadCandidate(home, candidates.ProductHypothesis, id, &hyp); err != nil || hyp.Result != "confirmed" {
+			t.Fatalf("lost adjudication: %+v %v", hyp, err)
+		}
+		checks, err := ListPendingSignalChecks(home, in.ProductID)
+		if err != nil || len(checks) != 1 || checks[0].ObservationUntil != in.ObservationUntil.Format(time.RFC3339) {
+			t.Fatalf("deadline changed: %+v %v", checks, err)
+		}
+		other := in
+		other.EvidenceRefs = []string{"receipt:second", "post:second"}
+		if second, err := MintObservation(home, other, testNow); err != nil || second == id {
+			t.Fatalf("different posts collided: %s %v", second, err)
 		}
 	}
 }

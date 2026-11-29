@@ -70,6 +70,16 @@ func settledConsumption(reservation Consumption, receiptRef string) Consumption 
 	return reservation
 }
 
+func releaseNoEffectReservation(ledger *Ledger, reservation Consumption, write func(*Ledger, Consumption) error) error {
+	reservation.SchemaVersion = ConsumptionSchemaVersion
+	reservation.Reserved = false
+	reservation.Released = true
+	if err := write(ledger, reservation); err != nil {
+		return fmt.Errorf("release no-effect reservation %s: %w", reservation.ReservationID, err)
+	}
+	return nil
+}
+
 func sameReservation(a, b Consumption) bool {
 	return a.ReservationID == b.ReservationID && a.At == b.At && a.ProductID == b.ProductID &&
 		a.Channel == b.Channel && a.Actions == b.Actions && a.SpendUSD == b.SpendUSD &&
@@ -77,7 +87,7 @@ func sameReservation(a, b Consumption) bool {
 }
 
 func validateConsumption(c Consumption) error {
-	if c.SchemaVersion != "" && c.SchemaVersion != "compound.actuator_consumption.v0.1" && c.SchemaVersion != ConsumptionSchemaVersion {
+	if c.SchemaVersion != "" && c.SchemaVersion != "compound.actuator_consumption.v0.1" && c.SchemaVersion != "compound.actuator_consumption.v0.2" && c.SchemaVersion != ConsumptionSchemaVersion {
 		return fmt.Errorf("unsupported consumption schema %q", c.SchemaVersion)
 	}
 	if c.Channel == "" {
@@ -92,8 +102,14 @@ func validateConsumption(c Consumption) error {
 	if c.Reserved && (c.ReservationID == "" || c.WorkID == "" || c.ActionIntentID == "" || c.ReceiptRef != "" || c.Actions != 1) {
 		return fmt.Errorf("invalid budget reservation")
 	}
-	if c.ReservationID != "" && c.SchemaVersion != ConsumptionSchemaVersion {
-		return fmt.Errorf("budget reservations require consumption schema v0.2")
+	if c.ReservationID != "" && c.SchemaVersion != "compound.actuator_consumption.v0.2" && c.SchemaVersion != ConsumptionSchemaVersion {
+		return fmt.Errorf("budget reservations require consumption schema v0.2 or later")
+	}
+	if c.Released {
+		if c.SchemaVersion != ConsumptionSchemaVersion || c.Reserved || c.ReservationID == "" || c.WorkID == "" || c.ActionIntentID == "" || c.ReceiptRef != "" || c.Actions != 1 {
+			return fmt.Errorf("invalid budget reservation release")
+		}
+		return nil
 	}
 	if c.ReservationID != "" && !c.Reserved && c.ReceiptRef == "" {
 		return fmt.Errorf("budget settlement requires execution evidence")
@@ -140,7 +156,7 @@ func (l *Ledger) syncBudgetDirectories() error {
 func addUsage(usage *Usage, c Consumption, productID, channel string, since time.Time) {
 	at, _ := time.Parse(time.RFC3339, c.At) // validated before folding
 	// Unknown/in-flight execution cannot recover allowance merely by aging.
-	if (!c.Reserved && at.Before(since)) || c.ProductID != productID || (c.Channel != channel && c.Channel != WildcardChannel) {
+	if c.Released || (!c.Reserved && at.Before(since)) || c.ProductID != productID || (c.Channel != channel && c.Channel != WildcardChannel) {
 		return
 	}
 	usage.Actions += c.Actions

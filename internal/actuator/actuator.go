@@ -34,6 +34,8 @@ var recordSwitchbackConsumption = func(ledger *Ledger, consumption Consumption) 
 	return ledger.Record(consumption)
 }
 
+var executeSwitchbackStep = act.Execute
+
 var recordRunConsumption = func(ledger *Ledger, consumption Consumption) error {
 	return ledger.Record(consumption)
 }
@@ -99,8 +101,12 @@ type StepResult struct {
 	// AccountingFailed is distinct from Applied: the governed mutation and
 	// receipt may already be durable even though budget consumption failed to
 	// record. Callers must preserve this partial result and return non-green.
-	AccountingFailed bool   `json:"accounting_failed,omitempty"`
-	AccountingError  string `json:"accounting_error,omitempty"`
+	AccountingFailed   bool   `json:"accounting_failed,omitempty"`
+	AccountingError    string `json:"accounting_error,omitempty"`
+	RecoveryRequired   bool   `json:"recovery_required,omitempty"`
+	RecoveryFindingRef string `json:"recovery_finding_ref,omitempty"`
+	PreImageRef        string `json:"pre_image_ref,omitempty"`
+	PostImageRef       string `json:"post_image_ref,omitempty"`
 }
 
 // SwitchbackResult is the outcome of applying a ProjectProfile's switchback.
@@ -135,11 +141,12 @@ func Switchback(homePath string, p ProjectProfile, workID string, cfg policy.Con
 
 	for _, step := range steps {
 		var applied StepResult
+		var stepErr error
 		switch step.Kind {
 		case StepInstructions:
-			applied = applyInstructionStep(homePath, p, workID, step, cfg, ledger, now)
+			applied, stepErr = applyInstructionStep(homePath, p, workID, step, cfg, ledger, now)
 		case StepRouting:
-			applied = applyRoutingStep(homePath, p, step, budget, cfg, ledger, now)
+			applied, stepErr = applyRoutingStep(homePath, p, step, budget, cfg, ledger, now)
 		default:
 			// settings + budget: surface the governed command, do not reimplement.
 			applied = StepResult{
@@ -151,6 +158,9 @@ func Switchback(homePath string, p ProjectProfile, workID string, cfg policy.Con
 			}
 		}
 		result.Steps = append(result.Steps, applied)
+		if stepErr != nil {
+			return result, errors.Join(errors.Join(accountingErrors...), stepErr)
+		}
 		if applied.AccountingFailed {
 			accountingErrors = append(accountingErrors, fmt.Errorf("%s step (%s): %s", applied.Kind, applied.ReceiptRef, applied.AccountingError))
 		}
@@ -167,7 +177,7 @@ func Switchback(homePath string, p ProjectProfile, workID string, cfg policy.Con
 // emits a receipt + transition, with F11's honest rollback (a rolled-back creation
 // deletes the file). When policy/budget holds it, the step is Held with the exact
 // target path in reasons; there is no raw os.WriteFile on any path.
-func applyInstructionStep(homePath string, p ProjectProfile, workID string, step SwitchbackStep, cfg policy.Config, ledger *Ledger, now time.Time) StepResult {
+func applyInstructionStep(homePath string, p ProjectProfile, workID string, step SwitchbackStep, cfg policy.Config, ledger *Ledger, now time.Time) (StepResult, error) {
 	res := StepResult{Kind: step.Kind, Description: step.Description}
 	intent := instructionIntent(p, workID, step.FilePath, now)
 	plan, err := EvaluatePlan(homePath, intent, "switchback", p.ProductID, cfg, now)
@@ -178,25 +188,20 @@ func applyInstructionStep(homePath string, p ProjectProfile, workID string, step
 	if err != nil {
 		res.Held = true
 		res.Reasons = []string{fmt.Sprintf("could not evaluate instruction write for %s: %v", step.FilePath, err)}
-		return res
+		return res, nil
 	}
 	if plan.Decision.Mode != ModeAuto {
 		res.Held = true
 		res.Reasons = append([]string{fmt.Sprintf("instruction write held for %s", step.FilePath)}, plan.Decision.Reasons...)
-		return res
+		return res, nil
 	}
 	store, err := act.NewArtifactStore(homePath)
 	if err != nil {
-		res.Held = true
-		res.Reasons = []string{fmt.Sprintf("artifact store: %v", err)}
-		return res
+		return switchbackStepFailure(res, act.Result{}, fmt.Errorf("artifact store: %w", err), ledger, reservation, true)
 	}
-	out, err := act.Execute(store, act.NewFileArtifactAdapter(), intent, plan.PolicyDecision, []byte(step.Body), now)
+	out, err := executeSwitchbackStep(store, act.NewFileArtifactAdapter(), intent, plan.PolicyDecision, []byte(step.Body), now)
 	if err != nil {
-		// No allowing decision OR write failure: act rolled back, target unchanged.
-		res.Held = true
-		res.Reasons = []string{fmt.Sprintf("governed instruction write for %s refused/rolled back: %v", step.FilePath, err)}
-		return res
+		return switchbackStepFailure(res, out, err, ledger, reservation, act.ConfirmedNoEffect(err))
 	}
 	if recErr := recordSwitchbackConsumption(ledger, settledConsumption(reservation, out.Receipt.ID)); recErr != nil {
 		// The instruction write DID land and is receipted; surface the budget
@@ -208,7 +213,7 @@ func applyInstructionStep(homePath string, p ProjectProfile, workID string, step
 	res.Applied = true
 	res.ReceiptRef = out.Receipt.ID
 	res.TransitionRef = out.Transition.ID
-	return res
+	return res, nil
 }
 
 // instructionIntent builds the local_reversible/easy/local ActionIntent for
@@ -251,12 +256,12 @@ func instructionIntent(p ProjectProfile, workID, filePath string, now time.Time)
 // switchback flows — but act.Execute still captures the pre-image and emits a
 // receipt + transition, so the repoint is audited and reversible. A hold/deny
 // leaves the config byte-identical and reports why.
-func applyRoutingStep(homePath string, p ProjectProfile, step SwitchbackStep, budget BudgetEnvelope, cfg policy.Config, ledger *Ledger, now time.Time) StepResult {
+func applyRoutingStep(homePath string, p ProjectProfile, step SwitchbackStep, budget BudgetEnvelope, cfg policy.Config, ledger *Ledger, now time.Time) (StepResult, error) {
 	res := StepResult{Kind: step.Kind, Description: step.Description}
 	if step.Intent == nil {
 		res.Held = true
 		res.Reasons = []string{"routing step has no action intent"}
-		return res
+		return res, nil
 	}
 	plan, err := EvaluatePlan(homePath, *step.Intent, "switchback", p.ProductID, cfg, now)
 	var reservation Consumption
@@ -266,25 +271,20 @@ func applyRoutingStep(homePath string, p ProjectProfile, step SwitchbackStep, bu
 	if err != nil {
 		res.Held = true
 		res.Reasons = []string{fmt.Sprintf("could not evaluate routing: %v", err)}
-		return res
+		return res, nil
 	}
 	if plan.Decision.Mode != ModeAuto {
 		res.Held = true
 		res.Reasons = plan.Decision.Reasons
-		return res
+		return res, nil
 	}
 	store, err := act.NewArtifactStore(homePath)
 	if err != nil {
-		res.Held = true
-		res.Reasons = []string{fmt.Sprintf("artifact store: %v", err)}
-		return res
+		return switchbackStepFailure(res, act.Result{}, fmt.Errorf("artifact store: %w", err), ledger, reservation, true)
 	}
-	out, err := act.Execute(store, act.NewConfigKeyAdapter(), *step.Intent, plan.PolicyDecision, []byte(step.NewValue), now)
+	out, err := executeSwitchbackStep(store, act.NewConfigKeyAdapter(), *step.Intent, plan.PolicyDecision, []byte(step.NewValue), now)
 	if err != nil {
-		// No allowing decision OR write failure: act rolled back, target unchanged.
-		res.Held = true
-		res.Reasons = []string{fmt.Sprintf("governed routing repoint refused/rolled back: %v", err)}
-		return res
+		return switchbackStepFailure(res, out, err, ledger, reservation, act.ConfirmedNoEffect(err))
 	}
 	// Record the routing repoint against the switchback channel budget. The repoint
 	// DID land and is receipted; if the consumption record fails, surface it on the
@@ -298,7 +298,30 @@ func applyRoutingStep(homePath string, p ProjectProfile, step SwitchbackStep, bu
 	res.Applied = true
 	res.ReceiptRef = out.Receipt.ID
 	res.TransitionRef = out.Transition.ID
-	return res
+	return res, nil
+}
+
+func switchbackStepFailure(res StepResult, out act.Result, err error, ledger *Ledger, reservation Consumption, noEffect bool) (StepResult, error) {
+	res.Reasons = []string{err.Error()}
+	var recovery *act.RecoveryRequiredError
+	if errors.As(err, &recovery) {
+		res.RecoveryRequired = true
+		res.RecoveryFindingRef = recovery.FindingID
+		res.PreImageRef = recovery.PreImageRef
+		res.PostImageRef = recovery.PostImageRef
+		res.ReceiptRef = out.Receipt.ID
+		res.TransitionRef = out.Transition.ID
+		return res, fmt.Errorf("switchback %s step requires recovery: %w", res.Kind, err)
+	}
+	if noEffect {
+		if releaseErr := releaseNoEffectReservation(ledger, reservation, recordSwitchbackConsumption); releaseErr != nil {
+			res.AccountingFailed = true
+			res.AccountingError = releaseErr.Error()
+			res.Reasons = append(res.Reasons, releaseErr.Error())
+		}
+	}
+	res.Held = true
+	return res, nil
 }
 
 // RunInput is the actuator's request to execute one move of known work on a

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"compound/internal/act"
 	"compound/internal/envelope"
 	"compound/internal/eventstore"
 	"compound/internal/harness"
@@ -619,5 +620,45 @@ func TestSwitchbackAccountingFailureIsStructuredAndNonGreen(t *testing.T) {
 	if !strings.Contains(string(encoded), `"accounting_failed":true`) ||
 		!strings.Contains(string(encoded), `"accounting_error":"accounting sink unavailable"`) {
 		t.Fatalf("partial result must expose structured accounting failure fields: %s", encoded)
+	}
+}
+
+func TestSwitchbackStopsAfterUnresolvedEffect(t *testing.T) {
+	homePath := t.TempDir()
+	createKnownActuatorWork(t, homePath, "work_switch_recovery")
+	workspace := t.TempDir()
+	original := executeSwitchbackStep
+	t.Cleanup(func() { executeSwitchbackStep = original })
+	recovery := &act.RecoveryRequiredError{FindingID: "finding_example", PreImageRef: "pre", PostImageRef: "post"}
+	var targets []string
+	executeSwitchbackStep = func(store *act.ArtifactStore, adapter act.Adapter, ai envelope.ActionIntent, pd envelope.PolicyDecision, value []byte, now time.Time) (act.Result, error) {
+		targets = append(targets, ai.Target.Path)
+		if len(targets) == 2 {
+			return act.Result{}, recovery
+		}
+		return original(store, adapter, ai, pd, value, now)
+	}
+	profile := ProjectProfile{
+		SchemaVersion: ProfileSchemaVersion,
+		ID:            "prof_recovery",
+		Slug:          "demo",
+		Workspace:     workspace,
+		Routing:       RoutingSpec{Harness: "claude"},
+		Instructions: []InstructionSurface{
+			{Name: "first", Path: "first.md", Body: "first"},
+			{Name: "second", Path: "second.md", Body: "second"},
+			{Name: "third", Path: "third.md", Body: "third"},
+		},
+		CreatedAt: testNow.Format(time.RFC3339),
+	}
+	result, err := Switchback(homePath, profile, "work_switch_recovery", policy.DefaultConfig(), testNow)
+	if !errors.Is(err, recovery) || len(result.Steps) != 2 || len(targets) != 2 || targets[1] != filepath.Join(workspace, "second.md") {
+		t.Fatalf("switchback did not stop at recovery: result=%+v targets=%v err=%v", result, targets, err)
+	}
+	if first := result.Steps[0]; !first.Applied || first.ReceiptRef == "" {
+		t.Fatalf("lost first step's completed effect: %+v", first)
+	}
+	if second := result.Steps[1]; second.Held || !second.RecoveryRequired || second.RecoveryFindingRef != recovery.FindingID || second.PreImageRef != "pre" || second.PostImageRef != "post" {
+		t.Fatalf("wrong recovery state: %+v", second)
 	}
 }

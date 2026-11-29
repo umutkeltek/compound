@@ -369,6 +369,9 @@ func runActuatorSwitchback(args []string, stdout, stderr io.Writer) int {
 		if s.Applied {
 			status = "APPLIED"
 		}
+		if s.RecoveryRequired {
+			status = "RECOVERY REQUIRED"
+		}
 		fmt.Fprintf(stdout, "- [%-7s] %-12s %s\n", status, s.Kind, s.Description)
 		for _, r := range s.Reasons {
 			fmt.Fprintf(stdout, "      · %s\n", r)
@@ -622,18 +625,20 @@ func runActuatorPost(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "error:", postErr)
 		return 1
 	}
-	fmt.Fprintf(stdout, "# actuator post — EXECUTED (staged within limits, loop opened)\n")
+	fmt.Fprintf(stdout, "# actuator post — EXECUTED (staged within limits)\n")
 	fmt.Fprintf(stdout, "- channel:    %s  surface: %s\n", in.Channel, in.Surface)
 	fmt.Fprintf(stdout, "- post:       %s\n", result.PostPath)
 	fmt.Fprintf(stdout, "- receipt:    %s  transition: %s\n", result.ReceiptRef, result.TransitionRef)
-	fmt.Fprintf(stdout, "- hypothesis: %s  (open, waiting for a signal on %s)\n", result.HypothesisID, firstNonEmptyStr(in.Metric, actuatorDefaultMetric(in.Channel)))
-	fmt.Fprintf(stdout, "- signal check: %s\n", result.SignalCheckID)
-	fmt.Fprintf(stdout, "\nnext: ingest the world's response, then watch the loop close:\n")
-	fmt.Fprintf(stdout, "  compound product signal <signal-export.yaml>\n")
-	fmt.Fprintf(stdout, "  compound actuator observe --product %s\n", firstNonEmptyStr(in.ProductID, "(default)"))
+	if result.HypothesisID != "" {
+		fmt.Fprintf(stdout, "- hypothesis: %s  (open, waiting for a signal on %s)\n", result.HypothesisID, firstNonEmptyStr(in.Metric, actuatorDefaultMetric(in.Channel)))
+	}
+	if result.SignalCheckID != "" {
+		fmt.Fprintf(stdout, "- signal check: %s\n", result.SignalCheckID)
+		fmt.Fprintf(stdout, "\nnext: ingest the world's response, then watch the loop close:\n")
+		fmt.Fprintf(stdout, "  compound product signal <signal-export.yaml>\n")
+		fmt.Fprintf(stdout, "  compound actuator observe --product %s\n", firstNonEmptyStr(in.ProductID, "(default)"))
+	}
 	if postErr != nil {
-		// The post staged + was receipted (refs printed above), but budget accounting
-		// failed (F9.1). The operator gets the refs AND the loud failure + exit 1.
 		fmt.Fprintln(stderr, "error:", postErr)
 		return 1
 	}

@@ -132,15 +132,18 @@ func Post(homePath string, in PostInput, cfg policy.Config, now time.Time) (Post
 	}
 	body, err := json.MarshalIndent(artifact, "", "  ")
 	if err != nil {
-		return PostResult{}, err
+		return PostResult{}, errors.Join(err, releaseNoEffectReservation(OpenLedger(homePath), reservation, recordPostConsumption))
 	}
 	store, err := act.NewArtifactStore(homePath)
 	if err != nil {
-		return PostResult{}, err
+		return PostResult{}, errors.Join(err, releaseNoEffectReservation(OpenLedger(homePath), reservation, recordPostConsumption))
 	}
 	res, err := act.Execute(store, act.NewFileArtifactAdapter(), intent, plan.PolicyDecision, body, now)
 	if err != nil {
-		return PostResult{}, fmt.Errorf("actuator post: governed staging refused/rolled back: %w", err)
+		if act.ConfirmedNoEffect(err) {
+			err = errors.Join(err, releaseNoEffectReservation(OpenLedger(homePath), reservation, recordPostConsumption))
+		}
+		return PostResult{}, fmt.Errorf("actuator post: governed staging failed: %w", err)
 	}
 
 	// Spend the channel budget for this move. Capture a record failure rather than
@@ -172,14 +175,6 @@ func Post(homePath string, in PostInput, cfg policy.Config, now time.Time) (Post
 		recWrapped = fmt.Errorf("actuator post: post staged and receipted (%s) but settling budget consumption failed; reservation remains charged: %w", res.Receipt.ID, recErr)
 	}
 
-	if err != nil {
-		// The loop failed to open. If the budget record ALSO failed, surface both.
-		if recWrapped != nil {
-			return PostResult{}, errors.Join(err, recWrapped)
-		}
-		return PostResult{}, err
-	}
-
 	result := PostResult{
 		Plan:          plan,
 		Executed:      true,
@@ -187,10 +182,11 @@ func Post(homePath string, in PostInput, cfg policy.Config, now time.Time) (Post
 		ReceiptRef:    res.Receipt.ID,
 		TransitionRef: res.Transition.ID,
 		HypothesisID:  hypID,
-		SignalCheckID: "sigcheck_" + hypID,
 	}
-	// Success path with a lost budget record: return the FULLY populated result
-	// (the move happened, loop closed) together with the consumption-failure error.
+	if err != nil {
+		return result, errors.Join(recWrapped, fmt.Errorf("actuator post: staged and receipted (%s), but observation incomplete: %w", res.Receipt.ID, err))
+	}
+	result.SignalCheckID = "sigcheck_" + hypID
 	return result, recWrapped
 }
 

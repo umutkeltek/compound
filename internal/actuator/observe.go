@@ -4,6 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"slices"
+	"sort"
+
+	homepkg "compound/internal/home"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -58,9 +63,6 @@ type PendingSignalCheck struct {
 // will join a later ProductSignal to it with no human glue: the loop closes
 // mechanically. The hypothesis is minted open+parked (Result=unknown,
 // Verdict=park), matching the shape isOpenLoopHypothesis treats as open.
-//
-// Idempotent: WriteCandidate refuses to overwrite an existing candidate, so
-// re-running the same move does not duplicate the hypothesis.
 func MintObservation(homePath string, in ObservationInput, now time.Time) (string, error) {
 	if strings.TrimSpace(in.ProductID) == "" {
 		return "", fmt.Errorf("actuator observation: product_id required")
@@ -70,6 +72,17 @@ func MintObservation(homePath string, in ObservationInput, now time.Time) (strin
 	}
 	window := firstNonEmpty(in.Window, "7d")
 	id := observationID(in)
+	legacy := legacyObservationID(in)
+	if legacy != id {
+		var prior product.HypothesisCandidate
+		err := candidates.ReadCandidate(homePath, candidates.ProductHypothesis, legacy, &prior)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		if err == nil && slices.Equal(observationProof(prior.EvidenceRefs), observationProof(in.EvidenceRefs)) {
+			id = legacy
+		}
+	}
 	hyp := product.HypothesisCandidate{
 		SchemaVersion:     product.ProductHypothesisCandidate,
 		ID:                id,
@@ -85,10 +98,25 @@ func MintObservation(homePath string, in ObservationInput, now time.Time) (strin
 		EvidenceRefs:      compactRefs(in.EvidenceRefs),
 		CreatedAt:         now.UTC().Format(time.RFC3339),
 	}
-	if err := candidates.WriteCandidate(homePath, candidates.ProductHypothesis, id, hyp); err != nil {
+	created, err := candidates.CreateCandidateIfAbsent(homePath, candidates.ProductHypothesis, id, hyp)
+	if err != nil {
 		return "", fmt.Errorf("actuator observation: mint hypothesis: %w", err)
 	}
 
+	until := in.ObservationUntil
+	if !created {
+		if err := candidates.ReadCandidate(homePath, candidates.ProductHypothesis, id, &hyp); err != nil {
+			return id, err
+		}
+		if hyp.ProductID != in.ProductID || !slices.Equal(observationProof(hyp.EvidenceRefs), observationProof(in.EvidenceRefs)) || !slices.Contains(hyp.Metrics, in.Metric) {
+			return id, fmt.Errorf("observation %s belongs to a different move", id)
+		}
+		first, err := time.Parse(time.RFC3339, hyp.CreatedAt)
+		if err != nil {
+			return id, err
+		}
+		until = first.Add(windowDuration(hyp.ObservationWindow))
+	}
 	// Schedule the signal check so the observation has a deadline, not just a wish.
 	check := PendingSignalCheck{
 		SchemaVersion:    SignalCheckSchemaVersion,
@@ -99,9 +127,9 @@ func MintObservation(homePath string, in ObservationInput, now time.Time) (strin
 		Metric:           in.Metric,
 		ChangeEvent:      in.Description,
 		HypothesisID:     id,
-		ObservationUntil: in.ObservationUntil.UTC().Format(time.RFC3339),
-		EvidenceRefs:     compactRefs(in.EvidenceRefs),
-		CreatedAt:        now.UTC().Format(time.RFC3339),
+		ObservationUntil: until.UTC().Format(time.RFC3339),
+		EvidenceRefs:     hyp.EvidenceRefs,
+		CreatedAt:        hyp.CreatedAt,
 	}
 	if err := writeSignalCheck(homePath, check); err != nil {
 		return id, err
@@ -118,7 +146,24 @@ func writeSignalCheck(homePath string, c PendingSignalCheck) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, c.ID+".json"), append(data, '\n'), 0o644)
+	path := filepath.Join(dir, c.ID+".json")
+	return homepkg.WithHomeMutationGuard(homePath, func(*homepkg.HomeMutationGuard) error {
+		existing, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return homepkg.WriteFileAtomic(path, append(data, '\n'), 0o644)
+		}
+		if err != nil {
+			return err
+		}
+		var check PendingSignalCheck
+		if err := json.Unmarshal(existing, &check); err != nil {
+			return err
+		}
+		if check.SchemaVersion != SignalCheckSchemaVersion || check.ID != c.ID || check.HypothesisID != c.HypothesisID || check.ProductID != c.ProductID || !slices.Equal(observationProof(check.EvidenceRefs), observationProof(c.EvidenceRefs)) {
+			return fmt.Errorf("signal check %s belongs to a different move", c.ID)
+		}
+		return nil
+	})
 }
 
 // ListPendingSignalChecks returns all scheduled signal checks for a home,
@@ -157,7 +202,28 @@ func ListPendingSignalChecks(homePath, productID string) ([]PendingSignalCheck, 
 // observationID derives a stable hyp_ id from the move's identity, so re-running
 // the same move maps to the same hypothesis (idempotent mint) and a signal can be
 // joined back to the exact move.
+func observationProof(refs []string) []string {
+	var proof []string
+	for _, ref := range compactRefs(refs) {
+		if strings.HasPrefix(ref, "receipt:") || strings.HasPrefix(ref, "post:") {
+			proof = append(proof, ref)
+		}
+	}
+	sort.Strings(proof)
+	return proof
+}
+
 func observationID(in ObservationInput) string {
+	proof := observationProof(in.EvidenceRefs)
+	if len(proof) == 0 {
+		return legacyObservationID(in)
+	}
+	fields := append([]string{in.ProductID, in.WorkID, in.Channel, in.Metric}, proof...)
+	digest := sha256.Sum256([]byte(strings.Join(fields, "\x00")))
+	return "hyp_" + hex.EncodeToString(digest[:8])
+}
+
+func legacyObservationID(in ObservationInput) string {
 	sum := sha256.Sum256([]byte(strings.Join([]string{in.ProductID, in.WorkID, in.Channel, in.Description, in.Metric}, "\x00")))
 	return "hyp_" + hex.EncodeToString(sum[:])[:16]
 }
