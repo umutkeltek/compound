@@ -1102,15 +1102,16 @@ func (s *Store) resolveDeclaredLane(ref string) (string, error) {
 	if ref == "" {
 		return "", nil
 	}
-	cg, err := capgraph.Open(s.home)
-	if err != nil {
-		return "", fmt.Errorf("resolve --lane %q: %w", ref, err)
+	if capgraph.Exists(s.home) {
+		cg, err := capgraph.OpenReadOnly(s.home)
+		if err != nil {
+			return "", fmt.Errorf("resolve --lane %q: %w", ref, err)
+		}
+		if nodeID, ok := cg.ResolveLaneRef(ref); ok {
+			return nodeID, nil
+		}
 	}
-	nodeID, ok := cg.ResolveLaneRef(ref)
-	if !ok {
-		return "", fmt.Errorf("--lane %q does not resolve to an imported agent-lane node; pass an agent-lane node id or a short lane id (e.g. provider/model), not a bare harness or an actor string", ref)
-	}
-	return nodeID, nil
+	return "", fmt.Errorf("--lane %q does not resolve to an imported agent-lane node; pass an agent-lane node id or a short lane id (e.g. provider/model), not a bare harness or an actor string", ref)
 }
 
 // recordDeclaredLaneOnLease writes the resolved canonical lane id onto workID's existing lease.
