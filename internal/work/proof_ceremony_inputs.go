@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"compound/internal/authority/gitrepository"
 )
 
 // ProofCeremonyOwnedIgnoredInputs are the gitignored paths a sealed proof checkout
@@ -111,7 +113,8 @@ func proofMainCheckout(
 	sourceRepo string,
 	command func(context.Context, string, ...string) *exec.Cmd,
 ) string {
-	output, err := command(ctx, "git", "-C", sourceRepo, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
+	cmd := command(ctx, "git", "-C", sourceRepo, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	output, err := gitrepository.CommandOutput(ctx, cmd, false)
 	if err != nil {
 		return ""
 	}
