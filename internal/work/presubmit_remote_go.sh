@@ -4,9 +4,11 @@ root=$1; run=$2; bytes=$3; want_tree=$4; limit=$5; gobin=$6; shift 6
 umask 022
 trap '' PIPE
 case "$root" in /*) ;; *) echo "presubmit-remote: root must be absolute"; exit 96 ;; esac
+case "$root" in *..*) echo "presubmit-remote: root must be clean"; exit 96 ;; esac
 case "$run" in ''|*[!A-Za-z0-9_.-]*) echo "presubmit-remote: bad run id"; exit 96 ;; esac
+case "$bytes" in ''|*[!0-9]*) echo "presubmit-remote: bad byte count"; exit 96 ;; esac
 mkdir -p -m 700 "$root" || exit 96
-homes=$HOME/.cache/compound-presubmit
+homes=$HOME/.cache/compound-presubmit$root
 mkdir -p -m 700 "$homes" || exit 96
 dir=
 for slot in 0 1 2 3; do
@@ -34,7 +36,10 @@ trap wipe EXIT
 trap 'exit 143' TERM INT HUP
 mkdir -m 700 "$dir" "$home" && mkdir "$dir/src" "$dir/tmp" || exit 95
 echo "$run" > "$dir/run"
-head -c "$bytes" | tar -xif - -C "$dir/src" || { echo "presubmit-remote: source transfer failed"; exit 95; }
+head -c "$bytes" > "$dir/source.tar" || { echo "presubmit-remote: source transfer failed"; exit 95; }
+[ "$(wc -c < "$dir/source.tar")" -eq "$bytes" ] || { echo "presubmit-remote: source transfer was short"; exit 95; }
+tar -xif "$dir/source.tar" -C "$dir/src" || { echo "presubmit-remote: source transfer failed"; exit 95; }
+rm -f "$dir/source.tar"
 cd "$dir/src" || exit 95
 gocache=$("$gobin" env GOCACHE) && gomodcache=$("$gobin" env GOMODCACHE) && gopath=$("$gobin" env GOPATH) || { echo "presubmit-remote: go env failed"; exit 95; }
 export HOME="$home" GOCACHE="$gocache" GOMODCACHE="$gomodcache" GOPATH="$gopath" GOTOOLCHAIN=local GOFLAGS= TMPDIR="$dir/tmp"

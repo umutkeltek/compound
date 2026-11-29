@@ -55,7 +55,7 @@ if [ "$1" = env ]; then
     exit 0
 fi
 slot=${PWD%/src}
-expected_home="$PRESUBMIT_TEST_HOST_HOME/.cache/compound-presubmit/${slot##*/}"
+expected_home="$PRESUBMIT_TEST_HOST_HOME/.cache/compound-presubmit$slot"
 [ "$1" = test ] && [ "$GOTOOLCHAIN" = local ] && [ -z "$GOFLAGS" ] &&
     [ -z "${COMPOUND_HOME+x}" ] && [ "$HOME" = "$expected_home" ] &&
     [ "$(stat -c %a "$HOME")" = 700 ] && [ "$TMPDIR" = "$slot/tmp" ] || exit 98
@@ -177,7 +177,7 @@ func (f presubmitRemoteGoScriptFixture) assertRootEntries(want ...string) {
 }
 
 func (f presubmitRemoteGoScriptFixture) slotHomes() string {
-	return filepath.Join(f.hostHome, ".cache", "compound-presubmit")
+	return filepath.Join(f.hostHome, ".cache", "compound-presubmit", f.root)
 }
 
 func (f presubmitRemoteGoScriptFixture) lockSlot(slot int) {
@@ -282,6 +282,15 @@ func TestPresubmitRemoteGoLinuxLifelineAndCleanup(t *testing.T) {
 		if output, code, _ := f.run("ignored", f.tree, f.source, "ignored"); code != 0 ||
 			!strings.Contains(output, "presubmit-remote: start tree="+f.tree) {
 			t.Fatalf("ignored inputs not extracted with the exact tracked tree: exit=%d output=%s", code, output)
+		}
+		f.assertRootEntries("slot-0.lock")
+	})
+	t.Run("short transfer", func(t *testing.T) {
+		f := newPresubmitRemoteGoScriptFixture(t)
+		if output, code, _ := f.run("short", f.tree, f.source[:len(f.source)-1], ""); code != 95 ||
+			!strings.Contains(output, "source transfer was short") ||
+			strings.Contains(output, "presubmit-remote: start") || strings.Contains(output, "fake-slot=") {
+			t.Fatalf("short transfer exit=%d output=%s", code, output)
 		}
 		f.assertRootEntries("slot-0.lock")
 	})
