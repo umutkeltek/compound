@@ -1,6 +1,7 @@
 package runattempt
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -60,6 +61,9 @@ func TestListInvalidatesCachedGetAfterExternalChangeOrCorruption(t *testing.T) {
 	if _, err := writer.Complete(attempt.ID, StatusSucceeded, createdAt.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
+	if direct, err := reader.Get(attempt.ID); err != nil || direct.Status != StatusSucceeded {
+		t.Fatalf("direct Get after external completion = %q, %v", direct.Status, err)
+	}
 	listed, err := reader.List()
 	if err != nil || len(listed) != 1 || listed[0].Status != StatusSucceeded {
 		t.Fatalf("List after external completion = %+v, %v; want succeeded", listed, err)
@@ -75,5 +79,32 @@ func TestListInvalidatesCachedGetAfterExternalChangeOrCorruption(t *testing.T) {
 	}
 	if _, err := reader.Get(attempt.ID); err == nil {
 		t.Fatal("Get resurrected cached record after List found corruption")
+	}
+}
+
+func TestUnknownAttemptStateIsNeverSwept(t *testing.T) {
+	now := time.Now().UTC()
+	home := t.TempDir()
+	store := Open(home)
+	ra, err := store.Mint("work_state", "fixture", HarnessPlaceholder, now.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ra.Status = "unrecognized"
+	body, err := json.Marshal(ra)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := store.path(ra.ID)
+	if err := os.WriteFile(path, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	report, err := store.SweepStaleAttemptWithProbe(ra.ID, time.Minute, now, func(RunAttempt) (bool, error) { t.Fatal("probed corrupt attempt"); return false, nil })
+	if err == nil || report.Swept != 0 {
+		t.Fatalf("unexpected sweep %+v, %v", report, err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || string(after) != string(body) {
+		t.Fatalf("corrupt record changed: %q %v", after, err)
 	}
 }

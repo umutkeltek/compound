@@ -831,10 +831,8 @@ func TestProofCheckAdmissionSweepAndExpiryCannotBypassLiveProcessTree(t *testing
 	}
 	proofRunID := firstWork.RunAttemptIDs[len(firstWork.RunAttemptIDs)-1]
 	attempts := runattempt.Open(homePath)
-	report, err := attempts.SweepStaleWithProbe(
-		time.Second,
-		now.Add(time.Minute),
-		buildDelegateLivenessProbe(homePath),
+	report, err := attempts.SweepStaleWithObservedProbe(
+		time.Second, now.Add(time.Minute), buildDelegateLivenessProbe(homePath, now.Add(time.Minute)),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -2608,7 +2606,7 @@ func TestScopedProofHeartbeatAndSweepKeepReservedHolder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if live, err := buildDelegateLivenessProbeWithRunner(homePath, newDelegateCLIFakeRunner())(attempt); err != nil || !live {
+	if live, _, err := buildDelegateLivenessProbeWithRunner(homePath, newDelegateCLIFakeRunner(), time.Now().UTC())(attempt); err != nil || !live {
 		t.Fatalf("CLI sweep probe lost scoped proof attempt: live=%v err=%v", live, err)
 	}
 }

@@ -67,7 +67,7 @@ func (s *Store) AdmitAuto(workID string, in AutoAdmitInput, now time.Time) (Auto
 }
 
 func (s *Store) admitAutoLocked(workID string, in AutoAdmitInput, now time.Time) (AutoAdmitResult, error) {
-	w, err := s.recoverPendingClaimBeforeMutation(workID)
+	w, err := s.recoverPendingClaimBeforeLifecycleMutation(workID, false)
 	if err != nil {
 		return AutoAdmitResult{}, err
 	}
@@ -81,7 +81,7 @@ func (s *Store) admitAutoLocked(workID string, in AutoAdmitInput, now time.Time)
 	if err != nil {
 		return AutoAdmitResult{WorkID: w.ID, WorkState: w.State, Class: "director", Reason: err.Error()}, err
 	}
-	if recovered, ok, err := s.recoverPendingAdvance(w, "admitted", nil); err != nil {
+	if recovered, ok, err := s.recoverPendingAdvance(w, "admitted", nil, &AdvanceInput{autoAdmission: &in}); err != nil {
 		return AutoAdmitResult{WorkID: w.ID, WorkState: w.State, Class: class, Reason: err.Error()}, err
 	} else if ok {
 		result := AutoAdmitResult{
@@ -211,6 +211,7 @@ func (s *Store) admitAutoLocked(workID string, in AutoAdmitInput, now time.Time)
 		note = "auto-admitted (" + class + "): " + eligibility.Ref()
 	}
 	advanced, err := s.applyAdvance(w, AdvanceInput{
+		autoAdmission:  &in,
 		Actor:          actor,
 		To:             "admitted",
 		VerificationID: eligibility.ID,

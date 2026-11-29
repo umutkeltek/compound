@@ -154,7 +154,7 @@ func (r *TmuxRunner) SessionStatus(name string) (SessionStatus, error) {
 		return SessionStatus{}, errors.New("tmux session is required")
 	}
 	cmd := r.tmuxExec("list-panes", "-t", name, "-F",
-		"#{pane_dead}||#{pane_dead_status}||#{pane_dead_signal}")
+		"#{pane_dead}||#{pane_dead_status}||#{pane_dead_signal}||#{window_activity}")
 	cmd.Stderr = &bytes.Buffer{}
 	out, err := cmd.Output()
 	if err != nil {
@@ -184,6 +184,9 @@ func (r *TmuxRunner) SessionStatus(name string) (SessionStatus, error) {
 	}
 	deadFlag, status, signal := parts[0], parts[1], parts[2]
 	st := SessionStatus{Exists: true, ExitCode: -1}
+	if len(parts) > 3 {
+		st.ActivityUnix, _ = strconv.ParseInt(parts[3], 10, 64)
+	}
 	switch deadFlag {
 	case "1":
 		st.PaneDead = true

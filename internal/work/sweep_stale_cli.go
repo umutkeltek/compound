@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 )
 
@@ -26,6 +27,7 @@ type sweepStaleCLIOptions struct {
 	threshold time.Duration
 	dryRun    bool
 	jsonOut   bool
+	selected  map[string]string
 }
 
 // SweepStaleCLIRequiresWritableStore classifies the already-tokenized command
@@ -52,6 +54,22 @@ func parseSweepStaleCLIArgs(args []string) (sweepStaleCLIOptions, error) {
 			experimental = true
 		case "--json":
 			parsed.jsonOut = true
+		case "--only":
+			if i+1 >= len(args) {
+				return sweepStaleCLIOptions{}, fmt.Errorf("--only requires work_ID@sha256:DIGEST")
+			}
+			i++
+			id, digest, ok := strings.Cut(args[i], "@")
+			if !ok || !validProofWorkID(id) || !validClosePendingSHA256(digest) {
+				return sweepStaleCLIOptions{}, fmt.Errorf("--only requires work_ID@sha256:DIGEST, got %q", args[i])
+			}
+			if parsed.selected == nil {
+				parsed.selected = make(map[string]string)
+			}
+			if _, exists := parsed.selected[id]; exists {
+				return sweepStaleCLIOptions{}, fmt.Errorf("--only repeated for %q", id)
+			}
+			parsed.selected[id] = digest
 		case "--threshold":
 			if thresholdProvided {
 				return sweepStaleCLIOptions{}, fmt.Errorf("--threshold may only be provided once")
@@ -86,6 +104,9 @@ func parseSweepStaleCLIArgs(args []string) (sweepStaleCLIOptions, error) {
 	if experimental && !applyRequested {
 		return sweepStaleCLIOptions{}, fmt.Errorf("%s requires --yes", ExperimentalSweepStaleMutationsFlag)
 	}
+	if len(parsed.selected) > 0 && !applyRequested {
+		return sweepStaleCLIOptions{}, fmt.Errorf("--only requires --yes")
+	}
 	parsed.dryRun = !applyRequested
 	return parsed, nil
 }
@@ -95,13 +116,13 @@ func parseSweepStaleCLIArgs(args []string) (sweepStaleCLIOptions, error) {
 // --experimental-sweep-stale-mutations] [--json]`.
 func RunWorkSweepStaleCLI(args []string, store *Store, homePath string, now time.Time, stdout, stderr io.Writer) int {
 	if sweepStaleHasUsageFlag(args) {
-		fmt.Fprintln(stdout, sweepStaleUsageText())
+		fmt.Fprintln(stdout, SweepStaleUsage)
 		return 0
 	}
 	parsed, err := parseSweepStaleCLIArgs(args)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
-		fmt.Fprintln(stderr, sweepStaleUsageText())
+		fmt.Fprintln(stderr, SweepStaleUsage)
 		return 2
 	}
 
@@ -113,18 +134,28 @@ func RunWorkSweepStaleCLI(args []string, store *Store, homePath string, now time
 	if parsed.dryRun {
 		report, err = store.SweepStalePlan(parsed.threshold, probe, time.Time{})
 	} else {
-		report, err = store.SweepStaleApply(parsed.threshold, probe, now)
+		report, err = sweepStaleEvaluate(store, parsed.threshold, probe, true, now, parsed.selected)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "error: work sweep-stale: %v\n", err)
 		return 1
 	}
 
+	applyFailed := false
+	if !parsed.dryRun {
+		for _, candidate := range report.Candidates {
+			applyFailed = applyFailed || candidate.ReclaimError != ""
+		}
+		applyFailed = applyFailed || (len(parsed.selected) > 0 && report.Unreadable > 0)
+	}
 	if parsed.jsonOut {
 		encoder := json.NewEncoder(stdout)
 		encoder.SetIndent("", "  ")
 		if err := encoder.Encode(report); err != nil {
 			fmt.Fprintf(stderr, "error: encode sweep-stale: %v\n", err)
+			return 1
+		}
+		if len(parsed.selected) > 0 && applyFailed {
 			return 1
 		}
 		return 0
@@ -155,12 +186,8 @@ func RunWorkSweepStaleCLI(args []string, store *Store, homePath string, now time
 			fmt.Fprintf(stdout, "  %s\n", id)
 		}
 	}
-	if !parsed.dryRun {
-		for _, candidate := range report.Candidates {
-			if candidate.ReclaimError != "" {
-				return 1
-			}
-		}
+	if applyFailed {
+		return 1
 	}
 	return 0
 }
@@ -174,6 +201,4 @@ func sweepStaleHasUsageFlag(args []string) bool {
 	return false
 }
 
-func sweepStaleUsageText() string {
-	return "usage: compound work sweep-stale [--threshold 72h] [--dry-run | --yes --experimental-sweep-stale-mutations] [--json]\n  default is dry-run (prints candidate set + reasons, exits 0).\n  --yes mutation is experimental, unsupported in v0.1, and requires --experimental-sweep-stale-mutations.\n  Never touches run_attempts (compound run-attempt sweep owns that)."
-}
+const SweepStaleUsage = "usage: compound work sweep-stale [--threshold 72h] [--dry-run | --yes --experimental-sweep-stale-mutations [--only work_ID@sha256:DIGEST]...] [--json]\n  default is dry-run (prints candidate set + reasons, exits 0).\n  --yes mutation is experimental, unsupported in v0.1, and requires --experimental-sweep-stale-mutations.\n  Never touches run_attempts (compound run-attempt sweep owns that)."

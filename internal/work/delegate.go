@@ -148,10 +148,11 @@ func (e *delegateLaunchProfileIncompatibleError) Error() string {
 // pane is live, etc). The orchestrator treats -1 as "unknown / cannot
 // conclude exit" rather than guessing the value 0.
 type SessionStatus struct {
-	Exists   bool   `json:"exists"`           // session exists in the server's namespace
-	PaneDead bool   `json:"pane_dead"`        // pane process is dead (remain-on-exit set)
-	ExitCode int    `json:"exit_code"`        // observed exit status; -1 means unknown / not observed
-	Signal   string `json:"signal,omitempty"` // non-empty when killed by a signal (e.g. "TERM")
+	ActivityUnix int64  `json:"-"`
+	Exists       bool   `json:"exists"`           // session exists in the server's namespace
+	PaneDead     bool   `json:"pane_dead"`        // pane process is dead (remain-on-exit set)
+	ExitCode     int    `json:"exit_code"`        // observed exit status; -1 means unknown / not observed
+	Signal       string `json:"signal,omitempty"` // non-empty when killed by a signal (e.g. "TERM")
 	// UnknownReason is set when the runner cannot determine the status
 	// (exec failure, malformed output, permissions, etc). The orchestrator
 	// propagates the uncertainty; it never guesses a terminal status.

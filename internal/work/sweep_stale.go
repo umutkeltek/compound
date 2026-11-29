@@ -370,14 +370,14 @@ func holderNamesWork(holder, workID string) bool {
 // took `now` let a test pinned to a fixed date expire 72h later and turn
 // main red for every lane (lived 2026-08-27).
 func (s *Store) SweepStalePlan(threshold time.Duration, probe SweepStaleProbe, now time.Time) (SweepStaleReport, error) {
-	return sweepStaleEvaluate(s, threshold, probe, false, now)
+	return sweepStaleEvaluate(s, threshold, probe, false, now, nil)
 }
 
 // SweepStaleApply diagnoses every reclaim candidate and APPLIES the reclaim
 // for those that fail the liveness probes. --yes calls this. Probe faults
 // are surfaced (not retried inside the sweep); the next pass retries.
 func (s *Store) SweepStaleApply(threshold time.Duration, probe SweepStaleProbe, now time.Time) (SweepStaleReport, error) {
-	return sweepStaleEvaluate(s, threshold, probe, true, now)
+	return sweepStaleEvaluate(s, threshold, probe, true, now, nil)
 }
 
 // sweepStaleEvaluate is the shared read/apply spine. apply=false returns the
@@ -386,7 +386,7 @@ func (s *Store) SweepStaleApply(threshold time.Duration, probe SweepStaleProbe, 
 // failure on one envelope leaves the others reclaimable, and the failed
 // envelope is surfaced via SweepStaleCandidate.ReclaimError so the operator
 // can reconcile.
-func sweepStaleEvaluate(s *Store, threshold time.Duration, probe SweepStaleProbe, apply bool, now time.Time) (SweepStaleReport, error) {
+func sweepStaleEvaluate(s *Store, threshold time.Duration, probe SweepStaleProbe, apply bool, now time.Time, selected map[string]string) (SweepStaleReport, error) {
 	if threshold <= 0 {
 		threshold = DefaultSweepStaleThreshold
 	}
@@ -406,16 +406,32 @@ func sweepStaleEvaluate(s *Store, threshold time.Duration, probe SweepStaleProbe
 	// archived items; an archived envelope cannot be in a non-terminal
 	// state because terminalize-published envelopes cannot be re-opened
 	// via archive (the archive seam is one-way).
-	envelopes, err := s.List()
-	if err != nil {
-		return rep, fmt.Errorf("sweep-stale: list work envelopes: %w", err)
+	var envelopes []envelope.WorkEnvelope
+	if selected == nil {
+		var err error
+		envelopes, err = s.List()
+		if err != nil {
+			return rep, fmt.Errorf("sweep-stale: list work envelopes: %w", err)
+		}
+	} else {
+		for id := range selected {
+			var item envelope.WorkEnvelope
+			if err := s.readJSON(s.workPath(id), &item); err != nil || item.ID != id {
+				rep.Unreadable++
+				rep.UnreadableIDs = append(rep.UnreadableIDs, id)
+				continue
+			}
+			envelopes = append(envelopes, item)
+		}
+		sort.Strings(rep.UnreadableIDs)
 	}
 	// Canonical ordering: by work_id so dry-run output is stable across
 	// runs (the underlying directory enumeration is not).
 	sort.Slice(envelopes, func(i, j int) bool { return envelopes[i].ID < envelopes[j].ID })
 
 	for _, w := range envelopes {
-		_, pendingPresent, pendingErr := s.loadSweepStalePending(w.ID)
+		expected := selected[w.ID]
+		pending, pendingPresent, pendingErr := s.loadSweepStalePending(w.ID)
 		if pendingErr != nil {
 			if pendingPresent {
 				candidate := SweepStaleCandidate{
@@ -432,7 +448,7 @@ func sweepStaleEvaluate(s *Store, threshold time.Duration, probe SweepStaleProbe
 			continue
 		}
 		if pendingPresent {
-			candidate := SweepStaleCandidate{WorkID: w.ID}
+			candidate := SweepStaleCandidate{WorkID: w.ID, SourceWorkSHA256: pending.SourceWorkSHA256}
 			if !apply {
 				candidate.ReclaimError = sweepStaleRecoveryRequired(w.ID, errors.New("frozen reclaim awaits replay")).Error()
 				rep.Skipped++
@@ -444,7 +460,7 @@ func sweepStaleEvaluate(s *Store, threshold time.Duration, probe SweepStaleProbe
 			reconcileErr := s.withLifecycleMutation(func() error {
 				return s.withCreatePlanAdmissionLock(w.ID, func() error {
 					var err error
-					recoveredCandidate, err = s.reconcileSweepStalePendingLocked(w.ID)
+					recoveredCandidate, err = s.reconcileSweepStalePendingLocked(w.ID, expected)
 					return err
 				})
 			})
@@ -478,7 +494,13 @@ func sweepStaleEvaluate(s *Store, threshold time.Duration, probe SweepStaleProbe
 			continue
 		}
 		if apply {
-			if reclaimErr := reclaimEnvelopeWithProbe(s, w, candidate, threshold, probe, now); reclaimErr != nil {
+			var reclaimErr error
+			if expected != "" && expected != candidate.SourceWorkSHA256 {
+				reclaimErr = fmt.Errorf("work %s changed since the selected dry-run snapshot", w.ID)
+			} else {
+				reclaimErr = reclaimEnvelopeWithProbe(s, w, candidate, threshold, probe, now)
+			}
+			if reclaimErr != nil {
 				candidate.ReclaimError = reclaimErr.Error()
 				rep.Skipped++
 				rep.SkippedIDs = append(rep.SkippedIDs, w.ID)
@@ -656,6 +678,9 @@ func reclaimEnvelopeWithProbe(s *Store, w envelope.WorkEnvelope, candidate Sweep
 }
 
 func (s *Store) reclaimEnvelopeLocked(w envelope.WorkEnvelope, candidate SweepStaleCandidate, threshold time.Duration, probe SweepStaleProbe, now time.Time) error {
+	if err := s.fencePendingAdvance(w.ID); err != nil {
+		return err
+	}
 	if err := s.fenceClosePendingMutation(w.ID); err != nil {
 		return err
 	}

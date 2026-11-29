@@ -567,15 +567,17 @@ func TestRunAttemptSweepProbeUsesExactDelegateBinding(t *testing.T) {
 			}
 		}
 	}
-	probe := buildDelegateLivenessProbeWithRunner(home, runner)
-	if live, err := probe(delegated); err != nil || !live {
+	observed := time.Now().UTC().Truncate(time.Second)
+	runner.panes[spawned.Binding.Session] = work.SessionStatus{Exists: true, ExitCode: -1, ActivityUnix: observed.Unix()}
+	probe := buildDelegateLivenessProbeWithRunner(home, runner, observed.Add(time.Hour))
+	if live, at, err := probe(delegated); err != nil || !live || !at.Equal(observed) {
 		t.Fatalf("live exact delegate probe = %v, %v", live, err)
 	}
-	if live, err := probe(sibling); err != nil || live {
+	if live, _, err := probe(sibling); err != nil || live {
 		t.Fatalf("sibling claim reservation probe = %v, %v", live, err)
 	}
 	runner.panes[spawned.Binding.Session] = work.SessionStatus{Exists: true, PaneDead: true, ExitCode: 0}
-	if live, err := probe(delegated); err != nil || live {
+	if live, _, err := probe(delegated); err != nil || live {
 		t.Fatalf("dead exact delegate probe = %v, %v", live, err)
 	}
 }

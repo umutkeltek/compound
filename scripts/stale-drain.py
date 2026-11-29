@@ -11,14 +11,13 @@ honest on a schedule, in three steps, all idempotent:
      own gates — coverage check, verdict attach via same-state advance (dead
      leases stolen with a reason; a live-lease refusal skips the work),
      land-check, close with per-attempt acknowledgements
-  3. sweep the genuinely-silent remainder with recorded evidence
+  3. sweep only the exact planned generations with no recorded Git delivery
 
 Correctness is DELEGATED to the compound gates: the script only routes. A
 work is never labeled completed unless the verifier-verdict containment check
 and the close gate both pass; any refusal or probe error skips the work and
-leaves it fail-closed for attention. Landed-but-uncovered works stay
-untouched (the sweep's live evidence checks protect them; they need their own
-proof).
+leaves it for attention. Work with a candidate commit or Git delivery
+remains open until the completed close passes the native gates.
 
 No personal paths live in this tracked file: install-schedule resolves HOME at
 install time and writes the launchd agent under the user's Library, which is
@@ -29,18 +28,22 @@ Usage:
   stale-drain.py install-schedule [--weekday N] [--hour N] [--minute N]
   stale-drain.py schedule-doctor
 
-Exit codes (run): 0 drained (possibly no-op); 2 drained but some completed
-closes were refused — read the log, those works need attention; 1 failure
-before any mutation.
+Exit codes (run): 0 drained (possibly no-op); 1 native sweep failed;
+2 sweep succeeded but some work needs proof or owner attention.
 """
 
+import fcntl
 import glob
 import json
 import os
 import plistlib
+import re
+import stat
 import subprocess
 import sys
+import tempfile
 import time
+from pathlib import Path
 
 DEFAULT_THRESHOLD_HOURS = 72
 ACTOR = "automation:stale-drain"
@@ -55,7 +58,7 @@ def run_cmd(*args, home=None):
     if home:
         env["COMPOUND_HOME"] = home
     r = subprocess.run(list(args), capture_output=True, text=True, env=env)
-    return r.returncode, (r.stdout + r.stderr).strip()
+    return r.returncode, (r.stdout if r.returncode == 0 else r.stdout + r.stderr).strip()
 
 
 def compound_home(home):
@@ -87,19 +90,11 @@ def show_work(work, home):
         return None
 
 
-def close_landed(work, home):
+def close_landed(work, item, tip, home):
     """Close one landed-but-silent work completed. Returns a status string.
     Every refusal returns early — the work stays fail-closed for the sweep
     or for attention."""
-    item = show_work(work, home)
-    if item is None:
-        return "skip: unreadable envelope"
-    state = item.get("state")
-    latest = [str(a) for a in (item.get("artifact_ids") or [])
-              if str(a).startswith("commit:")]
-    if not latest:
-        return "no-commit"
-    tip = latest[-1].split("commit:")[1]
+    state = item["state"]
 
     rc, out = run_cmd("compound", "work", "verifier-verdict", work,
                       "--tip", tip, home=home)
@@ -154,42 +149,76 @@ def close_landed(work, home):
 
 def drain_pass(threshold_hours, home, as_json):
     home = compound_home(home)
-    rc, out = run_cmd("compound", "work", "sweep-stale", "--dry-run",
+    rc, out = run_cmd("compound", "work", "sweep-stale", "--dry-run", "--json",
                      "--threshold", "%dh" % threshold_hours, home=home)
-    if rc != 0 or "sweep-stale dry-run" not in out:
+    if rc != 0:
         print(out or "sweep dry-run failed", file=sys.stderr)
         return 1
-    header = out.splitlines()[0]
-    candidates = []
-    for line in out.splitlines():
-        parts = line.split()
-        if len(parts) >= 2 and parts[0].startswith("work_") and \
-                "would-reclaim" in line:
-            candidates.append(parts[0])
-
+    try:
+        plan = json.loads(out)
+        candidates = plan["candidates"] or []
+        if not isinstance(candidates, list) or any(not isinstance(row, dict) for row in candidates):
+            raise ValueError("invalid candidates")
+    except (ValueError, TypeError, KeyError) as err:
+        print("could not read stale sweep plan:", err, file=sys.stderr)
+        return 1
+    header = "sweep-stale dry-run scanned=%s" % plan.get("scanned", "?")
     results = {"threshold_hours": threshold_hours,
                "dry_run_header": header,
                "candidates": len(candidates),
                "closed_completed": [], "close_refused": [],
+               "protected": [], "selected": [],
                "uncovered_or_no_commit": 0}
-    for work in candidates:
-        status = close_landed(work, home)
-        if status == "closed":
-            results["closed_completed"].append(work)
-        elif status in ("uncovered", "no-commit",
-                         "uncovered-ref-unparsed"):
-            results["uncovered_or_no_commit"] += 1
-        elif status.startswith("skip"):
-            results["uncovered_or_no_commit"] += 1
-        else:
-            results["close_refused"].append((work, status))
 
-    rc, out = run_cmd("compound", "work", "sweep-stale", "--yes",
-                     "--experimental-sweep-stale-mutations", "--threshold",
-                     "%dh" % threshold_hours, home=home)
-    sweep = out.splitlines()[0] if out else "sweep apply produced no output"
+    unreadable = plan.get("unreadable_ids") or []
+    if isinstance(unreadable, list):
+        results["protected"].extend((work, "unreadable-sweep-work") for work in unreadable)
+
+    selections = []
+    for candidate in candidates:
+        work = candidate.get("work_id")
+        generation = candidate.get("source_work_sha256")
+        if (not isinstance(work, str) or not re.fullmatch(r"work_[A-Za-z0-9_-]+", work)
+                or not isinstance(generation, str) or not re.fullmatch(r"sha256:[a-f0-9]{64}", generation)):
+            results["protected"].append((work, "unreadable-sweep-candidate"))
+            continue
+        item = show_work(work, home)
+        artifacts = item.get("artifact_ids") if isinstance(item, dict) else None
+        if (not isinstance(item, dict) or item.get("id") != work
+                or not isinstance(item.get("state"), str) or "artifact_ids" not in item
+                or (artifacts is not None and (not isinstance(artifacts, list)
+                                               or any(not isinstance(ref, str) for ref in artifacts)))):
+            results["protected"].append((work, "unreadable-work-envelope"))
+            continue
+        commits = [ref.removeprefix("commit:") for ref in (artifacts or [])
+                   if ref.startswith("commit:")]
+        if commits:
+            status = close_landed(work, item, commits[-1], home)
+            if status == "closed":
+                results["closed_completed"].append(work)
+            elif status.startswith("uncovered"):
+                results["uncovered_or_no_commit"] += 1
+                results["protected"].append((work, status))
+            else:
+                results["close_refused"].append((work, status))
+        elif item.get("git_delivery") is not None or item.get("expected_base_sha"):
+            results["protected"].append((work, "git-delivery-without-candidate"))
+        else:
+            results["uncovered_or_no_commit"] += 1
+            results["selected"].append(work)
+            selections.extend(("--only", work + "@" + generation))
+
+    rc = 0
+    sweep = "sweep-stale apply skipped: no selected generations"
+    if selections:
+        rc, out = run_cmd("compound", "work", "sweep-stale", "--yes",
+                         "--experimental-sweep-stale-mutations", "--threshold",
+                         "%dh" % threshold_hours, *selections, home=home)
+        sweep = out.splitlines()[0] if out else "sweep apply produced no output"
     results["sweep_apply"] = sweep
     results["sweep_exit"] = rc
+    if rc != 0:
+        results["sweep_error"] = out
 
     if as_json:
         print(json.dumps(results, indent=1))
@@ -200,17 +229,180 @@ def drain_pass(threshold_hours, home, as_json):
         print("  candidates:", results["candidates"])
         print("  closed completed:", len(results["closed_completed"]))
         print("  close refused:", len(results["close_refused"]))
-        print("  uncovered/no-commit (left to the sweep):",
-              results["uncovered_or_no_commit"])
-        print(" ", sweep)
+        print("  selected for sweep:", len(results["selected"]))
+        print("  protected for owner attention:", len(results["protected"]))
+        print(" ", results.get("sweep_error") or sweep)
         for work, status in results["close_refused"]:
             print("   REFUSED", work, status)
-    return 2 if results["close_refused"] else 0
+        for work, status in results["protected"]:
+            print("   PROTECTED", work, status)
+    if rc != 0:
+        return 1
+    return 2 if results["close_refused"] or results["protected"] else 0
 
 
 def plist_path():
     return os.path.join(os.path.expanduser("~/Library/LaunchAgents"),
                         LABEL + ".plist")
+
+
+def schedule_file_snapshot(path):
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(descriptor, "rb") as file:
+        initial = os.fstat(file.fileno())
+        if not stat.S_ISREG(initial.st_mode):
+            raise RuntimeError(f"{path} is not a regular plist")
+        body = file.read()
+        final = os.stat(path, follow_symlinks=False)
+        if schedule_file_version(initial) != schedule_file_version(final):
+            raise RuntimeError(f"{path} changed while it was being read")
+    return body, schedule_file_version(final)
+
+
+def readable_schedule_file(path):
+    try:
+        return schedule_file_snapshot(path)
+    except (OSError, RuntimeError):
+        return None
+
+
+def schedule_file_version(info):
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def stage_schedule_file(directory, body, mode):
+    descriptor, name = tempfile.mkstemp(dir=directory, prefix=".stale-drain-stage.")
+    try:
+        with os.fdopen(descriptor, "wb") as file:
+            os.fchmod(file.fileno(), stat.S_IMODE(mode))
+            file.write(body)
+            file.flush()
+            os.fsync(file.fileno())
+        return Path(name)
+    except BaseException:
+        Path(name).unlink(missing_ok=True)
+        raise
+
+
+def publish_schedule_file(path, staged, expected):
+    if schedule_file_snapshot(path) != expected:
+        raise RuntimeError(f"preserved intervening change to {path}")
+    os.replace(staged, path)
+
+
+def launchctl(*args):
+    return subprocess.run(["launchctl", *args], capture_output=True, text=True)
+
+
+def scheduled_service_path(domain):
+    result = launchctl("print", domain + "/" + LABEL)
+    if result.returncode == 113:
+        return None
+    if result.returncode != 0:
+        raise RuntimeError("could not read launchd service state: " + result.stderr.strip())
+    for line in result.stdout.splitlines():
+        if line.strip().startswith("path = "):
+            return Path(line.strip().removeprefix("path = "))
+    raise RuntimeError("loaded stale-drain service has no restorable plist path")
+
+
+def validate_prior_schedule(path, canonical, snapshot):
+    legitimate_recovery_path = (
+        path.parent.parent == canonical.parent
+        and path.parent.name.startswith(".stale-drain-recovery.")
+        and path.name == "previous.plist"
+    )
+    if (path != canonical and not legitimate_recovery_path) or snapshot is None:
+        raise RuntimeError("loaded stale-drain service has no owned prior plist")
+    definition = plistlib.loads(snapshot[0])
+    if not isinstance(definition, dict) or definition.get("Label") != LABEL:
+        raise RuntimeError("loaded stale-drain service has no matching prior definition")
+
+
+def restore_schedule(domain, path, previous, prior_path, prior_definition, installed, bootstrap_attempted):
+    current_path = scheduled_service_path(domain)
+    changed = installed is not None and readable_schedule_file(path) != installed
+    if bootstrap_attempted and current_path == path and not changed:
+        stopped = launchctl("bootout", domain + "/" + LABEL)
+        if stopped.returncode != 0 or scheduled_service_path(domain) is not None:
+            raise RuntimeError("could not remove the failed replacement service")
+        current_path = None
+
+    if installed is not None and not changed:
+        if previous is None:
+            if schedule_file_snapshot(path) != installed:
+                raise RuntimeError(f"preserved intervening change to {path}")
+            path.unlink()
+        else:
+            staged = stage_schedule_file(path.parent, previous[0], previous[1][2])
+            try:
+                publish_schedule_file(path, staged, installed)
+            finally:
+                staged.unlink(missing_ok=True)
+    if changed:
+        print(f"preserved intervening change to {path}", file=sys.stderr)
+
+    if prior_path is None:
+        if current_path is not None:
+            raise RuntimeError("service became loaded by another actor during replacement")
+        return
+
+    if current_path == prior_path and not bootstrap_attempted:
+        return
+    if current_path is not None:
+        raise RuntimeError("another service definition is loaded. Preserved its state.")
+    restored_path = prior_path
+    on_disk = readable_schedule_file(prior_path)
+    if on_disk is None or on_disk[0] != prior_definition[0]:
+        directory = Path(tempfile.mkdtemp(dir=path.parent, prefix=".stale-drain-recovery."))
+        restored_path = directory / "previous.plist"
+        staged = stage_schedule_file(directory, prior_definition[0], 0o600)
+        publish_schedule_file(restored_path, staged, None)
+        print(f"retained prior launchd definition at {restored_path}", file=sys.stderr)
+    restored = launchctl("bootstrap", domain, str(restored_path))
+    if restored.returncode != 0 or scheduled_service_path(domain) != restored_path:
+        raise RuntimeError("could not reload the prior service: " + restored.stderr.strip())
+
+
+def replace_schedule(path, domain, body):
+    previous = schedule_file_snapshot(path)
+    prior_path = scheduled_service_path(domain)
+    prior_definition = None
+    if prior_path is not None:
+        prior_definition = previous if prior_path == path else schedule_file_snapshot(prior_path)
+        validate_prior_schedule(prior_path, path, prior_definition)
+    staged = stage_schedule_file(path.parent, body, previous[1][2] if previous else 0o600)
+    installed = None
+    bootstrap_attempted = False
+    try:
+        if prior_path is not None:
+            if scheduled_service_path(domain) != prior_path or schedule_file_snapshot(prior_path) != prior_definition:
+                raise RuntimeError("prior launchd service changed before replacement")
+            stopped = launchctl("bootout", domain + "/" + LABEL)
+            if stopped.returncode != 0:
+                raise RuntimeError("launchctl bootout failed: " + stopped.stderr.strip())
+        prepared = schedule_file_snapshot(staged)
+        publish_schedule_file(path, staged, previous)
+        installed = prepared
+        visible = schedule_file_snapshot(path)
+        if visible is None or visible[0] != body or visible[1][:-1] != prepared[1][:-1]:
+            raise RuntimeError(f"{path} changed during publication")
+        installed = visible
+        bootstrap_attempted = True
+        started = launchctl("bootstrap", domain, str(path))
+        if started.returncode != 0 or scheduled_service_path(domain) != path:
+            raise RuntimeError("launchctl bootstrap failed: " + started.stderr.strip())
+    except (OSError, RuntimeError) as error:
+        try:
+            restore_schedule(domain, path, previous, prior_path, prior_definition, installed, bootstrap_attempted)
+        except (OSError, RuntimeError) as rollback_error:
+            raise RuntimeError(f"{error}. Schedule recovery needs attention: {rollback_error}") from error
+        raise
+    finally:
+        staged.unlink(missing_ok=True)
 
 
 def install_schedule(weekday, hour, minute):
@@ -233,25 +425,25 @@ def install_schedule(weekday, hour, minute):
         "StandardOutPath": os.path.join(home, "logs", "stale-drain.log"),
         "StandardErrorPath": os.path.join(home, "logs", "stale-drain.log"),
     }
-    os.makedirs(os.path.dirname(plist_path()), exist_ok=True)
-    os.makedirs(os.path.join(home, "logs"), exist_ok=True)
-    with open(plist_path(), "wb") as fh:
-        plistlib.dump(agent, fh)
-    uid = subprocess.run(["id", "-u"], capture_output=True,
-                         text=True).stdout.strip()
-    subprocess.run(["launchctl", "bootout", "gui/" + uid, plist_path()],
-                   capture_output=True, text=True)
-    r = subprocess.run(["launchctl", "bootstrap", "gui/" + uid, plist_path()],
-                       capture_output=True, text=True)
-    if r.returncode != 0:
-        print("launchctl bootstrap failed:", r.stdout, r.stderr,
-              file=sys.stderr)
+    path = Path(plist_path())
+    domain = f"gui/{os.getuid()}"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        os.makedirs(os.path.join(home, "logs"), exist_ok=True)
+        lock_path = path.with_suffix(".install.lock")
+        descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(descriptor, "rb") as lock:
+            if not stat.S_ISREG(os.fstat(lock.fileno()).st_mode):
+                raise RuntimeError("schedule installer lock must be a regular file")
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            replace_schedule(path, domain, plistlib.dumps(agent))
+    except (OSError, RuntimeError, ValueError, plistlib.InvalidFileException) as error:
+        print("stale-drain schedule:", error, file=sys.stderr)
         return 1
-    print("installed", LABEL, "->", plist_path())
+    print("installed", LABEL, "->", path)
     print("fires weekly; next check:")
-    subprocess.run(["launchctl", "print", "gui/" + uid + "/" + LABEL])
-    print("remove with: launchctl bootout gui/%s %s && rm %s"
-          % (uid, plist_path(), plist_path()))
+    subprocess.run(["launchctl", "print", domain + "/" + LABEL])
+    print(f"remove with: launchctl bootout {domain}/{LABEL} && rm {path}")
     return 0
 
 

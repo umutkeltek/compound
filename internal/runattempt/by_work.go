@@ -38,9 +38,6 @@ func (s *Store) ForWork(workID string) ([]RunAttempt, error) {
 		if !Valid(id) {
 			continue
 		}
-		s.mu.Lock()
-		delete(s.cache, id)
-		s.mu.Unlock()
 		body, err := os.ReadFile(s.path(id))
 		var route RunAttempt
 		if err == nil {
@@ -61,7 +58,7 @@ func (s *Store) ForWork(workID string) ([]RunAttempt, error) {
 		if route.WorkID != workID {
 			continue
 		}
-		fresh, err := s.readFresh(id)
+		fresh, err := s.Get(id)
 		if err == nil && (fresh.ID != id || fresh.WorkID != workID) {
 			err = fmt.Errorf("attempt membership changed during for-work lookup")
 		}

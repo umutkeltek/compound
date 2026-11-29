@@ -461,13 +461,8 @@ type RunProgress struct {
 	Remaining int `json:"remaining"`
 }
 
-// Store persists RunAttempts under <home>/run_attempts/<id>.json with atomic rename and a
-// per-process index cache so multiple Get calls in one tick don't re-read disk.
 type Store struct {
 	home string
-
-	mu    sync.RWMutex
-	cache map[string]RunAttempt
 }
 
 // Open returns a Store rooted at home. It does NOT create directories -- Get / Complete
@@ -485,7 +480,7 @@ func Open(home string) *Store {
 	if canonical, err := canonicalRunAttemptHome(home); err == nil {
 		home = canonical
 	}
-	return &Store{home: home, cache: map[string]RunAttempt{}}
+	return &Store{home: home}
 }
 
 // Mint creates and persists a new RunAttempt bound to workID, returning the stored artifact.
@@ -571,7 +566,7 @@ func (s *Store) MintWithID(id, workID, actor, harness string, now time.Time) (Ru
 			// Create-or-retrieve is one filesystem transaction. An independent
 			// Store cannot create and mutate this deterministic attempt between an
 			// optimistic miss and a stale whole-record write.
-			existing, err := s.getFresh(id)
+			existing, err := s.Get(id)
 			if err == nil {
 				if existing.WorkID != workID {
 					return fmt.Errorf("run attempt %s already belongs to work %s (caller: %s)", id, existing.WorkID, workID)
@@ -601,82 +596,7 @@ func (s *Store) MintWithID(id, workID, actor, harness string, now time.Time) (Ru
 	return cloneExecutionPosture(out), nil
 }
 
-// Get returns the RunAttempt with the given id, loading from disk if not yet cached.
 func (s *Store) Get(id string) (RunAttempt, error) {
-	if !Valid(id) {
-		return RunAttempt{}, fmt.Errorf("runattempt get: id %q does not match %s pattern", id, Prefix)
-	}
-	s.mu.RLock()
-	if ra, ok := s.cache[id]; ok {
-		ra = cloneExecutionPosture(ra)
-		s.mu.RUnlock()
-		// Launch authority lives only in validated rooted sidecars. Never let a
-		// cached view (including one decoded by an older process generation)
-		// stand in for those immutable events.
-		ra.Launch = nil
-		if launch, err := loadLaunchLifecycle(s.home, id); err != nil {
-			return RunAttempt{}, fmt.Errorf("runattempt get %s: launch evidence: %w", id, err)
-		} else if launch != nil {
-			ra.Launch = launch
-		}
-		if err := validateDecodedRunAttempt(ra); err != nil {
-			return RunAttempt{}, fmt.Errorf("runattempt get %s: %w", id, err)
-		}
-		return ra, nil
-	}
-	s.mu.RUnlock()
-	path := s.path(id)
-	data, err := os.ReadFile(path)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return RunAttempt{}, ErrNotFound
-		}
-		return RunAttempt{}, fmt.Errorf("runattempt get %s: %w", id, err)
-	}
-	var ra RunAttempt
-	if err := json.Unmarshal(data, &ra); err != nil {
-		return RunAttempt{}, fmt.Errorf("runattempt get %s: decode: %w", id, err)
-	}
-	// The v0.1 JSON is mutable compatibility state, not launch authority. A
-	// planted inline field must never be observed or promoted into sidecars.
-	ra.Launch = nil
-	if launch, err := loadLaunchLifecycle(s.home, id); err != nil {
-		return RunAttempt{}, fmt.Errorf("runattempt get %s: launch evidence: %w", id, err)
-	} else if launch != nil {
-		ra.Launch = launch
-	}
-	if err := validateDecodedRunAttempt(ra); err != nil {
-		return RunAttempt{}, fmt.Errorf("runattempt get %s: %w", id, err)
-	}
-	s.mu.Lock()
-	// A concurrent same-Store mutation may have published and cached a newer
-	// main-record generation while this read validated launch sidecars. Cache
-	// the observation only when no newer local generation appeared; launch
-	// authority is deliberately reloaded from sidecars on every cache hit.
-	if _, exists := s.cache[id]; !exists {
-		cached := cloneExecutionPosture(ra)
-		cached.Launch = nil
-		s.cache[id] = cached
-	}
-	s.mu.Unlock()
-	return ra, nil
-}
-
-func (s *Store) getFresh(id string) (RunAttempt, error) {
-	ra, err := s.readFresh(id)
-	if err != nil {
-		return RunAttempt{}, err
-	}
-	s.mu.Lock()
-	s.cache[id] = cloneExecutionPosture(ra)
-	s.mu.Unlock()
-	return ra, nil
-}
-
-// readFresh checks the current main record and rooted launch evidence without
-// retaining a cache copy. List uses it for complete censuses; callers that
-// need the store cache continue through getFresh.
-func (s *Store) readFresh(id string) (RunAttempt, error) {
 	if !Valid(id) {
 		return RunAttempt{}, fmt.Errorf("runattempt get: id %q does not match %s pattern", id, Prefix)
 	}
@@ -691,7 +611,9 @@ func (s *Store) readFresh(id string) (RunAttempt, error) {
 	if err := json.Unmarshal(data, &ra); err != nil {
 		return RunAttempt{}, fmt.Errorf("runattempt get %s: decode: %w", id, err)
 	}
-	// See Get: launch state is reconstructed only from rooted sidecars.
+	if ra.ID != id {
+		return RunAttempt{}, fmt.Errorf("runattempt get %s: embedded identity %q contradicts named record", id, ra.ID)
+	}
 	ra.Launch = nil
 	if launch, err := loadLaunchLifecycle(s.home, id); err != nil {
 		return RunAttempt{}, fmt.Errorf("runattempt get %s: launch evidence: %w", id, err)
@@ -704,11 +626,10 @@ func (s *Store) readFresh(id string) (RunAttempt, error) {
 	return ra, nil
 }
 
-// validateDecodedRunAttempt is the single compatibility gate shared by cache
-// misses and mutation-authority reads. Nested intent validation must never
-// differ between Get and getFresh: a cached read accepting a record that a
-// mutator rejects (or the reverse) would split the durable lifecycle view.
 func validateDecodedRunAttempt(ra RunAttempt) error {
+	if ra.Status != StatusPending && ra.Status != StatusRunning && !IsTerminal(ra.Status) {
+		return fmt.Errorf("invalid run attempt status %q", ra.Status)
+	}
 	if strings.TrimSpace(ra.WorkID) == "" || strings.TrimSpace(ra.WorkID) != ra.WorkID || filepath.Base(ra.WorkID) != ra.WorkID || ra.WorkID == "." || ra.WorkID == ".." {
 		return fmt.Errorf("invalid work_id %q: a nonempty single path element is required", ra.WorkID)
 	}
@@ -827,7 +748,7 @@ func (s *Store) CompletePreparedTerminalization(id string, expected Terminalizat
 	}
 	var out RunAttempt
 	err := s.withAttemptLock(id, func() error {
-		ra, err := s.getFresh(id)
+		ra, err := s.Get(id)
 		if err != nil {
 			return err
 		}
@@ -1177,7 +1098,7 @@ func (s *Store) CommitLaunch(id string, now time.Time, start func() error) (RunA
 func (s *Store) commitLaunchUnderPerAttemptLock(id string, now time.Time, start func() error, out *RunAttempt) error {
 	var prepared RunAttempt
 	legacyAcquired, prepareErr := s.withLegacyRunAttemptLockMode(false, func() error {
-		ra, err := s.getFresh(id)
+		ra, err := s.Get(id)
 		if err != nil {
 			return err
 		}
@@ -1368,7 +1289,7 @@ func (s *Store) mutateLocked(id string, fn func(*RunAttempt) (bool, error)) (Run
 	// The read is inside the per-attempt process and filesystem locks. Another
 	// Store or process may have changed terminality or evidence since any prior
 	// observation, so cached state is never mutation authority.
-	ra, err := s.getFresh(id)
+	ra, err := s.Get(id)
 	if err != nil {
 		return RunAttempt{}, err
 	}
@@ -1858,7 +1779,7 @@ func (s *Store) SetPredecessor(id, predecessorID string) (RunAttempt, error) {
 		}
 		// The predecessor must exist on disk — no phantom links. The global
 		// RunAttempt lock is already held, so this read cannot race a create.
-		predecessor, err := s.getFresh(predecessorID)
+		predecessor, err := s.Get(predecessorID)
 		if err != nil {
 			return false, fmt.Errorf("runattempt set-predecessor %s: predecessor %s: %w", id, predecessorID, err)
 		}
@@ -2026,14 +1947,7 @@ func (s *Store) list(skip func(id string) bool) ([]RunAttempt, error) {
 	}
 	out := make([]RunAttempt, len(ids))
 	readErrors := make([]error, len(ids))
-	readAttemptRecords(len(ids), func(i int) { out[i], readErrors[i] = s.readFresh(ids[i]) })
-	// A census must also retire older same-Store snapshots: Get after List
-	// must not resurrect a record that List saw changed or unreadable.
-	s.mu.Lock()
-	for _, id := range ids {
-		delete(s.cache, id)
-	}
-	s.mu.Unlock()
+	readAttemptRecords(len(ids), func(i int) { out[i], readErrors[i] = s.Get(ids[i]) })
 	var issues []RunAttemptReadIssue
 	write := 0
 	for i, id := range ids {
@@ -2246,6 +2160,20 @@ func (s *Store) SweepStaleWithProbe(threshold time.Duration, now time.Time, prob
 	if probe == nil {
 		return s.SweepStale(threshold, now)
 	}
+	return s.SweepStaleWithObservedProbe(threshold, now, observeBooleanProbe(probe, now))
+}
+
+func observeBooleanProbe(probe LivenessProbe, now time.Time) ObservedLivenessProbe {
+	return func(ra RunAttempt) (bool, time.Time, error) {
+		live, err := probe(ra)
+		return live, now, err
+	}
+}
+
+func (s *Store) SweepStaleWithObservedProbe(threshold time.Duration, now time.Time, probe ObservedLivenessProbe) (SweepReport, error) {
+	if probe == nil {
+		return SweepReport{}, errors.New("runattempt sweep: SweepStaleWithObservedProbe requires a non-nil probe")
+	}
 	if threshold <= 0 {
 		threshold = DefaultSweepThreshold
 	}
@@ -2277,14 +2205,14 @@ func (s *Store) SweepStaleWithProbe(threshold time.Duration, now time.Time, prob
 			rep.SkippedIDs = append(rep.SkippedIDs, ra.ID)
 			continue
 		}
-		live, perr := probe(ra)
+		live, observed, perr := probe(ra)
 		if perr != nil {
 			rep.Skipped++
 			rep.SkippedIDs = append(rep.SkippedIDs, ra.ID)
 			continue
 		}
-		if live {
-			if _, acquired, herr := s.tryHeartbeat(ra.ID, now); herr != nil || !acquired {
+		if live && !observed.IsZero() && now.Sub(observed) < threshold {
+			if _, acquired, herr := s.tryHeartbeat(ra.ID, observed); herr != nil || !acquired {
 				// Heartbeat-refresh write failures are best-effort per
 				// attempt (same shape as the probe-error branch above and
 				// the CompleteWithReason branch below): skip this candidate
@@ -2360,6 +2288,13 @@ func (s *Store) SweepStaleAttemptWithProbe(id string, threshold time.Duration, n
 	if probe == nil {
 		return SweepReport{}, errors.New("runattempt targeted sweep: liveness probe is required")
 	}
+	return s.SweepStaleAttemptWithObservedProbe(id, threshold, now, observeBooleanProbe(probe, now))
+}
+
+func (s *Store) SweepStaleAttemptWithObservedProbe(id string, threshold time.Duration, now time.Time, probe ObservedLivenessProbe) (SweepReport, error) {
+	if probe == nil {
+		return SweepReport{}, errors.New("runattempt targeted sweep: liveness probe is required")
+	}
 	if threshold <= 0 {
 		threshold = DefaultSweepThreshold
 	}
@@ -2382,14 +2317,14 @@ func (s *Store) SweepStaleAttemptWithProbe(id string, threshold time.Duration, n
 		rep.SkippedIDs = []string{ra.ID}
 		return rep, nil
 	}
-	live, probeErr := probe(ra)
+	live, observed, probeErr := probe(ra)
 	if probeErr != nil {
 		rep.Skipped = 1
 		rep.SkippedIDs = []string{ra.ID}
 		return rep, nil
 	}
-	if live {
-		if _, acquired, heartbeatErr := s.tryHeartbeat(ra.ID, now); heartbeatErr != nil {
+	if live && !observed.IsZero() && now.Sub(observed) < threshold {
+		if _, acquired, heartbeatErr := s.tryHeartbeat(ra.ID, observed); heartbeatErr != nil {
 			rep.Skipped = 1
 			rep.SkippedIDs = []string{ra.ID}
 			return rep, heartbeatErr
@@ -2430,158 +2365,6 @@ func (s *Store) SweepStaleAttemptWithProbe(id string, threshold time.Duration, n
 // ObservedLivenessProbe is a work-owned per-attempt liveness probe that also
 // reports the latest observed per-attempt activity.
 type ObservedLivenessProbe func(ra RunAttempt) (live bool, observedAt time.Time, err error)
-
-// SweepStaleWithObservedProbe is the per-attempt-activity-aware sweep.
-// It is the fix for the byte-identical-heartbeat defect (work_c772671637c7,
-// verified 2026-08-17 20:02Z on main 18645ea7). The CLI probe in
-// cmd/compound/runattempt_cli.go returns live=true for any pane that
-// exists and is not marked dead, so a lingering tmux pane for a
-// long-dead lane keeps satisfying the probe and the old SweepStaleWithProbe
-// stamps sweep-time across every probe-live candidate. SweepStaleWithObservedProbe
-// replaces sweep-time stamping with probe's observed-at stamping, so:
-//
-//   - live=true AND observed-at fresh (within threshold) → heartbeat
-//     advances to observed-at (forward-only, monotonic), Protected++.
-//     This is the safety property: genuinely live delegated panes
-//     producing real output stay protected.
-//   - live=true AND observed-at stale (past threshold) OR observed-at
-//     zero → terminalize as abandoned (NOT protected). The lingering-
-//     pane-no-actual-output shape surfaces to doctor as stuck_past_ttl,
-//     not as a heartbeat that hides its 4-day-old age.
-//   - live=false → ordinary stale abandonment, classified identically
-//     to SweepStale. DelegateSweep that already mapped observed exit
-//     would have terminalized earlier; this pass does not duplicate.
-//   - err != nil → SKIP the candidate. A transient probe fault does
-//     not strand an attempt; the next pass retries.
-//
-// Heartbeat stamping uses observed-at (NOT the sweep's `now`), so two
-// candidates the probe observed at distinct times carry distinct
-// heartbeat timestamps on disk -- the byte-identical heartbeat symptom
-// is broken at the seam.
-func (s *Store) SweepStaleWithObservedProbe(threshold time.Duration, now time.Time, probe ObservedLivenessProbe) (SweepReport, error) {
-	if probe == nil {
-		return SweepReport{}, errors.New("runattempt sweep: SweepStaleWithObservedProbe requires a non-nil probe")
-	}
-	if threshold <= 0 {
-		threshold = DefaultSweepThreshold
-	}
-	stuck, err := s.ListNonTerminal()
-	if err != nil {
-		return SweepReport{}, err
-	}
-	var rep SweepReport
-	rep.Scanned = len(stuck)
-	for _, ra := range stuck {
-		lastActivity := ra.CreatedAt
-		if ra.LastHeartbeatAt != nil {
-			lastActivity = *ra.LastHeartbeatAt
-		}
-		age := now.Sub(lastActivity)
-		if age < threshold {
-			rep.Skipped++
-			rep.SkippedIDs = append(rep.SkippedIDs, ra.ID)
-			continue
-		}
-		live, observedAt, perr := probe(ra)
-		if perr != nil {
-			rep.Skipped++
-			rep.SkippedIDs = append(rep.SkippedIDs, ra.ID)
-			continue
-		}
-		// Probe error path above already returned; here we have a verdict.
-		if !live {
-			// Vanished or dead → ordinary stale abandonment.
-			_, classification, swept, cerr := s.completeStaleSnapshot(ra, threshold, now)
-			if cerr != nil || !swept {
-				rep.Skipped++
-				rep.SkippedIDs = append(rep.SkippedIDs, ra.ID)
-				continue
-			}
-			rep.Swept++
-			rep.SweptIDs = append(rep.SweptIDs, ra.ID)
-			switch classification {
-			case SweepClassificationSideEffectFree:
-				rep.AutoClosed++
-				rep.AutoClosedIDs = append(rep.AutoClosedIDs, ra.ID)
-			case SweepClassificationAmbiguous:
-				rep.Escalated++
-				rep.EscalatedIDs = append(rep.EscalatedIDs, ra.ID)
-			}
-			continue
-		}
-		// live=true. The probe vouches for liveness; the question now is
-		// whether the probe ALSO observed recent per-attempt activity.
-		// observedAt == zero means "live but no activity evidence" -- the
-		// lingering-pane bug shape. Treat as dead for sweep purposes:
-		// the candidate ages out and surfaces to doctor as stuck_past_ttl.
-		if observedAt.IsZero() {
-			_, classification, swept, cerr := s.completeStaleSnapshot(ra, threshold, now)
-			if cerr != nil || !swept {
-				rep.Skipped++
-				rep.SkippedIDs = append(rep.SkippedIDs, ra.ID)
-				continue
-			}
-			rep.Swept++
-			rep.SweptIDs = append(rep.SweptIDs, ra.ID)
-			switch classification {
-			case SweepClassificationSideEffectFree:
-				rep.AutoClosed++
-				rep.AutoClosedIDs = append(rep.AutoClosedIDs, ra.ID)
-			case SweepClassificationAmbiguous:
-				rep.Escalated++
-				rep.EscalatedIDs = append(rep.EscalatedIDs, ra.ID)
-			}
-			continue
-		}
-		// live=true AND observed-at set. Observed-at must be within
-		// threshold of `now` for the safety property to hold (a genuinely
-		// live pane is observed at recent times). If observed-at is itself
-		// past threshold, the candidate is stale by definition -- the
-		// lingering-pane-with-old-output bug shape. Terminalize without
-		// stamping the heartbeat, so the on-disk heartbeat reflects the
-		// last activity that actually happened (or nil if none). This
-		// restores the run_attempts_stuck_past_ttl vs run_attempts_stuck_oldest
-		// split the bug erased.
-		if now.Sub(observedAt) >= threshold {
-			_, classification, swept, cerr := s.completeStaleSnapshot(ra, threshold, now)
-			if cerr != nil || !swept {
-				rep.Skipped++
-				rep.SkippedIDs = append(rep.SkippedIDs, ra.ID)
-				continue
-			}
-			rep.Swept++
-			rep.SweptIDs = append(rep.SweptIDs, ra.ID)
-			switch classification {
-			case SweepClassificationSideEffectFree:
-				rep.AutoClosed++
-				rep.AutoClosedIDs = append(rep.AutoClosedIDs, ra.ID)
-			case SweepClassificationAmbiguous:
-				rep.Escalated++
-				rep.EscalatedIDs = append(rep.EscalatedIDs, ra.ID)
-			}
-			continue
-		}
-		// live=true AND observed-at within threshold. Stamp observed-at
-		// as the heartbeat (NOT sweep's `now`). The Heartbeat call's
-		// forward-only monotonic rule applies: if a more recent heartbeat
-		// landed between ListNonTerminal() and this write, the observed-at
-		// stamp is a no-op and the candidate stays current.
-		if _, herr := s.Heartbeat(ra.ID, observedAt); herr != nil {
-			// Heartbeat-refresh write failures are best-effort per
-			// attempt: skip this candidate and let later stale
-			// candidates be processed by the same pass. Aborting on a
-			// single transient failure would strand every subsequent
-			// candidate.
-			rep.Skipped++
-			rep.SkippedIDs = append(rep.SkippedIDs, ra.ID)
-			continue
-		}
-		rep.Protected++
-		rep.Skipped++
-		rep.SkippedIDs = append(rep.SkippedIDs, ra.ID)
-	}
-	return rep, nil
-}
 
 func (s *Store) path(id string) string {
 	return filepath.Join(s.home, "run_attempts", id+".json")
@@ -2675,7 +2458,7 @@ func (s *Store) withAttemptLockMode(id string, nonblocking bool, fn func() error
 
 func (s *Store) write(ra RunAttempt) error {
 	return s.withAttemptLock(ra.ID, func() error {
-		if current, err := s.getFresh(ra.ID); err == nil {
+		if current, err := s.Get(ra.ID); err == nil {
 			if reflect.DeepEqual(current, ra) {
 				return nil
 			}
@@ -2692,7 +2475,7 @@ func (s *Store) writeLocked(ra RunAttempt) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("runattempt write: mkdir %s: %w", dir, err)
 	}
-	if current, err := s.getFresh(ra.ID); err == nil {
+	if current, err := s.Get(ra.ID); err == nil {
 		schemaMigration := current.SchemaVersion == LegacySchemaVersionV01 && ra.SchemaVersion == SchemaVersion &&
 			((current.TerminalizationIntent == nil && ra.TerminalizationIntent != nil) ||
 				(current.TerminalizationOwner == "" && ra.TerminalizationOwner != ""))
@@ -2738,9 +2521,6 @@ func (s *Store) writeLocked(ra RunAttempt) error {
 	if err := runattemptWriteFile(s.path(ra.ID), ra); err != nil {
 		return err
 	}
-	s.mu.Lock()
-	s.cache[ra.ID] = cloneExecutionPosture(ra)
-	s.mu.Unlock()
 	return nil
 }
 

@@ -341,7 +341,7 @@ func TestDecodedRunAttemptValidationRejectsInvalidNestedTerminalizationIntent(t 
 			if _, err := Open(home).Get(id); err == nil {
 				t.Fatal("Get accepted invalid nested terminalization intent")
 			}
-			if _, err := Open(home).getFresh(id); err == nil {
+			if _, err := Open(home).Get(id); err == nil {
 				t.Fatal("getFresh accepted invalid nested terminalization intent")
 			}
 		})

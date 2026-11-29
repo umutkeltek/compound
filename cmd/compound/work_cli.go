@@ -283,7 +283,7 @@ var workVerbHelpByName = map[string]workVerbHelp{
 		Example: "compound work set-aside begin work_abc123 --candidate 0123456789012345678901234567890123456789 --file internal/foo.go --by codex --reason \"neighbor lane WIP\"",
 	},
 	"sweep-stale": {
-		Usage:   "usage: compound work sweep-stale [--threshold 72h] [--dry-run | --yes --experimental-sweep-stale-mutations] [--json]\n  default is dry-run (prints candidate set + reasons, exits 0).\n  --yes mutation is experimental, unsupported in v0.1, and requires --experimental-sweep-stale-mutations.\n  Never touches run_attempts (compound run-attempt sweep owns that).",
+		Usage:   work.SweepStaleUsage,
 		Example: "compound work sweep-stale --dry-run --threshold 48h",
 	},
 	"reseal": {

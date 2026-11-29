@@ -114,6 +114,18 @@ func TestRunWorkSweepStaleCLIParsesExperimentalMutationGate(t *testing.T) {
 			wantOutput: "not a valid duration",
 		},
 		{
+			name:       "selection cannot admit a dry-run mutation",
+			args:       []string{"--only", "work_example@sha256:" + strings.Repeat("a", 64)},
+			wantCode:   2,
+			wantOutput: "--only requires --yes",
+		},
+		{
+			name:       "malformed selection cannot admit bulk apply",
+			args:       []string{"--yes", experimentalSweepStaleMutationsFlagForTest, "--only", "work_example"},
+			wantCode:   2,
+			wantOutput: "--only requires work_ID@sha256:DIGEST",
+		},
+		{
 			name:       "valid gated yes selects apply",
 			args:       []string{"--yes", experimentalSweepStaleMutationsFlagForTest, "--threshold", "1h"},
 			wantCode:   0,

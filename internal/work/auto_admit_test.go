@@ -564,6 +564,11 @@ func TestAutoAdmitRetryFinalizesDurableEventExactlyOnce(t *testing.T) {
 		t.Fatalf("pending WorkEnvelope hash %q does not match durable event %q", pendingHash, durableEvent.WorkSHA256)
 	}
 
+	other := eligible
+	other.EligibilityRef = "eligibility:different"
+	if got, err := s.AdmitAuto(workID, other, fixedNow.Add(time.Minute)); err == nil || got.Admitted {
+		t.Fatalf("different request consumed durable admission: %+v %v", got, err)
+	}
 	result, err = s.AdmitAuto(workID, eligible, fixedNow.Add(time.Minute))
 	if err != nil || !result.Admitted || result.WorkState != "admitted" {
 		t.Fatalf("retry did not finalize the durable admission: err=%v result=%+v", err, result)

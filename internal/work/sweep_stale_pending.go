@@ -560,13 +560,16 @@ func (s *Store) removeSweepStaleLease(pending sweepStalePending) error {
 	return err
 }
 
-func (s *Store) reconcileSweepStalePendingLocked(workID string) (SweepStaleCandidate, error) {
+func (s *Store) reconcileSweepStalePendingLocked(workID, expected string) (SweepStaleCandidate, error) {
 	pending, present, err := s.loadSweepStalePending(workID)
 	if err != nil {
 		return SweepStaleCandidate{}, err
 	}
 	if !present {
 		return SweepStaleCandidate{}, os.ErrNotExist
+	}
+	if expected != "" && expected != pending.SourceWorkSHA256 {
+		return SweepStaleCandidate{}, fmt.Errorf("work %s pending reclaim changed since the selected dry-run snapshot", workID)
 	}
 	if err := s.completeSweepStalePending(pending); err != nil {
 		return pending.Candidate, sweepStaleRecoveryRequired(workID, err)

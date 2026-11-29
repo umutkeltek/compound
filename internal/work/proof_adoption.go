@@ -450,7 +450,7 @@ func (s *Store) proofAdoptionMutableWork(workID, actor, expectedPolicy, expected
 	// Recover a prior same-state attachment before deciding whether this operation
 	// already happened. Otherwise advanceLocked can return a different recovered
 	// mutation while this caller mistakenly reports adoption success.
-	if recovered, ok, recoveryErr := s.recoverPendingAdvance(w, w.State, nil); recoveryErr != nil {
+	if recovered, ok, recoveryErr := s.recoverPendingAdvance(w, w.State, nil, nil); recoveryErr != nil {
 		return w, recoveryErr
 	} else if ok {
 		w = recovered

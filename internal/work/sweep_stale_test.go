@@ -895,3 +895,62 @@ func TestDefaultSweepStaleProbeLiveRunAttemptIsReportOnly(t *testing.T) {
 		t.Fatalf("LiveRunAttempt mutated RunAttempt:\nbefore=%s\nafter=%s", before, after)
 	}
 }
+
+func TestSelectedSweepStaleLeavesUnselectedAndChangedWorkAlone(t *testing.T) {
+	t.Parallel()
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	age := 96 * time.Hour
+	threshold := 72 * time.Hour
+	chosen := staleEnvelope(t, s, "claimed", age, now)
+	changed := staleEnvelope(t, s, "verifying", age, now)
+	unselected := staleEnvelope(t, s, "running", age, now)
+	plan, err := s.SweepStalePlan(threshold, newFakeProbe(), now)
+	if err != nil || len(plan.Candidates) != 3 {
+		t.Fatalf("plan = %+v, %v", plan, err)
+	}
+	selection := make(map[string]string)
+	for _, candidate := range plan.Candidates {
+		if candidate.WorkID != unselected.ID {
+			selection[candidate.WorkID] = candidate.SourceWorkSHA256
+		}
+	}
+	if _, err := s.Advance(changed.ID, AdvanceInput{To: changed.State, Actor: changed.Owner, ArtifactID: "commit:" + strings.Repeat("a", 40)}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := backdateAllLifecycleEvents(s, now.Add(-age)); err != nil {
+		t.Fatal(err)
+	}
+	apply, err := sweepStaleEvaluate(s, threshold, newFakeProbe(), true, now, selection)
+	if err != nil || apply.Reclaimed != 1 || len(apply.Candidates) != 2 {
+		t.Fatalf("apply = %+v, %v", apply, err)
+	}
+	for id, want := range map[string]string{chosen.ID: "cancelled", changed.ID: changed.State, unselected.ID: unselected.State} {
+		got, err := s.Get(id)
+		if err != nil || got.State != want {
+			t.Fatalf("work %s state = %q, want %q, err %v", id, got.State, want, err)
+		}
+	}
+}
+
+func TestSelectedSweepStaleRecoversOnlyTheExpectedPendingGeneration(t *testing.T) {
+	s := newStore(t)
+	w, pending := freezeSweepStalePendingForTest(t, s, "test-fixture")
+	before := snapshotLifecycleAuthority(t, s)
+	wrong := map[string]string{w.ID: "sha256:" + strings.Repeat("a", 64)}
+	report, err := sweepStaleEvaluate(s, 72*time.Hour, newFakeProbe(), true, fixedNow, wrong)
+	if err != nil || report.Reclaimed != 0 || len(report.Candidates) != 1 ||
+		!strings.Contains(report.Candidates[0].ReclaimError, "changed since the selected dry-run snapshot") {
+		t.Fatalf("wrong generation = %+v, %v", report, err)
+	}
+	assertLifecycleAuthorityUnchanged(t, before, snapshotLifecycleAuthority(t, s))
+
+	exact := map[string]string{w.ID: pending.SourceWorkSHA256}
+	report, err = sweepStaleEvaluate(s, 72*time.Hour, newFakeProbe(), true, fixedNow, exact)
+	if err != nil || report.Reclaimed != 1 {
+		t.Fatalf("exact recovery = %+v, %v", report, err)
+	}
+}

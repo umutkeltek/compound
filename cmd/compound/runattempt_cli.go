@@ -195,12 +195,13 @@ func cmdRunAttemptSweep(args []string) {
 	// that wants the pre-probe behaviour); it is NOT surfaced as a
 	// CLI opt-out, because the operator-visible default must never
 	// abandon a healthy in-flight session.
-	probe := buildDelegateLivenessProbe(homePath)
+	now := time.Now().UTC()
+	probe := buildDelegateLivenessProbe(homePath, now)
 	var rep runattempt.SweepReport
 	if options.HasAttempt {
-		rep, err = store.SweepStaleAttemptWithProbe(options.AttemptID, threshold, time.Now().UTC(), probe)
+		rep, err = store.SweepStaleAttemptWithObservedProbe(options.AttemptID, threshold, now, probe)
 	} else {
-		rep, err = store.SweepStaleWithProbe(threshold, time.Now().UTC(), probe)
+		rep, err = store.SweepStaleWithObservedProbe(threshold, now, probe)
 	}
 	unreadableIDs := runattempt.UnreadableRunAttemptIDs(err)
 	if err != nil && len(unreadableIDs) == 0 {
@@ -248,35 +249,35 @@ func cmdRunAttemptSweep(args []string) {
 // returns live=false (ordinary stale abandonment); a probe error
 // returns err (the store's sweeper skips on err, so the attempt is
 // retried on the next pass).
-func buildDelegateLivenessProbe(homePath string) runattempt.LivenessProbe {
-	return buildDelegateLivenessProbeWithRunner(homePath, work.NewTmuxRunner())
+func buildDelegateLivenessProbe(homePath string, now time.Time) runattempt.ObservedLivenessProbe {
+	return buildDelegateLivenessProbeWithRunner(homePath, work.NewTmuxRunner(), now)
 }
 
-func buildDelegateLivenessProbeWithRunner(homePath string, runner work.SessionRunner) runattempt.LivenessProbe {
-	wstore, werr := work.Open(homePath)
+func buildDelegateLivenessProbeWithRunner(homePath string, runner work.SessionRunner, now time.Time) runattempt.ObservedLivenessProbe {
+	wstore, werr := work.OpenReadOnly(homePath)
 	if werr != nil {
 		// Without work store, the default would NOT protect live panes
 		// -- that defeats the safety contract. Return a probe that
 		// errors on every candidate so the sweeper skips all of them
 		// rather than abandoning any.
-		return func(ra runattempt.RunAttempt) (bool, error) {
-			return false, fmt.Errorf("work store unavailable: %w", werr)
+		return func(ra runattempt.RunAttempt) (bool, time.Time, error) {
+			return false, time.Time{}, fmt.Errorf("work store unavailable: %w", werr)
 		}
 	}
 	if runner == nil {
-		return func(ra runattempt.RunAttempt) (bool, error) {
-			return false, fmt.Errorf("delegate liveness runner unavailable")
+		return func(ra runattempt.RunAttempt) (bool, time.Time, error) {
+			return false, time.Time{}, fmt.Errorf("delegate liveness runner unavailable")
 		}
 	}
-	return func(ra runattempt.RunAttempt) (bool, error) {
+	return func(ra runattempt.RunAttempt) (bool, time.Time, error) {
 
 		if live, err := wstore.ProofExecutionLive(ra.ID, time.Now().UTC()); err != nil || live {
-			return live, err
+			return live, now, err
 		}
 
 		binding, _, rerr := wstore.RecoverBoundSession(ra.WorkID)
 		if rerr != nil {
-			return false, rerr
+			return false, time.Time{}, rerr
 		}
 		if binding == nil || binding.RunAttemptID != ra.ID {
 			// No exact delegate binding for this ratt -- the candidate
@@ -284,12 +285,22 @@ func buildDelegateLivenessProbeWithRunner(homePath string, runner work.SessionRu
 			// execution. Generic stale semantics apply (live=false
 			// here means the candidate will be abandoned in the
 			// caller).
-			return false, nil
+			return false, time.Time{}, nil
 		}
 		st, perr := runner.SessionStatus(binding.Session)
 		if perr != nil {
-			return false, perr
+			return false, time.Time{}, perr
 		}
-		return st.Exists && !st.PaneDead, nil
+		if !st.Exists || st.PaneDead {
+			return false, time.Time{}, nil
+		}
+		if st.ActivityUnix <= 0 {
+			return false, time.Time{}, fmt.Errorf("delegate activity timestamp unavailable")
+		}
+		observed := time.Unix(st.ActivityUnix, 0).UTC()
+		if observed.After(now) {
+			return false, time.Time{}, fmt.Errorf("delegate activity timestamp is in the future")
+		}
+		return true, observed, nil
 	}
 }

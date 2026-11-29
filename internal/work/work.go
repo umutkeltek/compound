@@ -313,6 +313,8 @@ type Event struct {
 	Note                             string                            `json:"note,omitempty"`
 	Attached                         []string                          `json:"attached,omitempty"`
 	PreviousWorkSHA256               string                            `json:"previous_work_sha256,omitempty"`
+	AdvanceRequestSHA256             string                            `json:"advance_request_sha256,omitempty"`
+	LeaseUpdate                      *advanceLeaseUpdate               `json:"lease_update,omitempty"`
 	WorkSHA256                       string                            `json:"work_sha256,omitempty"`
 	ReceiptSHA256                    string                            `json:"receipt_sha256,omitempty"`
 	RunAttemptTerminalizationDigests []RunAttemptTerminalizationDigest `json:"run_attempt_terminalization_digests,omitempty"`
@@ -1138,6 +1140,9 @@ func (s *Store) claimLocked(workID, by, laneID string, now time.Time) (envelope.
 	if err != nil {
 		return w, err
 	}
+	if err := s.fencePendingAdvance(workID); err != nil {
+		return w, err
+	}
 	by = strings.TrimSpace(by)
 	if by == "" {
 		return w, fmt.Errorf("claim requires --by <actor>")
@@ -1365,6 +1370,9 @@ func (s *Store) recoverPendingClaim(current envelope.WorkEnvelope) (envelope.Wor
 }
 
 func (s *Store) recoverPendingClaimBeforeMutation(workID string) (envelope.WorkEnvelope, error) {
+	if err := s.fencePendingAdvance(workID); err != nil {
+		return envelope.WorkEnvelope{}, err
+	}
 	return s.recoverPendingClaimBeforeLifecycleMutation(workID, false)
 }
 
@@ -1374,6 +1382,9 @@ func (s *Store) recoverPendingClaimBeforeMutation(workID string) (envelope.WorkE
 // between prepare and terminal work publication cannot be bypassed by an
 // unrelated advance, claim, or close generation.
 func (s *Store) recoverPendingClaimBeforeClose(workID string) (envelope.WorkEnvelope, error) {
+	if err := s.fencePendingAdvance(workID); err != nil {
+		return envelope.WorkEnvelope{}, err
+	}
 	return s.recoverPendingClaimBeforeLifecycleMutation(workID, true)
 }
 
@@ -1719,6 +1730,9 @@ func (s *Store) validateClaimEventArtifacts(event Event, claimed envelope.WorkEn
 // --- advance ---
 
 type AdvanceInput struct {
+	autoAdmission          *AutoAdmitInput
+	leaseUpdate            *advanceLeaseUpdate
+	priorLeaseHolder       string
 	proofAdoptionAdmission bool
 	proofManifestAdmission bool
 	proofReviewAdmission   bool
@@ -1791,10 +1805,13 @@ func (s *Store) advanceLocked(workID string, in AdvanceInput, now time.Time) (en
 	if err != nil {
 		return w, err
 	}
+	if updated, ok, err := s.finishPublishedLeaseAdvance(w, in); err != nil || ok {
+		return updated, err
+	}
 	if err := validateExpectedExecutionReservation(w, in.ExpectedWorkState, in.ExpectedPolicyDecisionID, in.ExpectedActionIntentID); err != nil {
 		return w, err
 	}
-	w, err = s.recoverPendingClaimBeforeMutation(workID)
+	w, err = s.recoverPendingClaimBeforeLifecycleMutation(workID, false)
 	if err != nil {
 		return w, err
 	}
@@ -1922,7 +1939,7 @@ func (s *Store) advanceLocked(workID string, in AdvanceInput, now time.Time) (en
 	if err != nil {
 		return w, err
 	}
-	if err := s.leaseHolderAdvanceGate(w, actor, in, now); err != nil {
+	if err := s.prepareAdvanceLease(w, actor, declaredLane, &in, now); err != nil {
 		return w, err
 	}
 	advanced, err := s.applyAdvance(w, in, now)
@@ -1946,12 +1963,6 @@ func (s *Store) advanceLocked(workID string, in AdvanceInput, now time.Time) (en
 	// durability posture as abandonRunAttempts above.
 	if len(in.RunAttemptIDs) > 0 {
 		s.supersedeClaimReservations(w.RunAttemptIDs, in.RunAttemptIDs, now)
-	}
-	// The advance passed the holder-scoped gate; record the declared lane on the holder's lease.
-	if strings.TrimSpace(in.LaneRef) != "" {
-		if err := s.recordDeclaredLaneOnLease(w.ID, declaredLane); err != nil {
-			return advanced, err
-		}
 	}
 	return advanced, nil
 }
@@ -2046,7 +2057,7 @@ var closeAfterFirstEnvelopeWrite = func() {}
 
 func (s *Store) applyAdvance(w envelope.WorkEnvelope, in AdvanceInput, now time.Time) (envelope.WorkEnvelope, error) {
 	workID := w.ID
-	if recovered, ok, err := s.recoverPendingAdvance(w, in.To, in.NonSourceDelivery); err != nil {
+	if recovered, ok, err := s.recoverPendingAdvance(w, in.To, in.NonSourceDelivery, &in); err != nil {
 		return w, err
 	} else if ok {
 		return recovered, nil
@@ -2058,7 +2069,7 @@ func (s *Store) applyAdvance(w envelope.WorkEnvelope, in AdvanceInput, now time.
 	if in.proofAdoptionAdmission {
 		proofAttachmentRef = in.VerificationID
 	}
-	plan, err := s.AdvancePlan(workID, now, AdvancePlanOptions{Actor: in.Actor, To: in.To, GitDelivery: in.GitDelivery, PreviousOrigin: in.PreviousOrigin, NonSourceDelivery: in.NonSourceDelivery, proofAttachmentRef: proofAttachmentRef})
+	plan, err := s.AdvancePlan(workID, now, AdvancePlanOptions{Actor: in.Actor, To: in.To, Steal: in.Steal, StealReason: in.StealReason, GitDelivery: in.GitDelivery, PreviousOrigin: in.PreviousOrigin, NonSourceDelivery: in.NonSourceDelivery, proofAttachmentRef: proofAttachmentRef})
 	if err != nil {
 		return w, err
 	}
@@ -2148,6 +2159,18 @@ func (s *Store) applyAdvance(w envelope.WorkEnvelope, in AdvanceInput, now time.
 	if err := w.Validate(); err != nil {
 		return w, fmt.Errorf("refusing to persist invalid advanced envelope: %w", err)
 	}
+	digest, err := advanceInputSHA256(in)
+	if err != nil {
+		return w, err
+	}
+	stagedLease := ""
+	if in.leaseUpdate != nil {
+		stagedLease, err = s.stageJSON(s.leasePath(w.ID), &in.leaseUpdate.After)
+		if err != nil {
+			return w, err
+		}
+		defer os.Remove(stagedLease)
+	}
 	stagedWork, err := s.stageJSON(pendingPath, &w)
 	if err != nil {
 		return w, err
@@ -2166,16 +2189,21 @@ func (s *Store) applyAdvance(w envelope.WorkEnvelope, in AdvanceInput, now time.
 		note += " (policy " + plan.Policy.Outcome + ")"
 	}
 	event := Event{
-		TS:                 ts(now),
-		WorkID:             workID,
-		From:               from,
-		To:                 in.To,
-		By:                 plan.Actor,
-		Note:               note,
-		Attached:           attached,
-		PreviousWorkSHA256: previousWorkSHA256,
-		WorkSHA256:         workSHA256,
-		OriginRename:       plan.OriginRename,
+		TS:                   ts(now),
+		WorkID:               workID,
+		From:                 from,
+		To:                   in.To,
+		By:                   plan.Actor,
+		Note:                 note,
+		Attached:             attached,
+		PreviousWorkSHA256:   previousWorkSHA256,
+		WorkSHA256:           workSHA256,
+		OriginRename:         plan.OriginRename,
+		AdvanceRequestSHA256: digest,
+		LeaseUpdate:          in.leaseUpdate,
+	}
+	if in.priorLeaseHolder != "" {
+		event.Note += fmt.Sprintf("; lease stolen from %q: %s", in.priorLeaseHolder, strings.TrimSpace(in.StealReason))
 	}
 	err = s.withWorkEventLock(func() error {
 		before, err := s.readEventsStrictUnlocked(workID)
@@ -2193,6 +2221,16 @@ func (s *Store) applyAdvance(w envelope.WorkEnvelope, in AdvanceInput, now time.
 			return fmt.Errorf("work event log did not preserve the exact advance event for %s", workID)
 		}
 		advanceBeforeWorkCommit()
+		if in.leaseUpdate != nil {
+			if err := s.publishClaimJSON(s.workPath(workID), &w); err != nil {
+				return err
+			}
+			advanceBeforeLeaseCommit()
+			if err := commitStagedJSON(stagedLease, s.leasePath(workID)); err != nil {
+				return err
+			}
+			return removeFileAndSyncDir(pendingPath)
+		}
 		return commitStagedJSON(pendingPath, s.workPath(workID))
 	})
 	if err != nil {
@@ -2205,7 +2243,7 @@ func (s *Store) advancePendingPath(workID string) string {
 	return s.workPath(workID) + ".advance-pending"
 }
 
-func (s *Store) recoverPendingAdvance(current envelope.WorkEnvelope, to string, delivery *ActionDeliveryRequest) (envelope.WorkEnvelope, bool, error) {
+func (s *Store) recoverPendingAdvance(current envelope.WorkEnvelope, to string, delivery *ActionDeliveryRequest, input *AdvanceInput) (envelope.WorkEnvelope, bool, error) {
 	currentSHA256, err := workEnvelopeSHA256(current)
 	if err != nil {
 		return current, false, err
@@ -2213,6 +2251,7 @@ func (s *Store) recoverPendingAdvance(current envelope.WorkEnvelope, to string, 
 	pendingPath := s.advancePendingPath(current.ID)
 	var recovered envelope.WorkEnvelope
 	var didRecover bool
+	var legacyRequestUnproven bool
 	err = s.withWorkEventLock(func() error {
 		events, err := s.readEventsStrictUnlocked(current.ID)
 		if err != nil {
@@ -2258,7 +2297,13 @@ func (s *Store) recoverPendingAdvance(current envelope.WorkEnvelope, to string, 
 			if err := s.validatePendingAdvance(postMatches[0], pending); err != nil {
 				return err
 			}
+			if err := checkAdvanceReplay(postMatches[0], input, &legacyRequestUnproven); err != nil {
+				return err
+			}
 			if err := s.validatePendingDeliveryRequest(postMatches[0], current, pending, delivery); err != nil {
+				return err
+			}
+			if err := s.finishAdvanceLease(postMatches[0], current); err != nil {
 				return err
 			}
 			if err := removeFileAndSyncDir(pendingPath); err != nil {
@@ -2278,10 +2323,23 @@ func (s *Store) recoverPendingAdvance(current envelope.WorkEnvelope, to string, 
 			if err := s.validatePendingAdvance(exactMatches[0], pending); err != nil {
 				return err
 			}
+			if err := checkAdvanceReplay(exactMatches[0], input, &legacyRequestUnproven); err != nil {
+				return err
+			}
 			if err := s.validatePendingDeliveryRequest(exactMatches[0], current, pending, delivery); err != nil {
 				return err
 			}
-			if err := commitStagedJSON(pendingPath, s.workPath(current.ID)); err != nil {
+			if exactMatches[0].LeaseUpdate != nil {
+				if err := s.publishClaimJSON(s.workPath(current.ID), &pending); err != nil {
+					return err
+				}
+				if err := s.finishAdvanceLease(exactMatches[0], pending); err != nil {
+					return err
+				}
+				if err := removeFileAndSyncDir(pendingPath); err != nil {
+					return err
+				}
+			} else if err := commitStagedJSON(pendingPath, s.workPath(current.ID)); err != nil {
 				return err
 			}
 			recovered = pending
@@ -2293,6 +2351,9 @@ func (s *Store) recoverPendingAdvance(current envelope.WorkEnvelope, to string, 
 	})
 	if err != nil {
 		return current, false, err
+	}
+	if legacyRequestUnproven {
+		return recovered, true, fmt.Errorf("recovered earlier advance for %s; historical event does not identify this request", current.ID)
 	}
 	return recovered, didRecover, nil
 }
