@@ -200,6 +200,10 @@ func (idx *whereIndex) groupID(root int) string {
 }
 
 func loadWhereIndex(store *mem.Store) (*whereIndex, error) {
+	return loadWhereIndexWithSignalRows(store, nil)
+}
+
+func loadWhereIndexWithSignalRows(store *mem.Store, signalRows map[string]int) (*whereIndex, error) {
 	registered, err := store.Entities()
 	if err != nil {
 		return nil, err
@@ -248,8 +252,8 @@ func loadWhereIndex(store *mem.Store) (*whereIndex, error) {
 	}
 	sort.Slice(idx.entities, func(i, j int) bool { return idx.entities[i].Slug < idx.entities[j].Slug })
 	idx.fold()
-	idx.signalRows = map[string]int{}
-	if home := store.HomePath(); home != "" {
+	idx.signalRows = signalRows
+	if home := store.HomePath(); signalRows == nil && home != "" {
 		signals, err := loadSignals(home)
 		if err != nil {
 			return nil, err

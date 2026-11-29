@@ -49,7 +49,15 @@ type ProductAuthorityItem struct {
 }
 
 func Authority(homePath string, store *mem.Store) (AuthorityReport, error) {
-	productIDs, err := authorityProductIDs(homePath, store)
+	inventory, err := loadReportInventory(homePath)
+	if err != nil {
+		return AuthorityReport{}, err
+	}
+	return inventory.authority(store)
+}
+
+func (inventory *reportInventory) authority(store *mem.Store) (AuthorityReport, error) {
+	groups, err := inventory.authorityGroups(store)
 	if err != nil {
 		return AuthorityReport{}, err
 	}
@@ -72,7 +80,7 @@ func Authority(homePath string, store *mem.Store) (AuthorityReport, error) {
 		},
 		Status: "ok",
 	}
-	for _, group := range foldAuthorityProducts(store, productIDs) {
+	for _, group := range groups {
 		item := ProductAuthorityItem{ProductID: group.id, Status: "ok"}
 		var signals []Signal
 		latestTransition := TimelineTransition{}
@@ -80,11 +88,11 @@ func Authority(homePath string, store *mem.Store) (AuthorityReport, error) {
 			if productID != group.id {
 				item.Aliases = append(item.Aliases, productID)
 			}
-			tl, err := LoadTimeline(homePath, productID)
+			tl, err := inventory.timeline(productID)
 			if err != nil {
 				return AuthorityReport{}, err
 			}
-			doctor, err := Doctor(homePath, productID)
+			doctor, err := doctorForTimeline(inventory.home, tl, DoctorOptions{})
 			if err != nil {
 				return AuthorityReport{}, err
 			}
@@ -127,7 +135,7 @@ func Authority(homePath string, store *mem.Store) (AuthorityReport, error) {
 	return report, nil
 }
 
-func authorityProductIDs(homePath string, store *mem.Store) ([]string, error) {
+func (inventory *reportInventory) authorityGroups(store *mem.Store) ([]authorityGroup, error) {
 	seen := map[string]bool{}
 	add := func(id string) {
 		id = strings.TrimSpace(id)
@@ -136,21 +144,13 @@ func authorityProductIDs(homePath string, store *mem.Store) ([]string, error) {
 		}
 		seen[id] = true
 	}
-	signals, err := loadSignals(homePath)
-	if err != nil {
-		return nil, err
+	for id := range inventory.signals {
+		add(id)
 	}
-	for _, signal := range signals {
-		add(signal.ProductID)
+	for id := range inventory.hypotheses {
+		add(id)
 	}
-	hypotheses, err := loadHypotheses(homePath)
-	if err != nil {
-		return nil, err
-	}
-	for _, hypothesis := range hypotheses {
-		add(hypothesis.ProductID)
-	}
-	issues, err := productIDsFromSourceIssues(homePath)
+	issues, err := productIDsFromSourceIssues(inventory.home)
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +173,11 @@ func authorityProductIDs(homePath string, store *mem.Store) ([]string, error) {
 		out = append(out, id)
 	}
 	sort.Strings(out)
-	return out, nil
+	var signalRows map[string]int
+	if store != nil && store.HomePath() == inventory.home {
+		signalRows = inventory.signalRows
+	}
+	return foldAuthorityProducts(store, out, signalRows), nil
 }
 
 type authorityGroup struct {
@@ -184,11 +188,11 @@ type authorityGroup struct {
 // foldAuthorityProducts groups the product ids that records name by the
 // identity owner, so one app is one row under its one name however many
 // spellings its records use. An id the owner does not know stays its own row.
-func foldAuthorityProducts(store *mem.Store, productIDs []string) []authorityGroup {
+func foldAuthorityProducts(store *mem.Store, productIDs []string, signalRows map[string]int) []authorityGroup {
 	byMember := map[string]string{}
 	byKey := map[string]string{}
 	if store != nil {
-		if idx, err := loadWhereIndex(store); err == nil {
+		if idx, err := loadWhereIndexWithSignalRows(store, signalRows); err == nil {
 			for _, root := range idx.groups() {
 				id := idx.groupID(root)
 				for _, member := range idx.members(root) {

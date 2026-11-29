@@ -146,7 +146,11 @@ func buildLoopModel(homePath string, opts LoopOptions, readRelease func(string, 
 	if err != nil {
 		return LoopModel{}, err
 	}
-	authority, err := Authority(homePath, store)
+	inventory, err := loadReportInventory(homePath)
+	if err != nil {
+		return LoopModel{}, err
+	}
+	authority, err := inventory.authority(store)
 	if err != nil {
 		return LoopModel{}, err
 	}
@@ -190,7 +194,7 @@ func buildLoopModel(homePath string, opts LoopOptions, readRelease func(string, 
 		if opts.ProductID != "" && item.ProductID != opts.ProductID {
 			continue
 		}
-		loop, err := buildProductLoop(homePath, item.ProductID, metadata[item.ProductID], reviews, consumedActions, releasesByProduct[item.ProductID], opts)
+		loop, err := inventory.buildProductLoop(item.ProductID, metadata[item.ProductID], reviews, consumedActions, releasesByProduct[item.ProductID], opts)
 		if err != nil {
 			return LoopModel{}, err
 		}
@@ -324,12 +328,12 @@ func normalizeLoopOptions(opts LoopOptions) LoopOptions {
 	return opts
 }
 
-func buildProductLoop(homePath, productID string, metadata loopProductMetadata, reviews []Review, consumedActions loopActionConsumptionIndex, releases sourceobs.ReleaseObservationsReport, opts LoopOptions) (ProductLoop, error) {
-	tl, err := LoadTimeline(homePath, productID)
+func (inventory *reportInventory) buildProductLoop(productID string, metadata loopProductMetadata, reviews []Review, consumedActions loopActionConsumptionIndex, releases sourceobs.ReleaseObservationsReport, opts LoopOptions) (ProductLoop, error) {
+	tl, err := inventory.timeline(productID)
 	if err != nil {
 		return ProductLoop{}, err
 	}
-	doctor, err := Doctor(homePath, productID)
+	doctor, err := doctorForTimeline(inventory.home, tl, DoctorOptions{})
 	if err != nil {
 		return ProductLoop{}, err
 	}

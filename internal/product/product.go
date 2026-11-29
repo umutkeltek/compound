@@ -1566,14 +1566,6 @@ func LoadTimeline(homePath, productID string) (Timeline, error) {
 	if err != nil {
 		return Timeline{}, err
 	}
-	transitions, err := loadProductTransitions(homePath, productID)
-	if err != nil {
-		return Timeline{}, err
-	}
-	sourceIssues, err := loadProductSourceIssues(homePath, productID)
-	if err != nil {
-		return Timeline{}, err
-	}
 	tl := Timeline{ProductID: productID}
 	for _, s := range signals {
 		if s.ProductID == productID {
@@ -1584,6 +1576,18 @@ func LoadTimeline(homePath, productID string) (Timeline, error) {
 		if h.ProductID == productID {
 			tl.Hypotheses = append(tl.Hypotheses, h)
 		}
+	}
+	return completeTimeline(homePath, tl)
+}
+
+func completeTimeline(homePath string, tl Timeline) (Timeline, error) {
+	transitions, err := loadProductTransitions(homePath, tl.ProductID)
+	if err != nil {
+		return Timeline{}, err
+	}
+	sourceIssues, err := loadProductSourceIssues(homePath, tl.ProductID)
+	if err != nil {
+		return Timeline{}, err
 	}
 	tl.Transitions = transitions
 	tl.SourceIssues = sourceIssues
@@ -1614,13 +1618,18 @@ func DoctorForRegisteredProduct(homePath string, store *mem.Store, productID str
 }
 
 func DoctorWithOptions(homePath, productID string, opts DoctorOptions) (DoctorReport, error) {
-	now := opts.Now
-	if now.IsZero() {
-		now = time.Now()
-	}
 	tl, err := LoadTimeline(homePath, productID)
 	if err != nil {
 		return DoctorReport{}, err
+	}
+	return doctorForTimeline(homePath, tl, opts)
+}
+
+func doctorForTimeline(homePath string, tl Timeline, opts DoctorOptions) (DoctorReport, error) {
+	productID := tl.ProductID
+	now := opts.Now
+	if now.IsZero() {
+		now = time.Now()
 	}
 	report := DoctorReport{
 		ProductID:       productID,

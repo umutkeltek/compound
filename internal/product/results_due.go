@@ -32,16 +32,24 @@ type ResultDue struct {
 // A nil store reads no claims: product spellings are then not folded into
 // the identity owner's one name, and no memory lock file is taken or created.
 func ResultsDue(homePath string, store *mem.Store, now time.Time) ([]ResultDue, error) {
-	productIDs, err := authorityProductIDs(homePath, store)
+	inventory, err := loadReportInventory(homePath)
+	if err != nil {
+		return nil, err
+	}
+	groups, err := inventory.authorityGroups(store)
 	if err != nil {
 		return nil, err
 	}
 	var out []ResultDue
-	for _, group := range foldAuthorityProducts(store, productIDs) {
+	for _, group := range groups {
 		seen := map[string]int{}
 		var rows []ResultDue
 		for _, spelling := range group.spellings {
-			doctor, err := DoctorWithNow(homePath, spelling, now)
+			tl, err := inventory.timeline(spelling)
+			if err != nil {
+				return nil, err
+			}
+			doctor, err := doctorForTimeline(homePath, tl, DoctorOptions{Now: now})
 			if err != nil {
 				return nil, err
 			}
