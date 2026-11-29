@@ -35,7 +35,9 @@ export type SystemPart = { type: "text"; text: string }
 // session.hook("prompt"): fires once per user prompt, before the message is recorded.
 export type PromptHookInput = {
   sessionID: string
+  messageID: string
   prompt: { text?: string }
+  metadata?: Record<string, unknown>
 }
 
 // session.hook("context"): fires for every primary model request. Hooks mutate the
@@ -43,6 +45,7 @@ export type PromptHookInput = {
 export type ContextHookInput = {
   sessionID: string
   system: SystemPart[]
+  messages?: Array<{ role: string; id?: string; metadata?: Record<string, unknown> }>
 }
 
 // tool.hook("execute.after"): fires after every tool call, completed or failed.
@@ -168,8 +171,11 @@ function createCompoundPlugin(runHook: HookRunner = runCompoundHook): PluginDefi
     id: "compound",
     setup: async (api) => {
       const directory = api.location?.directory || process.cwd()
-      const sessionStarts = new Map<string, Promise<string>>()
-      const promptContexts = new Map<string, string>()
+      const promptRefKey = "compound.promptRef"
+      const sessions = new Map<string, {
+        start: Promise<string>
+        prompts: Map<string, { messageID: string; context: string }>
+      }>()
       // Where each session was created. OpenCode runs one plugin copy per location and
       // calls every copy's hooks, so a copy acts only on sessions of its own location
       // (or ones it never saw created); otherwise each copy would start the briefing.
@@ -188,21 +194,21 @@ function createCompoundPlugin(runHook: HookRunner = runCompoundHook): PluginDefi
         }
       }
 
-      const ensureSessionStart = (sessionID: string, cwd = directory): Promise<string> => {
-        const existing = sessionStarts.get(sessionID)
+      const ensureSession = (sessionID: string, cwd = directory) => {
+        const existing = sessions.get(sessionID)
         if (existing) return existing
-        const pending = invokeOpen("session-start", {
+        const start = invokeOpen("session-start", {
           hook_event_name: "SessionStart",
           session_id: sessionID,
           cwd,
         })
-        sessionStarts.set(sessionID, pending)
-        return pending
+        const session = { start, prompts: new Map<string, { messageID: string; context: string }>() }
+        sessions.set(sessionID, session)
+        return session
       }
 
       const forget = (sessionID: string) => {
-        sessionStarts.delete(sessionID)
-        promptContexts.delete(sessionID)
+        sessions.delete(sessionID)
         sessionDirectories.delete(sessionID)
       }
 
@@ -224,7 +230,7 @@ function createCompoundPlugin(runHook: HookRunner = runCompoundHook): PluginDefi
               const created = event.data?.location?.directory
               if (created) sessionDirectories.set(sessionID, created)
               if (!ownSession(sessionID)) continue
-              void ensureSessionStart(sessionID, created || directory)
+              ensureSession(sessionID, created || directory)
             }
             if (event.type === "session.deleted") forget(sessionID)
           }
@@ -241,14 +247,17 @@ function createCompoundPlugin(runHook: HookRunner = runCompoundHook): PluginDefi
           await api.session.hook("prompt", async (input) => {
             if (!ownSession(input.sessionID)) return
             try {
-              await ensureSessionStart(input.sessionID)
+              const session = ensureSession(input.sessionID)
+              const ref = crypto.randomUUID()
+              input.metadata = { ...input.metadata, [promptRefKey]: ref }
+              await session.start
               const context = await invokeOpen("user-prompt-submit", {
                 hook_event_name: "UserPromptSubmit",
                 session_id: input.sessionID,
                 cwd: directory,
                 prompt: (input.prompt?.text ?? "").trim(),
               })
-              promptContexts.set(input.sessionID, context)
+              if (input.messageID && context) session.prompts.set(ref, { messageID: input.messageID, context })
             } catch (error) {
               console.error("[compound/opencode] prompt hook failed open: " + oneLine(error))
             }
@@ -260,10 +269,18 @@ function createCompoundPlugin(runHook: HookRunner = runCompoundHook): PluginDefi
             if (!ownSession(input.sessionID)) return
             try {
               const blocks: string[] = []
-              const sessionContext = await ensureSessionStart(input.sessionID)
+              const session = ensureSession(input.sessionID)
+              const sessionContext = await session.start
+              if (sessions.get(input.sessionID) !== session || !ownSession(input.sessionID)) return
               if (sessionContext) blocks.push(contextBlock("session-start", sessionContext))
-              const promptContext = promptContexts.get(input.sessionID)
-              if (promptContext) blocks.push(contextBlock("user-prompt-submit", promptContext))
+              const message = input.messages?.findLast((item) =>
+                item.role === "user" && typeof item.metadata?.[promptRefKey] === "string"
+              )
+              const ref = message?.metadata?.[promptRefKey]
+              const prompt = typeof ref === "string" ? session.prompts.get(ref) : undefined
+              if (prompt && prompt.messageID === message?.id) {
+                blocks.push(contextBlock("user-prompt-submit", prompt.context))
+              }
               if (blocks.length > 0 && Array.isArray(input.system)) {
                 input.system.push({ type: "text", text: blocks.join("\n\n") })
               }
@@ -296,6 +313,8 @@ function createCompoundPlugin(runHook: HookRunner = runCompoundHook): PluginDefi
 
       return async () => {
         events.abort()
+        sessions.clear()
+        sessionDirectories.clear()
         for (const registration of registrations) {
           try {
             await registration.dispose()

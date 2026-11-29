@@ -3,6 +3,7 @@ package hookplan
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -126,5 +127,55 @@ func TestInstallOpenCodePluginCheckWritesNothing(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(base, ".config")); !os.IsNotExist(err) {
 		t.Fatalf("check created files: %v", err)
+	}
+}
+
+func TestOwnedHookSharesOpenCodeInstallerLock(t *testing.T) {
+	base := t.TempDir()
+	target := filepath.Join(base, OpenCodePluginRelPath)
+	if _, err := InstallOpenCodePlugin(base, false); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := lockProfileSettings(filepath.Join(base, ".config", "opencode", ".compound-install.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if _, err := InstallOpenCodePlugin(base, false); err == nil {
+		t.Fatal("native install entered a development installer transaction")
+	}
+	if _, err := openCodePluginFile().uninstall(target, false); err == nil {
+		t.Fatal("native uninstall consumed a plugin during development import")
+	}
+	if result, err := InstallOpenCodePlugin(base, true); err != nil || result.Entries[0].Action != "ok" {
+		t.Fatalf("read-only check: %v %v", result, err)
+	}
+}
+
+func TestOwnedHookRejectsChangedPreimageAndForeignMarker(t *testing.T) {
+	base := t.TempDir()
+	target := filepath.Join(base, OpenCodePluginRelPath)
+	if _, err := InstallOpenCodePlugin(base, false); err != nil {
+		t.Fatal(err)
+	}
+	before, info, err := readOwnedFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := "export const sample = " + strconv.Quote(OpenCodePluginMarker) + "\n"
+	if err := os.WriteFile(target, []byte(other), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := publishOwnedFile(target, before, info, []byte("candidate")); err == nil {
+		t.Fatal("newer file was overwritten")
+	}
+	if _, err := InstallOpenCodePlugin(base, false); err == nil {
+		t.Fatal("quoted marker granted ownership")
+	}
+	if entry, err := openCodePluginFile().uninstall(target, false); err != nil || entry.Action != "absent" {
+		t.Fatalf("foreign plugin: %v %v", entry, err)
+	}
+	if got, err := os.ReadFile(target); err != nil || string(got) != other {
+		t.Fatalf("lost external edit: %q %v", got, err)
 	}
 }

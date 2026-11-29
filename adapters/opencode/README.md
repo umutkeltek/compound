@@ -16,7 +16,11 @@ callback and does not provide a mutation-control boundary.
 The plugin targets OpenCode 2.x, which loads only a default export shaped `{ id, setup }`.
 `setup` starts the session briefing on `session.created` (only in the plugin instance at that
 session's location), runs user-prompt-submit from the session `prompt` hook, and appends both
-contexts to the `system` array of every model request from the session `context` hook. Tool calls
+contexts to the `system` array from the session `context` hook. Each prepared prompt receives an
+opaque reference in message metadata. The plugin selects the last tagged user message in the
+actual request and checks its message ID. Context bodies stay in memory for the session.
+A queued prompt, a failed preparation or a retry with the same ID cannot replace the active
+turn’s context. Tool calls
 are recorded from the tool `execute.after` hook. Every callback fails open with one stderr line;
 PostToolUse dispatch is fire-and-forget.
 

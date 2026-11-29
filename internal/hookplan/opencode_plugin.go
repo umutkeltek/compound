@@ -34,7 +34,14 @@ func openCodePluginFile() ownedFile {
 		harness: "opencode",
 		marker:  OpenCodePluginMarker,
 		source:  openCodePluginSource,
-		legacy:  []string{strings.TrimPrefix(openCodePluginSource, OpenCodePluginMarker+"\n")},
+		legacyRevisions: []string{
+			hookConfigRevision([]byte(strings.TrimPrefix(openCodePluginSource, OpenCodePluginMarker+"\n"))),
+			"sha256:bf3dab3cf5abb303035f0b62b293bb81b754d81cea4d4503af9150fab8475ff4",
+			"sha256:5a336fa53dbcb6a2e02622028c73d0c5f70a493012c62da6fc8c2e4a84e1f95a",
+			"sha256:41a9a6304b51efbfef11b6a91a240424ab76486abdb1a34440ea9c20362182e8",
+			"sha256:3be85a622d6a2d39a35db0ccd116292baf091b7a9a2b01089c2925b3728b9d38",
+			"sha256:490d7393f2085217d7c485b59c30c7ca11e7d9888d655ec707ce926ff03fbd17",
+		},
 		bindings: []HookInstallBinding{
 			{Event: "SessionStart", Matcher: "*", Command: "opencode plugin: session.created → compound hook session-start", Blocking: false},
 			{Event: "UserPromptSubmit", Matcher: "*", Command: "opencode plugin: session prompt + context hooks → compound hook user-prompt-submit", Blocking: false},

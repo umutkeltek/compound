@@ -64,8 +64,9 @@ function fakeAPI(directory = "/repo") {
   return { api, hooks, disposed, emit }
 }
 
-function contextInput(sessionID: string): ContextHookInput {
-  return { sessionID, system: [{ type: "text", text: "EXISTING" }] }
+function contextInput(sessionID: string, prompt?: PromptHookInput): ContextHookInput {
+  const messages = prompt ? [{ role: "user", id: prompt.messageID, metadata: structuredClone(prompt.metadata) }] : []
+  return { sessionID, system: [{ type: "text", text: "EXISTING" }], messages }
 }
 
 function systemText(input: ContextHookInput): string {
@@ -110,8 +111,9 @@ describe("CompoundPlugin", () => {
     const fake = fakeAPI()
     const cleanup = await testing.createWithRunner(runner).setup(fake.api)
 
-    await fake.hooks.prompt?.({ sessionID: "session-1", prompt: { text: " hello " } })
-    const first = contextInput("session-1")
+    const hello = { sessionID: "session-1", messageID: "msg-1", prompt: { text: " hello " } }
+    await fake.hooks.prompt?.(hello)
+    const first = contextInput("session-1", hello)
     await fake.hooks.context?.(first)
 
     expect(first.system[0]).toEqual({ type: "text", text: "EXISTING" })
@@ -120,8 +122,9 @@ describe("CompoundPlugin", () => {
     expect(systemText(first)).toContain('<compound-context source="user-prompt-submit">')
     expect(systemText(first)).toContain("PROMPT CONTEXT hello")
 
-    await fake.hooks.prompt?.({ sessionID: "session-1", prompt: { text: "again" } })
-    const second = contextInput("session-1")
+    const again = { sessionID: "session-1", messageID: "msg-2", prompt: { text: "again" } }
+    await fake.hooks.prompt?.(again)
+    const second = contextInput("session-1", again)
     await fake.hooks.context?.(second)
 
     expect(systemText(second)).toContain("SESSION CONTEXT")
@@ -132,6 +135,55 @@ describe("CompoundPlugin", () => {
       "user-prompt-submit:hello:/repo",
       "user-prompt-submit:again:/repo",
     ])
+    await cleanup()
+  })
+
+  test("a queued prompt cannot replace context for the message actually in the request", async () => {
+    const fake = fakeAPI()
+    const cleanup = await testing.createWithRunner(async (name, input) =>
+      name === "user-prompt-submit" ? "brief for " + input.prompt : "session brief"
+    ).setup(fake.api)
+    const first = { sessionID: "s", messageID: "msg-a", prompt: { text: "active" }, metadata: { owner: "fixture" } }
+    const queued = { sessionID: "s", messageID: "msg-b", prompt: { text: "queued" }, metadata: {} }
+    await fake.hooks.prompt?.(first)
+    await fake.hooks.prompt?.(queued)
+    const request = { ...contextInput("s"), messages: [
+      { role: "user", id: first.messageID, metadata: structuredClone(first.metadata) },
+      { role: "assistant", id: "step" },
+    ] }
+    await fake.hooks.context?.(request)
+    expect(systemText(request)).toContain("brief for active")
+    expect(systemText(request)).not.toContain("brief for queued")
+    expect(first.metadata.owner).toBe("fixture")
+    await cleanup()
+  })
+
+  test("a late preparation for the same message ID cannot replace the admitted input", async () => {
+    let release!: () => void
+    const paused = new Promise<void>((resolve) => { release = resolve })
+    const fake = fakeAPI()
+    const cleanup = await testing.createWithRunner(async (name, input) => {
+      if (name !== "user-prompt-submit") return "session"
+      if (input.prompt === "slow") await paused
+      return input.prompt ?? ""
+    }).setup(fake.api)
+    const slow = { sessionID: "s", messageID: "id", prompt: { text: "slow" } }
+    const admitted = { ...slow, prompt: { text: "admitted" } }
+    const pending = fake.hooks.prompt?.(slow)
+    await fake.hooks.prompt?.(admitted)
+    release()
+    await pending
+    const request = contextInput("s", admitted)
+    await fake.hooks.context?.(request)
+    expect(systemText(request)).toContain("admitted")
+    expect(systemText(request)).not.toContain("slow")
+    const replacement = contextInput("s", { ...admitted, messageID: "different" })
+    await fake.hooks.context?.(replacement)
+    expect(systemText(replacement)).not.toContain("admitted")
+    await fake.emit({ type: "session.deleted", data: { sessionID: "s" } })
+    const reopened = contextInput("s", admitted)
+    await fake.hooks.context?.(reopened)
+    expect(systemText(reopened)).not.toContain("admitted")
     await cleanup()
   })
 
@@ -171,7 +223,7 @@ describe("CompoundPlugin", () => {
     const cleanup = await testing.createWithRunner(runner).setup(fake.api)
 
     await fake.emit({ type: "session.created", data: { sessionID: "elsewhere", location: { directory: "/other" } } })
-    await fake.hooks.prompt?.({ sessionID: "elsewhere", prompt: { text: "hi" } })
+    await fake.hooks.prompt?.({ sessionID: "elsewhere", messageID: "msg-foreign", prompt: { text: "hi" } })
     const request = contextInput("elsewhere")
     await fake.hooks.context?.(request)
     await fake.hooks.toolAfter?.({ tool: "bash", sessionID: "elsewhere", status: "completed" })
@@ -241,7 +293,7 @@ describe("CompoundPlugin", () => {
       }).setup(fake.api)
       const request = contextInput("session-5")
 
-      await fake.hooks.prompt?.({ sessionID: "session-5", prompt: { text: "hello" } })
+      await fake.hooks.prompt?.({ sessionID: "session-5", messageID: "msg-unavailable", prompt: { text: "hello" } })
       await fake.hooks.context?.(request)
 
       expect(request.system).toEqual([{ type: "text", text: "EXISTING" }])
