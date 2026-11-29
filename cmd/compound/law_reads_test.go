@@ -50,7 +50,7 @@ func TestLaw_CLIReadProjections_NeverWrite(t *testing.T) {
 				code, out := c.cli(home, args...)
 				c.unchanged(home, before, args, code, out)
 				checksUnknown := test.command == "doctor" || test.command == "schedule list" || test.command == "ask --list" ||
-					(test.command == "activity status" && i%3 == 1)
+					((test.command == "activity status" || test.command == "finding list") && i%3 == 1)
 				if unknown && checksUnknown && (code != 2 || !strings.Contains(out, "unknown flag")) {
 					c.fail("%q exit=%d, want an unknown flag usage error\n%s", args, code, out)
 				}
