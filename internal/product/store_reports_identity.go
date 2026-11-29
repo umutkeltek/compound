@@ -115,7 +115,7 @@ func linkedAppIDs(identity map[string][]storeAppClaim, g *growthGroup) []string 
 	return out
 }
 
-type storeAppsMapEntry struct{ appID, product string }
+type storeAppsMapEntry struct{ appID, product, inAppEvents string }
 
 // loadStoreAppsMap reads the private app map. It accepts {"apps": [...]} or a
 // bare list; each entry names the app id as asc_app_id, app_id or
@@ -149,7 +149,7 @@ func loadStoreAppsMap(homePath string) ([]storeAppsMapEntry, error) {
 		appID := jsonScalar(e, "asc_app_id", "app_id", "apple_identifier")
 		product := jsonScalar(e, "product_id", "product")
 		if appID != "" && product != "" {
-			out = append(out, storeAppsMapEntry{appID: appID, product: product})
+			out = append(out, storeAppsMapEntry{appID: appID, product: product, inAppEvents: jsonScalar(e, "in_app_events")})
 		}
 	}
 	return out, nil

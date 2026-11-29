@@ -115,7 +115,7 @@ func TestGrowthFunnelStageWithMissingDaysIsALowerBound(t *testing.T) {
 	if imp := stage["impressions"]; imp.Status != GrowthMeasured || imp.DaysReported != 30 {
 		t.Fatalf("impressions = %+v, want measured over 30 days", imp)
 	}
-	if a := growthAudit(t, app, "analytics_funnel"); !strings.Contains(a.Summary+a.NextMove, "4 of 7") {
-		t.Fatalf("analytics funnel = %s %q %q, want the partial stage counted as fresh (4 of 7)", a.Status, a.Summary, a.NextMove)
+	if a := growthAudit(t, app, "analytics_funnel"); !strings.Contains(a.Summary+a.NextMove, "3 of 6") {
+		t.Fatalf("analytics funnel = %s %q %q, want the partial stage counted as fresh (3 of the free model's 6)", a.Status, a.Summary, a.NextMove)
 	}
 }

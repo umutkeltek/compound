@@ -26,6 +26,9 @@ func TestStoreReportCatalogEmbeddedListsCapturedAndUncaptured(t *testing.T) {
 	captured := map[string]bool{
 		"asc_sales_summary_daily": true, "asc_finance_financial_monthly": true,
 		"asc_analytics_discovery_engagement": true, "asc_analytics_downloads": true,
+		"asc_subscription_daily": true, "asc_subscription_event_daily": true, "asc_analytics_sessions": true,
+		"asc_analytics_installs_deletions": true, "asc_analytics_subscription_state": true, "asc_ratings_summary": true,
+		"app_funnel_daily_steps": true, "app_funnel_cohorts": true,
 	}
 	for id := range captured {
 		r, ok := cat.report(id)
@@ -34,9 +37,9 @@ func TestStoreReportCatalogEmbeddedListsCapturedAndUncaptured(t *testing.T) {
 		}
 	}
 	for _, id := range []string{
-		"asc_subscription_daily", "asc_subscription_event_daily", "asc_subscriber_daily", "asc_finance_detail_monthly",
+		"asc_subscriber_daily", "asc_finance_detail_monthly",
 		"asc_pre_order_daily", "asc_offer_code_redemption_daily", "asc_win_back_eligibility_daily",
-		"asc_analytics_sessions", "asc_analytics_installs_deletions", "asc_customer_reviews", "asc_ratings_summary",
+		"asc_analytics_crashes", "asc_ad_attribution_conversions", "asc_customer_reviews", "asc_performance_metrics",
 	} {
 		r, ok := cat.report(id)
 		if !ok || !r.Capture.None() {
@@ -140,7 +143,7 @@ func TestStoreReportCatalogOverlayAddsAndBrokenOverlayFallsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeStoreReportOverlay(t, home, "reports:"+storeReportTestRow+`
-  - id: asc_ratings_summary
+  - id: asc_customer_reviews
     kept_for: Captured daily by the operator
 `)
 	cat, err := loadStoreReportCatalog(home)
@@ -154,12 +157,12 @@ func TestStoreReportCatalogOverlayAddsAndBrokenOverlayFallsBack(t *testing.T) {
 	if !ok || added.Provider != "example_store" {
 		t.Fatalf("added = %+v", added)
 	}
-	ratings, _ := cat.report("asc_ratings_summary")
-	if ratings.KeptFor != "Captured daily by the operator" || ratings.Title != "Ratings summary" || !ratings.Capture.None() {
+	ratings, _ := cat.report("asc_customer_reviews")
+	if ratings.KeptFor != "Captured daily by the operator" || ratings.Title != "Customer reviews" || !ratings.Capture.None() {
 		t.Fatalf("overridden row = %+v", ratings)
 	}
 
-	writeStoreReportOverlay(t, home, "reports:\n  - id: asc_ratings_summary\n    family: gossip\n")
+	writeStoreReportOverlay(t, home, "reports:\n  - id: asc_customer_reviews\n    family: gossip\n")
 	cat, err = loadStoreReportCatalog(home)
 	if err != nil {
 		t.Fatal(err)
@@ -167,7 +170,7 @@ func TestStoreReportCatalogOverlayAddsAndBrokenOverlayFallsBack(t *testing.T) {
 	if cat.Overlay != "" || !strings.Contains(cat.OverlayError, StoreReportCatalogOverlayPath) || !strings.Contains(cat.OverlayError, "family") || len(cat.Reports) != len(embedded.Reports) {
 		t.Fatalf("broken overlay: overlay %q err %q reports %d", cat.Overlay, cat.OverlayError, len(cat.Reports))
 	}
-	if r, _ := cat.report("asc_ratings_summary"); r.Family != "reviews" {
+	if r, _ := cat.report("asc_customer_reviews"); r.Family != "reviews" {
 		t.Fatalf("broken overlay leaked into the served catalog: %+v", r)
 	}
 	writeStoreReportOverlay(t, home, "reports: [unclosed")

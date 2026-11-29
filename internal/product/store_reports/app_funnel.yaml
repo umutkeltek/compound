@@ -1,0 +1,53 @@
+# Store report catalog: app-funnel, the owned in-app funnel.
+#
+# The app-funnel Worker stores install-level events in its own database; the
+# bridge (tools/app_funnel_series_bridge.ts) reads that database and writes the
+# files below under the Compound home. The bridge also writes
+# private/metrics/raw/app-funnel/capture.json: its last read, row counts,
+# errors and the app list. That file is the bridge's own state, not a report,
+# so it has no row here. When the database is missing or empty the bridge
+# writes only that state file and no zero rows.
+schema_version: compound.store_report_catalog.v0.1
+reports:
+  - id: app_funnel_daily_steps
+    provider: app_funnel
+    family: analytics
+    title: App funnel daily steps
+    question: How many installs reached each funnel step (first open, activation, paywall, purchase, trial) each day, and what did Apple's server notifications record?
+    grain: day
+    published_after:
+      text: The Worker rebuilds the last three days every night at 03:10 UTC.
+      lag_days: 1
+    kept_for: Rollups are kept; raw events for 120 days
+    exactness: exact
+    exactness_note: Counts every install whose app sent the event, minus people who turned counting off; apps that send no events have no rows.
+    capture:
+      series:
+        path: private/metrics/raw/app-funnel/daily-app-steps.jsonl
+        app_field: asc_app_id
+        day_field: date
+        day_scope: app
+    feeds:
+      kpis: []
+      areas: [analytics_funnel, activation_criteria, activation_first_success, monetization_purchase_prompt]
+  - id: app_funnel_cohorts
+    provider: app_funnel
+    family: analytics
+    title: App funnel weekly cohorts
+    question: Of the installs that started in each week, how many activated, saw the paywall, paid, and came back on day 1, 7 and 30?
+    grain: week
+    published_after:
+      text: Each weekly cohort's numbers are final once its 30-day window has passed.
+      lag_days: 37
+    kept_for: As long as the install records are kept
+    exactness: exact
+    exactness_note: Built from install records; `complete` stays false until the cohort's window has passed.
+    capture:
+      series:
+        path: private/metrics/raw/app-funnel/cohorts.jsonl
+        app_field: asc_app_id
+        day_field: cohort_week
+        day_scope: app
+    feeds:
+      kpis: []
+      areas: [analytics_cohorts, retention_repeat_use]

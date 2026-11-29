@@ -9,11 +9,24 @@
     "web_preview_impressions": "published_web_preview_impression_counts",
     "web_preview_page_views": "published_web_preview_product_page_view_counts",
     "sales_usd": "published_sales_usd",
-    "proceeds_usd": "published_proceeds_usd"
+    "proceeds_usd": "published_proceeds_usd",
+    "sessions": "published_session_counts",
+    "app_installs": "published_install_counts",
+    "app_deletions": "published_deletion_counts",
+    "subscription_events": "published_subscription_event_counts",
+    "subscription_trial_starts": "published_subscription_trial_start_counts",
+    "subscription_paid_starts": "published_subscription_paid_start_counts",
+    "subscription_renewals": "published_subscription_renewal_counts",
+    "subscription_churn": "published_subscription_churn_counts",
+    "subscription_active": "published_active_subscription_counts"
   },
   "unknown_reasons": [
-    "missing_report", "incomplete_snapshot", "missing_metric",
-    "suppressed_or_invalid", "unsupported_population", "unmatched_population"
+    "missing_report",
+    "incomplete_snapshot",
+    "missing_metric",
+    "suppressed_or_invalid",
+    "unsupported_population",
+    "unmatched_population"
   ],
   "conversion_population": "unmatched_first_time_downloads_to_product_page_views",
   "notes": [

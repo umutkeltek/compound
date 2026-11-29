@@ -262,6 +262,12 @@ func storePeriodSpan(grain, label string) (storeSpan, bool) {
 		return storeSpan{t, t.AddDate(0, 1, -1)}, true
 	case "fiscal_month":
 		return appleFiscalPeriod(label)
+	case "week":
+		t, ok := parseGrowthDay(label)
+		if !ok || t.Weekday() != time.Monday {
+			return storeSpan{}, false
+		}
+		return storeSpan{t, t.AddDate(0, 0, 6)}, true
 	}
 	return storeSpan{}, false
 }
@@ -275,6 +281,8 @@ func storePeriodOf(grain string, t time.Time) string {
 		return t.Format("2006-01")
 	case "fiscal_month":
 		return appleFiscalLabel(t)
+	case "week":
+		return growthDayStr(t.AddDate(0, 0, -((int(t.Weekday()) + 6) % 7)))
 	}
 	return ""
 }

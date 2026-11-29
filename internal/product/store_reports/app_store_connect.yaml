@@ -68,7 +68,12 @@ reports:
     kept_for: 1 year
     exactness: exact
     exactness_note: Apple's own daily state of every subscription.
-    capture: none
+    capture:
+      files:
+        globs:
+          - private/metrics/raw/asc-sales/*/subscription-*.tsv
+          - private/metrics/raw/asc-sales/*/subscription-*.no-data.json
+        period_pattern: '^subscription-(\d{4}-\d{2}-\d{2})\.(?:tsv|no-data\.json)$'
     feeds:
       kpis: []
       areas: [monetization_offers, retention_churn]
@@ -84,7 +89,12 @@ reports:
     kept_for: 1 year
     exactness: exact
     exactness_note: Apple's own event counts per subscription and day.
-    capture: none
+    capture:
+      files:
+        globs:
+          - private/metrics/raw/asc-sales/*/subscription-event-*.tsv
+          - private/metrics/raw/asc-sales/*/subscription-event-*.no-data.json
+        period_pattern: '^subscription-event-(\d{4}-\d{2}-\d{2})\.(?:tsv|no-data\.json)$'
     feeds:
       kpis: []
       areas: [retention_churn, monetization_billing_recovery]
@@ -290,7 +300,13 @@ reports:
     kept_for: 35 days per report instance at Apple
     exactness: opt_in_sample
     exactness_note: Only from people who agreed to share data with developers; not made under 5 users.
-    capture: none
+    capture:
+      series:
+        path: private/metrics/raw/asc-funnel/daily-app-series.jsonl
+        app_field: asc_app_id
+        day_field: date
+        day_scope: app
+        cells: [sessions]
     feeds:
       kpis: []
       areas: [retention_repeat_use]
@@ -306,7 +322,13 @@ reports:
     kept_for: 35 days per report instance at Apple
     exactness: opt_in_sample
     exactness_note: Only from people who agreed to share data with developers; noised.
-    capture: none
+    capture:
+      series:
+        path: private/metrics/raw/asc-funnel/daily-app-series.jsonl
+        app_field: asc_app_id
+        day_field: date
+        day_scope: app
+        cells: [app_installs, app_deletions]
     feeds:
       kpis: []
       areas: [retention_churn]
@@ -322,7 +344,13 @@ reports:
     kept_for: 35 days per report instance at Apple
     exactness: noised
     exactness_note: Apple adds small random noise and leaves out values under 5 users or devices.
-    capture: none
+    capture:
+      series:
+        path: private/metrics/raw/asc-funnel/daily-app-series.jsonl
+        app_field: asc_app_id
+        day_field: date
+        day_scope: app
+        cells: [subscription_active, subscription_events, subscription_trial_starts, subscription_paid_starts, subscription_renewals, subscription_churn]
     feeds:
       kpis: []
       areas: [retention_churn]
@@ -388,7 +416,11 @@ reports:
     kept_for: Current value only
     exactness: exact
     exactness_note: Apple's current average and count; history only exists if someone captures it daily.
-    capture: none
+    capture:
+      files:
+        globs:
+          - private/metrics/raw/asc-ratings/*/ratings-*.json
+        period_pattern: '^ratings-\d+-(\d{4}-\d{2}-\d{2})\.json$'
     feeds:
       kpis: []
       areas: [customer_ratings, brand_trust]
