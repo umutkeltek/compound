@@ -5,6 +5,7 @@ package eventsource
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -293,45 +294,12 @@ func ImportOSEvents(homePath, path string, opts ImportOptions, now time.Time) (I
 	// Event rows may carry detailed evidence arrays; keep headroom above Scanner's
 	// default 64K token limit without pretending this is a transcript store.
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-	lineNo := 0
-	seen := 0
-	var covered []string
-	partial := false
-	for scanner.Scan() {
-		lineNo++
-		raw := strings.TrimSpace(scanner.Text())
-		if raw == "" {
-			continue
-		}
-		seen++
-		if opts.Limit > 0 && seen > opts.Limit {
-			partial = true
-			break
-		}
-		var ev osEvent
-		if err := json.Unmarshal([]byte(raw), &ev); err != nil {
-			return report, fmt.Errorf("parse %s:%d: %w", path, lineNo, err)
-		}
-		trace, err := BuildTraceEnvelope(ev, path, lineNo, opts, now)
-		if err != nil {
-			return report, fmt.Errorf("build trace %s:%d: %w", path, lineNo, err)
-		}
-		if err := trace.Validate(); err != nil {
-			return report, fmt.Errorf("validate trace %s:%d: %w", path, lineNo, err)
-		}
-		wrote, err := persistImportedTrace(homePath, trace)
-		if err != nil {
-			return report, err
-		}
-		covered = append(covered, trace.ID)
-		if !wrote {
-			report.Skipped++
-			continue
-		}
-		report.Imported++
-		report.TraceIDs = append(report.TraceIDs, trace.ID)
+	store, err := eventstore.Open(homePath)
+	if err != nil {
+		return report, err
 	}
-	if err := scanner.Err(); err != nil {
+	covered, partial, scanErr := importTraceRows(store, path, opts, now, scanner, &report)
+	if err := errors.Join(scanErr, store.SyncTraceStream(covered)); err != nil {
 		return report, err
 	}
 	remaining, err := snapshot.Seek(0, io.SeekCurrent)
@@ -379,6 +347,59 @@ func ImportOSEvents(homePath, path string, opts ImportOptions, now time.Time) (I
 	report.SourceAuthorityID = rec.ID
 	report.SourceAuthority = rec
 	return report, nil
+}
+
+func importTraceRows(store *eventstore.Store, path string, opts ImportOptions, now time.Time, scanner *bufio.Scanner, report *ImportReport) ([]string, bool, error) {
+	lineNo := 0
+	seen := 0
+	var covered []string
+	seenTasks := map[string]bool{}
+	partial := false
+	for scanner.Scan() {
+		lineNo++
+		raw := strings.TrimSpace(scanner.Text())
+		if raw == "" {
+			continue
+		}
+		seen++
+		if opts.Limit > 0 && seen > opts.Limit {
+			partial = true
+			break
+		}
+		var ev osEvent
+		if err := json.Unmarshal([]byte(raw), &ev); err != nil {
+			return covered, partial, fmt.Errorf("parse %s:%d: %w", path, lineNo, err)
+		}
+		trace, err := BuildTraceEnvelope(ev, path, lineNo, opts, now)
+		if err != nil {
+			return covered, partial, fmt.Errorf("build trace %s:%d: %w", path, lineNo, err)
+		}
+		if err := trace.Validate(); err != nil {
+			return covered, partial, fmt.Errorf("validate trace %s:%d: %w", path, lineNo, err)
+		}
+		wrote, err := persistImportedTrace(store, trace)
+		if err != nil {
+			return covered, partial, err
+		}
+		taskID := strings.TrimSpace(ev.TaskID)
+		repeatedTask := taskID != "" && strings.TrimSpace(ev.ID) == "" && seenTasks[taskID]
+		if wrote {
+			report.Imported++
+			report.TraceIDs = append(report.TraceIDs, trace.ID)
+		} else {
+			if !repeatedTask {
+				if err := verifyTraceReplay(store, trace, firstNonEmpty(ev.TS, ev.StartedAt, ev.Timestamp) == ""); err != nil {
+					return covered, partial, err
+				}
+			}
+			report.Skipped++
+		}
+		if taskID != "" && strings.TrimSpace(ev.ID) == "" {
+			seenTasks[taskID] = true
+		}
+		covered = append(covered, trace.ID)
+	}
+	return covered, partial, scanner.Err()
 }
 
 func BuildTraceEnvelope(ev osEvent, path string, lineNo int, opts ImportOptions, now time.Time) (envelope.TraceEnvelope, error) {
@@ -545,30 +566,41 @@ func normalizeOSEvent(ev osEvent) osEvent {
 	return ev
 }
 
-func recordTrace(homePath string, trace envelope.TraceEnvelope) (bool, error) {
-	store, err := eventstore.Open(homePath)
-	if err != nil {
-		return false, err
-	}
+func recordTrace(store *eventstore.Store, trace envelope.TraceEnvelope) (bool, error) {
 	result, err := store.PutJSONIfAbsent(trace.ID, trace, "  ")
+	return result.Created, err
+}
+
+func verifyTraceReplay(store *eventstore.Store, trace envelope.TraceEnvelope, usedImportTime bool) error {
+	record, err := store.Read(trace.ID)
 	if err != nil {
-		return false, err
+		return err
 	}
-	if !result.Created {
-		return false, nil
+	var stored envelope.TraceEnvelope
+	if err := json.Unmarshal(record.Bytes, &stored); err != nil {
+		return err
 	}
-	// The trace_ record above is authoritative; ListTraces/loadRecentTraceSummaries
-	// now read it through eventstore.Scan. The traces.ndjson compatibility stream
-	// is frozen once the migration completion gate closes (a post-gate home never
-	// double-writes it); a pre-gate home keeps the dual-write ordering so any
-	// legacy reader stays whole during rollout.
-	if store.MigrationComplete() {
-		return true, nil
+	if err := stored.Validate(); err != nil {
+		return err
 	}
-	if err := store.AppendTrace(trace); err != nil {
-		return false, err
+	trace.Source.Line = stored.Source.Line
+	if usedImportTime {
+		trace.CreatedAt = stored.CreatedAt
+		trace.StartedAt = stored.StartedAt
+		trace.EndedAt = stored.EndedAt
 	}
-	return true, nil
+	want, err := json.Marshal(trace)
+	if err != nil {
+		return err
+	}
+	got, err := json.Marshal(stored)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(got, want) {
+		return fmt.Errorf("trace %s conflicts with the existing event for source id %q", trace.ID, trace.Source.SourceID)
+	}
+	return nil
 }
 
 func SourceAuthorityPath(homePath string) string {
@@ -888,6 +920,9 @@ func loadRecentTraceSummaries(homePath string, limit int) ([]TraceSummary, error
 }
 
 func recordSourceAuthority(homePath string, requested SourceAuthorityRecord) (SourceAuthorityRecord, error) {
+	if err := os.MkdirAll(homePath, 0o700); err != nil {
+		return SourceAuthorityRecord{}, err
+	}
 	issued := requested
 	err := home.WithHomeMutationGuard(homePath, func(*home.HomeMutationGuard) error {
 		records, err := LoadSourceAuthority(homePath)

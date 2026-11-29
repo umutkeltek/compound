@@ -4,6 +4,8 @@
 package eventstore
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -667,17 +669,23 @@ func (s *Store) appendJSONL(path string, value any) error {
 	return appendJSONLBytes(path, data)
 }
 
-func (s *Store) appendFrozenCompatibilityJSONL(path string, value any) (retErr error) {
+func (s *Store) appendFrozenCompatibilityJSONL(path string, value any) error {
+	return s.withActiveCompatibilityStream(func() error {
+		data, err := json.Marshal(value)
+		if err != nil {
+			return err
+		}
+		return appendJSONLBytes(path, data)
+	})
+}
+
+func (s *Store) withActiveCompatibilityStream(publish func() error) (retErr error) {
 	// completion.json is write-once. Once visible, the stream is permanently
 	// retired and even invalid compatibility payloads are irrelevant.
 	if s.engine.migrationComplete() {
 		return nil
 	}
 	if err := s.Ensure(); err != nil {
-		return err
-	}
-	data, err := json.Marshal(value)
-	if err != nil {
 		return err
 	}
 	lock, err := s.engine.acquireRebaselineLockBlocking()
@@ -692,7 +700,70 @@ func (s *Store) appendFrozenCompatibilityJSONL(path string, value any) (retErr e
 	if s.engine.migrationComplete() {
 		return nil
 	}
-	return appendJSONLBytes(path, data)
+	return publish()
+}
+
+func (s *Store) SyncTraceStream(ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	return s.withActiveCompatibilityStream(func() error {
+		path := s.tracesPath()
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o644)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		missing := make(map[string]bool, len(ids))
+		for _, id := range ids {
+			missing[id] = true
+		}
+		reader := bufio.NewReader(f)
+		for {
+			line, err := reader.ReadBytes('\n')
+			if err == io.EOF && len(line) == 0 {
+				break
+			}
+			if err == io.EOF {
+				return fmt.Errorf("trace compatibility stream has an incomplete final row")
+			}
+			if err != nil {
+				return err
+			}
+			if len(bytes.TrimSpace(line)) == 0 {
+				continue
+			}
+			var row struct {
+				ID string `json:"id"`
+			}
+			if err := json.Unmarshal(line, &row); err != nil {
+				return fmt.Errorf("read trace compatibility row: %w", err)
+			}
+			delete(missing, row.ID)
+		}
+		for _, id := range ids {
+			if !missing[id] {
+				continue
+			}
+			record, err := s.Read(id)
+			if err != nil {
+				return err
+			}
+			var line bytes.Buffer
+			if err := json.Compact(&line, record.Bytes); err != nil {
+				return err
+			}
+			line.WriteByte('\n')
+			if err := writeFull(f, line.Bytes()); err != nil {
+				return err
+			}
+			delete(missing, id)
+		}
+		if err := f.Sync(); err != nil {
+			return err
+		}
+		return syncDirectory(filepath.Dir(path))
+	})
 }
 
 func appendJSONLBytes(path string, data []byte) error {

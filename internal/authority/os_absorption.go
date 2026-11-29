@@ -2,8 +2,10 @@ package authority
 
 import (
 	"bufio"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -3334,21 +3336,6 @@ func osAbsorptionNeedsEventSourceProof(row OSAbsorptionMatrixRow) bool {
 // full filesystem walk.
 const osAbsorptionEventSourceTraceSpotCheckSample = 5
 
-// eventSourceAuthorityProof proves the os_source_example_events row directly
-// against live eventsource.LoadSourceAuthority evidence, with zero new
-// imports: every live *.ndjson file under row.SourceRef (README.md and any
-// non-.ndjson file excluded) must have at least one matching source-authority
-// record, and the highest historical Imported+Skipped total ever recorded for
-// that file must cover the file's CURRENT non-blank line count. Because
-// compound event import-os always rescans a source file from line 1 on every
-// run, one run's Imported+Skipped already equals the non-blank lines it saw
-// at that time; taking the max across a file's records is therefore a
-// monotonically safe "best known coverage" for an append-only source (any
-// lines appended after the last full pass, without a re-import, make the
-// live count exceed that max and correctly report pending drift). The bool
-// return is true only for that drift case, mirroring infraRegistryProof's
-// (result, drift) shape; a resolvable trace-id mismatch is reported as a hard
-// failure (drift=false, ok=false), never a silent pending or ok.
 func eventSourceAuthorityProof(homePath string, row OSAbsorptionMatrixRow) (osAbsorptionProofResult, bool) {
 	sourceDir := strings.TrimSpace(row.SourceRef)
 	if sourceDir == "" || !filepath.IsAbs(sourceDir) {
@@ -3405,28 +3392,23 @@ func eventSourceAuthorityProof(homePath string, row OSAbsorptionMatrixRow) (osAb
 			return osAbsorptionProofResult{reason: fmt.Sprintf("event source authority: %s has no eventsource.LoadSourceAuthority record under %s", name, sourceDir)}, true
 		}
 
-		maxCoverage := 0
-		var latestWithTraces eventsource.SourceAuthorityRecord
-		haveLatestWithTraces := false
-		var bestCoverageRecord eventsource.SourceAuthorityRecord
-		for _, rec := range fileRecords {
-			coverage := rec.Imported + rec.Skipped
-			if coverage >= maxCoverage {
-				maxCoverage = coverage
-				bestCoverageRecord = rec
-			}
-			if len(rec.TraceIDs) == 0 {
-				continue
-			}
-			if !haveLatestWithTraces || rec.CreatedAt > latestWithTraces.CreatedAt {
-				latestWithTraces = rec
-				haveLatestWithTraces = true
-			}
-		}
-
-		currentLines, err := osAbsorptionNonBlankLineCount(filepath.Join(sourceDir, name))
+		currentLines, revision, err := eventSourceFileRevision(filepath.Join(sourceDir, name))
 		if err != nil {
 			return osAbsorptionProofResult{reason: fmt.Sprintf("event source authority: read %s: %v", name, err)}, false
+		}
+		maxCoverage := 0
+		var matching eventsource.SourceAuthorityRecord
+		for _, rec := range fileRecords {
+			coverage := rec.Imported + rec.Skipped
+			maxCoverage = max(maxCoverage, coverage)
+			if rec.Partial || rec.AuthorityStatus != "compound_primary" || rec.AuthorityRef != eventsource.TraceEventsAuthorityRef ||
+				rec.SourceRevision != revision || coverage != currentLines {
+				continue
+			}
+			if matching.ID == "" || len(rec.TraceIDs) > len(matching.TraceIDs) ||
+				len(rec.TraceIDs) == len(matching.TraceIDs) && rec.CreatedAt > matching.CreatedAt {
+				matching = rec
+			}
 		}
 		if maxCoverage < currentLines {
 			return osAbsorptionProofResult{reason: fmt.Sprintf(
@@ -3435,24 +3417,19 @@ func eventSourceAuthorityProof(homePath string, row OSAbsorptionMatrixRow) (osAb
 			)}, true
 		}
 
-		if haveLatestWithTraces {
-			sample := latestWithTraces.TraceIDs
-			if len(sample) > osAbsorptionEventSourceTraceSpotCheckSample {
-				sample = sample[:osAbsorptionEventSourceTraceSpotCheckSample]
-			}
-			for _, traceID := range sample {
-				exists, err := eventStore.Exists(traceID)
-				if err != nil {
-					return osAbsorptionProofResult{reason: fmt.Sprintf("event source authority: trace %s from record %s does not resolve under event store: %v", traceID, latestWithTraces.ID, err)}, false
-				}
-				if !exists {
-					return osAbsorptionProofResult{reason: fmt.Sprintf("event source authority: trace %s from record %s does not resolve under event store: not found", traceID, latestWithTraces.ID)}, false
-				}
-			}
-			proofRefs = append(proofRefs, latestWithTraces.ID)
-		} else {
-			proofRefs = append(proofRefs, bestCoverageRecord.ID)
+		if matching.ID == "" {
+			return osAbsorptionProofResult{reason: fmt.Sprintf("event source authority: %s needs a complete import of its current revision", name)}, true
 		}
+		for _, traceID := range matching.TraceIDs[:min(len(matching.TraceIDs), osAbsorptionEventSourceTraceSpotCheckSample)] {
+			exists, err := eventStore.Exists(traceID)
+			if err != nil {
+				return osAbsorptionProofResult{reason: fmt.Sprintf("event source authority: trace %s from record %s does not resolve under event store: %v", traceID, matching.ID, err)}, false
+			}
+			if !exists {
+				return osAbsorptionProofResult{reason: fmt.Sprintf("event source authority: trace %s from record %s does not resolve under event store: not found", traceID, matching.ID)}, false
+			}
+		}
+		proofRefs = append(proofRefs, matching.ID)
 	}
 
 	proofRefs = mergeStrings(proofRefs)
@@ -3477,7 +3454,7 @@ func frozenEventSourceAuthorityProof(homePath, sourceDir string) (osAbsorptionPr
 	best := map[string]eventsource.SourceAuthorityRecord{}
 	for _, record := range records {
 		name := filepath.Base(strings.TrimSpace(record.SourcePath))
-		if strings.ToLower(filepath.Ext(name)) != ".ndjson" ||
+		if filepath.Dir(strings.TrimSpace(record.SourcePath)) != sourceDir || record.Partial || strings.ToLower(filepath.Ext(name)) != ".ndjson" ||
 			record.AuthorityRef != eventsource.TraceEventsAuthorityRef ||
 			record.AuthorityStatus != "compound_primary" {
 			continue
@@ -3524,17 +3501,22 @@ func frozenEventSourceAuthorityProof(homePath, sourceDir string) (osAbsorptionPr
 	}, false
 }
 
-// osAbsorptionNonBlankLineCount counts non-blank lines in path the same way
-// eventsource.ImportOSEvents does (raw := strings.TrimSpace(line); blank
-// lines are skipped and never counted), so the comparison against a record's
-// Imported+Skipped total is apples-to-apples.
-func osAbsorptionNonBlankLineCount(path string) (int, error) {
+func eventSourceFileRevision(path string) (int, string, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	defer f.Close()
-	scanner := bufio.NewScanner(f)
+	info, err := f.Stat()
+	if err != nil {
+		return 0, "", err
+	}
+	if !info.Mode().IsRegular() {
+		return 0, "", fmt.Errorf("event source requires a regular file")
+	}
+	hash := sha256.New()
+	snapshot := &io.LimitedReader{R: f, N: info.Size()}
+	scanner := bufio.NewScanner(io.TeeReader(snapshot, hash))
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	count := 0
 	for scanner.Scan() {
@@ -3543,9 +3525,12 @@ func osAbsorptionNonBlankLineCount(path string) (int, error) {
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return 0, err
+		return 0, "", err
 	}
-	return count, nil
+	if snapshot.N != 0 {
+		return 0, "", io.ErrUnexpectedEOF
+	}
+	return count, fmt.Sprintf("sha256:%x", hash.Sum(nil)), nil
 }
 
 // osAbsorptionNeedsRegistryOwnershipProof matches already-live

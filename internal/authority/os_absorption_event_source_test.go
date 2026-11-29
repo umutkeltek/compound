@@ -53,6 +53,21 @@ func TestOSAbsorptionEventSourceAuthorityProof(t *testing.T) {
 			wantDetail: "appended since import",
 		},
 		{
+			name: "replacing a stream with the same number of rows needs a fresh import",
+			mutate: func(t *testing.T, fixture eventSourceFixture) {
+				body, err := os.ReadFile(fixture.controlEventsPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				changed := strings.ReplaceAll(string(body), "packet.generated", "packet.checked")
+				if err := os.WriteFile(fixture.controlEventsPath, []byte(changed), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantStatus: "pending",
+			wantDetail: "current revision",
+		},
+		{
 			name: "an untracked .ndjson file with no import record proves pending, not failed",
 			mutate: func(t *testing.T, fixture eventSourceFixture) {
 				t.Helper()
