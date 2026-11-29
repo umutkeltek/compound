@@ -95,6 +95,7 @@ func BuildSnapshot(home string, backlog int, now time.Time) (Snapshot, error) {
 		}
 		return Snapshot{}, err
 	}
+	data = data[:bytes.LastIndexByte(data, '\n')+1]
 	snap.Cursor = int64(len(data))
 
 	events := make([]work.Event, 0, backlog)

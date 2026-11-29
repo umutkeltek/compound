@@ -524,3 +524,41 @@ func TestNonPassLineIsNotCutWhileBudgetRemains(t *testing.T) {
 		})
 	}
 }
+
+func TestDoorMapFailedRotationKeepsCurrent(t *testing.T) {
+	dir := t.TempDir()
+	in := baseInputs(t, t.TempDir())
+	first, err := Refresh(dir, in, doorNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(doorMapPath(dir, doorMapPrevious), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Refresh(dir, in, doorNow.Add(time.Hour)); err == nil {
+		t.Fatal("rotation error was hidden")
+	}
+	current, err := LoadDoorMap(dir)
+	if err != nil || current.GeneratedAt != first.GeneratedAt {
+		t.Fatalf("current is %+v, %v", current, err)
+	}
+}
+
+func TestOlderDoorMapRefreshPreservesNewerObservations(t *testing.T) {
+	instant := doorNow.Add(900 * time.Millisecond)
+	dir := t.TempDir()
+	in := baseInputs(t, t.TempDir())
+	first, err := Refresh(dir, in, instant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := in
+	stale.Models = nil
+	if _, err := Refresh(dir, stale, instant.Add(-time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadDoorMap(dir)
+	if err != nil || got.GeneratedAt != first.GeneratedAt || len(got.Models) != len(first.Models) {
+		t.Fatalf("stale refresh replaced current: %+v, %v", got, err)
+	}
+}

@@ -2,8 +2,8 @@
 
 export type BrowserOperatorSession = { enabled: boolean; connected: boolean; csrf?: string; expiresAt?: string };
 
-export async function readBrowserOperatorSession(): Promise<BrowserOperatorSession> {
-  const response = await fetch("/api/operator-session/status", { credentials: "same-origin", cache: "no-store" });
+export async function readBrowserOperatorSession(signal?: AbortSignal): Promise<BrowserOperatorSession> {
+  const response = await fetch("/api/operator-session/status", { credentials: "same-origin", cache: "no-store", signal });
   if (!response.ok) throw new Error("The local operator connection is unavailable.");
   return response.json() as Promise<BrowserOperatorSession>;
 }

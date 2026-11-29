@@ -38,12 +38,17 @@ export async function GET(request: Request) {
   let closed = false;
   let child: ReturnType<typeof spawn> | null = null;
   let heartbeat: ReturnType<typeof setInterval> | null = null;
+  let onAbort: (() => void) | null = null;
 
   // Teardown shared by the abort listener and the stream's cancel(): stop the
   // heartbeat and kill the per-client follow child so no orphaned `compound
   // stream --follow` process survives a disconnect.
   const teardown = () => {
     closed = true;
+    if (onAbort) {
+      request.signal.removeEventListener("abort", onAbort);
+      onAbort = null;
+    }
     if (heartbeat) {
       clearInterval(heartbeat);
       heartbeat = null;
@@ -78,7 +83,12 @@ export async function GET(request: Request) {
           /* already closed */
         }
       };
-      request.signal.addEventListener("abort", cleanup);
+      onAbort = cleanup;
+      request.signal.addEventListener("abort", onAbort, { once: true });
+      if (request.signal.aborted) {
+        cleanup();
+        return;
+      }
 
       send(`retry: 3000\n\n`);
       // A follow child is always spawned below, so streaming is live in the
@@ -102,6 +112,8 @@ export async function GET(request: Request) {
       } catch {
         cursor = 0; // snapshot failed: follow from the top; dedupe covers overlap
       }
+
+      if (closed) return;
 
       child = spawn(COMPOUND_BIN, ["stream", "--follow", "--cursor", String(cursor), "--json"], {
         env: consoleChildEnv({ COMPOUND_HOME }),

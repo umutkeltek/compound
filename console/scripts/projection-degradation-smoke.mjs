@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import "./latest-read.selftest.mjs";
 
 /*
  * Honest-degradation acceptance for console projection reads. The executable

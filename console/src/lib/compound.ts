@@ -249,6 +249,7 @@ type ReadJob = {
 type RunJsonCacheGlobals = {
   cache: Map<string, RunJsonCacheEntry>;
   inflight: Map<string, RunJsonInflightEntry>;
+  readTokens: Map<string, symbol>;
   generation: number;
   diskWork: Promise<void>;
   binaryFreshness:
@@ -272,6 +273,7 @@ const runJsonGlobals = ((globalThis as typeof globalThis & {
 }).__compoundConsoleRunJson ??= {
   cache: new Map<string, RunJsonCacheEntry>(),
   inflight: new Map<string, RunJsonInflightEntry>(),
+  readTokens: new Map<string, symbol>(),
   generation: 0,
   diskWork: Promise.resolve(),
   binaryFreshness: null,
@@ -285,6 +287,7 @@ const runJsonGlobals = ((globalThis as typeof globalThis & {
 
 const runJsonCache = runJsonGlobals.cache;
 const runJsonInflight = runJsonGlobals.inflight;
+const runJsonReadTokens = runJsonGlobals.readTokens ??= new Map<string, symbol>();
 
 // Module reloads can retain an older global cache object without these fields.
 runJsonGlobals.diskWork ??= Promise.resolve();
@@ -531,6 +534,22 @@ function clearRunJsonDiskEntries(): void {
     }
   });
 }
+function beginRunJsonRead(key: string) {
+  const token = Symbol(key);
+  const generation = runJsonGlobals.generation;
+  const startedAt = Date.now();
+  runJsonReadTokens.set(key, token);
+  return {
+    token,
+    generation,
+    startedAt,
+    current: () => generation === runJsonGlobals.generation && runJsonReadTokens.get(key) === token,
+    finish() {
+      if (runJsonReadTokens.get(key) === token) runJsonReadTokens.delete(key);
+    },
+  };
+}
+
 function startRunJsonInflight(
   key: string,
   args: string[],
@@ -539,16 +558,19 @@ function startRunJsonInflight(
   const inflight = runJsonInflight.get(key);
   if (inflight && inflight.timeoutMs >= timeoutMs) return inflight.promise;
 
-  const token = Symbol(key);
-  const startedGeneration = runJsonGlobals.generation;
-  const startedAt = Date.now();
+  const read = beginRunJsonRead(key);
   const promise = execRunJson(args, timeoutMs)
-    .then((value) => commitRunJsonSuccess(key, value, startedGeneration, startedAt))
-    .catch((error) => commitRunJsonFailure(key, readFailureReason(error, timeoutMs), startedGeneration, startedAt))
+    .then((value) => read.current()
+      ? commitRunJsonSuccess(key, value, read.generation, read.startedAt)
+      : runJsonEntryAfterDiscard(key))
+    .catch((error) => read.current()
+      ? commitRunJsonFailure(key, readFailureReason(error, timeoutMs), read.generation, read.startedAt)
+      : runJsonEntryAfterDiscard(key))
     .finally(() => {
-      if (runJsonInflight.get(key)?.token === token) runJsonInflight.delete(key);
+      read.finish();
+      if (runJsonInflight.get(key)?.token === read.token) runJsonInflight.delete(key);
     });
-  runJsonInflight.set(key, { timeoutMs, token, promise });
+  runJsonInflight.set(key, { timeoutMs, token: read.token, promise });
   return promise;
 }
 
@@ -688,6 +710,7 @@ export function invalidateRunJsonCache(): void {
   runJsonGlobals.generation += 1;
   runJsonCache.clear();
   runJsonInflight.clear();
+  runJsonReadTokens.clear();
   runJsonGlobals.queue.length = 0;
   runJsonGlobals.queued.clear();
   runJsonGlobals.binaryFreshness = null;
@@ -913,11 +936,17 @@ export async function readProjection(
  */
 export async function runProjectionFresh(args: string[], opts?: { timeoutMs?: number }): Promise<ProjectionRead> {
   const key = runJsonKey(args);
-  const startedGeneration = runJsonGlobals.generation;
-  const startedAt = Date.now();
+  const read = beginRunJsonRead(key);
+  const { startedAt } = read;
   try {
     const value = await execRunJson(args, opts?.timeoutMs ?? DEFAULT_RUN_JSON_TIMEOUT_MS);
-    const entry = commitRunJsonSuccess(key, value, startedGeneration, startedAt);
+    if (!read.current() || startedAt < runJsonGlobals.staleMarkAt) {
+      return {
+        status: "unreachable", value: null, generatedAt: null, lastGoodAt: null,
+        error: "The projection changed while it was being read.", elapsedMs: Date.now() - startedAt,
+      };
+    }
+    const entry = commitRunJsonSuccess(key, value, read.generation, startedAt);
     if (value === null) {
       return {
         status: "unreachable", value: null, generatedAt: null, lastGoodAt: null,
@@ -934,8 +963,12 @@ export async function runProjectionFresh(args: string[], opts?: { timeoutMs?: nu
     };
   } catch (error) {
     const message = readFailureReason(error, opts?.timeoutMs ?? DEFAULT_RUN_JSON_TIMEOUT_MS);
-    commitRunJsonFailure(key, message, startedGeneration, startedAt);
+    if (read.current() && startedAt >= runJsonGlobals.staleMarkAt) {
+      commitRunJsonFailure(key, message, read.generation, startedAt);
+    }
     return { status: "unreachable", value: null, generatedAt: null, lastGoodAt: null, error: message, elapsedMs: Date.now() - startedAt };
+  } finally {
+    read.finish();
   }
 }
 

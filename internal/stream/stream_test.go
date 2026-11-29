@@ -402,3 +402,23 @@ func itoa(i int) string {
 	}
 	return string(b[pos:])
 }
+
+func TestSnapshotResumesAtLastCompleteEvent(t *testing.T) {
+	first := eventLine(t, "work_first", "ready", "claimed")
+	second := eventLine(t, "work_next", "claimed", "running")
+	for _, cut := range []int{1, len(second) / 2, len(second) - 1} {
+		dir := writeHome(t, first+second[:cut], "")
+		snap, err := BuildSnapshot(dir, 8, time.Now())
+		if err != nil || snap.Cursor != int64(len(first)) || len(snap.Events) != 1 {
+			t.Fatalf("cut %d snapshot %+v error %v", cut, snap, err)
+		}
+		path := filepath.Join(dir, "events", "work.jsonl")
+		if err := os.WriteFile(path, []byte(first+second), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		frames, _, err := ReadAvailable(dir, snap.Cursor)
+		if err != nil || len(frames) != 1 || frames[0].Event == nil || frames[0].Event.WorkID != "work_next" {
+			t.Fatalf("frames %+v, %v", frames, err)
+		}
+	}
+}

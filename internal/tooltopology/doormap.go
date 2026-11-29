@@ -16,14 +16,18 @@ package tooltopology
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
+
+	homepkg "compound/internal/home"
 )
 
 const (
@@ -347,41 +351,40 @@ func (l *limitedReader) Read(p []byte) (int, error) {
 // atomically (temp file + rename), so a concurrent session-start never reads a
 // torn file.
 func WriteDoorMap(home string, m DoorMap) error {
-	dir := filepath.Join(home, filepath.FromSlash(doorMapDir))
+	return withDoorMapLock(home, func() error { return writeDoorMap(home, m) })
+}
+
+func withDoorMapLock(home string, fn func() error) error {
+	dir := filepath.Dir(SnapshotPath(home))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
+	lock, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
+	return fn()
+}
+
+func writeDoorMap(home string, m DoorMap) error {
 	data, err := json.MarshalIndent(m, "", " ")
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".snapshot-*.tmp")
-	if err != nil {
+	path := SnapshotPath(home)
+	prior, err := os.ReadFile(path)
+	if err == nil {
+		if err := homepkg.WriteFileAtomic(doorMapPath(home, doorMapPrevious), prior, 0o600); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	tmpName := tmp.Name()
-	if _, err := tmp.Write(append(data, '\n')); err != nil {
-		tmp.Close()
-		os.Remove(tmpName)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmpName)
-		return err
-	}
-	if err := os.Chmod(tmpName, 0o600); err != nil {
-		os.Remove(tmpName)
-		return err
-	}
-	cur := doorMapPath(home, doorMapCurrent)
-	if _, err := os.Stat(cur); err == nil {
-		_ = os.Rename(cur, doorMapPath(home, doorMapPrevious))
-	}
-	if err := os.Rename(tmpName, cur); err != nil {
-		os.Remove(tmpName)
-		return err
-	}
-	return nil
+	return homepkg.WriteFileAtomic(path, append(data, '\n'), 0o600)
 }
 
 // Inputs are everything Refresh observes. All of it is data already published
@@ -403,13 +406,28 @@ type Inputs struct {
 
 // Refresh observes Inputs, diffs against the stored snapshot, and writes the result.
 func Refresh(home string, in Inputs, now time.Time) (DoorMap, error) {
+	var result DoorMap
+	err := withDoorMapLock(home, func() error {
+		var err error
+		result, err = refreshDoorMap(home, in, now)
+		return err
+	})
+	return result, err
+}
+
+func refreshDoorMap(home string, in Inputs, now time.Time) (DoorMap, error) {
 	var prev *DoorMap
 	if p, err := LoadDoorMap(home); err == nil {
+		if generated, err := time.Parse(time.RFC3339, p.GeneratedAt); err == nil && generated.After(now) {
+			return p, nil
+		}
 		prev = &p
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return DoorMap{}, err
 	}
 	m := DoorMap{
 		SchemaVersion: DoorMapSchema,
-		GeneratedAt:   now.UTC().Format(time.RFC3339),
+		GeneratedAt:   now.UTC().Format(time.RFC3339Nano),
 	}
 	switch {
 	case in.DoorsJSON != nil:
@@ -445,7 +463,7 @@ func Refresh(home string, in Inputs, now time.Time) (DoorMap, error) {
 		m.ChangedSinceLast = []string{}
 	}
 	m.RecentChanges = MergeRecent(prev, m.ChangedSinceLast, now)
-	if err := WriteDoorMap(home, m); err != nil {
+	if err := writeDoorMap(home, m); err != nil {
 		return DoorMap{}, err
 	}
 	return m, nil

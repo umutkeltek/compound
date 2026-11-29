@@ -2,7 +2,20 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { createLatestRead } from "@/lib/latest-read";
 import type { LensGraph, LensId } from "@/lib/map/lens";
+
+type LensRead = {
+  key: string;
+  graph: LensGraph | null;
+  fetchedAt: string | null;
+  error: string | null;
+  loading: boolean;
+};
+
+function emptyRead(key: string): LensRead {
+  return { key, graph: null, fetchedAt: null, error: null, loading: false };
+}
 
 /*
  * Poll the read-only lens route handler on an interval. The canvas owns its
@@ -16,49 +29,43 @@ export function useLensData(
   params?: Record<string, string>,
   intervalMs = 15_000,
 ) {
-  const [graph, setGraph] = useState<LensGraph | null>(
-    initial && initial.lens === lens ? initial : null,
-  );
-  const [fetchedAt, setFetchedAt] = useState<string | null>(
-    initial && initial.lens === lens ? new Date().toISOString() : null,
-  );
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const qs = params ? new URLSearchParams(params).toString() : "";
+  const key = qs ? `/api/map/${lens}?${qs}` : `/api/map/${lens}`;
+  const [read, setRead] = useState<LensRead>(() => initial?.lens === lens
+    ? { ...emptyRead(key), graph: initial, fetchedAt: new Date().toISOString() }
+    : emptyRead(key));
+  const seededRef = useRef(initial?.lens === lens ? key : null);
+  const [latestRead] = useState(createLatestRead);
 
-  const qs = params ? `?${new URLSearchParams(params).toString()}` : "";
-  const seededRef = useRef(initial && initial.lens === lens ? `${lens}${qs}` : "");
-
-  const refetch = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await fetch(`/api/map/${lens}${qs}`, { cache: "no-store" });
-      if (!res.ok) {
-        setError(`HTTP ${res.status}`);
-        return;
-      }
-      const data = (await res.json()) as LensGraph;
-      setGraph(data);
-      setFetchedAt(new Date().toISOString());
-      setError(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "fetch failed");
-    } finally {
-      setLoading(false);
-    }
-  }, [lens, qs]);
+  const refetch = useCallback(() => {
+    setRead((previous) => ({ ...(previous.key === key ? previous : emptyRead(key)), loading: true }));
+    return latestRead.run(
+      async (signal) => {
+        const response = await fetch(key, { cache: "no-store", signal });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return (await response.json()) as LensGraph;
+      },
+      (graph) => setRead({ key, graph, fetchedAt: new Date().toISOString(), error: null, loading: false }),
+      (error) => setRead((previous) => ({
+        ...previous,
+        error: error instanceof Error ? error.message : "fetch failed",
+        loading: false,
+      })),
+    );
+  }, [key, latestRead]);
 
   useEffect(() => {
-    const key = `${lens}${qs}`;
-    // fetch immediately unless this exact lens+params was SSR-seeded
-    if (seededRef.current === key) {
-      seededRef.current = ""; // consume the seed once
-    } else {
-      setGraph(null);
-      refetch();
-    }
-    const id = setInterval(refetch, intervalMs);
-    return () => clearInterval(id);
-  }, [lens, qs, refetch, intervalMs]);
+    if (seededRef.current === key) seededRef.current = null;
+    else void refetch();
+    const id = setInterval(() => {
+      if (!latestRead.pending) void refetch();
+    }, intervalMs);
+    return () => {
+      clearInterval(id);
+      latestRead.cancel();
+    };
+  }, [intervalMs, key, latestRead, refetch]);
 
+  const { graph, fetchedAt, error, loading } = read.key === key ? read : emptyRead(key);
   return { graph, fetchedAt, error, loading, refetch };
 }

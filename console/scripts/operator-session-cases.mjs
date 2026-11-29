@@ -88,6 +88,8 @@ try {
   const cookie = paired.headers.get("set-cookie");
   assert.match(cookie, /HttpOnly; SameSite=Strict; Path=\/; Max-Age=3600/);
   const pairedBody = await paired.text();
+  assert.equal(JSON.parse(pairedBody).connected, true);
+  assert.ok(JSON.parse(pairedBody).expiresAt);
   for (const secret of [KEY, INSTANCE, SESSION, CAPABILITY, PAIR]) assert.equal(pairedBody.includes(secret), false, "pair JSON must not expose transport/session secrets");
   assert.equal(cookie.includes(CAPABILITY), false);
   assert.equal(cookie.includes(KEY), false);
@@ -130,6 +132,7 @@ try {
   assert.equal(executions, 2);
   const revoked = await session.revokeOperatorSession(request());
   assert.equal(revoked.status, 200);
+  assert.equal((await revoked.json()).connected, false);
   assert.match(revoked.headers.get("set-cookie"), /Max-Age=0/);
   assert.equal((await session.authorizeOperatorSession(request()))?.status, 403);
   assert.equal(await session.operatorSessionReadiness(`compound_operator_session=${SESSION}`), false);

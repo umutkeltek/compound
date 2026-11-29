@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { createLatestRead } from "@/lib/latest-read";
 import { fetchWithOperatorSession, readBrowserOperatorSession, type BrowserOperatorSession } from "@/lib/operator-session-client";
 
 /**
@@ -30,15 +31,23 @@ export function OperatorConnection({ instance }: { instance?: ReactNode } = {}) 
   const [code, setCode] = useState("");
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
+  const [statusRead] = useState(createLatestRead);
+  const mutationPending = useRef(false);
+
   useEffect(() => {
     if (!onSettings) return;
-    let current = true;
-    const refresh = () => { void readBrowserOperatorSession().then((value) => { if (current) setSession(value); }).catch(() => { if (current) setSession(null); }); };
+    const refresh = () => {
+      if (!mutationPending.current) void statusRead.run(readBrowserOperatorSession, setSession, () => setSession(null));
+    };
     refresh();
     const timer = window.setInterval(refresh, 60_000);
     window.addEventListener("focus", refresh);
-    return () => { current = false; window.clearInterval(timer); window.removeEventListener("focus", refresh); };
-  }, [onSettings]);
+    return () => {
+      statusRead.cancel();
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [onSettings, statusRead]);
   if (!onSettings) return null;
   if (!session?.enabled) {
     return instance ? (
@@ -50,17 +59,28 @@ export function OperatorConnection({ instance }: { instance?: ReactNode } = {}) 
     ) : null;
   }
   async function submit(disconnect = false) {
-    setPending(true); setMessage("");
+    if (mutationPending.current) return;
+    mutationPending.current = true;
+    statusRead.cancel();
+    setPending(true);
+    setMessage("");
     try {
       const response = disconnect
         ? await fetchWithOperatorSession("/api/operator-session/revoke", { method: "POST" })
         : await fetch("/api/operator-session/pair", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: code.trim() }) });
-      const result = await response.json() as { ok?: boolean; stderr?: string };
+      const result = await response.json() as { ok?: boolean; connected?: boolean; expiresAt?: string; stderr?: string };
       setCode("");
-      if (!response.ok || !result.ok) throw new Error(result.stderr || "The browser connection could not be changed.");
-      setSession(await readBrowserOperatorSession()); router.refresh();
-    } catch (error) { setMessage(error instanceof Error ? error.message : "The browser connection could not be changed."); }
-    finally { setPending(false); }
+      if (!response.ok || !result.ok || result.connected !== !disconnect) {
+        throw new Error(result.stderr || "The browser connection could not be changed.");
+      }
+      setSession({ enabled: true, connected: result.connected, expiresAt: result.expiresAt });
+      router.refresh();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "The browser connection could not be changed.");
+    } finally {
+      mutationPending.current = false;
+      setPending(false);
+    }
   }
   const until = session.expiresAt ? new Date(session.expiresAt).toLocaleTimeString() : "";
   return (

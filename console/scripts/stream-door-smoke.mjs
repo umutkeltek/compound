@@ -243,6 +243,34 @@ try {
     }
     log("run-spawned follow child exited on client disconnect; baseline follower survived");
   }
+  for (const disconnect of ["already aborted", "abort", "cancel"]) {
+    const startupController = new AbortController();
+    if (disconnect === "already aborted") startupController.abort();
+    const beforeChildren = children.length;
+    let releaseSnapshot;
+    const snapshot = new Promise((resolve) => { releaseSnapshot = resolve; });
+    let snapshotStarted = false;
+    snapshotObserver.mockImplementation(() => {
+      snapshotStarted = true;
+      return snapshot;
+    });
+    const startupResponse = await GET(new Request("https://compound.invalid/api/stream", { signal: startupController.signal }));
+    try {
+      if (disconnect === "already aborted") {
+        assert.equal(snapshotStarted, false, "an already aborted request started the snapshot");
+        assert.equal((await startupResponse.body.getReader().read()).done, true);
+      } else {
+        assert.ok(snapshotStarted, "the test must disconnect during the snapshot");
+        if (disconnect === "abort") startupController.abort();
+        else await startupResponse.body.cancel();
+      }
+    } finally {
+      startupController.abort();
+      releaseSnapshot({ cursor: 0, events: [] });
+      await new Promise(setImmediate);
+    }
+    assert.equal(children.length, beforeChildren, disconnect + " still spawned a follow child");
+  }
 } catch (error) {
   failure = error;
 } finally {
