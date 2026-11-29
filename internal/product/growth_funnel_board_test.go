@@ -1,0 +1,333 @@
+package product
+
+import (
+	"encoding/json"
+	"math"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+func init() {
+	ascFunnelCellSource["sessions"] = struct{ key, name, population string }{"app_sessions_standard", "App Sessions Standard", "published_session_counts"}
+	ascFunnelCellSource["subscription_trial_starts"] = struct{ key, name, population string }{"app_store_subscription_event_report_standard", "App Store Subscription Event Report Standard", "published_subscription_trial_start_counts"}
+	ascFunnelCellSource["subscription_renewals"] = struct{ key, name, population string }{"app_store_subscription_event_report_standard", "App Store Subscription Event Report Standard", "published_subscription_renewal_counts"}
+}
+
+type funnelBoardFixture struct {
+	WindowDays  int         `json:"window_days"`
+	WindowStart string      `json:"window_start"`
+	WindowEnd   string      `json:"window_end"`
+	Apps        []GrowthApp `json:"apps"`
+}
+
+func loadFunnelBoardFixture(t *testing.T) (funnelBoardFixture, *GrowthFunnelBoard) {
+	t.Helper()
+	raw, err := os.ReadFile("../../fixtures/product/growth-funnel-board.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f funnelBoardFixture
+	if err := json.Unmarshal(raw, &f); err != nil {
+		t.Fatal(err)
+	}
+	return f, buildGrowthFunnelBoard(f.Apps, f.WindowStart, f.WindowEnd, f.WindowDays)
+}
+
+func boardRow(t *testing.T, b *GrowthFunnelBoard, id string) GrowthFunnelBoardApp {
+	t.Helper()
+	for _, a := range b.Apps {
+		if a.ProductID == id {
+			return a
+		}
+	}
+	t.Fatalf("%s is not on the board: %+v", id, b.Apps)
+	return GrowthFunnelBoardApp{}
+}
+
+func boardTransition(t *testing.T, a GrowthFunnelBoardApp, id string) GrowthFunnelTransition {
+	t.Helper()
+	for _, tr := range a.Transitions {
+		if tr.ID == id {
+			return tr
+		}
+	}
+	t.Fatalf("%s has no transition %s: %+v", a.ProductID, id, a.Transitions)
+	return GrowthFunnelTransition{}
+}
+
+func nearPtr(v *float64, want, tol float64) bool { return v != nil && math.Abs(*v-want) <= tol }
+
+func TestGrowthFunnelBoardReproducesTheSnapshot(t *testing.T) {
+	f, b := loadFunnelBoardFixture(t)
+	if b.WindowStart != f.WindowStart || b.WindowEnd != f.WindowEnd || b.WindowStart == "" {
+		t.Fatalf("board window %s..%s, want the fixture's %s..%s", b.WindowStart, b.WindowEnd, f.WindowStart, f.WindowEnd)
+	}
+	tap, page, paid := "impressions_to_product_page_views", "product_page_views_to_first_time_downloads", "first_time_downloads_to_purchases"
+	if m := b.Middle[tap]; math.Abs(m-0.0389) > 0.0001 {
+		t.Fatalf("middle tap rate %.4f, want 3.89%% within rounding", m)
+	}
+	if m := b.Middle[page]; math.Abs(m-0.482) > 0.0005 {
+		t.Fatalf("middle page to download %.4f, want 48.2%%", m)
+	}
+
+	ledger := boardRow(t, b, "product:example-ledger")
+	leak := ledger.BiggestLeak
+	if leak == nil || leak.Kind != GrowthLeakFell || leak.TransitionID != paid {
+		t.Fatalf("ledger leak %+v, want the paid step that fell", leak)
+	}
+	tr := boardTransition(t, ledger, paid)
+	if !nearPtr(tr.Rate, 0.083, 0.0005) || !nearPtr(tr.PreviousRate, 0.108, 0.0005) || tr.Tone != growthToneBad || !tr.Judgeable {
+		t.Fatalf("ledger paid step %+v, want 8.3%% down from 10.8%%, judged and marked", tr)
+	}
+	if ledger.Worth == nil || !nearPtr(ledger.Worth.USDMonth, 270, 5) || ledger.Worth.DownloadsMonth != nil {
+		t.Fatalf("ledger worth %+v, want about $270 a month and no download figure", ledger.Worth)
+	}
+	if !strings.Contains(leak.Sentence, "8.3%") || !strings.Contains(leak.Sentence, "10.8%") {
+		t.Fatalf("ledger sentence %q must carry both rates", leak.Sentence)
+	}
+
+	arcade := boardRow(t, b, "product:example-arcade")
+	if l := arcade.BiggestLeak; l == nil || l.Kind != GrowthLeakBelowMiddle || l.TransitionID != page {
+		t.Fatalf("arcade leak %+v, want the store page below the middle", l)
+	}
+	if tr := boardTransition(t, arcade, page); !nearPtr(tr.Rate, 0.148, 0.0005) || !nearPtr(tr.Middle, 0.482, 0.0005) {
+		t.Fatalf("arcade page step %+v, want 14.8%% against 48.2%%", tr)
+	}
+	if w := arcade.Worth; w == nil || w.USDMonth != nil || !nearPtr(w.DownloadsMonth, 51, 0) {
+		t.Fatalf("arcade worth %+v, want +51 downloads and no dollar figure", w)
+	}
+
+	listener := boardRow(t, b, "product:example-listener")
+	if w := listener.Worth; w == nil || !nearPtr(w.USDMonth, 18, 0.5) || !nearPtr(w.DownloadsMonth, 27, 0) {
+		t.Fatalf("listener worth %+v, want about $18 and +27 downloads", w)
+	}
+
+	if care := boardRow(t, b, "product:example-care"); care.BiggestLeak != nil || care.Worth != nil {
+		t.Fatalf("care %+v: a step a few percent under the middle is inside the neutral band, not a leak", care)
+	}
+	if b.Apps[0].ProductID != "product:example-ledger" || b.Apps[1].ProductID != "product:example-listener" || b.Apps[2].ProductID != "product:example-arcade" {
+		t.Fatalf("ranking %s, %s, %s; want money first, then downloads", b.Apps[0].ProductID, b.Apps[1].ProductID, b.Apps[2].ProductID)
+	}
+	wantFew := []string{"product:example-couples", "product:example-fishing", "product:example-mileage", "product:example-paycheck", "product:example-sun"}
+	if strings.Join(b.TooFew, ",") != strings.Join(wantFew, ",") {
+		t.Fatalf("too_few %v, want %v", b.TooFew, wantFew)
+	}
+	if len(b.FreeByDesign) != 1 || b.FreeByDesign[0] != "product:example-meter" {
+		t.Fatalf("free_by_design %v, want the declared free app only", b.FreeByDesign)
+	}
+}
+
+func TestGrowthFunnelBoardNeverJoinsADarkStep(t *testing.T) {
+	f, b := loadFunnelBoardFixture(t)
+	stages := map[string]map[string]GrowthFunnelStage{}
+	for _, a := range f.Apps {
+		stages[a.ProductID] = map[string]GrowthFunnelStage{}
+		for _, s := range a.Funnel {
+			stages[a.ProductID][s.ID] = s
+		}
+	}
+	for _, a := range b.Apps {
+		for _, tr := range a.Transitions {
+			for _, id := range []string{tr.From, tr.To} {
+				s := stages[a.ProductID][id]
+				if s.Value == nil || s.Status == GrowthBlind {
+					t.Fatalf("%s transition %s joins dark step %s", a.ProductID, tr.ID, id)
+				}
+			}
+			if tr.Rate != nil && *tr.Rate == 0 && tr.NTo != 0 {
+				t.Fatalf("%s transition %s reads zero with %v arrivals", a.ProductID, tr.ID, tr.NTo)
+			}
+		}
+	}
+	ledger := stages["product:example-ledger"]
+	if s := ledger["opened_app"]; s.Value != nil || s.Status != GrowthBlind {
+		t.Fatalf("ledger opened_app %+v must stay dark, never zero", s)
+	}
+}
+
+func TestGrowthFunnelBoardAllAppsIsOneFunnel(t *testing.T) {
+	_, b := loadFunnelBoardFixture(t)
+	all := b.All
+	if all == nil || all.AppCount != 13 || all.Name != "All apps" {
+		t.Fatalf("all = %+v, want 13 apps with data", all)
+	}
+	want := map[string][2]float64{
+		"impressions_to_product_page_views":          {24498, 1412},
+		"product_page_views_to_first_time_downloads": {1412, 688},
+		"first_time_downloads_to_purchases":          {688, 49},
+	}
+	rates := map[string]float64{"impressions_to_product_page_views": 0.058, "product_page_views_to_first_time_downloads": 0.487, "first_time_downloads_to_purchases": 0.071}
+	for id, n := range want {
+		tr := boardTransition(t, *all, id)
+		if tr.NFrom != n[0] || tr.NTo != n[1] || !nearPtr(tr.Rate, rates[id], 0.0006) {
+			t.Fatalf("all %s = %+v, want %v -> %v at %.1f%%", id, tr, n[0], n[1], rates[id]*100)
+		}
+	}
+}
+
+func TestGrowthFunnelFollowsTheMoneyModelAndNamesWhatLightsEachDarkStep(t *testing.T) {
+	home := t.TempDir()
+	registerExampleApps(t, home, map[string]string{"product:example-app": "900000041", "product:example-plan": "900000042"})
+	mapPath := filepath.Join(home, filepath.FromSlash(StoreAppsMapRel))
+	if err := os.MkdirAll(filepath.Dir(mapPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mapPath, []byte(`{"apps":[{"product_id":"product:example-app","asc_app_id":"900000041","in_app_events":"none"},{"product_id":"product:example-plan","asc_app_id":"900000042"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	yes := true
+	var sales, analytics []string
+	for off := 40; off >= 1; off-- {
+		day := growthDay(off)
+		sales = append(sales, salesKindsLine("900000041", day, 10, 0, 0, 1, 5, &yes))
+		analytics = append(analytics,
+			ascFunnelLine("900000041", day, map[string]float64{"impressions": 100, "product_page_views": 20, "sessions": 40}, nil),
+			ascFunnelLine("900000042", day, map[string]float64{"impressions": 50, "subscription_trial_starts": 2, "subscription_renewals": 1}, nil))
+	}
+	writeASCSeries(t, home, sales...)
+	writeASCFunnelSeries(t, home, analytics...)
+	g := buildGrowthT(t, home, growthOpts())
+
+	app := growthApp(t, g, "product:example-app")
+	if app.Model != GrowthModelOneTime || len(app.Funnel) != len(growthModelSteps[GrowthModelOneTime]) {
+		t.Fatalf("one-time app model %q with %d steps", app.Model, len(app.Funnel))
+	}
+	stage := map[string]GrowthFunnelStage{}
+	for _, s := range app.Funnel {
+		stage[s.ID] = s
+	}
+	for _, id := range []string{"activation", "paywall_views"} {
+		if s := stage[id]; s.Status != GrowthBlind || s.Value != nil || s.Note != growthNoTrackingNote {
+			t.Fatalf("%s = %+v, want dark with the no-tracking reason", id, s)
+		}
+	}
+	opened := stage["opened_app"]
+	if opened.Status != GrowthPartial || !opened.Sample || opened.Value == nil || !strings.Contains(opened.Note, "sample") {
+		t.Fatalf("opened_app = %+v, want Apple sessions as a partial sample", opened)
+	}
+	if r := stage["refunds"]; r.Status == GrowthBlind && !strings.Contains(r.Note, "Sales report") {
+		t.Fatalf("refunds = %+v, a dark refunds step must name the Sales report", r)
+	}
+	if d := stage["first_time_downloads"]; d.Previous == nil || d.WindowStart == "" {
+		t.Fatalf("downloads = %+v, want a window and the window before it", d)
+	}
+
+	plan := growthApp(t, g, "product:example-plan")
+	if plan.Model != GrowthModelOneTime || plan.ModelSource != growthModelUnknown {
+		t.Fatalf("an app with no Sales report reads %q from %q, want the one-time steps marked unknown", plan.Model, plan.ModelSource)
+	}
+	if g.FunnelBoard == nil {
+		t.Fatal("growth has no funnel_board")
+	}
+	for _, row := range g.FunnelBoard.Apps {
+		for _, tr := range row.Transitions {
+			if tr.From == "opened_app" || tr.To == "opened_app" {
+				t.Fatalf("a sampled step joined transition %s", tr.ID)
+			}
+		}
+	}
+}
+
+func TestGrowthFunnelSubscriptionStepsReadAppleEvents(t *testing.T) {
+	home := t.TempDir()
+	registerExampleApps(t, home, map[string]string{"product:example-plan": "900000043"})
+	yes := true
+	var sales, analytics []string
+	for off := 40; off >= 1; off-- {
+		day := growthDay(off)
+		sales = append(sales, salesKindsLine("900000043", day, 3, 0, 0, 0, 0, &yes))
+		analytics = append(analytics, ascFunnelLine("900000043", day, map[string]float64{"subscription_trial_starts": 2, "subscription_renewals": 1}, nil))
+	}
+	writeASCSeries(t, home, sales...)
+	writeASCFunnelSeries(t, home, analytics...)
+	raw := strings.ReplaceAll(sales[len(sales)-1], `"iap_units"`, `"product_types":{"IAY":1},"iap_units"`)
+	writeASCSeries(t, home, append(sales[:len(sales)-1], raw)...)
+	app := growthApp(t, buildGrowthT(t, home, growthOpts()), "product:example-plan")
+	if app.Model != GrowthModelSubscription || app.ModelSource != growthModelFromSales {
+		t.Fatalf("model %q from %q, want a subscription read from the Sales report", app.Model, app.ModelSource)
+	}
+	stage := map[string]GrowthFunnelStage{}
+	for _, s := range app.Funnel {
+		stage[s.ID] = s
+	}
+	if s := stage["trials"]; s.Value == nil || *s.Value != 60 || !strings.Contains(s.Note, "Subscription event report") {
+		t.Fatalf("trials = %+v, want 60 from Apple's event report", s)
+	}
+	if s := stage["renewals"]; s.Value == nil || *s.Value != 30 {
+		t.Fatalf("renewals = %+v, want 30", s)
+	}
+	if s := stage["first_payments"]; s.Status != GrowthBlind || !strings.Contains(s.Note, "Subscription event report") {
+		t.Fatalf("first_payments = %+v, want dark and naming its source", s)
+	}
+}
+
+func TestGrowthFunnelReadsTheAppFunnelBridge(t *testing.T) {
+	home := t.TempDir()
+	registerExampleApps(t, home, map[string]string{"product:example-free": "900000051", "product:example-quiet": "900000052"})
+	dir := filepath.Join(home, "private", "metrics", "raw", "app-funnel")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var steps []string
+	for off := 90; off >= 0; off-- {
+		for step, n := range map[string]int{"first_open": 10, "activated": 1} {
+			steps = append(steps, `{"date":"`+growthDay(off)+`","app_id":"free","asc_app_id":"900000051","step":"`+step+`","installs":`+strconv.Itoa(n)+`,"events":99}`)
+		}
+	}
+	var cohorts []string
+	var weeks []string
+	for off := 90; off >= 0; off-- {
+		if d, _ := parseGrowthDay(growthDay(off)); d.Weekday() == 1 {
+			weeks = append(weeks, growthDay(off))
+			cohorts = append(cohorts, `{"cohort_week":"`+growthDay(off)+`","app_id":"free","asc_app_id":"900000051","installs":70,"activated_7d":20,"paywall_7d":0,"purchased_30d":0,"retained_d1":30,"retained_d7":12,"retained_d30":5,"complete":false}`)
+		}
+	}
+	cohort := strings.Join(cohorts, "\n")
+	capture := `{"state":"ok","apps":[{"app_id":"free","asc_app_id":"900000051","model":"free","events_enabled":true},{"app_id":"quiet","asc_app_id":"900000052","model":"mixed","events_enabled":false}]}`
+	for name, body := range map[string]string{"daily-app-steps.jsonl": strings.Join(steps, "\n") + "\n", "cohorts.jsonl": cohort + "\n", "capture.json": capture} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g := buildGrowthT(t, home, growthOpts())
+	free := growthApp(t, g, "product:example-free")
+	if free.Model != GrowthModelFree || free.ModelSource != growthModelFromAppFunnel {
+		t.Fatalf("model %q from %q, want free from the app-funnel registry", free.Model, free.ModelSource)
+	}
+	stage := map[string]GrowthFunnelStage{}
+	for _, s := range free.Funnel {
+		stage[s.ID] = s
+	}
+	if s := stage["opened_app"]; s.Value == nil || *s.Value != 300 || s.Sample || s.Status != GrowthMeasured {
+		t.Fatalf("opened_app = %+v, want 300 first opens counted by app-funnel", s)
+	}
+	if s := stage["activation"]; s.Value == nil || *s.Value != 30 || !strings.Contains(s.Note, "app-funnel") {
+		t.Fatalf("activation = %+v, want 30 installs from app-funnel", s)
+	}
+	want := 0.0
+	asOf := growthDayStr(growthOpts().AsOf)
+	for _, w := range weeks {
+		d, _ := parseGrowthDay(w)
+		if w >= stage["opened_app"].WindowStart && w <= stage["opened_app"].WindowEnd && growthDayStr(d.AddDate(0, 0, 13)) <= asOf {
+			want += 12
+		}
+	}
+	if s := stage["came_back_d7"]; want == 0 || s.Value == nil || *s.Value != want {
+		t.Fatalf("came_back_d7 = %+v, want %v from cohorts whose day 7 has passed", s, want)
+	}
+	quiet := growthApp(t, g, "product:example-quiet")
+	if quiet.Model != GrowthModelOneTime || quiet.ModelSource != growthModelFromAppFunnel {
+		t.Fatalf("a mixed app that sold no plan reads %q from %q, want one-time steps from the registry", quiet.Model, quiet.ModelSource)
+	}
+	for _, s := range quiet.Funnel {
+		if (s.ID == "activation" || s.ID == "paywall_views") && (s.Note == growthNoTrackingNote || !strings.Contains(s.Note, "app-funnel")) {
+			t.Fatalf("%s note %q: an app not sending events yet must say what lights it, not claim a no-tracking promise", s.ID, s.Note)
+		}
+	}
+	if g.FunnelBoard == nil || g.FunnelBoard.WindowStart == "" {
+		t.Fatalf("funnel_board = %+v, want a dated board", g.FunnelBoard)
+	}
+}

@@ -1,0 +1,1066 @@
+{
+ "as_of": "2026-11-29",
+ "window_days": 30,
+ "window_start": "2026-10-27",
+ "window_end": "2026-11-25",
+ "apps": [
+  {
+   "product_id": "product:example-ledger",
+   "name": "Example Ledger",
+   "model": "one_time",
+   "model_source": "sales_report",
+   "kpis": {
+    "iap_units": {
+     "value": 42,
+     "previous": 62
+    },
+    "proceeds_usd": {
+     "value": 906.6987,
+     "previous": 1323.2616
+    }
+   },
+   "funnel": [
+    {
+     "id": "impressions",
+     "label": "App Store impressions",
+     "value": 13518,
+     "status": "measured",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25"
+    },
+    {
+     "id": "product_page_views",
+     "label": "Product page views",
+     "value": 895,
+     "status": "measured",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25"
+    },
+    {
+     "id": "first_time_downloads",
+     "label": "New downloads",
+     "value": 505,
+     "status": "measured",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25",
+     "previous": 575
+    },
+    {
+     "id": "opened_app",
+     "label": "opened_app",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "activation",
+     "label": "activation",
+     "value": null,
+     "status": "blind",
+     "note": "Stays dark: this app promises no tracking, so it sends no in-app events."
+    },
+    {
+     "id": "paywall_views",
+     "label": "paywall_views",
+     "value": null,
+     "status": "blind",
+     "note": "Stays dark: this app promises no tracking, so it sends no in-app events."
+    },
+    {
+     "id": "purchases",
+     "label": "Purchases",
+     "value": 42,
+     "status": "measured",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25",
+     "previous": 62
+    },
+    {
+     "id": "refunds",
+     "label": "refunds",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    }
+   ]
+  },
+  {
+   "product_id": "product:example-listener",
+   "name": "Example Listener",
+   "model": "one_time",
+   "model_source": "sales_report",
+   "kpis": {
+    "iap_units": {
+     "value": 3,
+     "previous": 0
+    },
+    "proceeds_usd": {
+     "value": 39.4994,
+     "previous": 0
+    }
+   },
+   "funnel": [
+    {
+     "id": "impressions",
+     "label": "App Store impressions",
+     "value": 4702,
+     "status": "partial",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25"
+    },
+    {
+     "id": "product_page_views",
+     "label": "Product page views",
+     "value": 181,
+     "status": "partial",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25"
+    },
+    {
+     "id": "first_time_downloads",
+     "label": "New downloads",
+     "value": 60,
+     "status": "measured",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25",
+     "previous": 84
+    },
+    {
+     "id": "opened_app",
+     "label": "opened_app",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "activation",
+     "label": "activation",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "paywall_views",
+     "label": "paywall_views",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "purchases",
+     "label": "Purchases",
+     "value": 3,
+     "status": "measured",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25",
+     "previous": 0
+    },
+    {
+     "id": "refunds",
+     "label": "refunds",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    }
+   ]
+  },
+  {
+   "product_id": "product:example-notebook",
+   "name": "Example Notebook",
+   "model": "one_time",
+   "model_source": "sales_report",
+   "kpis": {
+    "iap_units": {
+     "value": 1,
+     "previous": 0
+    },
+    "proceeds_usd": {
+     "value": 16.99,
+     "previous": 0
+    }
+   },
+   "funnel": [
+    {
+     "id": "impressions",
+     "label": "App Store impressions",
+     "value": 919,
+     "status": "partial",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25"
+    },
+    {
+     "id": "product_page_views",
+     "label": "Product page views",
+     "value": 42,
+     "status": "partial",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25"
+    },
+    {
+     "id": "first_time_downloads",
+     "label": "New downloads",
+     "value": 7,
+     "status": "measured",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25",
+     "previous": 10
+    },
+    {
+     "id": "opened_app",
+     "label": "opened_app",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "activation",
+     "label": "activation",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "paywall_views",
+     "label": "paywall_views",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "purchases",
+     "label": "Purchases",
+     "value": 1,
+     "status": "measured",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25",
+     "previous": 0
+    },
+    {
+     "id": "refunds",
+     "label": "refunds",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    }
+   ]
+  },
+  {
+   "product_id": "product:example-paycheck",
+   "name": "Example Paycheck",
+   "model": "one_time",
+   "model_source": "sales_report",
+   "kpis": {
+    "iap_units": {
+     "value": 1,
+     "previous": 1
+    },
+    "proceeds_usd": {
+     "value": 6.79,
+     "previous": 6.79
+    }
+   },
+   "funnel": [
+    {
+     "id": "impressions",
+     "label": "App Store impressions",
+     "value": 196,
+     "status": "partial",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25"
+    },
+    {
+     "id": "product_page_views",
+     "label": "Product page views",
+     "value": 23,
+     "status": "partial",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25"
+    },
+    {
+     "id": "first_time_downloads",
+     "label": "New downloads",
+     "value": 8,
+     "status": "measured",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25",
+     "previous": 21
+    },
+    {
+     "id": "opened_app",
+     "label": "opened_app",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "activation",
+     "label": "activation",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "paywall_views",
+     "label": "paywall_views",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "purchases",
+     "label": "Purchases",
+     "value": 1,
+     "status": "measured",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25",
+     "previous": 1
+    },
+    {
+     "id": "refunds",
+     "label": "refunds",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    }
+   ]
+  },
+  {
+   "product_id": "product:example-camera",
+   "name": "Example Camera",
+   "model": "subscription",
+   "model_source": "sales_report",
+   "kpis": {
+    "iap_units": {
+     "value": 1,
+     "previous": 1
+    },
+    "proceeds_usd": {
+     "value": 1.7907,
+     "previous": 1.7907
+    }
+   },
+   "funnel": [
+    {
+     "id": "impressions",
+     "label": "App Store impressions",
+     "value": 713,
+     "status": "partial",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25"
+    },
+    {
+     "id": "product_page_views",
+     "label": "Product page views",
+     "value": 21,
+     "status": "partial",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25"
+    },
+    {
+     "id": "first_time_downloads",
+     "label": "New downloads",
+     "value": 19,
+     "status": "measured",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25",
+     "previous": 21
+    },
+    {
+     "id": "opened_app",
+     "label": "opened_app",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "activation",
+     "label": "activation",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "paywall_views",
+     "label": "paywall_views",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "trials",
+     "label": "trials",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "first_payments",
+     "label": "first_payments",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "renewals",
+     "label": "renewals",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    }
+   ]
+  },
+  {
+   "product_id": "product:example-care",
+   "name": "Example Care",
+   "model": "subscription",
+   "model_source": "sales_report",
+   "kpis": {
+    "iap_units": {
+     "value": 1,
+     "previous": 0
+    },
+    "proceeds_usd": {
+     "value": 0,
+     "previous": 0
+    }
+   },
+   "funnel": [
+    {
+     "id": "impressions",
+     "label": "App Store impressions",
+     "value": 404,
+     "status": "partial",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25"
+    },
+    {
+     "id": "product_page_views",
+     "label": "Product page views",
+     "value": 15,
+     "status": "partial",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25"
+    },
+    {
+     "id": "first_time_downloads",
+     "label": "New downloads",
+     "value": 6,
+     "status": "measured",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25",
+     "previous": 6
+    },
+    {
+     "id": "opened_app",
+     "label": "opened_app",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "activation",
+     "label": "activation",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "paywall_views",
+     "label": "paywall_views",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "trials",
+     "label": "trials",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "first_payments",
+     "label": "first_payments",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "renewals",
+     "label": "renewals",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    }
+   ]
+  },
+  {
+   "product_id": "product:example-fishing",
+   "name": "Example Fishing",
+   "model": "free",
+   "model_source": "nothing_sold",
+   "kpis": {
+    "iap_units": {
+     "value": 0,
+     "previous": 0
+    },
+    "proceeds_usd": {
+     "value": 0,
+     "previous": 0
+    }
+   },
+   "funnel": [
+    {
+     "id": "impressions",
+     "label": "App Store impressions",
+     "value": 246,
+     "status": "partial",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25"
+    },
+    {
+     "id": "product_page_views",
+     "label": "Product page views",
+     "value": 5,
+     "status": "partial",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25"
+    },
+    {
+     "id": "first_time_downloads",
+     "label": "New downloads",
+     "value": 1,
+     "status": "measured",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25",
+     "previous": 6
+    },
+    {
+     "id": "opened_app",
+     "label": "opened_app",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "activation",
+     "label": "activation",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "came_back_d7",
+     "label": "came_back_d7",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    }
+   ]
+  },
+  {
+   "product_id": "product:example-scorer",
+   "name": "Example Scorer",
+   "model": "free",
+   "model_source": "nothing_sold",
+   "kpis": {
+    "iap_units": {
+     "value": 0,
+     "previous": 0
+    },
+    "proceeds_usd": {
+     "value": 0,
+     "previous": 0
+    }
+   },
+   "funnel": [
+    {
+     "id": "impressions",
+     "label": "App Store impressions",
+     "value": 913,
+     "status": "partial",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25"
+    },
+    {
+     "id": "product_page_views",
+     "label": "Product page views",
+     "value": 17,
+     "status": "partial",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25"
+    },
+    {
+     "id": "first_time_downloads",
+     "label": "New downloads",
+     "value": 12,
+     "status": "measured",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25",
+     "previous": 13
+    },
+    {
+     "id": "opened_app",
+     "label": "opened_app",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "activation",
+     "label": "activation",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "came_back_d7",
+     "label": "came_back_d7",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    }
+   ]
+  },
+  {
+   "product_id": "product:example-meter",
+   "name": "Example Meter",
+   "model": "free",
+   "model_source": "profile",
+   "kpis": {
+    "iap_units": {
+     "value": 0,
+     "previous": 0
+    },
+    "proceeds_usd": {
+     "value": 0,
+     "previous": 0
+    }
+   },
+   "funnel": [
+    {
+     "id": "impressions",
+     "label": "App Store impressions",
+     "value": 1174,
+     "status": "partial",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25"
+    },
+    {
+     "id": "product_page_views",
+     "label": "Product page views",
+     "value": 46,
+     "status": "partial",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25"
+    },
+    {
+     "id": "first_time_downloads",
+     "label": "New downloads",
+     "value": 34,
+     "status": "measured",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25",
+     "previous": 31
+    },
+    {
+     "id": "opened_app",
+     "label": "opened_app",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "activation",
+     "label": "activation",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "came_back_d7",
+     "label": "came_back_d7",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    }
+   ]
+  },
+  {
+   "product_id": "product:example-sun",
+   "name": "Example Sun",
+   "model": "free",
+   "model_source": "nothing_sold",
+   "kpis": {
+    "iap_units": {
+     "value": 0,
+     "previous": 0
+    },
+    "proceeds_usd": {
+     "value": 0,
+     "previous": 0
+    }
+   },
+   "funnel": [
+    {
+     "id": "impressions",
+     "label": "App Store impressions",
+     "value": 198,
+     "status": "partial",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25"
+    },
+    {
+     "id": "product_page_views",
+     "label": "Product page views",
+     "value": 4,
+     "status": "partial",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25"
+    },
+    {
+     "id": "first_time_downloads",
+     "label": "New downloads",
+     "value": 5,
+     "status": "measured",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25",
+     "previous": 6
+    },
+    {
+     "id": "opened_app",
+     "label": "opened_app",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "activation",
+     "label": "activation",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "came_back_d7",
+     "label": "came_back_d7",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    }
+   ]
+  },
+  {
+   "product_id": "product:example-couples",
+   "name": "Example Couples",
+   "model": "free",
+   "model_source": "nothing_sold",
+   "kpis": {
+    "iap_units": {
+     "value": 0,
+     "previous": null
+    },
+    "proceeds_usd": {
+     "value": 0,
+     "previous": null
+    }
+   },
+   "funnel": [
+    {
+     "id": "impressions",
+     "label": "App Store impressions",
+     "value": 32,
+     "status": "partial",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25"
+    },
+    {
+     "id": "product_page_views",
+     "label": "product_page_views",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "first_time_downloads",
+     "label": "New downloads",
+     "value": 1,
+     "status": "partial",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25"
+    },
+    {
+     "id": "opened_app",
+     "label": "opened_app",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "activation",
+     "label": "activation",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "came_back_d7",
+     "label": "came_back_d7",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    }
+   ]
+  },
+  {
+   "product_id": "product:example-arcade",
+   "name": "Example Arcade",
+   "model": "free",
+   "model_source": "nothing_sold",
+   "kpis": {
+    "iap_units": {
+     "value": 0,
+     "previous": null
+    },
+    "proceeds_usd": {
+     "value": 0,
+     "previous": null
+    }
+   },
+   "funnel": [
+    {
+     "id": "impressions",
+     "label": "App Store impressions",
+     "value": 1365,
+     "status": "partial",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25"
+    },
+    {
+     "id": "product_page_views",
+     "label": "Product page views",
+     "value": 155,
+     "status": "partial",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25"
+    },
+    {
+     "id": "first_time_downloads",
+     "label": "New downloads",
+     "value": 23,
+     "status": "partial",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25"
+    },
+    {
+     "id": "opened_app",
+     "label": "opened_app",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "activation",
+     "label": "activation",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "came_back_d7",
+     "label": "came_back_d7",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    }
+   ]
+  },
+  {
+   "product_id": "product:example-unlaunched",
+   "name": "Example Unlaunched",
+   "model": "free",
+   "model_source": "nothing_sold",
+   "kpis": {
+    "iap_units": {
+     "value": null,
+     "previous": null
+    },
+    "proceeds_usd": {
+     "value": null,
+     "previous": null
+    }
+   },
+   "funnel": [
+    {
+     "id": "impressions",
+     "label": "impressions",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "product_page_views",
+     "label": "product_page_views",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "first_time_downloads",
+     "label": "first_time_downloads",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "opened_app",
+     "label": "opened_app",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "activation",
+     "label": "activation",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "came_back_d7",
+     "label": "came_back_d7",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    }
+   ]
+  },
+  {
+   "product_id": "product:example-mileage",
+   "name": "Example Mileage",
+   "model": "subscription",
+   "model_source": "sales_report",
+   "kpis": {
+    "iap_units": {
+     "value": 0,
+     "previous": 0
+    },
+    "proceeds_usd": {
+     "value": 0,
+     "previous": 0
+    }
+   },
+   "funnel": [
+    {
+     "id": "impressions",
+     "label": "App Store impressions",
+     "value": 118,
+     "status": "partial",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25"
+    },
+    {
+     "id": "product_page_views",
+     "label": "Product page views",
+     "value": 8,
+     "status": "partial",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25"
+    },
+    {
+     "id": "first_time_downloads",
+     "label": "New downloads",
+     "value": 7,
+     "status": "measured",
+     "note": "",
+     "window_start": "2026-10-27",
+     "window_end": "2026-11-25",
+     "previous": 1
+    },
+    {
+     "id": "opened_app",
+     "label": "opened_app",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "activation",
+     "label": "activation",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "paywall_views",
+     "label": "paywall_views",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "trials",
+     "label": "trials",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "first_payments",
+     "label": "first_payments",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    },
+    {
+     "id": "renewals",
+     "label": "renewals",
+     "value": null,
+     "status": "blind",
+     "note": "Lights up later."
+    }
+   ]
+  }
+ ]
+}

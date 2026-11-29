@@ -448,8 +448,8 @@ func validateStoreReport(r StoreReport, growthCat *growthAreaCatalog) error {
 		if !containsString(storeReportDayScopes, s.DayScope) {
 			return fmt.Errorf("capture.series.day_scope %q must be one of %s", s.DayScope, strings.Join(storeReportDayScopes, ", "))
 		}
-		if r.Grain != "day" {
-			return fmt.Errorf("capture.series needs grain day")
+		if r.Grain != "day" && r.Grain != "week" {
+			return fmt.Errorf("capture.series needs grain day or week")
 		}
 		for _, cell := range s.Cells {
 			if !storeReportCellNameRE.MatchString(cell) {

@@ -29,16 +29,18 @@ var growthASCAppRefRE = regexp.MustCompile(`^asc:app:(\d+)$`)
 // pointer, so a field the row does not carry stays unknown instead of
 // becoming zero: an older series has no download kinds, a newer one has them.
 type growthSalesRow struct {
-	Date                 string   `json:"date"`
-	AppleIdentifier      string   `json:"apple_identifier"`
-	DeveloperProceedsUSD *float64 `json:"developer_proceeds_usd"`
-	Units                *float64 `json:"units"`
-	AppUnits             *float64 `json:"app_units"`
-	IAPUnits             *float64 `json:"iap_units"`
-	FirstDownloads       *float64 `json:"first_downloads"`
-	Redownloads          *float64 `json:"redownloads"`
-	Updates              *float64 `json:"updates"`
-	Final                *bool    `json:"final"`
+	Date                 string             `json:"date"`
+	AppleIdentifier      string             `json:"apple_identifier"`
+	DeveloperProceedsUSD *float64           `json:"developer_proceeds_usd"`
+	Units                *float64           `json:"units"`
+	AppUnits             *float64           `json:"app_units"`
+	IAPUnits             *float64           `json:"iap_units"`
+	FirstDownloads       *float64           `json:"first_downloads"`
+	Redownloads          *float64           `json:"redownloads"`
+	Updates              *float64           `json:"updates"`
+	RefundUnits          *float64           `json:"refund_units"`
+	Final                *bool              `json:"final"`
+	ProductTypes         map[string]float64 `json:"product_types"`
 }
 
 // ascSalesDayIndexRow is one day Apple answered for the whole account.
@@ -68,7 +70,20 @@ func growthASCSalesValues(r growthSalesRow) []struct {
 		{growthSalesFirstDownloads, r.FirstDownloads},
 		{"app_store_connect_redownloads", r.Redownloads},
 		{"app_store_connect_updates", r.Updates},
+		{growthRefundsMetric, r.RefundUnits},
 	}
+}
+
+const growthRefundsMetric = "app_store_connect_refund_units"
+
+func growthSoldKind(productType string) string {
+	switch productType {
+	case "IAY":
+		return GrowthModelSubscription
+	case "IA1", "IA9", "IAC":
+		return GrowthModelOneTime
+	}
+	return ""
 }
 
 // growthSalesFirstDownloads is the metric for new downloads in the Sales
@@ -334,6 +349,14 @@ func applyGrowthASCSales(rows []growthSalesRow, ids map[string]map[*growthGroup]
 		var g *growthGroup
 		for only := range ids[r.AppleIdentifier] {
 			g = only
+		}
+		for productType, units := range r.ProductTypes {
+			if kind := growthSoldKind(productType); kind != "" && units > 0 {
+				if g.soldKinds == nil {
+					g.soldKinds = map[string]bool{}
+				}
+				g.soldKinds[kind] = true
+			}
 		}
 		for _, mv := range growthASCSalesValues(r) {
 			if mv.v == nil {

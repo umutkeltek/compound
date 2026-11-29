@@ -23,7 +23,22 @@ var growthASCFunnelCells = []struct{ cell, metric, report string }{
 	{"impressions", "app_store_connect_impressions", "discovery_and_engagement"},
 	{"product_page_views", "app_store_connect_product_page_views", "discovery_and_engagement"},
 	{"first_time_downloads", "app_store_connect_first_time_downloads", "downloads"},
+	{"sessions", growthSessionsMetric, "sessions"},
+	{"app_installs", "app_store_connect_app_installs", "installs_deletions"},
+	{"app_deletions", "app_store_connect_app_deletions", "installs_deletions"},
+	{"subscription_trial_starts", growthTrialStartsMetric, "subscription_events"},
+	{"subscription_paid_starts", growthPaidStartsMetric, "subscription_events"},
+	{"subscription_renewals", growthRenewalsMetric, "subscription_events"},
+	{"subscription_churn", "app_store_connect_subscription_churn", "subscription_events"},
+	{"subscription_active", "app_store_connect_subscription_active", "subscription_state"},
 }
+
+const (
+	growthSessionsMetric    = "app_store_connect_sessions"
+	growthTrialStartsMetric = "app_store_connect_subscription_trial_starts"
+	growthPaidStartsMetric  = "app_store_connect_subscription_paid_starts"
+	growthRenewalsMetric    = "app_store_connect_subscription_renewals"
+)
 
 // growthASCFunnelPoint is one observed analytics cell. A point with no metric
 // only says the series has a row for the app that day.

@@ -182,7 +182,9 @@ func TestASCFunnelV2MatchesSharedProducerSchema(t *testing.T) {
 	if shared.SchemaVersion != ascFunnelRowSchemaV2 {
 		t.Fatal("producer/consumer schema drift")
 	}
-	for _, metric := range []string{"impressions", "product_page_views", "first_time_downloads", "proceeds_usd"} {
+	for _, metric := range []string{"impressions", "product_page_views", "first_time_downloads", "proceeds_usd",
+		"sessions", "app_installs", "app_deletions", "subscription_events", "subscription_trial_starts",
+		"subscription_paid_starts", "subscription_renewals", "subscription_churn", "subscription_active"} {
 		contract, err := ascFunnelMetric(metric)
 		if err != nil {
 			t.Fatal(err)

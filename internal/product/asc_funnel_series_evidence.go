@@ -21,6 +21,15 @@ type ascFunnelSeriesRow struct {
 	ProductPageViews   *float64                           `json:"product_page_views"`
 	FirstTimeDownloads *float64                           `json:"first_time_downloads"`
 	ProceedsUSD        *float64                           `json:"proceeds_usd"`
+	Sessions           *float64                           `json:"sessions"`
+	AppInstalls        *float64                           `json:"app_installs"`
+	AppDeletions       *float64                           `json:"app_deletions"`
+	SubscriptionEvents *float64                           `json:"subscription_events"`
+	TrialStarts        *float64                           `json:"subscription_trial_starts"`
+	PaidStarts         *float64                           `json:"subscription_paid_starts"`
+	Renewals           *float64                           `json:"subscription_renewals"`
+	Churn              *float64                           `json:"subscription_churn"`
+	ActiveSubscription *float64                           `json:"subscription_active"`
 	MetricEvidence     map[string]ascFunnelMetricEvidence `json:"metric_evidence"`
 	SourceReports      map[string]ascFunnelReportEvidence `json:"source_reports"`
 }
@@ -68,6 +77,24 @@ func ascFunnelMetric(metric string) (ascFunnelMetricContract, error) {
 		return ascFunnelMetricContract{"published_first_time_download_counts", "app_downloads", "App Downloads", false, func(r ascFunnelSeriesRow) *float64 { return r.FirstTimeDownloads }}, nil
 	case "proceeds_usd":
 		return ascFunnelMetricContract{"published_proceeds_usd", "app_store_purchases", "App Store Purchases", true, func(r ascFunnelSeriesRow) *float64 { return r.ProceedsUSD }}, nil
+	case "sessions":
+		return ascFunnelMetricContract{"published_session_counts", "app_sessions", "App Sessions", false, func(r ascFunnelSeriesRow) *float64 { return r.Sessions }}, nil
+	case "app_installs":
+		return ascFunnelMetricContract{"published_install_counts", "app_store_installation_and_deletion", "App Store Installation and Deletion", false, func(r ascFunnelSeriesRow) *float64 { return r.AppInstalls }}, nil
+	case "app_deletions":
+		return ascFunnelMetricContract{"published_deletion_counts", "app_store_installation_and_deletion", "App Store Installation and Deletion", false, func(r ascFunnelSeriesRow) *float64 { return r.AppDeletions }}, nil
+	case "subscription_events":
+		return ascFunnelMetricContract{"published_subscription_event_counts", "app_store_subscription_event_report", "App Store Subscription Event Report", false, func(r ascFunnelSeriesRow) *float64 { return r.SubscriptionEvents }}, nil
+	case "subscription_trial_starts":
+		return ascFunnelMetricContract{"published_subscription_trial_start_counts", "app_store_subscription_event_report", "App Store Subscription Event Report", false, func(r ascFunnelSeriesRow) *float64 { return r.TrialStarts }}, nil
+	case "subscription_paid_starts":
+		return ascFunnelMetricContract{"published_subscription_paid_start_counts", "app_store_subscription_event_report", "App Store Subscription Event Report", false, func(r ascFunnelSeriesRow) *float64 { return r.PaidStarts }}, nil
+	case "subscription_renewals":
+		return ascFunnelMetricContract{"published_subscription_renewal_counts", "app_store_subscription_event_report", "App Store Subscription Event Report", false, func(r ascFunnelSeriesRow) *float64 { return r.Renewals }}, nil
+	case "subscription_churn":
+		return ascFunnelMetricContract{"published_subscription_churn_counts", "app_store_subscription_event_report", "App Store Subscription Event Report", false, func(r ascFunnelSeriesRow) *float64 { return r.Churn }}, nil
+	case "subscription_active":
+		return ascFunnelMetricContract{"published_active_subscription_counts", "app_store_subscription_state_report", "App Store Subscription State Report", false, func(r ascFunnelSeriesRow) *float64 { return r.ActiveSubscription }}, nil
 	case "product_page_conversion_rate", "app_store_product_page_conversion", "conversion_rate":
 		return ascFunnelMetricContract{}, fmt.Errorf("ASC funnel conversion rejected: unmatched download and product-page populations")
 	case "":

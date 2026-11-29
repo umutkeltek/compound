@@ -512,7 +512,7 @@ func TestGrowthValidateRejectsBrokenShape(t *testing.T) {
 	raw, _ := json.Marshal(g)
 	var m Growth
 	_ = json.Unmarshal(raw, &m)
-	if len(m.Areas) < 25 || len(m.Groups) != 12 || len(m.Apps[0].Funnel) != 7 {
+	if len(m.Areas) < 25 || len(m.Groups) != 12 || len(m.Apps[0].Funnel) != len(growthModelSteps[m.Apps[0].Model]) {
 		t.Fatalf("catalog shape wrong: %d areas, %d groups", len(m.Areas), len(m.Groups))
 	}
 	cases := map[string]func(*Growth){

@@ -134,9 +134,11 @@ type GrowthFunnelStage struct {
 	// so stages compare with each other and with the tiles. Both are empty
 	// when Value is one reading on AsOf; DaysReported counts the window's
 	// days that had a value.
-	WindowStart  string `json:"window_start,omitempty"`
-	WindowEnd    string `json:"window_end,omitempty"`
-	DaysReported int    `json:"days_reported,omitempty"`
+	WindowStart  string   `json:"window_start,omitempty"`
+	WindowEnd    string   `json:"window_end,omitempty"`
+	DaysReported int      `json:"days_reported,omitempty"`
+	Previous     *float64 `json:"previous,omitempty"`
+	Sample       bool     `json:"sample,omitempty"`
 }
 
 type GrowthEvidence struct {
@@ -197,20 +199,22 @@ type GrowthNextMove struct {
 }
 
 type GrowthApp struct {
-	ProductID  string                   `json:"product_id"`
-	Name       string                   `json:"name"`
-	Aliases    []string                 `json:"aliases"`
-	Kind       string                   `json:"kind"`
-	Essence    *GrowthEssence           `json:"essence"`
-	Profile    GrowthProfile            `json:"profile"`
-	Freshness  GrowthFreshness          `json:"freshness"`
-	Kpis       map[string]GrowthKpi     `json:"kpis"`
-	Series     map[string][]GrowthPoint `json:"series"`
-	Funnel     []GrowthFunnelStage      `json:"funnel"`
-	Audit      []GrowthAudit            `json:"audit"`
-	Coverage   GrowthCoverage           `json:"coverage"`
-	Hypotheses GrowthHypotheses         `json:"hypotheses"`
-	NextMoves  []GrowthNextMove         `json:"next_moves"`
+	ProductID   string                   `json:"product_id"`
+	Name        string                   `json:"name"`
+	Aliases     []string                 `json:"aliases"`
+	Kind        string                   `json:"kind"`
+	Essence     *GrowthEssence           `json:"essence"`
+	Profile     GrowthProfile            `json:"profile"`
+	Freshness   GrowthFreshness          `json:"freshness"`
+	Kpis        map[string]GrowthKpi     `json:"kpis"`
+	Series      map[string][]GrowthPoint `json:"series"`
+	Model       string                   `json:"model"`
+	ModelSource string                   `json:"model_source"`
+	Funnel      []GrowthFunnelStage      `json:"funnel"`
+	Audit       []GrowthAudit            `json:"audit"`
+	Coverage    GrowthCoverage           `json:"coverage"`
+	Hypotheses  GrowthHypotheses         `json:"hypotheses"`
+	NextMoves   []GrowthNextMove         `json:"next_moves"`
 	// Reports is the store report coverage for the app's linked store app
 	// ids, from the fast path only (file names and the two series).
 	Reports GrowthAppReports `json:"reports"`
@@ -253,6 +257,7 @@ type Growth struct {
 	Areas         []GrowthArea        `json:"areas"`
 	Portfolio     GrowthPortfolio     `json:"portfolio"`
 	Apps          []GrowthApp         `json:"apps"`
+	FunnelBoard   *GrowthFunnelBoard  `json:"funnel_board"`
 }
 
 // GrowthKpiKeys lists the KPI keys in contract order. "units" is new
@@ -262,7 +267,12 @@ type Growth struct {
 var GrowthKpiKeys = []string{"proceeds_usd", "units", "first_time_downloads", "web_clicks", "web_impressions", "ad_spend_usd", "ad_conversions", "ad_cpa_usd", "iap_units", "updates", "redownloads"}
 
 // GrowthSeriesKeys lists the series keys in contract order.
-var GrowthSeriesKeys = []string{"proceeds_usd", "units", "web_clicks", "ad_spend_usd", "ad_conversions"}
+var GrowthSeriesKeys = []string{"proceeds_usd", "units", "web_clicks", "ad_spend_usd", "ad_conversions", "impressions", "product_page_views"}
+
+var growthSeriesOnlyMetric = map[string]string{
+	"impressions":        "app_store_connect_impressions",
+	"product_page_views": "app_store_connect_product_page_views",
+}
 
 var growthKpiUnit = map[string]string{
 	"proceeds_usd": "usd", "units": "count", "first_time_downloads": "count", "web_clicks": "count",
@@ -389,6 +399,11 @@ type growthGroup struct {
 	reviews   []Review
 	issues    int
 	canonical string
+
+	soldKinds        map[string]bool
+	funnelApp        *appFunnelApp
+	funnelCohorts    []appFunnelCohort
+	noEventsByDesign bool
 }
 
 var (
@@ -584,6 +599,16 @@ func loadGrowthWorld(homePath string, opts GrowthOptions) (*growthWorld, error) 
 		return nil, err
 	}
 	applyGrowthASCFunnel(ascFunnel, ascAppIDs, asOfStr)
+	funnelData, err := loadAppFunnel(homePath)
+	if err != nil {
+		return nil, err
+	}
+	applyAppFunnel(funnelData, ascAppIDs, asOfStr)
+	appsMap, err := loadStoreAppsMap(homePath)
+	if err != nil {
+		return nil, err
+	}
+	applyStoreAppsMapEvents(appsMap, ascAppIDs)
 
 	adImports, err := LoadAdsImports(homePath)
 	if err != nil {
@@ -688,7 +713,7 @@ func (w *growthWorld) build(opts GrowthOptions) Growth {
 	}
 	var apps []ranked
 	portfolioDaily := map[string]map[string]float64{}
-	portfolioMetrics := []string{growthAdsUnconverted}
+	portfolioMetrics := []string{growthAdsUnconverted, growthSeriesOnlyMetric["impressions"], growthSeriesOnlyMetric["product_page_views"]}
 	for _, key := range GrowthKpiKeys {
 		if metric, ok := growthKpiMetric[key]; ok {
 			portfolioMetrics = append(portfolioMetrics, metric)
@@ -740,6 +765,8 @@ func (w *growthWorld) build(opts GrowthOptions) Growth {
 	out.Portfolio.AppCount = len(out.Apps)
 	out.Portfolio.Totals = ctx.kpis(portfolioDaily)
 	out.Portfolio.Series = ctx.series(portfolioDaily)
+	_, boardFrom, boardTo := ctx.funnelWindow()
+	out.FunnelBoard = buildGrowthFunnelBoard(out.Apps, boardFrom, boardTo, opts.WindowDays)
 	return out
 }
 
@@ -943,6 +970,7 @@ type growthFacts struct {
 	salesStale   bool
 	kind         string
 	areaStatus   map[string]string
+	freeByDesign bool
 }
 
 func (c growthCtx) day(offset int) string { return growthDayStr(c.opts.AsOf.AddDate(0, 0, -offset)) }
@@ -1064,7 +1092,11 @@ func (c growthCtx) kpis(daily map[string]map[string]float64) map[string]GrowthKp
 func (c growthCtx) series(daily map[string]map[string]float64) map[string][]GrowthPoint {
 	out := map[string][]GrowthPoint{}
 	for _, key := range GrowthSeriesKeys {
-		m := daily[growthKpiMetric[key]]
+		metric, ok := growthKpiMetric[key]
+		if !ok {
+			metric = growthSeriesOnlyMetric[key]
+		}
+		m := daily[metric]
 		pts := make([]GrowthPoint, 0, c.opts.SeriesDays)
 		for off := c.opts.SeriesDays - 1; off >= 0; off-- {
 			d := c.day(off)
@@ -1341,6 +1373,8 @@ func (c growthCtx) buildApp(g *growthGroup) (GrowthApp, growthFacts) {
 		facts.salesStale = c.age(facts.salesLatest) > c.opts.StaleDays
 	}
 
+	money := c.moneyModel(g, profile)
+	app.Model, app.ModelSource, facts.freeByDesign = money.model, money.source, money.freeByDesign
 	app.Funnel = c.funnel(g, profile)
 	open, reviewed := 0, map[string]bool{}
 	for _, h := range g.hyps {
@@ -1429,6 +1463,7 @@ type growthFunnelRead struct {
 	date   string // newest day behind v
 	days   int    // days summed; 0 for a single reading
 	metric string // the metric summed, for its feed's report day
+	sample bool
 }
 
 // funnelWindow returns how many days before as-of the funnel window ends and
@@ -1464,127 +1499,6 @@ const (
 	growthSalesDownloadsNote     = "Counted by the Sales report (exact)."
 	growthAnalyticsDownloadsNote = "Counted by App Store analytics (noised; the Sales report has no download kinds for this app)."
 )
-
-// funnel builds the seven stages. App Store impressions, product page views,
-// downloads and purchases are totals over one window, the store KPIs' window,
-// so each stage can be compared with the next and with the tiles; a stage
-// whose window has no data shows its newest reading instead and says so.
-// Activation, paywall views and renewals come from product usage events that
-// may be rates or running counts, so they stay one reading: summing them could
-// change what the number means.
-func (c growthCtx) funnel(g *growthGroup, profile GrowthProfile) []GrowthFunnelStage {
-	type def struct {
-		id, label string
-		storeOnly bool
-		// fetch returns the number, the label and the noun that name what it
-		// counts, and a sentence on its source; ok is false when nothing does.
-		fetch func() (r growthFunnelRead, label, noun, source string, ok bool)
-	}
-	first := func(reads ...func() (growthFunnelRead, bool)) (growthFunnelRead, bool) {
-		for _, read := range reads {
-			if r, ok := read(); ok {
-				return r, true
-			}
-		}
-		return growthFunnelRead{}, false
-	}
-	total := func(metric string) func() (growthFunnelRead, bool) {
-		return func() (growthFunnelRead, bool) { return c.funnelTotal(g, metric) }
-	}
-	reading := func(globs ...string) func() (growthFunnelRead, bool) {
-		return func() (growthFunnelRead, bool) { return c.funnelReading(g, globs...) }
-	}
-	plain := func(label, noun string, reads ...func() (growthFunnelRead, bool)) func() (growthFunnelRead, string, string, string, bool) {
-		return func() (growthFunnelRead, string, string, string, bool) {
-			r, ok := first(reads...)
-			return r, label, noun, "", ok
-		}
-	}
-	defs := []def{
-		{"impressions", "App Store impressions", true, plain("App Store impressions", "impressions",
-			total("app_store_connect_impressions"), reading("app_store_connect_impressions"), reading("app.impressions"))},
-		{"product_page_views", "Product page views", true, plain("Product page views", "product page views",
-			total("app_store_connect_product_page_views"), reading("app_store_connect_product_page_views"))},
-		{"first_time_downloads", "First-time downloads", true, func() (growthFunnelRead, string, string, string, bool) {
-			// The Sales report counts every new download exactly (the units
-			// KPI); analytics adds noise. Use Sales where it has the number,
-			// and name the stage after what it counts.
-			if r, ok := first(total(growthSalesFirstDownloads), reading(growthSalesFirstDownloads)); ok {
-				return r, "New downloads", "new downloads", growthSalesDownloadsNote, true
-			}
-			r, ok := first(total("app_store_connect_first_time_downloads"), reading("app_store_connect_first_time_downloads"), reading("app.downloads_first_time"))
-			return r, "First-time downloads", "first-time downloads", growthAnalyticsDownloadsNote, ok
-		}},
-		{"activation", "Activation", false, plain("Activation", "activations", reading("posthog_*activation*", "posthog_*onboarding*"))},
-		{"paywall_views", "Paywall views", true, plain("Paywall views", "paywall views", reading("posthog_*paywall*"))},
-		{"purchases", "Purchases", false, plain("Purchases", "purchases",
-			total("app_store_connect_iap_units"), reading("app_store_connect_iap_units"),
-			total("app_store_connect_app_units"), reading("app_store_connect_app_units"))},
-		{"renewals", "Renewals", true, plain("Renewals", "renewals", reading("posthog_*renew*", "app_store_connect_*renew*"))},
-	}
-	_, from, to := c.funnelWindow()
-	out := make([]GrowthFunnelStage, 0, len(defs))
-	for _, d := range defs {
-		st := GrowthFunnelStage{ID: d.id, Label: d.label}
-		if d.storeOnly && !profile.isStoreApp() {
-			st.Status = GrowthNotApplicable
-			st.Note = "Does not apply: this product is not sold in an app store."
-			out = append(out, st)
-			continue
-		}
-		r, label, noun, source, ok := d.fetch()
-		if !ok {
-			st.Status = GrowthBlind
-			st.Note = "Nothing measures this stage today."
-			if d.id == "purchases" {
-				if len(g.daily["app_store_connect_units"]) > 0 || len(g.ranges["app_store_connect_units"]) > 0 {
-					st.Note = "Units are tracked, but purchases are not separated from free downloads."
-				}
-			}
-			out = append(out, st)
-			continue
-		}
-		st.Label = label
-		st.Value, st.AsOf = growthPtr(r.v), r.date
-		count := growthCount(r.v, strings.TrimSuffix(noun, "s"), noun)
-		// A total is stale when its feed stopped covering the app, not when
-		// the feed published no value lately (see growthGroup.reported).
-		fresh := r.date
-		if rep := g.reported[r.metric]; r.metric != "" && rep > fresh {
-			fresh = rep
-		}
-		age := c.age(fresh)
-		switch {
-		case r.days > 0:
-			st.WindowStart, st.WindowEnd, st.DaysReported = from, to, r.days
-			switch {
-			case age > c.opts.StaleDays:
-				st.Status = GrowthStale
-				st.Note = fmt.Sprintf("%s from %s to %s, but the newest data is from %s, %s ago.", count, from, to, r.date, growthDays(c.age(r.date)))
-			case r.days < c.opts.WindowDays:
-				// A day without a value adds nothing to the sum, and Apple
-				// leaves small daily analytics values out, so the total is a
-				// lower bound and a later stage can exceed it.
-				st.Status = GrowthPartial
-				st.Note = fmt.Sprintf("At least %s from %s to %s: only %d of %s have data, so the true total may be higher.", count, from, to, r.days, growthDays(c.opts.WindowDays))
-			default:
-				st.Status = GrowthMeasured
-				st.Note = fmt.Sprintf("%s from %s to %s (%d of %s reported).", count, from, to, r.days, growthDays(c.opts.WindowDays))
-			}
-		case age > c.opts.StaleDays:
-			st.Status = GrowthStale
-			st.Note = fmt.Sprintf("Last reading was %s on %s, %s ago.", count, r.date, growthDays(age))
-		default:
-			st.Status = GrowthMeasured
-			st.Note = fmt.Sprintf("%s, one reading on %s, not a total over %s to %s.", count, r.date, from, to)
-		}
-		if source != "" {
-			st.Note += " " + source
-		}
-		out = append(out, st)
-	}
-	return out
-}
 
 // ---------------------------------------------------------------------------
 // audit
@@ -1672,9 +1586,9 @@ func (c growthCtx) evalMetrics(g *growthGroup, app GrowthApp, spec growthAreaSpe
 		status, missing = growthFeedback(g, c, &a)
 	case "funnel":
 		switch {
-		case funnelFresh >= 5:
+		case funnelFresh >= len(app.Funnel)-2:
 		case funnelAny >= 2:
-			status, missing = GrowthPartial, fmt.Sprintf("Only %d of 7 funnel stages are fresh. Instrument the missing stages.", funnelFresh)
+			status, missing = GrowthPartial, fmt.Sprintf("Only %d of %d funnel stages are fresh. Instrument the missing stages.", funnelFresh, len(app.Funnel))
 		default:
 			status = GrowthBlind
 		}
@@ -1972,7 +1886,7 @@ func (c growthCtx) summary(g *growthGroup, spec growthAreaSpec, status, missing 
 				fresh++
 			}
 		}
-		s = fmt.Sprintf("%d of 7 funnel stages have fresh data.", fresh)
+		s = fmt.Sprintf("%d of %d funnel stages have fresh data.", fresh, len(app.Funnel))
 		if status == GrowthPartial {
 			s += " Instrument the missing stages."
 		}
@@ -2192,8 +2106,8 @@ func (g Growth) Validate() error {
 				return fmt.Errorf("app %s area %s status %q invalid", app.ProductID, a.AreaID, a.Status)
 			}
 		}
-		if len(app.Funnel) != 7 {
-			return fmt.Errorf("app %s funnel has %d stages, want 7", app.ProductID, len(app.Funnel))
+		if want := growthModelSteps[app.Model]; len(want) == 0 || len(app.Funnel) != len(want) {
+			return fmt.Errorf("app %s funnel has %d stages, want the %d of money model %q", app.ProductID, len(app.Funnel), len(want), app.Model)
 		}
 		for _, f := range app.Funnel {
 			if !growthFunnelStatuses[f.Status] {

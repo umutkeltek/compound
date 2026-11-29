@@ -256,7 +256,7 @@ func TestStoreReportsCoverageStates(t *testing.T) {
 	if fin := storeCov(t, app, "asc_finance_financial_monthly"); fin.State != StoreReportFresh || fin.NewestDay != "2027-01" || !containsString(fin.NotFinalDays, "2027-02") {
 		t.Fatalf("finance = %+v, want fresh through 2027-01 with 2027-02 not final", fin)
 	}
-	if sub := storeCov(t, app, "asc_subscription_daily"); sub.State != StoreReportNotCaptured || sub.Scope != "none" {
+	if sub := storeCov(t, app, "asc_subscriber_daily"); sub.State != StoreReportNotCaptured || sub.Scope != "none" {
 		t.Fatalf("uncaptured report = %+v", sub)
 	}
 	if de := storeCov(t, app, "asc_analytics_discovery_engagement"); de.State != StoreReportFresh || de.NewestDay != growthDay(4) {
