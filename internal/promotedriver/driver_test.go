@@ -2035,3 +2035,34 @@ func TestJournalOfAllLegacyShapesLoadsAndRuns(t *testing.T) {
 		t.Fatalf("new pass did not run: %+v", report)
 	}
 }
+
+func TestExplicitRecoveryAcceptsOwnCandidateProgress(t *testing.T) {
+	for _, failureStage := range []string{stageOperationRecorded, stageFinalizationRecorded} {
+		t.Run(failureStage, func(t *testing.T) {
+			home := t.TempDir()
+			seedCandidate(t, home, "cand_recover_own", mem.Candidate{
+				Entity: "example", Predicate: "runtime", Object: "go", PromotionBasis: candidates.BasisRuntimeProof,
+			})
+			previous := receiptAppender
+			t.Cleanup(func() { receiptAppender = previous })
+			receiptAppender = func(homePath string, report Report) error {
+				if report.Stage == failureStage {
+					return os.ErrPermission
+				}
+				return appendReceipt(homePath, report)
+			}
+			first, err := Run(home, Options{Apply: true}, testNow)
+			receiptAppender = previous
+			if err == nil || first.Stage != stageRecoveryRequired {
+				t.Fatalf("interrupted pass = %s, %v", first.Stage, err)
+			}
+			second, err := Run(home, Options{Apply: true, Recover: true}, testNow.Add(time.Minute))
+			if err != nil || second.Stage != stageCommitted || second.PassID != first.PassID {
+				t.Fatalf("explicit replay = %s/%s, %v", second.Stage, second.PassID, err)
+			}
+			if len(second.OperationResults) != 1 || second.OperationResults[0].CandidateState != "promoted" {
+				t.Fatalf("explicit replay did not keep its promotion: %+v", second.OperationResults)
+			}
+		})
+	}
+}

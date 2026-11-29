@@ -11,9 +11,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"compound/internal/candidates"
@@ -161,14 +163,32 @@ func (s *Store) RecordNoPromote(d NoPromoteDecision, now time.Time) (NoPromoteDe
 	if err := validateNoPromote(d, now); err != nil {
 		return d, false, err
 	}
-	existing, ok, err := s.ActiveNoPromote(d.CandidateRef, now)
+	path := s.noPromoteLog()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return d, false, err
+	}
+	ledger, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o644)
+	if err != nil {
+		return d, false, err
+	}
+	defer ledger.Close()
+	if err := syscall.Flock(int(ledger.Fd()), syscall.LOCK_EX); err != nil {
+		return d, false, err
+	}
+	existing, ok, err := activeNoPromote(ledger, d.CandidateRef, now)
 	if err != nil {
 		return d, false, err
 	}
 	if ok {
 		return existing, false, nil
 	}
-	return d, true, appendJSONL(s.noPromoteLog(), &d)
+	if err := json.NewEncoder(ledger).Encode(&d); err != nil {
+		return d, false, err
+	}
+	if err := ledger.Sync(); err != nil {
+		return d, false, err
+	}
+	return d, true, nil
 }
 
 // ActiveNoPromote returns an active no-promote decision for candidateRef.
@@ -181,6 +201,13 @@ func (s *Store) ActiveNoPromote(candidateRef string, now time.Time) (NoPromoteDe
 		return NoPromoteDecision{}, false, err
 	}
 	defer file.Close()
+	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_SH); err != nil {
+		return NoPromoteDecision{}, false, err
+	}
+	return activeNoPromote(file, candidateRef, now)
+}
+
+func activeNoPromote(file io.Reader, candidateRef string, now time.Time) (NoPromoteDecision, bool, error) {
 	scanner := bufio.NewScanner(file)
 	for scanner.Scan() {
 		var d NoPromoteDecision

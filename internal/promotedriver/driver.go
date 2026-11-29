@@ -1354,19 +1354,6 @@ type passRecoveryError struct{ err error }
 func (e passRecoveryError) Error() string { return "recovery_required: " + e.err.Error() }
 func (e passRecoveryError) Unwrap() error { return e.err }
 
-// runRecover handles the --recover door: it loads any active frozen pass
-// and either completes it (every recorded target still matches the live
-// inbox) or abandons it (a target drifted, the next pass plans fresh).
-// The door is fail-closed: a target mid-replacement (a candidate publication
-// staging file present, or the live file's digest/state changed without
-// the planner's signal) refuses to abandon and surfaces an explicit error
-// the operator can investigate.
-//
-// The implementation shares `runFrozenPass` for the success branch (so
-// the recovered pass produces the same per-operation receipts as an
-// uninterrupted replay would). For the abandonment branch it writes a
-// single `abandoned` terminal frame under the same pass id and returns
-// without applying any of the recorded operations.
 func runRecover(homePath string, opts Options, now time.Time, report Report) (Report, error) {
 	release, locked, err := acquireSingleFlight(homePath)
 	if err != nil {
@@ -1406,17 +1393,11 @@ func runRecover(homePath string, opts Options, now time.Time, report Report) (Re
 	opts.passID = report.PassID
 	opts.WorkID = report.Intent.WorkID
 
-	// Fail-closed gate: every target's live state must still match what the
-	// frozen plan recorded. Any drift means the planner's view diverged
-	// from reality (sometimes legitimately, e.g. an operator adjudicated
-	// the candidate by hand) — abandonment is the safer default than a
-	// partial replay that would either revive an already-decided
-	// candidate or apply a verdict the operator never approved.
 	intent, err := clonePassIntent(*report.Intent)
 	if err != nil {
 		return report, fmt.Errorf("clone frozen pass intent: %w", err)
 	}
-	drift, driftErr := detectFrozenTargetDrift(homePath, store, intent)
+	drift, driftErr := detectFrozenTargetDrift(homePath, intent, recordedResults)
 	if driftErr != nil {
 		return report, fmt.Errorf("detect frozen target drift: %w", driftErr)
 	}
@@ -1425,32 +1406,24 @@ func runRecover(homePath string, opts Options, now time.Time, report Report) (Re
 		abortReport.Stage = stageAbandoned
 		abortReport.FinishedAt = rfc3339(now)
 		abortReport.Error = drift.Reason
+		abortReport.ReceiptPath = filepath.Join(homePath, stateDirName, receiptFileName)
 		if err := receiptAppender(homePath, abortReport); err != nil {
 			return abortReport, fmt.Errorf("journal abandoned frame: %w", err)
 		}
-		abortReport.ReceiptPath = filepath.Join(homePath, stateDirName, receiptFileName)
 		return abortReport, nil
 	}
 
-	// Live targets match the frozen plan exactly. Replay through the same
-	// code path an uninterrupted pass would have used.
 	replayErr := runFrozenPass(homePath, store, recordedResults, now, &report)
 	report.FinishedAt = rfc3339(now)
-	report.Stage = stageCommitted
+	report.Stage = terminalStageForError(replayErr)
 	if replayErr != nil {
-		var partial partialPassError
-		if errors.As(replayErr, &partial) {
-			report.Stage = stagePartial
-		} else {
-			// runFrozenPass returns passRecoveryError only when the inner
-			// MutateCandidateIfDigests rejects an operation. Post-fix the
-			// content-based compare eliminates that path; if it ever
-			// fires the recovery door cannot rescue us, so we surface the
-			// error and let the operator investigate.
+		var recovery passRecoveryError
+		if errors.As(replayErr, &recovery) {
 			report.Stage = stageRecoveryRequired
 		}
 		report.Error = replayErr.Error()
 	}
+	report.ReceiptPath = filepath.Join(homePath, stateDirName, receiptFileName)
 	if err := receiptAppender(homePath, report); err != nil {
 		report.Stage = stageRecoveryRequired
 		report.Error = fmt.Sprintf("terminal receipt unavailable after recovery stage %s: %v", terminalStageForError(replayErr), err)
@@ -1460,7 +1433,6 @@ func runRecover(homePath string, opts Options, now time.Time, report Report) (Re
 		}
 		return report, fmt.Errorf("terminal receipt unavailable; recovery marker persisted: %w", err)
 	}
-	report.ReceiptPath = filepath.Join(homePath, stateDirName, receiptFileName)
 	if replayErr != nil {
 		return report, replayErr
 	}
@@ -1474,19 +1446,7 @@ type frozenDriftReason struct {
 	Reason string
 }
 
-// detectFrozenTargetDrift re-validates every Operation in intent against
-// the live inbox and mem store, returning the first drift it observes.
-// Empty return (`nil, nil`) means the frozen plan can be replayed
-// verbatim; a non-nil Reason names the offending operation and the
-// observed state. The check mirrors the per-operation preconditions
-// AdjudicateFrozen would face on each apply: target BodyDigest+State and,
-// for promotions, the current-claim signature.
-//
-// Mid-replacement detection: if any target has a candidate publication
-// staging file present (`<id>.json.<tmp>` in the inbox dir), the inbox
-// reader treats that as an in-flight publish and reports drift rather
-// than letting --recover silently usurp it.
-func detectFrozenTargetDrift(homePath string, store *mem.Store, intent PassIntent) (*frozenDriftReason, error) {
+func detectFrozenTargetDrift(homePath string, intent PassIntent, recorded map[string]PassOperationResult) (*frozenDriftReason, error) {
 	for _, op := range intent.Operations {
 		path := filepath.Join(homePath, candidates.InboxDir(candidates.Memory), op.Target.ID+".json")
 		if entries, err := os.ReadDir(filepath.Dir(path)); err == nil {
@@ -1518,18 +1478,21 @@ func detectFrozenTargetDrift(homePath string, store *mem.Store, intent PassInten
 		}
 		sum := sha256.Sum256(body)
 		liveDigest := "sha256:" + hex.EncodeToString(sum[:])
-		if liveDigest != op.Target.BodyDigest {
-			return &frozenDriftReason{Reason: fmt.Sprintf("operation %s drift: candidate %s body changed (recorded digest %s, live digest %s)", op.Key, op.Target.ID, op.Target.BodyDigest, liveDigest)}, nil
+		var live struct {
+			State                    string `json:"state"`
+			AdjudicationOperationKey string `json:"adjudication_operation_key"`
 		}
-		var lite struct {
-			State string `json:"state"`
-		}
-		if err := json.Unmarshal(body, &lite); err != nil {
+		if err := json.Unmarshal(body, &live); err != nil {
 			return nil, fmt.Errorf("decode candidate %s: %w", op.Target.ID, err)
 		}
-		if lite.State != op.Target.State {
-			return &frozenDriftReason{Reason: fmt.Sprintf("operation %s drift: candidate %s state changed (recorded %s, live %s)", op.Key, op.Target.ID, op.Target.State, lite.State)}, nil
+		if result, ok := recorded[op.Key]; ok {
+			if result.AfterDigest == liveDigest && result.CandidateState == live.State {
+				continue
+			}
+		} else if live.AdjudicationOperationKey == op.Key || (liveDigest == op.Target.BodyDigest && live.State == op.Target.State) {
+			continue
 		}
+		return &frozenDriftReason{Reason: fmt.Sprintf("operation %s drift: candidate %s body or state changed (recorded preimage %s/%s, observed %s/%s)", op.Key, op.Target.ID, op.Target.BodyDigest, op.Target.State, liveDigest, live.State)}, nil
 	}
 	return nil, nil
 }

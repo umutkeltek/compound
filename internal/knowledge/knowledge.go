@@ -28,6 +28,7 @@ const (
 	ExtractionRequestSchemaVersion = "compound.knowledge_extraction_request.v0.1"
 	maxEvidenceQuoteChars          = 4000
 	ExtractionStatePending         = "pending"
+	ExtractionStateRunning         = "running"
 	ExtractionStateDone            = "done"
 	ExtractionStateError           = "error"
 )
@@ -177,8 +178,8 @@ func (r ExtractionRequest) Validate() error {
 			return fmt.Errorf("completed_at must be RFC3339: %w", err)
 		}
 	}
-	if !oneOf(r.State, []string{ExtractionStatePending, ExtractionStateDone, ExtractionStateError}) {
-		return fmt.Errorf("state must be one of [%s %s %s], got %q", ExtractionStatePending, ExtractionStateDone, ExtractionStateError, r.State)
+	if !oneOf(r.State, []string{ExtractionStatePending, ExtractionStateRunning, ExtractionStateDone, ExtractionStateError}) {
+		return fmt.Errorf("unknown extraction request state %q", r.State)
 	}
 	return nil
 }
@@ -513,46 +514,34 @@ func Extract(homePath string, store *mem.Store, opts ExtractOptions, now time.Ti
 		if !opts.Pending && !matchesExtractionItem(req, opts.ItemID) {
 			continue
 		}
-		if opts.Pending && req.State != ExtractionStatePending {
+		if opts.Pending && req.State != ExtractionStatePending && req.State != ExtractionStateRunning {
 			report.Skipped++
 			continue
 		}
-		if req.State == ExtractionStateDone && len(req.CandidateIDs) > 0 {
-			report.Skipped++
-			report.CandidateIDs = append(report.CandidateIDs, req.CandidateIDs...)
-			report.ExtractionIDs = append(report.ExtractionIDs, req.ID)
-			continue
-		}
-		// Limit bounds the batch: stop once we have attempted Limit in-scope
-		// items this run (a failed attempt still consumes the bound so a poison
-		// item cannot make a bounded batch process an unbounded tail).
 		if opts.Limit > 0 && attempted >= opts.Limit {
 			break
 		}
-		attempted++
-		candidateIDs, route, err := extractOne(homePath, store, &req, opts, now)
+		latest, ran, err := processExtractionRequest(homePath, store, req.ID, opts, now)
 		if err != nil {
-			// Fail soft per item: one bad model response must not strand the
-			// remaining pending items (same lesson as panel apply). Failed
-			// items keep state=error and stay retryable via --item.
-			req.State = ExtractionStateError
-			req.Error = err.Error()
-			_ = writeExtractionRequestFile(homePath, req)
+			return report, err
+		}
+		if !ran {
+			report.Skipped++
+			if !opts.Pending && latest.State == ExtractionStateDone {
+				report.CandidateIDs = append(report.CandidateIDs, latest.CandidateIDs...)
+				report.ExtractionIDs = append(report.ExtractionIDs, latest.ID)
+			}
+			continue
+		}
+		attempted++
+		if latest.State == ExtractionStateError {
 			report.Failed++
 			continue
 		}
-		req.State = ExtractionStateDone
-		req.CompletedAt = rfc3339(now)
-		req.CandidateIDs = candidateIDs
-		req.RouteEvidence = &route
-		req.Error = ""
-		if err := writeExtractionRequestFile(homePath, req); err != nil {
-			return report, err
-		}
 		report.Processed++
-		report.Created += len(candidateIDs)
-		report.CandidateIDs = append(report.CandidateIDs, candidateIDs...)
-		report.ExtractionIDs = append(report.ExtractionIDs, req.ID)
+		report.Created += len(latest.CandidateIDs)
+		report.CandidateIDs = append(report.CandidateIDs, latest.CandidateIDs...)
+		report.ExtractionIDs = append(report.ExtractionIDs, latest.ID)
 	}
 	if !opts.Pending && strings.TrimSpace(opts.ItemID) != "" && report.Processed == 0 && len(report.ExtractionIDs) == 0 && report.Failed == 0 {
 		return report, fmt.Errorf("knowledge extraction item %q not found", opts.ItemID)
@@ -1185,20 +1174,18 @@ func writeExtractionRequest(homePath string, export Export, item Item, evidenceI
 		State:         ExtractionStatePending,
 		CreatedAt:     rfc3339(now),
 	}
-	path := filepath.Join(homePath, "inbox", "knowledge-extractions", id+".json")
-	if _, err := os.Stat(path); err == nil {
-		return req, nil
-	} else if !os.IsNotExist(err) {
-		return ExtractionRequest{}, err
-	}
-	if err := writeJSON(path, req); err != nil {
-		return ExtractionRequest{}, err
-	}
-	return req, nil
-}
-
-func writeExtractionRequestFile(homePath string, req ExtractionRequest) error {
-	return writeJSON(filepath.Join(homePath, "inbox", "knowledge-extractions", req.ID+".json"), req)
+	err := withExtractionLock(homePath, id, func() error {
+		existing, err := readExtractionRequest(homePath, id)
+		if err == nil {
+			req = existing
+			return nil
+		}
+		if !os.IsNotExist(err) {
+			return err
+		}
+		return writeExtractionRequestFile(homePath, req)
+	})
+	return req, err
 }
 
 func loadExtractionRequests(homePath string) ([]ExtractionRequest, error) {
@@ -1215,13 +1202,11 @@ func loadExtractionRequests(homePath string) ([]ExtractionRequest, error) {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
-		var req ExtractionRequest
-		if err := readJSONFile(filepath.Join(dir, entry.Name()), &req); err != nil {
+		req, err := readExtractionRequest(homePath, strings.TrimSuffix(entry.Name(), ".json"))
+		if err != nil {
 			return nil, err
 		}
-		if req.ID != "" {
-			out = append(out, req)
-		}
+		out = append(out, req)
 	}
 	return out, nil
 }
@@ -1450,25 +1435,6 @@ func itemEventTime(item Item) string {
 
 func itemSourceOccurredAt(item Item) string {
 	return firstNonEmpty(item.OccurredAt, item.BookmarkedAt)
-}
-
-func writeJSON(path string, v any) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	data, err := json.MarshalIndent(v, "", " ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(path, append(data, '\n'), 0o644)
-}
-
-func readJSONFile(path string, v any) error {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	return json.Unmarshal(data, v)
 }
 
 func appendJSONL(path string, v any) error {

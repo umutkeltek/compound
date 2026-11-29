@@ -127,3 +127,45 @@ func policyDecision(outcome string) envelope.PolicyDecision {
 		Obligations:    []string{},
 	}
 }
+
+func TestConcurrentNoPromoteHasOneActiveDecision(t *testing.T) {
+	dir := t.TempDir()
+	type outcome struct {
+		id      string
+		created bool
+		err     error
+	}
+	const workers = 32
+	barrier := make(chan struct{})
+	results := make(chan outcome, workers)
+	for i := 0; i < workers; i++ {
+		store, err := Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func(st *Store, offset int) {
+			<-barrier
+			d, created, err := st.RecordNoPromote(baseNoPromote(), testNow.Add(time.Duration(offset)*time.Second))
+			results <- outcome{d.ID, created, err}
+		}(store, i)
+	}
+	close(barrier)
+	var id string
+	count := 0
+	for i := 0; i < workers; i++ {
+		r := <-results
+		if r.err != nil {
+			t.Fatal(r.err)
+		}
+		if id != "" && id != r.id {
+			t.Fatalf("concurrent decisions disagreed: %s, %s", id, r.id)
+		}
+		id = r.id
+		if r.created {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("%d decisions inserted", count)
+	}
+}

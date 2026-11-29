@@ -2926,3 +2926,81 @@ func TestAdjudicatePendingSkipsRecordWithNoState(t *testing.T) {
 		t.Fatalf("stateless record rewritten: %s", got)
 	}
 }
+
+func TestFrozenPromotionRepairsOnlyItsOwnPartialClaim(t *testing.T) {
+	s := newStore(t)
+	seed := cand("project:example", "runtime", "go", "")
+	seed.PromotionBasis = candidates.BasisTrustedDeterministic
+	captured, err := s.Capture([]Candidate{seed}, t0)
+	if err != nil || len(captured) != 1 {
+		t.Fatalf("capture = %+v, err=%v", captured, err)
+	}
+	record, err := candidates.ReadRecord(s.home, candidates.Memory, captured[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := FrozenAdjudication{
+		OperationKey: "op_own",
+		Target: FrozenCandidatePrecondition{
+			CandidateID: record.ID,
+			BodyDigest:  record.Digest,
+			State:       captured[0].State,
+		},
+		CurrentClaim: &FrozenClaimPrecondition{Absent: true},
+	}
+	eventsPath := filepath.Join(s.home, "events")
+	if err := os.RemoveAll(eventsPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(eventsPath, []byte("block transition"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AdjudicateFrozen(plan, candidates.Promote, "work_exact_promotion", t0); err == nil {
+		t.Fatal("promotion succeeded despite blocked transition")
+	}
+	partial, err := s.loadClaimsRaw()
+	if err != nil || len(partial) != 1 {
+		t.Fatalf("partial claims = %+v, %v", partial, err)
+	}
+	if err := os.Remove(eventsPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(eventsPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	foreign := plan
+	foreign.OperationKey = "op_foreign"
+	rejected, err := s.AdjudicateFrozen(foreign, candidates.Promote, "work_foreign", t0)
+	if err != nil || rejected.Outcome != FrozenAdjudicationStalePrecondition {
+		t.Fatalf("foreign operation claimed partial work: %+v, %v", rejected, err)
+	}
+	stillProposed, err := candidates.ReadRecord(s.home, candidates.Memory, record.ID)
+	if err != nil || stillProposed.Digest != record.Digest {
+		t.Fatalf("foreign operation changed the candidate: %+v, %v", stillProposed, err)
+	}
+	intervening := seed
+	intervening.Object = "rust"
+	intervening.SourceTraceRef = "trace_intervening"
+	next, err := s.Capture([]Candidate{intervening}, t0.Add(time.Second))
+	if err != nil || len(next) != 1 {
+		t.Fatalf("capture intervening candidate: %+v, %v", next, err)
+	}
+	newHead, err := s.Adjudicate(next[0].ID, candidates.Promote, "work_intervening_promotion", t0.Add(time.Second))
+	if err != nil || newHead.Claim == nil || newHead.Claim.Supersedes != partial[0].ID {
+		t.Fatalf("intervening promotion does not consume original claim: %+v, %v", newHead, err)
+	}
+	replayed, err := s.AdjudicateFrozen(plan, candidates.Promote, "work_exact_promotion", t0)
+	if err != nil || replayed.Outcome != FrozenAdjudicationApplied ||
+		replayed.Adjudication.Claim == nil || replayed.Adjudication.Claim.ID != partial[0].ID ||
+		replayed.Adjudication.Transition == nil || replayed.Adjudication.Candidate.State != "promoted" {
+		t.Fatalf("exact operation failed to finish the partial claim: %+v, %v", replayed, err)
+	}
+	final, err := s.loadClaimsRaw()
+	if err != nil || len(final) != 2 {
+		t.Fatalf("replay produced a duplicate claim: %+v, %v", final, err)
+	}
+	current, found, err := s.currentClusterClaim(next[0], 0)
+	if err != nil || !found || current.ID != newHead.Claim.ID {
+		t.Fatalf("replay changed the intervening current claim: %+v, %t, %v", current, found, err)
+	}
+}

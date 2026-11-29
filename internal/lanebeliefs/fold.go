@@ -2,10 +2,12 @@ package lanebeliefs
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -15,6 +17,7 @@ import (
 	"compound/internal/capgraph"
 	"compound/internal/envelope"
 	"compound/internal/eventstore"
+	"compound/internal/home"
 	"compound/internal/mem"
 )
 
@@ -216,7 +219,23 @@ type beliefSignal struct {
 	Opportunities int
 }
 
-func Fold(homePath string, opts FoldOptions) (FoldReport, error) {
+func Fold(homePath string, opts FoldOptions) (report FoldReport, err error) {
+	if opts.DryRun {
+		return foldLaneBeliefs(homePath, opts)
+	}
+	err = withLaneBeliefsLock(homePath, func() error {
+		result, found, err := resumeLaneBeliefFold(homePath)
+		if err != nil || found {
+			report = result
+			return err
+		}
+		report, err = foldLaneBeliefs(homePath, opts)
+		return err
+	})
+	return report, err
+}
+
+func foldLaneBeliefs(homePath string, opts FoldOptions) (FoldReport, error) {
 	now := opts.Now
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -416,29 +435,15 @@ func Fold(homePath string, opts FoldOptions) (FoldReport, error) {
 	}
 
 	if !opts.DryRun {
-		if err := appendObservations(homePath, newObservations); err != nil {
-			return report, err
-		}
-		// Completion trials are persisted to their own store regardless of whether any belief
-		// observation formed this run (a run of only failed/cancelled attempts still records misses).
-		if err := appendCompletionObservations(homePath, newCompletions); err != nil {
-			return report, err
-		}
-		if maxSeq > cursor.MaxEventSeq {
-			if err := saveCursor(homePath, foldCursor{MaxEventSeq: maxSeq, UpdatedAt: now.UTC().Format(time.RFC3339)}); err != nil {
-				return report, err
-			}
-		}
-		// B4 run-bookkeeping (additive): every non-dry-run fold is one RUN. Increment the run counter
-		// and stamp last_reinforced_run = current run for each aggregate that gained a new observation
-		// this run. Persisted beside the cursor. Quiet runs bump the counter without reinforcing, so
-		// the cool pass can measure zero-reinforcement folds since a belief's last evidence.
-		reinforced, err := recordFoldRun(homePath, newObservations, now)
+		state, err := loadRunState(homePath)
 		if err != nil {
 			return report, err
 		}
-		report.RunCount = reinforced.RunCount
-		report.ReinforcedAggregateCount = reinforced.ReinforcedAggregateCount
+		nextCursor := cursor
+		if maxSeq > cursor.MaxEventSeq {
+			nextCursor = foldCursor{MaxEventSeq: maxSeq, UpdatedAt: now.UTC().Format(time.RFC3339)}
+		}
+		return commitLaneBeliefFold(homePath, state, cursor, nextCursor, newObservations, newCompletions, report)
 	}
 	return report, nil
 }
@@ -652,14 +657,10 @@ func reinforcementKey(subject, kind, domain string) string {
 // aggregate last gained a new observation. The cursor (event seq) is untouched — this is a separate,
 // additive projection so the landed cursor semantics do not change.
 type foldRunState struct {
-	RunCount       int64            `json:"run_count"`
-	LastReinforced map[string]int64 `json:"last_reinforced"`
-	UpdatedAt      string           `json:"updated_at,omitempty"`
-}
-
-type foldRunSummary struct {
-	RunCount                 int64
-	ReinforcedAggregateCount int
+	RunCount       int64                   `json:"run_count"`
+	LastReinforced map[string]int64        `json:"last_reinforced"`
+	UpdatedAt      string                  `json:"updated_at,omitempty"`
+	Pending        *laneBeliefFoldMutation `json:"pending,omitempty"`
 }
 
 func runStatePath(homePath string) string {
@@ -692,29 +693,7 @@ func saveRunState(homePath string, state foldRunState) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(runStatePath(homePath), append(b, '\n'), 0o644)
-}
-
-// recordFoldRun increments the run counter and stamps last_reinforced_run for each aggregate that
-// gained a new observation this run. It runs only on a non-dry-run fold (the caller gates it), so a
-// dry-run leaves the run state byte-identical.
-func recordFoldRun(homePath string, newObservations []observationRecord, now time.Time) (foldRunSummary, error) {
-	state, err := loadRunState(homePath)
-	if err != nil {
-		return foldRunSummary{}, err
-	}
-	state.RunCount++
-	reinforced := map[string]bool{}
-	for _, obs := range newObservations {
-		key := reinforcementKey(obs.SubjectLaneNodeID, obs.Kind, obs.Domain)
-		state.LastReinforced[key] = state.RunCount
-		reinforced[key] = true
-	}
-	state.UpdatedAt = now.UTC().Format(time.RFC3339)
-	if err := saveRunState(homePath, state); err != nil {
-		return foldRunSummary{}, err
-	}
-	return foldRunSummary{RunCount: state.RunCount, ReinforcedAggregateCount: len(reinforced)}, nil
+	return home.WriteFileAtomic(runStatePath(homePath), append(b, '\n'), 0o644)
 }
 
 // cooledBeliefSlots returns, per (subject, kind, domain) aggregate key, the id of the CURRENT cooled
@@ -889,7 +868,7 @@ func saveCursor(homePath string, cursor foldCursor) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(cursorPath(homePath), append(b, '\n'), 0o644)
+	return home.WriteFileAtomic(cursorPath(homePath), append(b, '\n'), 0o644)
 }
 
 func loadObservations(homePath string) ([]observationRecord, error) {
@@ -912,8 +891,12 @@ func loadObservationRecords(path, label string) ([]observationRecord, error) {
 		return nil, err
 	}
 	defer f.Close()
+	return decodeObservationRecords(f, label)
+}
+
+func decodeObservationRecords(body io.Reader, label string) ([]observationRecord, error) {
 	var out []observationRecord
-	scanner := bufio.NewScanner(f)
+	scanner := bufio.NewScanner(body)
 	lineNo := 0
 	for scanner.Scan() {
 		lineNo++
@@ -945,24 +928,41 @@ func appendObservationRecords(path string, observations []observationRecord) err
 	if len(observations) == 0 {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	body, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	existing, err := decodeObservationRecords(bytes.NewReader(body), "observation")
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	for _, obs := range observations {
-		b, err := json.Marshal(obs)
+	seen := make(map[string]observationRecord, len(existing))
+	for _, row := range existing {
+		seen[row.GroupKey] = row
+	}
+	originalSize := len(body)
+	for _, row := range observations {
+		if prior, found := seen[row.GroupKey]; found {
+			if prior != row {
+				return fmt.Errorf("lane belief observation %s changed during fold", row.GroupKey)
+			}
+			continue
+		}
+		data, err := json.Marshal(row)
 		if err != nil {
 			return err
 		}
-		if _, err := f.Write(append(b, '\n')); err != nil {
-			return err
+		if len(body) > 0 && body[len(body)-1] != '\n' {
+			body = append(body, '\n')
 		}
+		body = append(body, data...)
+		body = append(body, '\n')
+		seen[row.GroupKey] = row
 	}
-	return nil
+	if len(body) == originalSize {
+		return nil
+	}
+	return home.WriteFileAtomic(path, body, 0o644)
 }
 
 func sortedReceiptGroupKeys(groups map[string]*receiptGroup) []string {

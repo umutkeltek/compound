@@ -120,7 +120,21 @@ type coolingRecord struct {
 // Cool evaluates every CURRENT observed tendency belief against the zero-reinforcement gate and cools
 // the ones that have been quiet for COOL_AFTER_FOLDS folds — through the real mem adjudication API,
 // carrying basis runtime_proof. It is the sole cooling path for lane beliefs.
-func Cool(homePath string, opts CoolOptions) (CoolReport, error) {
+func Cool(homePath string, opts CoolOptions) (report CoolReport, err error) {
+	if opts.DryRun {
+		return coolLaneBeliefs(homePath, opts)
+	}
+	err = withLaneBeliefsLock(homePath, func() error {
+		if _, _, err := resumeLaneBeliefFold(homePath); err != nil {
+			return err
+		}
+		report, err = coolLaneBeliefs(homePath, opts)
+		return err
+	})
+	return report, err
+}
+
+func coolLaneBeliefs(homePath string, opts CoolOptions) (CoolReport, error) {
 	now := opts.Now
 	if now.IsZero() {
 		now = time.Now().UTC()

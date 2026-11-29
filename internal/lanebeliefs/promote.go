@@ -149,7 +149,21 @@ func candidateKind(predicate string) string {
 // Promote evaluates every parked lane-belief candidate against the gate and promotes the ones that
 // pass — through the real mem adjudication API, carrying basis runtime_proof. Refusals are counted
 // by reason. It is the sole promotion path for lane beliefs.
-func Promote(homePath string, opts PromoteOptions) (PromoteReport, error) {
+func Promote(homePath string, opts PromoteOptions) (report PromoteReport, err error) {
+	if opts.DryRun {
+		return promoteLaneBeliefs(homePath, opts)
+	}
+	err = withLaneBeliefsLock(homePath, func() error {
+		if _, _, err := resumeLaneBeliefFold(homePath); err != nil {
+			return err
+		}
+		report, err = promoteLaneBeliefs(homePath, opts)
+		return err
+	})
+	return report, err
+}
+
+func promoteLaneBeliefs(homePath string, opts PromoteOptions) (PromoteReport, error) {
 	now := opts.Now
 	if now.IsZero() {
 		now = time.Now().UTC()

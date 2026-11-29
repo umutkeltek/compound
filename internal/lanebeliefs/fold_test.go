@@ -531,3 +531,76 @@ func writeJSONFile(t *testing.T, path string, v any) {
 		t.Fatal(err)
 	}
 }
+
+func TestFoldReplaysReinforcementAfterObservationPublication(t *testing.T) {
+	homePath := t.TempDir()
+	laneID := seedLaneNode(t, homePath, "fixture/judge")
+	writeLaneReceiptEvent(t, homePath, laneReceiptFixture{
+		ReceiptID: "rec_fold_recovery", WorkID: "work_fold_recovery", LaneID: "fixture/judge",
+		MoveType: "control_plane_repair", Outcome: "completed", Changed: true,
+	})
+	write := writeFoldRunState
+	t.Cleanup(func() { writeFoldRunState = write })
+	writeFoldRunState = func(home string, state foldRunState) error {
+		if state.Pending != nil && state.RunCount > 0 {
+			return os.ErrPermission
+		}
+		return write(home, state)
+	}
+
+	if _, err := Fold(homePath, FoldOptions{Now: foldTestTime}); err != os.ErrPermission {
+		t.Fatalf("fold did not stop after appending observations: %v", err)
+	}
+	observed, err := loadObservations(homePath)
+	if err != nil || len(observed) != 2 {
+		t.Fatalf("published observations = %+v, %v", observed, err)
+	}
+	cursor, err := loadCursor(homePath)
+	if err != nil || cursor.MaxEventSeq != 0 {
+		t.Fatalf("cursor crossed incomplete reinforcement: %+v, %v", cursor, err)
+	}
+	writeFoldRunState = write
+	recovered, err := Fold(homePath, FoldOptions{Now: foldTestTime.Add(time.Minute)})
+	if err != nil || recovered.NewObservationCount != 2 || recovered.RunCount != 1 || recovered.ReinforcedAggregateCount != 2 {
+		t.Fatalf("recovery did not replay original fold: %+v, %v", recovered, err)
+	}
+	state, err := loadRunState(homePath)
+	key := reinforcementKey(laneID, beliefKindTendency, tendencyReceiptFaithful)
+	if err != nil || state.Pending != nil || state.LastReinforced[key] != 1 {
+		t.Fatalf("durable reinforcement = %+v, %v", state, err)
+	}
+	observed, err = loadObservations(homePath)
+	if err != nil || len(observed) != 2 {
+		t.Fatalf("recovery repeated observations: %+v, %v", observed, err)
+	}
+}
+
+func TestConcurrentFoldsRetainOneObservationSetAndCountBothRuns(t *testing.T) {
+	homePath := t.TempDir()
+	laneID := seedLaneNode(t, homePath, "fixture/judge")
+	writeLaneReceiptEvent(t, homePath, laneReceiptFixture{
+		ReceiptID: "rec_fold_concurrent", WorkID: "work_fold_concurrent", LaneID: "fixture/judge",
+		MoveType: "control_plane_repair", Outcome: "completed", Changed: true,
+	})
+	type foldResult struct {
+		report FoldReport
+		err    error
+	}
+	results := make(chan foldResult, 2)
+	for range 2 {
+		go func() {
+			report, err := Fold(homePath, FoldOptions{Now: foldTestTime})
+			results <- foldResult{report, err}
+		}()
+	}
+	first, second := <-results, <-results
+	if first.err != nil || second.err != nil || first.report.RunCount+second.report.RunCount != 3 ||
+		first.report.NewObservationCount+second.report.NewObservationCount != 2 {
+		t.Fatalf("concurrent folds = %+v and %+v", first, second)
+	}
+	state, err := loadRunState(homePath)
+	key := reinforcementKey(laneID, beliefKindTendency, tendencyReceiptFaithful)
+	if err != nil || state.RunCount != 2 || state.LastReinforced[key] != 1 {
+		t.Fatalf("concurrent folds lost the quiet fold or reinforcement: %+v, %v", state, err)
+	}
+}

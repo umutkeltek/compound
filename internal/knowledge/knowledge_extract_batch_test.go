@@ -1,9 +1,11 @@
 package knowledge
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"sort"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -197,4 +199,93 @@ func TestExtractPendingNegativeLimitRejectsBeforeProcessing(t *testing.T) {
 	assertStates(t, homePath, map[string]string{
 		"kx_neg_1": "pending", "kx_neg_2": "pending",
 	})
+}
+
+func TestConcurrentExtractionRunsOneProviderCallAndKeepsDone(t *testing.T) {
+	homePath, store, evidenceID := seedEvidenceHome(t)
+	fixtures := t.TempDir()
+	const id = "kx_concurrent"
+	seedPending(t, homePath, fixtures, evidenceID, id, "paper", 0)
+	previous := runKnowledgeExtraction
+	t.Cleanup(func() { runKnowledgeExtraction = previous })
+	var calls atomic.Int32
+	entered := make(chan struct{})
+	unblock := make(chan struct{})
+	runKnowledgeExtraction = func(string, *mem.Store, *ExtractionRequest, ExtractOptions, time.Time) ([]string, ExtractionRouteEvidence, error) {
+		if calls.Add(1) != 1 {
+			return nil, ExtractionRouteEvidence{}, errors.New("duplicate provider call")
+		}
+		close(entered)
+		<-unblock
+		return []string{"cand_concurrent"}, ExtractionRouteEvidence{Provider: "fixture"}, nil
+	}
+
+	type extractResult struct {
+		report ExtractReport
+		err    error
+	}
+	results := make(chan extractResult, 2)
+	run := func() {
+		report, err := Extract(homePath, store, ExtractOptions{Pending: true, FixturesDir: fixtures}, testNow)
+		results <- extractResult{report, err}
+	}
+	go run()
+	select {
+	case <-entered:
+	case got := <-results:
+		close(unblock)
+		t.Fatalf("extraction never entered provider: %+v", got)
+	case <-time.After(5 * time.Second):
+		close(unblock)
+		<-results
+		t.Fatal("extraction never entered provider")
+	}
+	req, err := readExtractionRequest(homePath, id)
+	if err != nil || req.State != ExtractionStateRunning {
+		close(unblock)
+		<-results
+		t.Fatalf("provider started without durable running evidence: %+v, %v", req, err)
+	}
+	go run()
+	close(unblock)
+
+	first, second := <-results, <-results
+	if first.err != nil || second.err != nil || calls.Load() != 1 ||
+		first.report.Processed+second.report.Processed != 1 {
+		t.Fatalf("concurrent extracts: %+v, %+v; provider calls = %d", first, second, calls.Load())
+	}
+	req, err = readExtractionRequest(homePath, id)
+	if err != nil || req.State != ExtractionStateDone || len(req.CandidateIDs) != 1 {
+		t.Fatalf("worker lost the completed extraction: %+v, %v", req, err)
+	}
+}
+
+func TestPendingExtractionQuarantinesOrphanAndExplicitItemMayRetry(t *testing.T) {
+	homePath, store, evidenceID := seedEvidenceHome(t)
+	fixtures := t.TempDir()
+	const id = "kx_interrupted"
+	seedPending(t, homePath, fixtures, evidenceID, id, "paper", 0)
+	req, err := readExtractionRequest(homePath, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.State = ExtractionStateRunning
+	if err := writeExtractionRequestFile(homePath, req); err != nil {
+		t.Fatal(err)
+	}
+	previous := runKnowledgeExtraction
+	t.Cleanup(func() { runKnowledgeExtraction = previous })
+	calls := 0
+	runKnowledgeExtraction = func(string, *mem.Store, *ExtractionRequest, ExtractOptions, time.Time) ([]string, ExtractionRouteEvidence, error) {
+		calls++
+		return []string{"cand_retried"}, ExtractionRouteEvidence{Provider: "fixture"}, nil
+	}
+	report, err := Extract(homePath, store, ExtractOptions{Pending: true, FixturesDir: fixtures}, testNow)
+	if err == nil || report.Failed != 1 || calls != 0 || extractionState(t, homePath, id) != ExtractionStateError {
+		t.Fatalf("pending extraction repeated ambiguous provider call: %+v, %v, %d", report, err, calls)
+	}
+	report, err = Extract(homePath, store, ExtractOptions{ItemID: id, FixturesDir: fixtures}, testNow.Add(time.Second))
+	if err != nil || report.Processed != 1 || calls != 1 || extractionState(t, homePath, id) != ExtractionStateDone {
+		t.Fatalf("exact retry did not complete: %+v, %v, %d", report, err, calls)
+	}
 }

@@ -187,6 +187,8 @@ type Claim struct {
 	ReviewRefs      []string          `json:"review_refs,omitempty"`      // append-only review marker refs
 	ConfidenceDelta float64           `json:"confidence_delta,omitempty"` // latest contradicting evidence delta
 	CreatedAt       string            `json:"created_at"`
+
+	AdjudicationOperationKey string `json:"adjudication_operation_key,omitempty"`
 }
 
 // Topic is the axis Position/Pattern group by: the claim's domain qualifier if set, else the
@@ -1416,12 +1418,34 @@ func (s *Store) adjudicateWithFrozenBasis(candID, verdict, workID string, now ti
 			if !oneOf(c.ID, existing.EvidenceRefs) || !isDuplicatePromotion(c, existing, true) {
 				continue
 			}
+			if frozen != nil && (existing.AdjudicationOperationKey != frozen.OperationKey ||
+				!frozenClaimMatches(*frozen.CurrentClaim, Claim{ID: existing.Supersedes}, existing.Supersedes != "")) {
+				res.Candidate = c
+				observed := frozenClaimReference(existing, true)
+				if existing.AdjudicationOperationKey == "" {
+					observed += " has no frozen-operation witness; inspect the existing claim and transition before replanning"
+				}
+				return &frozenClaimPreconditionMismatch{observed: observed}
+			}
+			if frozen == nil && existing.AdjudicationOperationKey != "" {
+				return fmt.Errorf("candidate %s has a partial frozen promotion; resume operation %s", c.ID, existing.AdjudicationOperationKey)
+			}
 			if claim.ID != "" && claim.ID != existing.ID {
 				return fmt.Errorf("candidate %s has multiple promotion claims (%s, %s)", c.ID, claim.ID, existing.ID)
 			}
 			claim = existing
 		}
 		if claim.ID != "" {
+			if frozen != nil {
+				current, found, err := s.currentClusterClaim(c, 0)
+				if err != nil {
+					return err
+				}
+				if !found || !claimIncludesPredecessor(current, claim.ID, claims) {
+					res.Candidate = c
+					return &frozenClaimPreconditionMismatch{observed: frozenClaimReference(current, found)}
+				}
+			}
 			// A prior attempt may have appended the immutable claim before a
 			// later Transition or candidate projection write failed. Recover by
 			// candidate provenance across the full claim history: a newer claim
@@ -1480,6 +1504,10 @@ func (s *Store) adjudicateWithFrozenBasis(candID, verdict, workID string, now ti
 			return err
 		}
 		prior, hasPrior = p, hp
+		if frozen != nil && !frozenClaimMatches(*frozen.CurrentClaim, prior, hasPrior) {
+			res.Candidate = c
+			return &frozenClaimPreconditionMismatch{observed: frozenClaimReference(prior, hasPrior)}
+		}
 		if agentBasis != nil && hasPrior && !isDuplicatePromotion(c, prior, hasPrior) {
 			// An agent promote never replaces a current claim: the
 			// contradiction parks for the next agent, never for the operator.
@@ -1513,6 +1541,9 @@ func (s *Store) adjudicateWithFrozenBasis(candID, verdict, workID string, now ti
 			return err
 		}
 		claim = promotedClaim(c, prior, hasPrior, seq, now)
+		if frozen != nil {
+			claim.AdjudicationOperationKey = frozen.OperationKey
+		}
 		if err := appendJSONL(s.claimsLog(), &claim); err != nil {
 			return err
 		}
@@ -1553,14 +1584,6 @@ func (s *Store) adjudicateWithFrozenBasis(candID, verdict, workID string, now ti
 			}
 			if latest.State != frozen.Target.State {
 				return nil, fmt.Errorf("frozen candidate %s state %q does not match planned %q", candID, latest.State, frozen.Target.State)
-			}
-			currentClaim, found, err := s.currentClusterClaim(latest, 0)
-			if err != nil {
-				return nil, err
-			}
-			if !frozenClaimMatches(*frozen.CurrentClaim, currentClaim, found) {
-				res.Candidate = latest
-				return nil, &frozenClaimPreconditionMismatch{observed: frozenClaimReference(currentClaim, found)}
 			}
 			var payload Candidate
 			applyErr := applyPromotion(latest, func(updated Candidate) error {
@@ -1615,6 +1638,27 @@ func (s *Store) adjudicateWithFrozenBasis(candID, verdict, workID string, now ti
 	return res, nil
 }
 
+func claimIncludesPredecessor(current Claim, expectedID string, history []Claim) bool {
+	if current.ID == expectedID {
+		return true
+	}
+	byID := make(map[string]Claim, len(history))
+	for _, claim := range history {
+		byID[claim.ID] = claim
+	}
+	for current.Supersedes != "" {
+		prior, found := byID[current.Supersedes]
+		if !found || prior.Seq >= current.Seq {
+			return false
+		}
+		if prior.ID == expectedID {
+			return true
+		}
+		current = prior
+	}
+	return false
+}
+
 func (s *Store) frozenAppliedPromotionResult(candidate Candidate, workID string, now time.Time) (AdjudicateResult, error) {
 	result := AdjudicateResult{Verdict: candidates.Promote, Candidate: candidate}
 	if candidate.State == "rejected" {
@@ -1639,6 +1683,9 @@ func (s *Store) frozenAppliedPromotionResult(candidate Candidate, workID string,
 	for _, existing := range claims {
 		if !oneOf(candidate.ID, existing.EvidenceRefs) || !isDuplicatePromotion(candidate, existing, true) {
 			continue
+		}
+		if existing.AdjudicationOperationKey != "" && existing.AdjudicationOperationKey != candidate.AdjudicationOperationKey {
+			return result, fmt.Errorf("candidate %s frozen promotion claim belongs to operation %s", candidate.ID, existing.AdjudicationOperationKey)
 		}
 		if promoted.ID != "" && promoted.ID != existing.ID {
 			return result, fmt.Errorf("candidate %s has multiple promotion claims (%s, %s)", candidate.ID, promoted.ID, existing.ID)
