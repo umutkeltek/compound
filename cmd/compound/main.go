@@ -855,6 +855,7 @@ func cmdTransition(args []string) {
 		fmt.Fprintln(os.Stderr, "usage: compound transition show <id>")
 		os.Exit(2)
 	}
+	commandFlags{}.require("transition show <id>", args[2:])
 	id := args[1]
 	homePath, err := home.Resolve("")
 	if err != nil {
@@ -1050,6 +1051,7 @@ func cmdRoute(args []string) {
 		return
 	}
 	if args[0] == "lane-projection" {
+		commandFlags{"--harness NAME", "--json"}.require("route lane-projection", args[1:])
 		harnessFilter := valueFlag(args[1:], "--harness")
 		projection, err := routeevidence.LaneProjectionFromHome(homePath, harnessFilter)
 		if err != nil {
@@ -2694,6 +2696,7 @@ func findingBodyBoundRefusal(bound *findingBodyBoundError, topic string) gateRef
 }
 
 func cmdFindingList(args []string) {
+	commandFlags{"--topic T", "--json"}.require("finding list", args)
 	jsonOut := hasFlag(args, "--json")
 	homePath, err := home.Resolve("")
 	if err != nil {
@@ -2904,6 +2907,7 @@ func cmdPlacement(args []string) {
 }
 
 func cmdPlacementTarget(args []string) {
+	commandFlags{"--kind K", "--owner O", "--json"}.require("placement target", args)
 	jsonOut := hasFlag(args, "--json")
 	kind := valueFlag(args, "--kind")
 	owner := valueFlag(args, "--owner")
