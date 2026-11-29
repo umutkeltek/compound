@@ -191,7 +191,7 @@ func mlawFill(c *mlawCase, v reflect.Value, depth int) {
 	}
 }
 
-func mlawJSON(t *testing.T, value any) string {
+func mlawJSON(t testing.TB, value any) string {
 	t.Helper()
 	data, err := json.Marshal(value)
 	if err != nil {
