@@ -1,8 +1,10 @@
 package work
 
 import (
+	"bufio"
 	"context"
 	"fmt"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -25,6 +27,7 @@ const (
 	landingReadIdentity      = "identity"
 	landingReadOwnedPaths    = "owned_paths"
 	landingReadProofRoute    = "proof_route"
+	landingReadCommitGraph   = "commit_graph"
 )
 
 // landingProjectionReadTimeout bounds each repository-scoped Git read of one
@@ -108,6 +111,7 @@ type landingGitFacts struct {
 	refExistsCache     map[string]landingFact[bool]
 	commitExistsCache  map[string]landingFact[bool]
 	ancestryCache      map[string]landingFact[bool]
+	commitGraphCache   map[string]*landingCommitGraph
 	identityCache      map[string]landingFact[gitrepository.Identity]
 	// identitySession amortizes the ref-INDEPENDENT half of an identity read
 	// (the repository's object format and canonical origin) across every
@@ -139,6 +143,7 @@ func newLandingGitFacts() *landingGitFacts {
 		refExistsCache:     map[string]landingFact[bool]{},
 		commitExistsCache:  map[string]landingFact[bool]{},
 		ancestryCache:      map[string]landingFact[bool]{},
+		commitGraphCache:   map[string]*landingCommitGraph{},
 		identityCache:      map[string]landingFact[gitrepository.Identity]{},
 		identitySession:    gitrepository.NewIdentitySession(),
 		ownedDirtyCache:    map[string]landingFact[landingOwnedDirtyFact]{},
@@ -361,6 +366,12 @@ func (f *landingGitFacts) isAncestor(repoPath, ancestor, descendant string) (boo
 	if fact, ok := f.ancestryCache[key]; ok {
 		return fact.value, fact.err
 	}
+	if graph := f.commitGraph(repoPath); graph != nil {
+		if value, answered := graph.isAncestor(ancestor, descendant); answered {
+			f.ancestryCache[key] = landingFact[bool]{value: value}
+			return value, nil
+		}
+	}
 	value, err := boundedLandingRead(f, repoPath, func() (bool, error) {
 		return landingIsAncestor(repoPath, ancestor, descendant)
 	})
@@ -437,4 +448,195 @@ func (f *landingGitFacts) proofRoute(repoPath, fingerprint, expectedBase, candid
 // the fields because no Git ref name, path, or object id may contain one.
 func landingFactsKey(fields ...string) string {
 	return strings.Join(fields, "\x00")
+}
+
+const landingCommitGraphMaxCommits = 200000
+
+type landingCommitGraph struct {
+	index   map[string]int32
+	parents [][]int32
+	gen     []int32
+	mark    []uint32
+	stamp   uint32
+}
+
+func (f *landingGitFacts) commitGraph(repoPath string) *landingCommitGraph {
+	if graph, ok := f.commitGraphCache[repoPath]; ok {
+		return graph
+	}
+	if f.unavailable[repoPath] != nil {
+		return nil
+	}
+	graph := readLandingCommitGraphWithin(repoPath, f.readTimeout)
+	f.recordRead(landingReadCommitGraph)
+	if f.commitGraphCache == nil {
+		f.commitGraphCache = map[string]*landingCommitGraph{}
+	}
+	f.commitGraphCache[repoPath] = graph
+	return graph
+}
+
+func readLandingCommitGraphWithin(repoPath string, timeout time.Duration) *landingCommitGraph {
+	if timeout <= 0 {
+		return readLandingCommitGraph(repoPath)
+	}
+	done := make(chan *landingCommitGraph, 1)
+	go func() { done <- readLandingCommitGraph(repoPath) }()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case graph := <-done:
+		return graph
+	case <-timer.C:
+		return nil
+	}
+}
+
+func readLandingCommitGraph(repoPath string) *landingCommitGraph {
+	cmd := exec.Command("git", "-C", repoPath, "rev-list", "--parents", "--all")
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil
+	}
+	if err := cmd.Start(); err != nil {
+		return nil
+	}
+	lines := make([][]string, 0, 1024)
+	scanner := bufio.NewScanner(stdout)
+	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
+	overflow := false
+	for scanner.Scan() {
+		if len(lines) >= landingCommitGraphMaxCommits {
+			overflow = true
+			break
+		}
+		fields := strings.Fields(scanner.Text())
+		if len(fields) == 0 {
+			continue
+		}
+		lines = append(lines, fields)
+	}
+	scanErr := scanner.Err()
+	if overflow || scanErr != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return nil
+	}
+	if err := cmd.Wait(); err != nil {
+		return nil
+	}
+	return buildLandingCommitGraph(lines)
+}
+
+func buildLandingCommitGraph(lines [][]string) *landingCommitGraph {
+	graph := &landingCommitGraph{
+		index:   make(map[string]int32, len(lines)),
+		parents: make([][]int32, len(lines)),
+		gen:     make([]int32, len(lines)),
+		mark:    make([]uint32, len(lines)),
+	}
+	for i, fields := range lines {
+		if _, dup := graph.index[fields[0]]; dup {
+			return nil
+		}
+		graph.index[fields[0]] = int32(i)
+	}
+	for i, fields := range lines {
+		if len(fields) == 1 {
+			continue
+		}
+		parents := make([]int32, 0, len(fields)-1)
+		for _, parent := range fields[1:] {
+			p, ok := graph.index[parent]
+			if !ok {
+				return nil
+			}
+			parents = append(parents, p)
+		}
+		graph.parents[i] = parents
+	}
+	if !graph.computeGenerations() {
+		return nil
+	}
+	return graph
+}
+
+func (g *landingCommitGraph) computeGenerations() bool {
+	const unvisited, inProgress = int32(0), int32(-1)
+	type frame struct {
+		node int32
+		next int
+	}
+	for start := range g.gen {
+		if g.gen[start] != unvisited {
+			continue
+		}
+		stack := []frame{{node: int32(start)}}
+		g.gen[start] = inProgress
+		for len(stack) > 0 {
+			top := &stack[len(stack)-1]
+			parents := g.parents[top.node]
+			if top.next < len(parents) {
+				p := parents[top.next]
+				top.next++
+				switch g.gen[p] {
+				case inProgress:
+					return false
+				case unvisited:
+					g.gen[p] = inProgress
+					stack = append(stack, frame{node: p})
+				}
+				continue
+			}
+			level := int32(1)
+			for _, p := range parents {
+				if g.gen[p]+1 > level {
+					level = g.gen[p] + 1
+				}
+			}
+			g.gen[top.node] = level
+			stack = stack[:len(stack)-1]
+		}
+	}
+	return true
+}
+
+func (g *landingCommitGraph) isAncestor(ancestor, descendant string) (bool, bool) {
+	a, ok := g.index[ancestor]
+	if !ok {
+		return false, false
+	}
+	d, ok := g.index[descendant]
+	if !ok {
+		return false, false
+	}
+	if a == d {
+		return true, true
+	}
+	if g.gen[a] >= g.gen[d] {
+		return false, true
+	}
+	g.stamp++
+	if g.stamp == 0 {
+		clear(g.mark)
+		g.stamp = 1
+	}
+	floor := g.gen[a]
+	stack := []int32{d}
+	g.mark[d] = g.stamp
+	for len(stack) > 0 {
+		node := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		for _, p := range g.parents[node] {
+			if p == a {
+				return true, true
+			}
+			if g.gen[p] <= floor || g.mark[p] == g.stamp {
+				continue
+			}
+			g.mark[p] = g.stamp
+			stack = append(stack, p)
+		}
+	}
+	return false, true
 }

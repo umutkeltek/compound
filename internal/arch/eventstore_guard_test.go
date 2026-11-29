@@ -334,7 +334,7 @@ func TestEventStorePublicArchitectureContract(t *testing.T) {
 		}
 	}
 	var doctorProof bool
-	for _, finding := range DoctorSource(repoRoot, true).Findings {
+	for _, finding := range spdSharedDoctorSource(true).Findings {
 		if finding.Check == "eventstore-public-contract" && finding.Severity == Info {
 			doctorProof = true
 		}

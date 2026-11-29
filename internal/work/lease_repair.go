@@ -104,6 +104,10 @@ func (s *Store) LeaseRepairPlan(workID string, in LeaseRepairInput, now time.Tim
 		plan.NoAction = "lease already names expected holder"
 		return plan, nil
 	}
+	if owner := strings.TrimSpace(w.Authority.Owner); w.State == "claimed" && owner != "" && plan.ExpectedHolder != owner {
+		plan.NoAction = fmt.Sprintf("claimed work is owned by %q; a lease naming %q would leave its claim authority inconsistent", owner, plan.ExpectedHolder)
+		return plan, nil
+	}
 	plan.Repairable = true
 	return plan, nil
 }

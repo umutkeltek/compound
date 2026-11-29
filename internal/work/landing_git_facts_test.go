@@ -445,7 +445,8 @@ func TestLandingGitFactsShareRepositoryReadsAcrossDistinctTips(t *testing.T) {
 		landingReadStatus:        1,
 		landingReadIdentity:      1,
 		landingReadCommitExists:  works + 1,
-		landingReadAncestry:      3 * works,
+		landingReadAncestry:      0,
+		landingReadCommitGraph:   1,
 	} {
 		if got := shared.readCount(kind); got != want {
 			t.Errorf("shared session read %s = %d, want %d", kind, got, want)
