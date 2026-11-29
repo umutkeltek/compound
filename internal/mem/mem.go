@@ -3061,10 +3061,10 @@ func tornFinalLine(b []byte) bool {
 	return !json.Valid(last)
 }
 
-// repairJSONLTail drops a torn final line before an append (the write-path
-// half of the eventstore repairTail pattern). Only the FINAL line is
-// repairable: the kept prefix is re-validated first, so mid-file corruption
-// fails loud and the file is left untouched for forensics.
+// repairJSONLTail repairs the final line before an append: a complete row that
+// only lacks its newline is terminated, a torn one is dropped. Only the FINAL
+// line is repairable: the kept prefix is re-validated first, so mid-file
+// corruption fails loud and the file is left untouched for forensics.
 func repairJSONLTail(path string) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -3089,11 +3089,30 @@ func repairJSONLTail(path string) error {
 			return fmt.Errorf("repair %s: mid-file corruption at line %d; refusing to append", filepath.Base(path), i+1)
 		}
 	}
+	if tail := bytes.TrimSpace(data[keep:]); data[len(data)-1] != '\n' && len(tail) > 0 && tail[0] == '{' && json.Valid(tail) {
+		return terminateJSONLTail(path)
+	}
 	f, err := os.OpenFile(path, os.O_WRONLY, 0)
 	if err != nil {
 		return err
 	}
 	if err := f.Truncate(int64(keep)); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+func terminateJSONLTail(path string) error {
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write([]byte{'\n'}); err != nil {
 		_ = f.Close()
 		return err
 	}
