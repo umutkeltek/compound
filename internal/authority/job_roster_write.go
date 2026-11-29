@@ -21,6 +21,23 @@ type jobRosterWrite struct {
 	Source        JobRosterSourceAuthorityRecord `json:"source_authority"`
 }
 
+func withJobRosterImport[T any](homePath, sourcePath string, source []byte, update func() (T, error)) (T, error) {
+	var zero T
+	if err := os.MkdirAll(homePath, 0o700); err != nil {
+		return zero, err
+	}
+	return withJobRosterWrite(homePath, func() (T, error) {
+		current, err := os.ReadFile(sourcePath)
+		if err != nil {
+			return zero, err
+		}
+		if !bytes.Equal(current, source) {
+			return zero, fmt.Errorf("job roster import source %s changed before publication", sourcePath)
+		}
+		return update()
+	})
+}
+
 func withJobRosterWrite[T any](homePath string, update func() (T, error)) (T, error) {
 	var result T
 	if strings.TrimSpace(homePath) == "" {

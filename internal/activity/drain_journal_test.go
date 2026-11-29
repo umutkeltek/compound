@@ -2,9 +2,12 @@ package activity
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"compound/internal/policy"
 )
 
 func TestDrainRetriesPublicationWithoutAppendingTwice(t *testing.T) {
@@ -73,5 +76,21 @@ func TestDrainSerializesConcurrentConsumers(t *testing.T) {
 	body, err := os.ReadFile(SegmentPath(homePath, now.Format("2006-01-02")))
 	if err != nil || added != 1 || strings.Count(string(body), "\n") != 1 {
 		t.Fatalf("concurrent drain changed one event into %d appended entries: %q, %v", added, body, err)
+	}
+}
+
+func TestActivityMissingHomeStaysAbsent(t *testing.T) {
+	homePath := filepath.Join(t.TempDir(), "absent")
+	now := time.Now()
+	report, err := Drain(homePath, t.TempDir(), policy.Config{}, "work_disabled", now)
+	if err != nil || !report.Refused || !strings.Contains(report.Reason, "sensor disabled") {
+		t.Errorf("missing home drain: %+v, %v", report, err)
+	}
+	sweep, err := Sweep(homePath, now)
+	if err != nil || sweep.FilesDeleted != 0 || sweep.BytesReclaimed != 0 {
+		t.Errorf("missing home sweep: %+v, %v", sweep, err)
+	}
+	if _, err := os.Lstat(homePath); !os.IsNotExist(err) {
+		t.Fatalf("activity created a missing home: %v", err)
 	}
 }

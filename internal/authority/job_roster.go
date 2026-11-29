@@ -142,12 +142,6 @@ type JobTokenGovernanceImportReport struct {
 }
 
 func ImportJobRoster(homePath, sourcePath string, now time.Time) (JobRosterImportReport, error) {
-	return withJobRosterWrite(homePath, func() (JobRosterImportReport, error) {
-		return importJobRoster(homePath, sourcePath, now)
-	})
-}
-
-func importJobRoster(homePath, sourcePath string, now time.Time) (JobRosterImportReport, error) {
 	if strings.TrimSpace(homePath) == "" {
 		return JobRosterImportReport{}, fmt.Errorf("COMPOUND_HOME required")
 	}
@@ -169,7 +163,12 @@ func importJobRoster(homePath, sourcePath string, now time.Time) (JobRosterImpor
 		}
 		return jobs[i].JobID < jobs[j].JobID
 	})
-	revision := "sha256:" + digestBytes(data)
+	return withJobRosterImport(homePath, sourcePath, data, func() (JobRosterImportReport, error) {
+		return importJobRoster(homePath, sourcePath, "sha256:"+digestBytes(data), jobs, now)
+	})
+}
+
+func importJobRoster(homePath, sourcePath, revision string, jobs []JobSummary, now time.Time) (JobRosterImportReport, error) {
 	authority := JobRosterAuthority{
 		SchemaVersion:  JobRosterAuthoritySchema,
 		GeneratedAt:    now.UTC().Format(time.RFC3339),
@@ -222,12 +221,6 @@ func importJobRoster(homePath, sourcePath string, now time.Time) (JobRosterImpor
 }
 
 func ImportJobTokenGovernance(homePath, sourcePath string, now time.Time) (JobTokenGovernanceImportReport, error) {
-	return withJobRosterWrite(homePath, func() (JobTokenGovernanceImportReport, error) {
-		return importJobTokenGovernance(homePath, sourcePath, now)
-	})
-}
-
-func importJobTokenGovernance(homePath, sourcePath string, now time.Time) (JobTokenGovernanceImportReport, error) {
 	if strings.TrimSpace(homePath) == "" {
 		return JobTokenGovernanceImportReport{}, fmt.Errorf("COMPOUND_HOME required")
 	}
@@ -250,7 +243,12 @@ func importJobTokenGovernance(homePath, sourcePath string, now time.Time) (JobTo
 	if err != nil {
 		return JobTokenGovernanceImportReport{}, fmt.Errorf("parse job token governance %s: %w", sourcePath, err)
 	}
-	revision := "sha256:" + digestBytes(data)
+	return withJobRosterImport(homePath, sourcePath, data, func() (JobTokenGovernanceImportReport, error) {
+		return importJobTokenGovernance(homePath, sourcePath, "sha256:"+digestBytes(data), doc.Metric, doc.SessionsCount, usageJobs, now)
+	})
+}
+
+func importJobTokenGovernance(homePath, sourcePath, revision, metric string, sessions int, usageJobs []JobSummary, now time.Time) (JobTokenGovernanceImportReport, error) {
 	authority, err := LoadJobRosterAuthority(homePath)
 	if err != nil {
 		if !os.IsNotExist(err) {
@@ -267,8 +265,8 @@ func importJobTokenGovernance(homePath, sourcePath string, now time.Time) (JobTo
 	authority.GeneratedAt = now.UTC().Format(time.RFC3339)
 	authority.TokenUsageSourcePath = sourcePath
 	authority.TokenUsageSourceRevision = revision
-	authority.TokenMetric = strings.TrimSpace(doc.Metric)
-	authority.TokenSessionsCount = doc.SessionsCount
+	authority.TokenMetric = strings.TrimSpace(metric)
+	authority.TokenSessionsCount = sessions
 	mergeJobTokenUsage(&authority, usageJobs)
 	sort.Slice(authority.Jobs, func(i, j int) bool {
 		if authority.Jobs[i].Name != authority.Jobs[j].Name {

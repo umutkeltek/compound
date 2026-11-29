@@ -56,6 +56,9 @@ type DrainReport struct {
 // rows and returns Refused with an honest reason (F2, F3). It refuses at the byte cap with no partial
 // write (F7). Ingestion is cursor-bounded, so a re-drain over the same spool is idempotent (F12).
 func Drain(home, spoolDir string, cfg policy.Config, workID string, now time.Time) (DrainReport, error) {
+	if activityHomeAbsent(home) {
+		return disabledDrainReport(), nil
+	}
 	var report DrainReport
 	err := homepkg.WithHomeMutationGuard(home, func(*homepkg.HomeMutationGuard) error {
 		var err error
@@ -65,6 +68,18 @@ func Drain(home, spoolDir string, cfg policy.Config, workID string, now time.Tim
 	return report, err
 }
 
+func activityHomeAbsent(path string) bool {
+	if strings.TrimSpace(path) == "" {
+		return false
+	}
+	_, err := os.Lstat(path)
+	return os.IsNotExist(err)
+}
+
+func disabledDrainReport() DrainReport {
+	return DrainReport{Refused: true, Reason: "activity sensor disabled (config key enabled!=true)"}
+}
+
 func drainActivity(home, spoolDir string, cfg policy.Config, workID string, now time.Time) (DrainReport, error) {
 	// Gate 1: config enabled.
 	enabled, err := Enabled(home)
@@ -72,7 +87,7 @@ func drainActivity(home, spoolDir string, cfg policy.Config, workID string, now 
 		return DrainReport{}, err
 	}
 	if !enabled {
-		return DrainReport{Refused: true, Reason: "activity sensor disabled (config key enabled!=true)"}, nil
+		return disabledDrainReport(), nil
 	}
 	// Gate 2: live allowing PolicyDecision for the drain capability (fail-closed on missing/expired).
 	ai := buildDrainIntent(workID, home, now)

@@ -26,6 +26,9 @@ type SweepReport struct {
 // before now, reporting bytes reclaimed. It is the remedy for the byte cap; drain never silently
 // truncates. Re-running Sweep is idempotent (a second run finds nothing older and deletes nothing).
 func Sweep(home string, now time.Time) (SweepReport, error) {
+	if activityHomeAbsent(home) {
+		return SweepReport{}, nil
+	}
 	var report SweepReport
 	err := homepkg.WithHomeMutationGuard(home, func(*homepkg.HomeMutationGuard) error {
 		if pending, err := loadDrainJournal(home); err != nil {

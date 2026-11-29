@@ -60,7 +60,7 @@ func TestJobRosterAuthorityWaitsForProvenanceAndRecovers(t *testing.T) {
 }
 
 func TestJobRosterConcurrentImportsPreserveTokenOverlay(t *testing.T) {
-	homePath := t.TempDir()
+	homePath := filepath.Join(t.TempDir(), "new-home")
 	now := time.Now().UTC()
 	source := filepath.Join(t.TempDir(), "jobs.json")
 	usage := filepath.Join(t.TempDir(), "usage.json")
@@ -99,5 +99,48 @@ func writeJobRosterTransactionFixture(t *testing.T, path, body string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestJobRosterFirstImportsValidateSourceBeforeCreatingHome(t *testing.T) {
+	root := t.TempDir()
+	homePath := filepath.Join(root, "new-home")
+	source := filepath.Join(root, "source.json")
+	now := time.Now().UTC()
+	writeJobRosterTransactionFixture(t, source, `{"jobs":true}`)
+	if _, err := ImportJobRoster(homePath, source, now); err == nil {
+		t.Fatal("invalid first roster import succeeded")
+	}
+	writeJobRosterTransactionFixture(t, source, `{"sessions_count":"invalid","jobs":[]}`)
+	if _, err := ImportJobTokenGovernance(homePath, source, now); err == nil {
+		t.Fatal("invalid first token import succeeded")
+	}
+	if _, err := os.Stat(homePath); !os.IsNotExist(err) {
+		t.Fatalf("invalid first import created a home: %v", err)
+	}
+	writeJobRosterTransactionFixture(t, source, `{"metric":"tokens","sessions_count":2,"jobs":[{"name":"worker","enabled":true}]}`)
+	if _, err := ImportJobTokenGovernance(homePath, source, now); err != nil {
+		t.Fatal(err)
+	}
+	roster, err := LoadJobRosterAuthority(homePath)
+	if err != nil || roster.TokenSessionsCount != 2 || len(roster.Jobs) != 1 {
+		t.Fatalf("first token import: %+v, %v", roster, err)
+	}
+}
+
+func TestJobRosterImportRejectsReplacedSource(t *testing.T) {
+	homePath := t.TempDir()
+	path := filepath.Join(t.TempDir(), "source.json")
+	before := []byte(`{"jobs":[{"name":"before"}]}`)
+	writeJobRosterTransactionFixture(t, path, `{"jobs":[{"name":"after"}]}`)
+	_, err := withJobRosterImport(homePath, path, before, func() (bool, error) {
+		t.Fatal("stale source reached publication")
+		return false, nil
+	})
+	if err == nil {
+		t.Fatal("source replacement was accepted")
+	}
+	if _, err := os.Stat(JobRosterAuthorityPath(homePath)); !os.IsNotExist(err) {
+		t.Fatalf("unexpected roster publication: %v", err)
 	}
 }
