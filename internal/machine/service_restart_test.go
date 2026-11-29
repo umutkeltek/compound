@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"compound/internal/work"
 )
 
 const (
@@ -224,5 +226,63 @@ func TestServiceRestartRuleIsValidated(t *testing.T) {
 	l.ServiceRestarts = []ServiceRestart{serviceRule()}
 	if err := l.Validate(); err != nil {
 		t.Fatalf("a good rule passes: %v", err)
+	}
+}
+
+func TestStandingTickLeavesADailySignOfLifeOnItsWork(t *testing.T) {
+	h := initHome(t)
+	store, err := work.Open(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := store.Create(work.CreateInput{Owner: "automation:test", State: "ready", SuccessPredicate: "contain overload"}, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Claim(w.ID, "automation:test", t0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Advance(w.ID, work.AdvanceInput{To: "running", Actor: "automation:test"}, t0); err != nil {
+		t.Fatal(err)
+	}
+	decision := func() string {
+		got, err := work.Open(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		env, err := got.Get(w.ID)
+		if err != nil || env.State != "running" {
+			t.Fatalf("the standing work stays running: %+v %v", env.State, err)
+		}
+		return env.PolicyDecisionID
+	}
+	clock := t0
+	svc := Service{Home: h, Limits: DefaultLimits(), Exec: &fakeExec{}, Now: func() time.Time { return clock },
+		Sleep: func(d time.Duration) { clock = clock.Add(d) }, Probe: Probe{Runner: newRunner(), LocksDir: t.TempDir(), DataVolume: "/"}}
+	svc.Probe.Now, svc.Probe.Sleep = svc.Now, svc.Sleep
+	before := decision()
+	if _, err := svc.Contain(context.Background(), true, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	first := decision()
+	if first == before {
+		t.Fatal("the first tick must record a lifecycle event, or the stale sweep fails the standing work")
+	}
+	clock = clock.Add(time.Hour)
+	if _, err := svc.Contain(context.Background(), true, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	if decision() != first {
+		t.Fatal("inside a day the tick adds no lifecycle event")
+	}
+	clock = clock.Add(25 * time.Hour)
+	if _, err := svc.Contain(context.Background(), true, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	if decision() == first {
+		t.Fatal("after a day the tick records its sign of life again")
+	}
+	if _, err := svc.Contain(context.Background(), false, w.ID); err != nil {
+		t.Fatal(err)
 	}
 }

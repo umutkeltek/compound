@@ -54,6 +54,7 @@ type State struct {
 	LastAdmit        map[string]time.Time `json:"last_admit,omitempty"`
 	LastRefusalLog   map[string]time.Time `json:"last_refusal_log,omitempty"`
 	Restarted        map[string]time.Time `json:"restarted,omitempty"`
+	WorkHeartbeatAt  time.Time            `json:"work_heartbeat_at,omitempty"`
 	Incident         *Incident            `json:"incident,omitempty"`
 	ClosedIncident   *Incident            `json:"closed_incident,omitempty"`
 	ReportedIncident string               `json:"reported_incident,omitempty"`

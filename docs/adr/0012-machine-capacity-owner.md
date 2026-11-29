@@ -56,7 +56,9 @@ Three observations shaped the design:
    (window server, login, audio, screen capture, SSH, configured remote-desktop and operator apps)
    are never touched. Each step is a `local_reversible` ActionIntent with a rollback, evaluated by
    policy and the autonomy halt, and recorded with a PolicyDecision, Receipt and Transition against an
-   open work item. Each kind of step is capped per tick.
+   open work item. Each kind of step is capped per tick. Once a day the tick also records a same-state
+   lifecycle event on that work item, so the stale-work sweep (which reads lifecycle events, not
+   receipts) never fails the standing work and leaves containment without a work item to record against.
 5. **One explanation per incident.** An overloaded reading opens an incident that tracks the worst
    load, swap, wired memory, internal free space, simulator count, the reasons, every step taken and
    every start told to wait. When the level returns to ok the incident closes once, as a file under

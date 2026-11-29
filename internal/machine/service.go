@@ -12,7 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"compound/internal/envelope"
 	"compound/internal/finding"
+	"compound/internal/work"
 )
 
 type HTTPModelClient struct {
@@ -261,6 +263,9 @@ func (svc Service) Contain(ctx context.Context, apply bool, workID string) (Cont
 	if err != nil {
 		return report, err
 	}
+	if report.State, err = svc.heartbeat(workID, report.State); err != nil {
+		return report, err
+	}
 	if closed != nil {
 		report.Closed = closed
 		if err := svc.reportIncident(workID, *closed); err != nil {
@@ -268,6 +273,38 @@ func (svc Service) Contain(ctx context.Context, apply bool, workID string) (Cont
 		}
 	}
 	return report, nil
+}
+
+const workHeartbeatEvery = 24 * time.Hour
+
+func (svc Service) heartbeat(workID string, st State) (State, error) {
+	now := svc.now()
+	if !st.WorkHeartbeatAt.IsZero() && now.Sub(st.WorkHeartbeatAt) < workHeartbeatEvery {
+		return st, nil
+	}
+	store, err := work.Open(svc.Home)
+	if err != nil {
+		return st, err
+	}
+	w, err := store.Get(workID)
+	if err != nil {
+		return st, fmt.Errorf("containment work %s: %w", workID, err)
+	}
+	switch w.State {
+	case "claimed", "running", "verifying":
+		if _, err := store.Advance(workID, work.AdvanceInput{To: w.State, Actor: w.Owner,
+			Note: "standing containment tick is alive"}, now); err != nil {
+			return st, fmt.Errorf("containment work %s heartbeat: %w", workID, err)
+		}
+	default:
+		if w.State == "closed" || envelope.IsTerminalWorkState(w.State) {
+			return st, fmt.Errorf("containment work %s is %s; receipts need an open work item", workID, w.State)
+		}
+	}
+	return UpdateState(svc.Home, func(s *State) error {
+		s.WorkHeartbeatAt = now
+		return nil
+	})
 }
 
 func (svc Service) reportIncident(workID string, inc Incident) error {
