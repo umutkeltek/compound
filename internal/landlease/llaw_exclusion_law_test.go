@@ -147,6 +147,7 @@ const (
 	llawStealExpected
 	llawRearmFresh
 	llawRearmObservedBefore
+	llawRearmPreviousStep
 	llawTerminate
 )
 
@@ -190,6 +191,8 @@ func (op llawOp) String() string {
 		body = "rearm(status now)"
 	case llawRearmObservedBefore:
 		body = "rearm(status before tick)"
+	case llawRearmPreviousStep:
+		body = "rearm(status from previous step)"
 	case llawTerminate:
 		body = "request-termination(of " + name(op.other) + ")"
 	}
@@ -214,6 +217,7 @@ func llawAlphabet(holders int) []llawOp {
 		ops = append(ops,
 			llawOp{kind: llawStealBlank, actor: 0, move: move},
 			llawOp{kind: llawRearmFresh, actor: llawNoActor, move: move},
+			llawOp{kind: llawRearmPreviousStep, actor: llawNoActor, move: move},
 		)
 		if move > 0 {
 			ops = append(ops, llawOp{kind: llawRearmObservedBefore, actor: llawNoActor, move: move})
@@ -314,7 +318,7 @@ type llawPrediction struct {
 	rearm bool
 }
 
-func llawPredict(cur *Lease, op llawOp, before, now time.Time) llawPrediction {
+func llawPredict(cur *Lease, prev *StatusResult, op llawOp, before, now time.Time) llawPrediction {
 	holder := func(i int) string { return llawHolderNames[i] }
 	live := llawModelLive(cur, now)
 	refuse := llawPrediction{ok: false, next: cur}
@@ -352,12 +356,18 @@ func llawPredict(cur *Lease, op llawOp, before, now time.Time) llawPrediction {
 			return refuse
 		}
 		return llawPrediction{ok: true, next: llawStolen(cur, holder(op.actor), now)}
-	case llawRearmFresh, llawRearmObservedBefore:
+	case llawRearmFresh, llawRearmObservedBefore, llawRearmPreviousStep:
 		observedAt := now
 		if op.kind == llawRearmObservedBefore {
 			observedAt = before
 		}
 		snap := llawModelStatus(cur, observedAt)
+		if op.kind == llawRearmPreviousStep {
+			if prev == nil {
+				return refuse
+			}
+			snap = *prev
+		}
 		if snap.Held || !snap.IsExpired || strings.TrimSpace(snap.Holder) == "" {
 			return refuse
 		}
@@ -386,7 +396,7 @@ func llawPredict(cur *Lease, op llawOp, before, now time.Time) llawPrediction {
 	panic("unknown op")
 }
 
-func llawApply(home string, op llawOp, before, now time.Time) error {
+func llawApply(home string, prev *StatusResult, op llawOp, before, now time.Time) error {
 	holder := func(i int) string { return llawHolderNames[i] }
 	switch op.kind {
 	case llawAcquire:
@@ -417,6 +427,12 @@ func llawApply(home string, op llawOp, before, now time.Time) error {
 			return fmt.Errorf("status for rearm: %w", err)
 		}
 		_, err = RearmExpiredExact(home, snap, now)
+		return err
+	case llawRearmPreviousStep:
+		if prev == nil {
+			return errors.New("no previous step to observe")
+		}
+		_, err := RearmExpiredExact(home, *prev, now)
 		return err
 	case llawTerminate:
 		_, err := RequestExecutionTermination(home, holder(op.other), llawRequester, llawTermReason, now)
@@ -467,6 +483,7 @@ func llawLeaseText(l *Lease) string {
 }
 
 type llawNode struct {
+	prev  *StatusResult
 	lease *Lease
 	data  []byte
 	now   time.Time
@@ -487,7 +504,7 @@ func (n *llawNode) pathText() string {
 func llawKey(n *llawNode, stepsLeft int) string {
 	frac := n.now.Nanosecond()
 	if n.lease == nil {
-		return "none|" + strconv.Itoa(frac)
+		return "none|" + strconv.Itoa(frac) + "|" + llawPrevClass(n)
 	}
 	l := n.lease
 	remaining := time.Duration(0)
@@ -505,7 +522,27 @@ func llawKey(n *llawNode, stepsLeft int) string {
 	default:
 		prior = "other"
 	}
-	return fmt.Sprintf("held|%s|%t|%t|%d|%d|%d", prior, l.StealReason != "", l.TerminationRequestedBy != "", l.TTLSeconds, remaining, frac)
+	return fmt.Sprintf("held|%s|%t|%t|%d|%d|%d|%s", prior, l.StealReason != "", l.TerminationRequestedBy != "", l.TTLSeconds, remaining, frac, llawPrevClass(n))
+}
+
+func llawPrevClass(n *llawNode) string {
+	if n.prev == nil || n.prev.Held || !n.prev.IsExpired || n.prev.Holder == "" {
+		return "prev-unusable"
+	}
+	if n.lease == nil {
+		return "prev-expired-now-free"
+	}
+	if llawSameDurable(n.lease, n.prev) {
+		return "prev-expired-same-record"
+	}
+	return "prev-expired-other-record"
+}
+
+func llawSameDurable(l *Lease, s *StatusResult) bool {
+	return l.Holder == s.Holder && l.AcquiredAt == s.AcquiredAt && l.ExpiresAt == s.ExpiresAt && l.TTLSeconds == s.TTLSeconds &&
+		l.PriorHolder == s.PriorHolder && l.StealReason == s.StealReason && l.StolenAt == s.StolenAt &&
+		l.TerminationRequestedBy == s.TerminationRequestedBy && l.TerminationRequestReason == s.TerminationRequestReason &&
+		l.TerminationRequestedAt == s.TerminationRequestedAt
 }
 
 func llawRestore(t testing.TB, home string, n *llawNode) {
@@ -561,8 +598,8 @@ func llawStep(t testing.TB, home string, n *llawNode, op llawOp) (*llawNode, str
 		return nil, fmt.Sprintf("restored status %+v != model %+v", beforeStatus, want)
 	}
 	digestBefore := llawDigest(t, home)
-	pred := llawPredict(n.lease, op, before, now)
-	applyErr := llawApply(home, op, before, now)
+	pred := llawPredict(n.lease, n.prev, op, before, now)
+	applyErr := llawApply(home, n.prev, op, before, now)
 	digestAfter := llawDigest(t, home)
 	real, data := llawReadState(t, home)
 	if (applyErr == nil) != pred.ok {
@@ -601,7 +638,8 @@ func llawStep(t testing.TB, home string, n *llawNode, op llawOp) (*llawNode, str
 	if problem := llawNonHolderFrame(n.lease, real, op, before, now, applyErr); problem != "" {
 		return nil, problem
 	}
-	return &llawNode{lease: next, data: data, now: now, path: append(append([]llawOp(nil), n.path...), op)}, ""
+	observed := beforeStatus
+	return &llawNode{prev: &observed, lease: next, data: data, now: now, path: append(append([]llawOp(nil), n.path...), op)}, ""
 }
 
 func llawNonHolderFrame(prev, real *Lease, op llawOp, before, now time.Time, applyErr error) string {
