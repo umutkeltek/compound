@@ -432,6 +432,11 @@ func (s *Store) checkRunAttemptProof(w envelope.WorkEnvelope, events []Event, ra
 		code    string
 		message string
 	}
+	type attemptRead struct {
+		record runattempt.RunAttempt
+		err    error
+	}
+	reads := map[string]attemptRead{}
 	attachedAttempts := map[string]runattempt.RunAttempt{}
 	eligibleIDs := []string{}
 	historyProblems := map[string]historyEligibilityProblem{}
@@ -440,6 +445,7 @@ func (s *Store) checkRunAttemptProof(w envelope.WorkEnvelope, events []Event, ra
 			continue
 		}
 		ra, err := raStore.Get(rattID)
+		reads[rattID] = attemptRead{record: ra, err: err}
 		if err != nil || ra.ID != rattID || !runattempt.AcceptsSchemaVersion(ra.SchemaVersion) || ra.WorkID != w.ID {
 			continue
 		}
@@ -472,8 +478,14 @@ func (s *Store) checkRunAttemptProof(w envelope.WorkEnvelope, events []Event, ra
 			addProofChainProblem(report, item, "run_attempt_invalid", "run attempt reference "+rattID+" is not a syntactically valid ratt_ id")
 			continue
 		}
-		ra, err := raStore.Get(rattID)
+		read := reads[rattID]
+		ra, err := read.record, read.err
 		if err != nil {
+			if errors.Is(err, runattempt.ErrInvalidRecord) {
+				report.Counts.InvalidRunAttempt++
+				addProofChainProblem(report, item, "run_attempt_invalid", err.Error())
+				continue
+			}
 			if errors.Is(err, runattempt.ErrNotFound) {
 				report.Counts.MissingRunAttempt++
 				addProofChainProblem(report, item, "missing_run_attempt", "run attempt "+rattID+" is referenced by work "+w.ID+" but no run_attempts/"+rattID+".json exists")

@@ -84,6 +84,8 @@ const HarnessPlaceholder = "fake"
 // ErrNotFound is returned when a Get lookup cannot resolve the requested id.
 var ErrNotFound = errors.New("runattempt not found")
 
+var ErrInvalidRecord = errors.New("invalid run attempt record")
+
 // ErrAlreadyBound is returned by AttachActionIntent when the RunAttempt is already bound to a
 // DIFFERENT ActionIntent. Attaching the same intent twice is a no-op success (retry-safe); a
 // mismatched rebind is a bug, not a refresh.
@@ -611,8 +613,8 @@ func (s *Store) Get(id string) (RunAttempt, error) {
 	if err := json.Unmarshal(data, &ra); err != nil {
 		return RunAttempt{}, fmt.Errorf("runattempt get %s: decode: %w", id, err)
 	}
-	if ra.ID != id {
-		return RunAttempt{}, fmt.Errorf("runattempt get %s: embedded identity %q contradicts named record", id, ra.ID)
+	if err := validateNamedRunAttempt(id, ra); err != nil {
+		return RunAttempt{}, fmt.Errorf("runattempt get %s: %w", id, err)
 	}
 	ra.Launch = nil
 	if launch, err := loadLaunchLifecycle(s.home, id); err != nil {
@@ -620,10 +622,17 @@ func (s *Store) Get(id string) (RunAttempt, error) {
 	} else if launch != nil {
 		ra.Launch = launch
 	}
-	if err := validateDecodedRunAttempt(ra); err != nil {
-		return RunAttempt{}, fmt.Errorf("runattempt get %s: %w", id, err)
-	}
 	return ra, nil
+}
+
+func validateNamedRunAttempt(id string, ra RunAttempt) error {
+	if ra.ID != id {
+		return fmt.Errorf("%w: embedded identity %q contradicts named record %q", ErrInvalidRecord, ra.ID, id)
+	}
+	if err := validateDecodedRunAttempt(ra); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidRecord, err)
+	}
+	return nil
 }
 
 func validateDecodedRunAttempt(ra RunAttempt) error {

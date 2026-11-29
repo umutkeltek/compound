@@ -99,6 +99,9 @@ func TestUnknownAttemptStateIsNeverSwept(t *testing.T) {
 	if err := os.WriteFile(path, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := store.Get(ra.ID); !errors.Is(err, ErrInvalidRecord) {
+		t.Fatalf("unknown attempt state returned %v", err)
+	}
 	report, err := store.SweepStaleAttemptWithProbe(ra.ID, time.Minute, now, func(RunAttempt) (bool, error) { t.Fatal("probed corrupt attempt"); return false, nil })
 	if err == nil || report.Swept != 0 {
 		t.Fatalf("unexpected sweep %+v, %v", report, err)

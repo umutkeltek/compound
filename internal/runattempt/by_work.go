@@ -45,11 +45,8 @@ func (s *Store) ForWork(workID string) ([]RunAttempt, error) {
 		}
 		// Inline launch data has never been authority.
 		route.Launch = nil
-		if err == nil && route.ID != id {
-			err = fmt.Errorf("embedded identity %q contradicts named record %q", route.ID, id)
-		}
 		if err == nil {
-			err = validateDecodedRunAttempt(route)
+			err = validateNamedRunAttempt(id, route)
 		}
 		if err != nil {
 			issues = append(issues, RunAttemptReadIssue{ID: id, Cause: err})

@@ -4109,7 +4109,11 @@ func (s *Store) ReconcileRunAttemptsForTerminalWork(workID string, now time.Time
 		}
 		ra, err := store.Get(id)
 		if err != nil {
-			reconcileIssue(&report, id, "run_attempt_unreadable", err.Error())
+			code := "run_attempt_unreadable"
+			if errors.Is(err, runattempt.ErrInvalidRecord) {
+				code = "run_attempt_invalid"
+			}
+			reconcileIssue(&report, id, code, err.Error())
 			continue
 		}
 		if err := validateRunAttemptRecord(id, w, ra); err != nil {
