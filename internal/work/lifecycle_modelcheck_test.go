@@ -169,6 +169,7 @@ const (
 	mcGuardLease        = "lease-holder"
 	mcGuardClaimHeld    = "already-claimed"
 	mcGuardRepairCAS    = "repair-expected-holder"
+	mcGuardRepairOwner  = "repair-claimed-owner"
 	mcGuardAuthority    = "claim-authority-inconsistent"
 	mcGuardAttempt      = "attempt-contradicts-outcome"
 )
@@ -296,6 +297,9 @@ func mcNextItem(it mcItem, a mcAction) (mcItem, string) {
 	case mcRepairLease:
 		if it.Lease == mcNone || it.Lease != 1-a.Holder {
 			return it, mcGuardRepairCAS
+		}
+		if it.State == "claimed" && it.Owner != mcNone && it.Owner != a.Holder {
+			return it, mcGuardRepairOwner
 		}
 		it.Lease = a.Holder
 		return it, mcGuardNone
