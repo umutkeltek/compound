@@ -99,7 +99,11 @@ func runCapabilityLifecycleReview(homePath string, args []string, now time.Time)
 		ProofRefs: lifecycleReviewProofRefs(plan, nil),
 	}
 
-	store, err := work.Open(homePath)
+	openStore := work.Open
+	if parsed.Preview {
+		openStore = work.OpenReadOnly
+	}
+	store, err := openStore(homePath)
 	if err != nil {
 		return CapabilityLifecycleReviewResult{}, err
 	}

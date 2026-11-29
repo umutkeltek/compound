@@ -19,6 +19,7 @@ import (
 
 	"compound/internal/envelope"
 	"compound/internal/eventstore"
+	"compound/internal/home"
 )
 
 type ImportOptions struct {
@@ -74,6 +75,8 @@ type SourceAuthorityRecord struct {
 	CreatedAt           string   `json:"created_at"`
 	SourcePath          string   `json:"source_path"`
 	SourceRevision      string   `json:"source_revision"`
+	CoverageCount       int      `json:"coverage_count,omitempty"`
+	Partial             bool     `json:"partial,omitempty"`
 	ImportedVia         string   `json:"imported_via"`
 	AuthorityRef        string   `json:"authority_ref"`
 	AuthorityStatus     string   `json:"authority_status"`
@@ -259,13 +262,11 @@ func evidenceRefKind(s string) string {
 	}
 }
 
+var persistImportedTrace = recordTrace
+
 func ImportOSEvents(homePath, path string, opts ImportOptions, now time.Time) (ImportReport, error) {
 	if strings.TrimSpace(homePath) == "" {
 		return ImportReport{}, fmt.Errorf("home path required")
-	}
-	revision, err := fileRevision(path)
-	if err != nil {
-		return ImportReport{}, err
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -273,17 +274,29 @@ func ImportOSEvents(homePath, path string, opts ImportOptions, now time.Time) (I
 	}
 	defer f.Close()
 
+	info, err := f.Stat()
+	if err != nil {
+		return ImportReport{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return ImportReport{}, fmt.Errorf("event source requires a regular file: %s", path)
+	}
+	snapshot := io.NewSectionReader(f, 0, info.Size())
+	hash := sha256.New()
+
 	stream := strings.TrimSpace(opts.Stream)
 	if stream == "" {
 		stream = filepath.Base(path)
 	}
 	report := ImportReport{Status: "ok", Stream: stream}
-	scanner := bufio.NewScanner(f)
+	scanner := bufio.NewScanner(io.TeeReader(snapshot, hash))
 	// Event rows may carry detailed evidence arrays; keep headroom above Scanner's
 	// default 64K token limit without pretending this is a transcript store.
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	lineNo := 0
 	seen := 0
+	var covered []string
+	partial := false
 	for scanner.Scan() {
 		lineNo++
 		raw := strings.TrimSpace(scanner.Text())
@@ -292,6 +305,7 @@ func ImportOSEvents(homePath, path string, opts ImportOptions, now time.Time) (I
 		}
 		seen++
 		if opts.Limit > 0 && seen > opts.Limit {
+			partial = true
 			break
 		}
 		var ev osEvent
@@ -305,10 +319,11 @@ func ImportOSEvents(homePath, path string, opts ImportOptions, now time.Time) (I
 		if err := trace.Validate(); err != nil {
 			return report, fmt.Errorf("validate trace %s:%d: %w", path, lineNo, err)
 		}
-		wrote, err := recordTrace(homePath, trace)
+		wrote, err := persistImportedTrace(homePath, trace)
 		if err != nil {
 			return report, err
 		}
+		covered = append(covered, trace.ID)
 		if !wrote {
 			report.Skipped++
 			continue
@@ -319,12 +334,24 @@ func ImportOSEvents(homePath, path string, opts ImportOptions, now time.Time) (I
 	if err := scanner.Err(); err != nil {
 		return report, err
 	}
+	remaining, err := snapshot.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return report, err
+	}
+	if _, err := io.CopyN(hash, snapshot, info.Size()-remaining); err != nil {
+		return report, fmt.Errorf("finish captured event source %s: %w", path, err)
+	}
+	revision := "sha256:" + hex.EncodeToString(hash.Sum(nil))
+	sourceRef := firstNonEmpty(strings.TrimSpace(opts.SourceRef), path)
+
 	rec := SourceAuthorityRecord{
 		SchemaVersion:       SourceAuthoritySchema,
-		ID:                  idFor("evsrc_", path, revision, stream),
+		ID:                  idFor("evsrc_", "snapshot-coverage", path, revision, stream, sourceRef, fmt.Sprint(partial), itoa(len(covered))),
 		CreatedAt:           rfc3339(now),
 		SourcePath:          path,
 		SourceRevision:      revision,
+		CoverageCount:       len(covered),
+		Partial:             partial,
 		ImportedVia:         eventSourceImportCommand,
 		AuthorityRef:        TraceEventsAuthorityRef,
 		AuthorityStatus:     "compound_primary",
@@ -335,10 +362,17 @@ func ImportOSEvents(homePath, path string, opts ImportOptions, now time.Time) (I
 		Stream:              stream,
 		Imported:            report.Imported,
 		Skipped:             report.Skipped,
-		TraceIDs:            append([]string(nil), report.TraceIDs...),
+		TraceIDs:            covered,
 		EvidenceRefs:        []string{revision, TraceEventsAuthorityRef},
 	}
-	if err := appendSourceAuthority(homePath, rec); err != nil {
+	if partial {
+		rec.AuthorityStatus = "compound_partial"
+		rec.SourceRole = "evidence_only_for_imported_prefix"
+		rec.Retires = ""
+		rec.RetirementCondition = "complete import required before retiring source read authority"
+	}
+	rec, err = recordSourceAuthority(homePath, rec)
+	if err != nil {
 		return report, err
 	}
 	report.AuthorityRef = TraceEventsAuthorityRef
@@ -853,35 +887,35 @@ func loadRecentTraceSummaries(homePath string, limit int) ([]TraceSummary, error
 	return summaries, nil
 }
 
-func appendSourceAuthority(homePath string, rec SourceAuthorityRecord) error {
-	path := SourceAuthorityPath(homePath)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	data, err := json.Marshal(rec)
-	if err != nil {
-		return err
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	_, err = f.Write(append(data, '\n'))
-	return err
-}
-
-func fileRevision(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
+func recordSourceAuthority(homePath string, requested SourceAuthorityRecord) (SourceAuthorityRecord, error) {
+	issued := requested
+	err := home.WithHomeMutationGuard(homePath, func(*home.HomeMutationGuard) error {
+		records, err := LoadSourceAuthority(homePath)
+		if err != nil {
+			return err
+		}
+		for _, record := range records {
+			if record.ID == requested.ID {
+				issued = record
+				return nil
+			}
+		}
+		path := SourceAuthorityPath(homePath)
+		body, err := os.ReadFile(path)
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		row, err := json.Marshal(requested)
+		if err != nil {
+			return err
+		}
+		if len(body) > 0 && body[len(body)-1] != '\n' {
+			body = append(body, '\n')
+		}
+		body = append(body, row...)
+		return home.WriteFileAtomic(path, append(body, '\n'), 0o644)
+	})
+	return issued, err
 }
 
 func evidenceRefs(ev osEvent) []string {

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"compound/internal/home"
 	"compound/internal/reviewartifact"
 	"gopkg.in/yaml.v3"
 )
@@ -32,14 +33,15 @@ type LifecycleRepairPlan struct {
 }
 
 type LifecycleRepair struct {
-	DecisionID  string                 `json:"decision_id"`
-	Title       string                 `json:"title"`
-	Status      string                 `json:"status"`
-	SourcePath  string                 `json:"source_path"`
-	Missing     []string               `json:"missing"`
-	Fields      []LifecycleRepairField `json:"fields"`
-	BodySignals []string               `json:"body_signals,omitempty"`
-	EvidenceRef string                 `json:"evidence_ref"`
+	DecisionID   string                 `json:"decision_id"`
+	Title        string                 `json:"title"`
+	Status       string                 `json:"status"`
+	SourcePath   string                 `json:"source_path"`
+	SourceSHA256 string                 `json:"source_sha256,omitempty"`
+	Missing      []string               `json:"missing"`
+	Fields       []LifecycleRepairField `json:"fields"`
+	BodySignals  []string               `json:"body_signals,omitempty"`
+	EvidenceRef  string                 `json:"evidence_ref"`
 }
 
 type LifecycleRepairField struct {
@@ -55,18 +57,19 @@ type RepairArtifactPaths struct {
 }
 
 type LifecycleRepairApplyReport struct {
-	SchemaVersion string            `json:"schema_version"`
-	ID            string            `json:"id"`
-	CreatedAt     string            `json:"created_at"`
-	PlanID        string            `json:"plan_id"`
-	PlanStatus    string            `json:"plan_status,omitempty"`
-	SourceRoot    string            `json:"source_root"`
-	DryRun        bool              `json:"dry_run"`
-	Status        string            `json:"status"`
-	AppliedFields int               `json:"applied_fields"`
-	ChangedFiles  []string          `json:"changed_files"`
-	Skipped       []RepairApplySkip `json:"skipped,omitempty"`
-	EvidenceRefs  []string          `json:"evidence_refs"`
+	SchemaVersion  string            `json:"schema_version"`
+	ID             string            `json:"id"`
+	CreatedAt      string            `json:"created_at"`
+	PlanID         string            `json:"plan_id"`
+	PlanStatus     string            `json:"plan_status,omitempty"`
+	SourceRoot     string            `json:"source_root"`
+	DryRun         bool              `json:"dry_run"`
+	Status         string            `json:"status"`
+	AppliedFields  int               `json:"applied_fields"`
+	ChangedFiles   []string          `json:"changed_files"`
+	UncertainFiles []string          `json:"uncertain_files,omitempty"`
+	Skipped        []RepairApplySkip `json:"skipped,omitempty"`
+	EvidenceRefs   []string          `json:"evidence_refs"`
 }
 
 type RepairApplySkip struct {
@@ -171,13 +174,13 @@ func LoadLifecycleRepairPlan(path string) (LifecycleRepairPlan, error) {
 	return plan, nil
 }
 
-func ApplyLifecycleRepairPlan(plan LifecycleRepairPlan, opts RepairApplyOptions, now time.Time) (LifecycleRepairApplyReport, error) {
+func ApplyLifecycleRepairPlan(plan LifecycleRepairPlan, opts RepairApplyOptions, now time.Time) (report LifecycleRepairApplyReport, resultErr error) {
 	createdAt := now.UTC().Format(time.RFC3339Nano)
 	mode := "write"
 	if opts.DryRun {
 		mode = "dry-run"
 	}
-	report := LifecycleRepairApplyReport{
+	report = LifecycleRepairApplyReport{
 		SchemaVersion: "compound.decision_lifecycle_repair_apply.v0.1",
 		ID:            "dlra_" + digest12(plan.ID+"\n"+mode+"\n"+createdAt),
 		CreatedAt:     createdAt,
@@ -195,11 +198,27 @@ func ApplyLifecycleRepairPlan(plan LifecycleRepairPlan, opts RepairApplyOptions,
 		})
 		return report, fmt.Errorf("repair plan %s status %q is not reviewed", plan.ID, plan.Status)
 	}
+	defer func() {
+		sort.Strings(report.ChangedFiles)
+		if resultErr == nil {
+			return
+		}
+		switch {
+		case len(report.UncertainFiles) > 0:
+			report.Status = "recovery_required"
+		case len(report.ChangedFiles) > 0:
+			report.Status = "partial"
+		default:
+			report.Status = "failed"
+		}
+	}()
+
 	rootClean, err := filepath.Abs(plan.SourceRoot)
 	if err != nil {
 		return report, err
 	}
-	changed := map[string]bool{}
+	prepared := make(map[string]repairPublication)
+	var updates []repairPublication
 	for _, repair := range plan.Repairs {
 		path, err := filepath.Abs(repair.SourcePath)
 		if err != nil {
@@ -213,7 +232,7 @@ func ApplyLifecycleRepairPlan(plan LifecycleRepairPlan, opts RepairApplyOptions,
 			})
 			continue
 		}
-		content, err := os.ReadFile(path)
+		content, err := home.ReadRootedRegularFile(rootClean, path, "decision repair source")
 		if err != nil {
 			return report, err
 		}
@@ -225,18 +244,32 @@ func ApplyLifecycleRepairPlan(plan LifecycleRepairPlan, opts RepairApplyOptions,
 		if len(applied) == 0 {
 			continue
 		}
-		report.AppliedFields += len(applied)
-		changed[path] = true
+		if !opts.DryRun && repair.SourceSHA256 != decisionRepairSHA256(content) {
+			return report, fmt.Errorf("repair %s no longer binds the source revision; rebuild and review the plan", repair.DecisionID)
+		}
+		if previous, seen := prepared[path]; seen {
+			if string(previous.replacement) != next {
+				return report, fmt.Errorf("conflicting repairs for %s", path)
+			}
+			continue
+		}
+		update := repairPublication{path: path, expected: content, replacement: []byte(next), fields: len(applied)}
+		prepared[path] = update
+		updates = append(updates, update)
+	}
+	for _, update := range updates {
 		if !opts.DryRun {
-			if err := os.WriteFile(path, []byte(next), 0o644); err != nil {
+			ambiguous, err := publishRepairSource(rootClean, update)
+			if err != nil {
+				if ambiguous {
+					report.UncertainFiles = append(report.UncertainFiles, update.path)
+				}
 				return report, err
 			}
 		}
+		report.ChangedFiles = append(report.ChangedFiles, update.path)
+		report.AppliedFields += update.fields
 	}
-	for path := range changed {
-		report.ChangedFiles = append(report.ChangedFiles, path)
-	}
-	sort.Strings(report.ChangedFiles)
 	if report.AppliedFields == 0 && len(report.Skipped) > 0 {
 		report.Status = "no_changes"
 	}
@@ -372,13 +405,14 @@ func lifecycleRepairForFile(path, sourceKind string) (LifecycleRepair, bool, err
 	}
 	signals := lifecycleBodySignals(body)
 	repair := LifecycleRepair{
-		DecisionID:  f.ID,
-		Title:       f.Title,
-		Status:      l.Status,
-		SourcePath:  path,
-		Missing:     missing,
-		BodySignals: signals,
-		EvidenceRef: repairEvidenceRef(sourceKind, path),
+		DecisionID:   f.ID,
+		Title:        f.Title,
+		Status:       l.Status,
+		SourcePath:   path,
+		SourceSHA256: decisionRepairSHA256(b),
+		Missing:      missing,
+		BodySignals:  signals,
+		EvidenceRef:  repairEvidenceRef(sourceKind, path),
 	}
 	for _, field := range missing {
 		repair.Fields = append(repair.Fields, suggestedLifecycleField(field, f, signals))
@@ -469,7 +503,9 @@ func applyLifecycleRepairToContent(content string, repair LifecycleRepair) (stri
 	}
 	fm := rest[:end]
 	var current decFrontmatter
-	_ = yaml.Unmarshal([]byte(fm), &current)
+	if err := yaml.Unmarshal([]byte(fm), &current); err != nil {
+		return content, nil, nil, fmt.Errorf("invalid lifecycle frontmatter: %w", err)
+	}
 	fieldSet := map[string]LifecycleRepairField{}
 	for _, field := range repair.Fields {
 		fieldSet[field.Name] = field
@@ -478,6 +514,9 @@ func applyLifecycleRepairToContent(content string, repair LifecycleRepair) (stri
 	var applied []string
 	var skipped []RepairApplySkip
 	for _, name := range repair.Missing {
+		if name != "falsifier" && name != "review_trigger" {
+			return content, nil, nil, fmt.Errorf("unsupported lifecycle repair field %q", name)
+		}
 		field, ok := fieldSet[name]
 		if !ok {
 			skipped = append(skipped, RepairApplySkip{
@@ -588,7 +627,7 @@ func lifecycleBodySignals(body string) []string {
 func repairDigest(plan LifecycleRepairPlan) string {
 	var parts []string
 	for _, r := range plan.Repairs {
-		parts = append(parts, r.DecisionID+":"+strings.Join(r.Missing, ",")+":"+r.SourcePath)
+		parts = append(parts, r.DecisionID+":"+strings.Join(r.Missing, ",")+":"+r.SourcePath+":"+r.SourceSHA256)
 	}
 	sort.Strings(parts)
 	return strings.Join(parts, "\n")

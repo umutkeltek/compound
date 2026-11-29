@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -115,6 +116,19 @@ func observeEdgeIDs(node, signal, context string) []string {
 func ApplyNodesAndEdgesGoverned(homePath string, nodes []Node, edges []Edge, now time.Time) error {
 	if err := guardNoResurrect(homePath, nodes); err != nil {
 		return err
+	}
+	for _, node := range nodes {
+		if !contains(NodeKinds, node.Kind) {
+			return fmt.Errorf("node kind must be one of %v, got %q", NodeKinds, node.Kind)
+		}
+		if math.IsInf(node.Weight, 0) || math.IsNaN(node.Weight) {
+			return fmt.Errorf("node weight must be finite, got %.2f", node.Weight)
+		}
+	}
+	for _, edge := range edges {
+		if err := validateEdge(edge); err != nil {
+			return err
+		}
 	}
 	nodeIDs := make([]string, 0, len(nodes))
 	for _, n := range nodes {

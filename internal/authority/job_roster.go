@@ -142,6 +142,12 @@ type JobTokenGovernanceImportReport struct {
 }
 
 func ImportJobRoster(homePath, sourcePath string, now time.Time) (JobRosterImportReport, error) {
+	return withJobRosterWrite(homePath, func() (JobRosterImportReport, error) {
+		return importJobRoster(homePath, sourcePath, now)
+	})
+}
+
+func importJobRoster(homePath, sourcePath string, now time.Time) (JobRosterImportReport, error) {
 	if strings.TrimSpace(homePath) == "" {
 		return JobRosterImportReport{}, fmt.Errorf("COMPOUND_HOME required")
 	}
@@ -172,18 +178,14 @@ func ImportJobRoster(homePath, sourcePath string, now time.Time) (JobRosterImpor
 		SourceRevision: revision,
 		Jobs:           jobs,
 	}
+	prior, err := LoadJobRosterAuthority(homePath)
+	if err != nil && !os.IsNotExist(err) {
+		return JobRosterImportReport{}, err
+	}
+	preserveJobTokenOverlay(&authority, prior)
+
 	normalizeJobRosterDerivedFields(&authority, &now)
 	authorityPath := JobRosterAuthorityPath(homePath)
-	if err := os.MkdirAll(filepath.Dir(authorityPath), 0o755); err != nil {
-		return JobRosterImportReport{}, err
-	}
-	body, err := json.MarshalIndent(authority, "", "  ")
-	if err != nil {
-		return JobRosterImportReport{}, err
-	}
-	if err := os.WriteFile(authorityPath, append(body, '\n'), 0o644); err != nil {
-		return JobRosterImportReport{}, err
-	}
 	rec := JobRosterSourceAuthorityRecord{
 		SchemaVersion:       JobRosterSourceAuthoritySchema,
 		ID:                  jobRosterSourceAuthorityID(sourcePath, revision),
@@ -203,7 +205,7 @@ func ImportJobRoster(homePath, sourcePath string, now time.Time) (JobRosterImpor
 		JobIDs:              jobIDs(jobs),
 		EvidenceRefs:        []string{revision, JobRosterAuthorityRef},
 	}
-	if err := appendJobRosterSourceAuthority(homePath, rec); err != nil {
+	if err := commitJobRosterWrite(homePath, authority, rec); err != nil {
 		return JobRosterImportReport{}, err
 	}
 	return JobRosterImportReport{
@@ -220,6 +222,12 @@ func ImportJobRoster(homePath, sourcePath string, now time.Time) (JobRosterImpor
 }
 
 func ImportJobTokenGovernance(homePath, sourcePath string, now time.Time) (JobTokenGovernanceImportReport, error) {
+	return withJobRosterWrite(homePath, func() (JobTokenGovernanceImportReport, error) {
+		return importJobTokenGovernance(homePath, sourcePath, now)
+	})
+}
+
+func importJobTokenGovernance(homePath, sourcePath string, now time.Time) (JobTokenGovernanceImportReport, error) {
 	if strings.TrimSpace(homePath) == "" {
 		return JobTokenGovernanceImportReport{}, fmt.Errorf("COMPOUND_HOME required")
 	}
@@ -270,16 +278,6 @@ func ImportJobTokenGovernance(homePath, sourcePath string, now time.Time) (JobTo
 	})
 	normalizeJobRosterDerivedFields(&authority, nil)
 	authorityPath := JobRosterAuthorityPath(homePath)
-	if err := os.MkdirAll(filepath.Dir(authorityPath), 0o755); err != nil {
-		return JobTokenGovernanceImportReport{}, err
-	}
-	body, err := json.MarshalIndent(authority, "", "  ")
-	if err != nil {
-		return JobTokenGovernanceImportReport{}, err
-	}
-	if err := os.WriteFile(authorityPath, append(body, '\n'), 0o644); err != nil {
-		return JobTokenGovernanceImportReport{}, err
-	}
 	rec := JobRosterSourceAuthorityRecord{
 		SchemaVersion:         JobRosterSourceAuthoritySchema,
 		ID:                    jobRosterSourceAuthorityID(sourcePath, revision),
@@ -302,7 +300,7 @@ func ImportJobTokenGovernance(homePath, sourcePath string, now time.Time) (JobTo
 		JobIDs:                jobIDs(usageJobs),
 		EvidenceRefs:          []string{revision, JobRosterAuthorityRef},
 	}
-	if err := appendJobRosterSourceAuthority(homePath, rec); err != nil {
+	if err := commitJobRosterWrite(homePath, authority, rec); err != nil {
 		return JobTokenGovernanceImportReport{}, err
 	}
 	return JobTokenGovernanceImportReport{
@@ -590,33 +588,6 @@ func firstNonEmptyJobID(values ...string) string {
 		}
 	}
 	return "unknown"
-}
-
-func appendJobRosterSourceAuthority(homePath string, rec JobRosterSourceAuthorityRecord) error {
-	path := JobRosterSourceAuthorityPath(homePath)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	existing, err := LoadJobRosterSourceAuthority(homePath)
-	if err != nil {
-		return err
-	}
-	for _, old := range existing {
-		if old.ID == rec.ID {
-			return nil
-		}
-	}
-	body, err := json.Marshal(rec)
-	if err != nil {
-		return err
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	_, err = f.Write(append(body, '\n'))
-	return err
 }
 
 func jobRosterSourceAuthorityID(sourcePath, revision string) string {

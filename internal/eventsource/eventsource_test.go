@@ -61,7 +61,7 @@ func TestImportOSEventsWritesTraceEnvelopesIdempotently(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(authority) != 2 || authority[1].ID != report.SourceAuthorityID || authority[1].Skipped != 2 {
+	if len(authority) != 1 || authority[0].ID != report.SourceAuthorityID || replay.SourceAuthorityID != report.SourceAuthorityID || authority[0].Imported != 2 {
 		t.Fatalf("bad replay source authority: %+v", authority)
 	}
 	if lines := readLines(t, filepath.Join(home, "events", "traces.ndjson")); len(lines) != 2 {

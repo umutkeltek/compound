@@ -43,6 +43,10 @@ func cmdCapability(args []string) {
 		os.Exit(1)
 	}
 	sub, rest := args[0], args[1:]
+	if sub == "lifecycle-review" {
+		cmdCapabilityLifecycleReview(homePath, rest)
+		return
+	}
 	var store *capgraph.Store
 	if sub == "import-skills" && hasFlag(rest, "--dry-run") {
 		// Dry-runs inspect source and prior authority without creating graph state.
@@ -85,8 +89,6 @@ func cmdCapability(args []string) {
 	}
 
 	switch sub {
-	case "lifecycle-review":
-		cmdCapabilityLifecycleReview(homePath, rest)
 	case "tool-boundary-doctor":
 		report, err := tooltopology.DoctorBoundary(homePath)
 		die(err)

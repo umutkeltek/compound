@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -53,7 +54,16 @@ func TestCapabilityLifecycleReviewCLIPreviewsThenCreatesOneProposedWork(t *testi
 		"--actor", "operator-test", "--json",
 	}
 
+	for _, relative := range []string{"registries", "events", "work"} {
+		if err := os.RemoveAll(filepath.Join(homePath, relative)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := snapshotSweepStaleCLIHome(t, homePath)
 	previewOut := captureStdout(t, func() { cmdCapability(append(append([]string{}, args...), "--preview")) })
+	if after := snapshotSweepStaleCLIHome(t, homePath); !reflect.DeepEqual(before, after) {
+		t.Fatalf("lifecycle review preview changed the home:\nbefore=%v\nafter=%v", before, after)
+	}
 	var preview CapabilityLifecycleReviewResult
 	if err := json.Unmarshal([]byte(previewOut), &preview); err != nil {
 		t.Fatalf("parse preview: %v\n%s", err, previewOut)

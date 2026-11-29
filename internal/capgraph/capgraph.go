@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -321,6 +322,9 @@ func (s *Store) Add(n Node) error {
 			if nodes[i].ID != n.ID {
 				continue
 			}
+			if nodes[i].Retired && !n.Retired {
+				return fmt.Errorf("capability graph mutation would resurrect retired node %s; use a new identity", n.ID)
+			}
 			if reflect.DeepEqual(nodes[i], n) {
 				return nil
 			}
@@ -333,72 +337,81 @@ func (s *Store) Add(n Node) error {
 
 // Retire marks one or more capability nodes WITHDRAWN (the durable lifecycle
 // fact the Node.Retired doc describes): it reloads the existing node so its
-// kind/name/triggers/surfaces are preserved, sets Retired=true, and re-appends
-// (last-write-wins by ID). Retired nodes never surface. It is a DECIDED
+// kind/name/triggers/surfaces are preserved and atomically sets Retired=true in
+// the current node set. Retired nodes never surface. It is a DECIDED
 // withdrawal, distinct from Health (a broken-but-live node stays named and is
 // merely not offered). Unknown ids are reported, not silently dropped, so a
 // caller can tell a typo from a no-op. A node already retired is left untouched.
-func (s *Store) Retire(ids ...string) (retired []string, retErr error) {
+func (s *Store) Retire(ids ...string) ([]string, error) {
 	if len(ids) == 0 {
 		return nil, fmt.Errorf("retire requires at least one node id")
 	}
-	retErr = s.withGraphWriteLock(func() error {
-		nodes, err := s.loadNodes()
+	var retired []string
+	err := s.withGraphWriteLock(func() error {
+		_, nodes, err := computeCompactReport(s.nodesLog())
 		if err != nil {
 			return err
 		}
-		byID := make(map[string]Node, len(nodes))
-		for _, n := range nodes {
-			byID[n.ID] = n
+		byID := make(map[string]int, len(nodes))
+		for i := range nodes {
+			byID[nodes[i].ID] = i
 		}
-		unknown := make([]string, 0, len(ids))
+		var unknown []string
+		changed := false
 		for _, id := range ids {
 			id = strings.TrimSpace(id)
 			if id == "" {
 				continue
 			}
-			n, ok := byID[id]
+			i, ok := byID[id]
 			if !ok {
 				unknown = append(unknown, id)
 				continue
 			}
-			if n.Retired {
-				retired = append(retired, id)
-				continue
-			}
-			n.Retired = true
-			if err := appendJSONL(s.nodesLog(), &n); err != nil {
-				return fmt.Errorf("retire %s: %w", id, err)
-			}
+			changed = changed || !nodes[i].Retired
+			nodes[i].Retired = true
 			retired = append(retired, id)
 		}
 		if len(unknown) > 0 {
 			return fmt.Errorf("retire: unknown node id(s) %v", unknown)
 		}
+		if changed {
+			return s.rewriteNodesAtomic(nodes)
+		}
 		return nil
 	})
-	return retired, retErr
+	if err != nil {
+		return nil, err
+	}
+	return retired, nil
 }
 
 // AddEdge appends a typed graph edge. It is for deterministic importers such as
 // tool topology; feedback learning still goes through Observe.
 func (s *Store) AddEdge(e Edge, now time.Time) error {
+	if err := validateEdge(e); err != nil {
+		return err
+	}
+	if e.Confidence == 0 {
+		e.Confidence = 1.0
+	}
+	if strings.TrimSpace(e.CreatedAt) == "" {
+		e.CreatedAt = now.UTC().Format(time.RFC3339)
+	}
+	return appendJSONL(s.edgesLog(), &e)
+}
+
+func validateEdge(e Edge) error {
 	if !contains(EdgeKinds, e.Kind) {
 		return fmt.Errorf("edge kind must be one of %v, got %q", EdgeKinds, e.Kind)
 	}
 	if strings.TrimSpace(e.From) == "" || strings.TrimSpace(e.To) == "" {
 		return fmt.Errorf("edge needs from and to")
 	}
-	if e.Confidence == 0 {
-		e.Confidence = 1.0
+	if e.Confidence < 0 || math.IsInf(e.Confidence, 0) || math.IsNaN(e.Confidence) {
+		return fmt.Errorf("edge confidence must be finite and >= 0, got %.2f", e.Confidence)
 	}
-	if e.Confidence < 0 {
-		return fmt.Errorf("edge confidence must be >= 0, got %.2f", e.Confidence)
-	}
-	if strings.TrimSpace(e.CreatedAt) == "" {
-		e.CreatedAt = now.UTC().Format(time.RFC3339)
-	}
-	return appendJSONL(s.edgesLog(), &e)
+	return nil
 }
 
 // Observe records evolution-feedback edges from a capability observation: missed_when (the node

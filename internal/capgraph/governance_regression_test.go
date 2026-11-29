@@ -11,21 +11,22 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-func TestRetireGovernedReturnsNilSliceOnError(t *testing.T) {
+func TestRetireGovernedLeavesNodesUnchangedOnUnknownID(t *testing.T) {
 	home, s := newStore(t)
 	if err := s.Add(Node{ID: "skill:retire-partial", Kind: "skill", Name: "Retire Partial", Triggers: []string{"retire"}}); err != nil {
 		t.Fatal(err)
 	}
 
-	// A mix of known and unknown ids makes Store.Retire retire the known id and
-	// then return an error. The old RetireGoverned returned the partial retired
-	// slice together with the error; the fix returns nil on any error.
 	retired, err := RetireGoverned(home, []string{"skill:retire-partial", "skill:unknown"}, t0)
 	if err == nil {
 		t.Fatalf("expected error for unknown id, got retired=%v", retired)
 	}
 	if retired != nil {
 		t.Fatalf("RetireGoverned must return nil slice on error, got %v", retired)
+	}
+	nodes, err := s.List()
+	if err != nil || len(nodes) != 1 || nodes[0].Retired {
+		t.Fatalf("refused retirement changed the known node: %v, %v", nodes, err)
 	}
 }
 
@@ -256,4 +257,35 @@ func TestToolTopologyApplyUsesGovernedBoundary(t *testing.T) {
 	// We cannot invoke tooltopology.Apply from here without an import cycle.
 	// The cmd/compound tests exercise the real topology apply; this assertion
 	// documents that a denied governed boundary leaves no nodes in the store.
+}
+
+func TestAddRejectsRetiredGenerationAtPublisher(t *testing.T) {
+	_, s := newStore(t)
+	node := Node{ID: "skill:retired-example", Kind: "skill", Name: "Retired Example"}
+	if err := s.Add(node); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Retire(node.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Add(node); err == nil || !strings.Contains(err.Error(), "resurrect") {
+		t.Fatalf("publication accepted a stale active generation: %v", err)
+	}
+	nodes, err := s.List()
+	if err != nil || len(nodes) != 1 || !nodes[0].Retired {
+		t.Fatalf("retirement was undone: %v, %v", nodes, err)
+	}
+}
+
+func TestGovernedBatchRefusesInvalidEdgeBeforePublishingNode(t *testing.T) {
+	homePath, s := newStore(t)
+	node := Node{ID: "tool:batch-example", Kind: "tool", Name: "Batch Example"}
+	badEdge := Edge{From: node.ID, To: "tool:another", Kind: "unknown"}
+	if err := ApplyNodesAndEdgesGoverned(homePath, []Node{node}, []Edge{badEdge}, t0); err == nil {
+		t.Fatal("invalid edge accepted")
+	}
+	nodes, err := s.List()
+	if err != nil || len(nodes) != 0 {
+		t.Fatalf("refused batch published a node: %v, %v", nodes, err)
+	}
 }

@@ -3,8 +3,6 @@ package authority
 import (
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -64,6 +62,12 @@ type JobRosterRefreshReport struct {
 // covers them). authority remains the sole roster owner; the collector owns no
 // authority object.
 func RefreshJobRosterFromObservations(homePath, sourceLabel string, observations []JobRosterObservation, now time.Time) (JobRosterRefreshReport, error) {
+	return withJobRosterWrite(homePath, func() (JobRosterRefreshReport, error) {
+		return refreshJobRosterFromObservations(homePath, sourceLabel, observations, now)
+	})
+}
+
+func refreshJobRosterFromObservations(homePath, sourceLabel string, observations []JobRosterObservation, now time.Time) (JobRosterRefreshReport, error) {
 	if strings.TrimSpace(homePath) == "" {
 		return JobRosterRefreshReport{}, fmt.Errorf("COMPOUND_HOME required")
 	}
@@ -146,18 +150,6 @@ func RefreshJobRosterFromObservations(homePath, sourceLabel string, observations
 	roster.ProbeRefreshedAt = now.UTC().Format(time.RFC3339)
 	normalizeJobRosterDerivedFields(&roster, &now)
 
-	authorityPath := JobRosterAuthorityPath(homePath)
-	if err := os.MkdirAll(filepath.Dir(authorityPath), 0o755); err != nil {
-		return JobRosterRefreshReport{}, err
-	}
-	body, err := json.MarshalIndent(roster, "", "  ")
-	if err != nil {
-		return JobRosterRefreshReport{}, err
-	}
-	if err := os.WriteFile(authorityPath, append(body, '\n'), 0o644); err != nil {
-		return JobRosterRefreshReport{}, err
-	}
-
 	label := strings.TrimSpace(sourceLabel)
 	if label == "" {
 		label = "jobprobe:observations"
@@ -181,7 +173,7 @@ func RefreshJobRosterFromObservations(homePath, sourceLabel string, observations
 		ErrorCount:          roster.ErrorCount,
 		EvidenceRefs:        []string{revision, JobRosterAuthorityRef},
 	}
-	if err := appendJobRosterSourceAuthority(homePath, rec); err != nil {
+	if err := commitJobRosterWrite(homePath, roster, rec); err != nil {
 		return JobRosterRefreshReport{}, err
 	}
 	report.SourceAuthorityID = rec.ID
