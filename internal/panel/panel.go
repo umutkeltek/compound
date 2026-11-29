@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"compound/internal/envelope"
+	"compound/internal/home"
 	"compound/internal/routeevidence"
 )
 
@@ -21,28 +22,30 @@ const RunSchemaVersion = "compound.panel_run.v0.1"
 const SynthesisSchemaVersion = "compound.panel_synthesis.v0.1"
 
 type Run struct {
-	SchemaVersion string                `json:"schema_version"`
-	ID            string                `json:"id"`
-	CreatedAt     string                `json:"created_at"`
-	Status        string                `json:"status"`
-	WorkID        string                `json:"work_id,omitempty"`
-	WorkBound     bool                  `json:"work_bound,omitempty"`
-	TaskContract  envelope.TaskContract `json:"task_contract,omitzero"`
-	ReceiptID     string                `json:"receipt_id,omitempty"`
-	TransitionID  string                `json:"transition_id,omitempty"`
-	TargetKind    string                `json:"target_kind"`
-	Supervised    bool                  `json:"supervised"`
-	Supervision   string                `json:"supervision,omitempty"`
-	Targets       []Target              `json:"targets"`
-	LensSet       LensSet               `json:"lens_set"`
-	Route         RoutePlan             `json:"route"`
-	Budget        Budget                `json:"budget"`
-	Findings      []TargetFinding       `json:"findings"`
-	CountsBefore  map[string]int        `json:"counts_before"`
-	CountsAfter   map[string]int        `json:"counts_after"`
-	EvidenceRefs  []string              `json:"evidence_refs"`
-	StoppedReason string                `json:"stopped_reason,omitempty"`
-	NextAction    string                `json:"next_action,omitempty"`
+	SchemaVersion   string                `json:"schema_version"`
+	ID              string                `json:"id"`
+	CreatedAt       string                `json:"created_at"`
+	Status          string                `json:"status"`
+	WorkID          string                `json:"work_id,omitempty"`
+	WorkBound       bool                  `json:"work_bound,omitempty"`
+	TaskContract    envelope.TaskContract `json:"task_contract,omitzero"`
+	ReceiptID       string                `json:"receipt_id,omitempty"`
+	TransitionID    string                `json:"transition_id,omitempty"`
+	TargetKind      string                `json:"target_kind"`
+	Supervised      bool                  `json:"supervised"`
+	Supervision     string                `json:"supervision,omitempty"`
+	Targets         []Target              `json:"targets"`
+	LensSet         LensSet               `json:"lens_set"`
+	Route           RoutePlan             `json:"route"`
+	Budget          Budget                `json:"budget"`
+	Findings        []TargetFinding       `json:"findings"`
+	CountsBefore    map[string]int        `json:"counts_before"`
+	CountsAfter     map[string]int        `json:"counts_after"`
+	EvidenceRefs    []string              `json:"evidence_refs"`
+	StoppedReason   string                `json:"stopped_reason,omitempty"`
+	NextAction      string                `json:"next_action,omitempty"`
+	ApplyGeneration uint64                `json:"apply_generation,omitempty"`
+	ApplyCheckpoint *panelApplyCheckpoint `json:"apply_checkpoint,omitempty"`
 }
 
 type Target struct {
@@ -196,12 +199,7 @@ func (s *Store) SaveRun(run Run) error {
 	if err != nil {
 		return err
 	}
-	// The run record is the resume anchor; a torn write would strand the run.
-	tmp := s.runPath(run.ID) + ".tmp"
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.runPath(run.ID))
+	return home.WriteFileAtomic(s.runPath(run.ID), append(data, '\n'), 0o644)
 }
 
 func (s *Store) LoadRun(id string) (Run, error) {

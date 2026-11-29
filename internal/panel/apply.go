@@ -1,7 +1,9 @@
 package panel
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -34,19 +36,42 @@ func Apply(homePath string, run Run, now func() time.Time) (result Run, err erro
 	if now == nil {
 		now = time.Now
 	}
+	result = run
+	err = withPanelRunLock(homePath, run.ID, func() error {
+		store, err := Open(homePath)
+		if err != nil {
+			return err
+		}
+		if current, err := store.LoadRun(run.ID); err == nil {
+			run = current
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		result = run
+		if run.WorkBound {
+			if err := validatePanelWorkBinding(homePath, run); err != nil {
+				return err
+			}
+			return fmt.Errorf("bound panel apply requires a delegated work operation lease; no mutation performed")
+		}
+		if panelApplyNeedsRecovery(run) {
+			settled, err := recoverPanelApply(homePath, store, &run, now)
+			result = run
+			if err != nil || settled {
+				return err
+			}
+		}
+		result, err = applyPanelRunLocked(homePath, store, run, now)
+		return err
+	})
+	return result, err
+}
+
+func applyPanelRunLocked(homePath string, store *Store, run Run, now func() time.Time) (result Run, err error) {
 	if run.Status != "verdicts_recorded" && run.Status != "applied" {
 		return run, fmt.Errorf("panel apply requires verdicts_recorded or applied run, got %q", run.Status)
 	}
-	if run.WorkBound {
-		if err := validatePanelWorkBinding(homePath, run); err != nil {
-			return run, err
-		}
-		return run, fmt.Errorf("bound panel apply requires a delegated work operation lease; no mutation performed")
-	}
-	store, err := Open(homePath)
-	if err != nil {
-		return run, err
-	}
+
 	memStore, err := mem.Open(homePath)
 	if err != nil {
 		return run, err
@@ -64,6 +89,9 @@ func Apply(homePath string, run Run, now func() time.Time) (result Run, err erro
 		return run, err
 	}
 	if run.Status == "applied" {
+		if len(run.Findings) == 0 {
+			return run, nil
+		}
 		skippedRun, allSkipped, err := markAllSkippableApplications(homePath, run)
 		if err != nil {
 			return run, err
@@ -83,22 +111,18 @@ func Apply(homePath string, run Run, now func() time.Time) (result Run, err erro
 
 	runRecordPath := store.runPath(run.ID)
 	proofRefs := panelApplyProofRefs(run, runRecordPath)
-	workEnvelope, err := workStore.Create(work.CreateInput{
-		Owner:            "compound panel",
-		Actor:            panelApplyActor,
-		SuccessPredicate: fmt.Sprintf("panel apply run %s target_kind %s records governed adjudication results", run.ID, run.TargetKind),
-		DesiredOutcome:   fmt.Sprintf("Apply recorded panel verdicts for %s", run.ID),
-		NonGoals:         []string{"call live models", "mutate owner files outside COMPOUND_HOME"},
-		EvidenceRefs:     proofRefs,
-		Risk:             "tier1",
-		Privacy:          "private",
-	}, now().UTC())
-	if err != nil {
+	startedAt := now().UTC()
+	run.ApplyGeneration++
+	run.WorkID = panelApplyWorkID(run.ID, run.ApplyGeneration)
+	run.Status = "running"
+	run.ReceiptID, run.TransitionID = "", ""
+	run.ApplyCheckpoint = &panelApplyCheckpoint{
+		RunAttemptID: runattempt.MintDeterministic("panel-apply:"+run.WorkID, startedAt),
+	}
+	if err := store.SaveRun(run); err != nil {
 		return run, err
 	}
-	run.WorkID = workEnvelope.ID
-	run.Status = "running"
-	if err := store.SaveRun(run); err != nil {
+	if _, err := workStore.Create(panelApplyWorkInput(run, proofRefs), startedAt); err != nil {
 		return run, err
 	}
 	if _, err := workStore.Claim(run.WorkID, panelApplyActor, now().UTC()); err != nil {
@@ -110,7 +134,7 @@ func Apply(homePath string, run Run, now func() time.Time) (result Run, err erro
 	// ActionIntentIDs stays act_*-only. Mint-before-Advance keeps the audit trail intact
 	// (the RunAttempt id is on the envelope before any artifact is written).
 	runAttemptStore := runattempt.Open(homePath)
-	ra, err := runAttemptStore.Mint(run.WorkID, panelApplyActor, runattempt.HarnessPlaceholder, now().UTC())
+	ra, err := runAttemptStore.MintWithID(run.ApplyCheckpoint.RunAttemptID, run.WorkID, panelApplyActor, runattempt.HarnessPlaceholder, startedAt)
 	if err != nil {
 		return run, err
 	}
@@ -128,29 +152,16 @@ func Apply(homePath string, run Run, now func() time.Time) (result Run, err erro
 	attemptTerminal := false
 	envelopeOpen := false
 	completePreparedRunAttempt := func(receiptID, transitionID string, at time.Time) error {
-		// Work.Close prepares through its own Store instance. Open a fresh
-		// RunAttempt view so this caller never mistakes its pre-close cache for
-		// the durable post-close intent.
-		freshStore := runattempt.Open(homePath)
-		current, getErr := freshStore.Get(ra.ID)
-		if getErr != nil {
-			return getErr
-		}
-		if current.TerminalizationIntent == nil {
-			return fmt.Errorf("panel run attempt %s has no prepared terminalization intent", ra.ID)
-		}
-		fullProofRefs := append([]string(nil), proofRefs...)
-		fullProofRefs = append(fullProofRefs, receiptID, transitionID)
-		if _, setErr := freshStore.SetProofRefs(ra.ID, fullProofRefs); setErr != nil {
-			return setErr
-		}
-		if _, completeErr := freshStore.CompletePreparedTerminalization(ra.ID, *current.TerminalizationIntent, at); completeErr != nil {
-			return completeErr
+		if err := completePanelApplyAttempt(homePath, ra.ID, proofRefs, receiptID, transitionID, at); err != nil {
+			return err
 		}
 		attemptTerminal = true
 		return nil
 	}
 	defer func() {
+		if run.ApplyCheckpoint != nil && run.ApplyCheckpoint.Close != nil {
+			return
+		}
 		reason := "panel apply aborted before completing the run attempt"
 		if err != nil {
 			reason = "panel apply aborted: " + err.Error()
@@ -256,6 +267,9 @@ func Apply(homePath string, run Run, now func() time.Time) (result Run, err erro
 			continue
 		}
 		closeState.add(result)
+		if err := store.SaveRun(run); err != nil {
+			return run, err
+		}
 	}
 
 	countsAfter, err := countPanelTargetStates(homePath, run.TargetKind, memStore)
@@ -263,17 +277,13 @@ func Apply(homePath string, run Run, now func() time.Time) (result Run, err erro
 		return run, err
 	}
 	run.CountsAfter = countsAfter
-	run.Status = "applied"
-	run.StoppedReason = ""
-	if err := store.SaveRun(run); err != nil {
-		return run, err
-	}
 	// S2: bind the panel run record as the RunAttempt's transcript. Lands before
 	// Complete so the terminal status reflects the full audit trail.
 	if _, err := runAttemptStore.SetTranscript(ra.ID, runRecordPath); err != nil {
 		return run, err
 	}
-	if _, err := workStore.Advance(run.WorkID, work.AdvanceInput{To: "verifying", Actor: panelApplyActor, VerificationID: runRecordPath, Note: "panel apply run record written"}, now().UTC()); err != nil {
+	verifying, err := workStore.Advance(run.WorkID, work.AdvanceInput{To: "verifying", Actor: panelApplyActor, VerificationID: runRecordPath, Note: "panel apply run record written"}, now().UTC())
+	if err != nil {
 		return run, err
 	}
 	moveType := "audit_only"
@@ -285,17 +295,20 @@ func Apply(homePath string, run Run, now func() time.Time) (result Run, err erro
 		runAttemptStatus = runattempt.StatusFailed
 		runAttemptReason = fmt.Sprintf("panel apply completed with %d target failure(s)", applyFailures)
 	}
-	closeResult, err := workStore.Close(run.WorkID, work.CloseInput{
-		Outcome:          "completed",
-		MoveType:         moveType,
-		Actor:            panelApplyActor,
-		Summary:          panelApplySummary(run.ID, closeState),
-		Changed:          closeState.changed,
-		ProofRefs:        proofRefs,
-		MemoryCandidates: closeState.memoryCandidates,
-		MemoryPromoted:   closeState.promoted,
-		MemoryParked:     closeState.parked,
-		MemoryRejected:   closeState.rejected,
+	closeInput := work.CloseInput{
+		Outcome:                  "completed",
+		ExpectedWorkState:        verifying.State,
+		ExpectedPolicyDecisionID: verifying.PolicyDecisionID,
+		ExpectedActionIntentID:   panelLatestAction(verifying),
+		MoveType:                 moveType,
+		Actor:                    panelApplyActor,
+		Summary:                  panelApplySummary(run.ID, closeState),
+		Changed:                  closeState.changed,
+		ProofRefs:                proofRefs,
+		MemoryCandidates:         closeState.memoryCandidates,
+		MemoryPromoted:           closeState.promoted,
+		MemoryParked:             closeState.parked,
+		MemoryRejected:           closeState.rejected,
 		// panel completes the RunAttempt itself after the close (binding the
 		// close's receipt/transition as proof refs first), with failed on
 		// target failures even though the envelope closes completed (fail-soft).
@@ -308,22 +321,15 @@ func Apply(homePath string, run Run, now func() time.Time) (result Run, err erro
 			TargetStatus: runAttemptStatus,
 			Reason:       runAttemptReason,
 		}},
-	}, now().UTC())
-	if err != nil {
-		return run, err
 	}
-	envelopeOpen = false // the envelope terminalized on the explicit path; the deferred guard must not re-close it
-	run.ReceiptID = closeResult.Receipt.ID
-	run.TransitionID = closeResult.Transition.ID
+	run.ApplyCheckpoint.Close = &closeInput
 	if err := store.SaveRun(run); err != nil {
 		return run, err
 	}
-	// Bind the work proof chain before completing the exact prepared intent.
-	// Generic completion is forbidden once Close has reserved caller-owned
-	// terminalization evidence.
-	if err := completePreparedRunAttempt(closeResult.Receipt.ID, closeResult.Transition.ID, now().UTC()); err != nil {
+	if err := finishPanelApplyClose(homePath, store, workStore, &run, now); err != nil {
 		return run, err
 	}
+	envelopeOpen, attemptTerminal = false, true
 	if applyFailures > 0 {
 		return run, fmt.Errorf("panel apply completed with %d target failure(s); run %s remains re-applyable for the failed targets", applyFailures, run.ID)
 	}

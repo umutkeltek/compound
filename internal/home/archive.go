@@ -1758,6 +1758,12 @@ func terminalReviewCandidates(homePath string, scan operationalArchiveScan) ([]o
 		if err != nil {
 			return err
 		}
+		if _, err := os.Lstat(PendingReviewResolutionPath(strings.TrimSuffix(path, ".json") + ".reviewed.json")); !errors.Is(err, os.ErrNotExist) {
+			if err != nil {
+				return err
+			}
+			return nil
+		}
 		if operatorPending && !hasOperatorDispositionSidecar(path) {
 			out = append(out, operationalCandidate{
 				Kind:         "review",
@@ -3962,6 +3968,10 @@ func operationalCoreReviewJSON(path string) bool {
 		}
 	}
 	return true
+}
+
+func PendingReviewResolutionPath(sidecarPath string) string {
+	return filepath.Join(filepath.Dir(sidecarPath), "."+filepath.Base(sidecarPath)+".pending-resolution")
 }
 
 func hasTerminalReviewSidecar(path string) bool {

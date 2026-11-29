@@ -12,6 +12,7 @@ import (
 )
 
 const reviewsResolveUsage = "usage: compound reviews resolve --item ID --area AREA --expected-revision REVISION --decision reviewed|parked|dismissed --reason TEXT [--agent-work WORK --by ACTOR] [--json]"
+const reviewsResolveRecoveryUsage = "usage: compound reviews resolve --item ID --recover [--json]"
 const reviewsResolveUndoUsage = "usage: compound reviews resolve --item ID --undo --reason TEXT [--json]"
 
 type reviewsResolveErrorResult struct {
@@ -30,14 +31,18 @@ func cmdReviewsResolve(args []string) {
 	agentWork := strings.TrimSpace(valueFlag(args, "--agent-work"))
 	by := strings.TrimSpace(valueFlag(args, "--by"))
 	undo := hasFlag(args, "--undo")
+	recoverMutation := hasFlag(args, "--recover")
 	jsonOut := hasFlag(args, "--json")
 	usage := reviewsResolveUsage
 	if undo {
 		usage = reviewsResolveUndoUsage
 	}
+	if recoverMutation {
+		usage = reviewsResolveRecoveryUsage
+	}
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
-		case "--json", "--undo":
+		case "--json", "--undo", "--recover":
 		case "--item", "--area", "--expected-revision", "--decision", "--reason", "--agent-work", "--by":
 			if i+1 >= len(args) {
 				fmt.Fprintln(os.Stderr, usage)
@@ -49,14 +54,16 @@ func cmdReviewsResolve(args []string) {
 			os.Exit(2)
 		}
 	}
-	if itemID == "" || reason == "" ||
-		(!undo && (area == "" || expectedRevision == "" || decision == "")) ||
+	if itemID == "" || (undo && recoverMutation) ||
+		(recoverMutation && (area != "" || expectedRevision != "" || decision != "" || agentWork != "" || by != "" || reason != "")) ||
+		(!recoverMutation && reason == "") ||
+		(!undo && !recoverMutation && (area == "" || expectedRevision == "" || decision == "")) ||
 		(undo && (area != "" || expectedRevision != "" || decision != "" || agentWork != "" || by != "")) ||
 		((agentWork == "") != (by == "")) {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
-	if !undo && decision != "reviewed" && decision != "parked" && decision != "dismissed" {
+	if !undo && !recoverMutation && decision != "reviewed" && decision != "parked" && decision != "dismissed" {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
@@ -66,7 +73,7 @@ func cmdReviewsResolve(args []string) {
 		os.Exit(1)
 	}
 	reportArea := ""
-	if !undo {
+	if !undo && !recoverMutation {
 		reportArea = area
 	}
 	report, err := buildReviewQueueReport(homePath, reportArea, false)
@@ -81,7 +88,7 @@ func cmdReviewsResolve(args []string) {
 		}
 	}
 	if len(items) == 0 {
-		if undo {
+		if undo || recoverMutation {
 			fmt.Fprintf(os.Stderr, "reviews resolve: unknown review item %q\n", itemID)
 		} else {
 			fmt.Fprintf(os.Stderr, "reviews resolve: unknown review item %q in area %q\n", itemID, area)
@@ -102,7 +109,9 @@ func cmdReviewsResolve(args []string) {
 		"operator",
 	)
 	var result reviewartifact.ReviewResolutionResult
-	if undo {
+	if recoverMutation {
+		result, err = reviewartifact.RecoverQueueItemResolution(homePath, items[0])
+	} else if undo {
 		result, err = reviewartifact.UndoQueueItem(homePath, items[0], reviewartifact.UndoResolutionInput{
 			Reason: reason,
 			Actor:  actor,

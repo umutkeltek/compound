@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"compound/internal/envelope"
-	"compound/internal/eventstore"
+	"compound/internal/home"
 )
 
 const (
@@ -90,21 +90,27 @@ func ParseReviewResolution(data []byte) (ReviewResolution, error) {
 
 func reviewResolutionForCore(corePath string) (*ReviewResolution, string) {
 	sidecarPath := strings.TrimSuffix(corePath, ".json") + ".reviewed.json"
+	var warning string
+	if _, err := os.Lstat(home.PendingReviewResolutionPath(sidecarPath)); err == nil {
+		warning = "generic review resolution awaits receipt recovery"
+	} else if !os.IsNotExist(err) {
+		warning = "cannot inspect pending generic review resolution: " + err.Error()
+	}
 	data, err := os.ReadFile(sidecarPath)
 	if err != nil {
-		return nil, ""
+		return nil, warning
 	}
 	var header struct {
 		SchemaVersion string `json:"schema_version"`
 	}
 	if err := json.Unmarshal(data, &header); err != nil || header.SchemaVersion != ReviewResolutionSchemaVersion {
-		return nil, ""
+		return nil, warning
 	}
 	resolution, err := ParseReviewResolution(data)
 	if err != nil {
 		return nil, fmt.Sprintf("invalid generic review resolution %s: %v", sidecarPath, err)
 	}
-	return &resolution, ""
+	return &resolution, warning
 }
 
 func (r ReviewResolution) Validate() error {
@@ -171,6 +177,12 @@ func ApplyGenericResolutions(report *QueueReport) {
 }
 
 func ResolveQueueItem(homePath string, item QueueItem, input ResolutionInput, now time.Time) (ReviewResolutionResult, error) {
+	return mutateQueueItemResolution(homePath, item, func(sidecarPath, sourceRef string) (ReviewResolutionResult, error) {
+		return resolveQueueItem(homePath, item, input, now, sidecarPath, sourceRef)
+	})
+}
+
+func resolveQueueItem(homePath string, item QueueItem, input ResolutionInput, now time.Time, sidecarPath, sourceRef string) (ReviewResolutionResult, error) {
 	decision := strings.TrimSpace(input.Decision)
 	reason := strings.TrimSpace(input.Reason)
 	actor := strings.TrimSpace(input.Actor)
@@ -195,8 +207,7 @@ func ResolveQueueItem(homePath string, item QueueItem, input ResolutionInput, no
 	if now.IsZero() {
 		now = time.Now()
 	}
-	sidecarPath, sourceRef, err := resolutionPaths(homePath, item)
-	if err != nil {
+	if err := requireNoResolutionMutation(sidecarPath); err != nil {
 		return ReviewResolutionResult{}, err
 	}
 	if _, err := os.Stat(sidecarPath); err == nil {
@@ -206,10 +217,11 @@ func ResolveQueueItem(homePath string, item QueueItem, input ResolutionInput, no
 	}
 	timestamp := Timestamp(now)
 	undoHint := fmt.Sprintf("compound reviews resolve --item %s --undo --reason '<why>'", item.ID)
-	receiptID := ID("rec_", "review-resolve", item.Area, item.ID, decision, reason, timestamp)
+	generation := now.UTC().Format(time.RFC3339Nano)
+	receiptID := ID("rec_", "review-resolve", item.Area, item.ID, decision, reason, actor, generation)
 	resolution := ReviewResolution{
 		SchemaVersion:     ReviewResolutionSchemaVersion,
-		ID:                ID("rres_", item.Area, item.ID, decision, reason, timestamp),
+		ID:                ID("rres_", item.Area, item.ID, decision, reason, actor, generation),
 		Status:            "recorded",
 		Decision:          decision,
 		Reason:            reason,
@@ -228,19 +240,11 @@ func ResolveQueueItem(homePath string, item QueueItem, input ResolutionInput, no
 	}
 	sidecarRef := relativeHomeRef(homePath, sidecarPath)
 	receipt := resolutionReceipt(receiptID, actor, item.Area, now, "resolve", decision, reason, sourceRef, sidecarRef, true)
-	store, err := eventstore.Open(homePath)
-	if err != nil {
-		return ReviewResolutionResult{}, err
-	}
-	put, err := writeResolutionPair(store, receipt, sidecarPath, resolution)
-	if err != nil {
-		return ReviewResolutionResult{}, err
-	}
 	readiness := "no_action"
 	if decision == "reviewed" {
 		readiness = "review_recorded"
 	}
-	return ReviewResolutionResult{
+	result := ReviewResolutionResult{
 		SchemaVersion: ReviewResolutionResultSchemaVersion,
 		Operation:     "resolved",
 		ItemID:        item.ID,
@@ -251,12 +255,20 @@ func ResolveQueueItem(homePath string, item QueueItem, input ResolutionInput, no
 		Readiness:     readiness,
 		SidecarPath:   sidecarPath,
 		ReceiptID:     receipt.ID,
-		ReceiptPath:   put.DiagnosticPath,
 		UndoHint:      undoHint,
-	}, nil
+	}
+	return beginResolutionMutation(homePath, sidecarPath, sourceRef, reviewResolutionMutation{
+		Next: &resolution, Receipt: receipt, Result: result,
+	})
 }
 
 func UndoQueueItem(homePath string, item QueueItem, input UndoResolutionInput, now time.Time) (ReviewResolutionResult, error) {
+	return mutateQueueItemResolution(homePath, item, func(sidecarPath, sourceRef string) (ReviewResolutionResult, error) {
+		return undoQueueItem(homePath, item, input, now, sidecarPath, sourceRef)
+	})
+}
+
+func undoQueueItem(homePath string, item QueueItem, input UndoResolutionInput, now time.Time, sidecarPath, sourceRef string) (ReviewResolutionResult, error) {
 	reason := strings.TrimSpace(input.Reason)
 	actor := strings.TrimSpace(input.Actor)
 	if reason == "" {
@@ -271,13 +283,14 @@ func UndoQueueItem(homePath string, item QueueItem, input UndoResolutionInput, n
 	if now.IsZero() {
 		now = time.Now()
 	}
-	sidecarPath, sourceRef, err := resolutionPaths(homePath, item)
-	if err != nil {
+	if err := requireNoResolutionMutation(sidecarPath); err != nil {
 		return ReviewResolutionResult{}, err
 	}
 	active := *item.Resolution
-	timestamp := Timestamp(now)
-	receiptID := ID("rec_", "review-resolve-undo", item.Area, item.ID, active.ID, reason, timestamp)
+	if err := checkActiveResolution(homePath, sidecarPath, sourceRef, active); err != nil {
+		return ReviewResolutionResult{}, err
+	}
+	receiptID := ID("rec_", "review-resolve-undo", item.Area, item.ID, active.ID, reason, actor, now.UTC().Format(time.RFC3339Nano))
 	sidecarRef := relativeHomeRef(homePath, sidecarPath)
 	receipt := resolutionReceipt(receiptID, actor, item.Area, now, "undo", active.Decision, reason, sourceRef, sidecarRef, true)
 	receipt.EvidenceRefs = UniqueSorted(append(receipt.EvidenceRefs, "receipt:"+active.ReceiptID))
@@ -285,19 +298,8 @@ func UndoQueueItem(homePath string, item QueueItem, input UndoResolutionInput, n
 	if err := receipt.Validate(); err != nil {
 		return ReviewResolutionResult{}, err
 	}
-	store, err := eventstore.Open(homePath)
-	if err != nil {
-		return ReviewResolutionResult{}, err
-	}
-	put, err := store.PutJSONExclusive(receipt.ID, receipt, " ")
-	if err != nil {
-		return ReviewResolutionResult{}, err
-	}
-	if err := os.Remove(sidecarPath); err != nil {
-		_ = store.Remove(receipt.ID)
-		return ReviewResolutionResult{}, fmt.Errorf("remove active review resolution: %w", err)
-	}
-	return ReviewResolutionResult{
+
+	result := ReviewResolutionResult{
 		SchemaVersion: ReviewResolutionResultSchemaVersion,
 		Operation:     "undone",
 		ItemID:        item.ID,
@@ -308,13 +310,30 @@ func UndoQueueItem(homePath string, item QueueItem, input UndoResolutionInput, n
 		Readiness:     active.PreviousReadiness,
 		SidecarPath:   sidecarPath,
 		ReceiptID:     receipt.ID,
-		ReceiptPath:   put.DiagnosticPath,
 		RestoredVisibility: map[string]string{
 			"status":    active.PreviousStatus,
 			"readiness": active.PreviousReadiness,
 			"band":      active.PreviousBand,
 		},
-	}, nil
+	}
+	return beginResolutionMutation(homePath, sidecarPath, sourceRef, reviewResolutionMutation{
+		Previous: &active, Receipt: receipt, Result: result,
+	})
+}
+
+func checkActiveResolution(homePath, path, sourceRef string, expected ReviewResolution) error {
+	data, err := home.ReadRootedRegularFile(homePath, path, "review resolution")
+	if err != nil {
+		return fmt.Errorf("read current review resolution: %w", err)
+	}
+	current, err := ParseReviewResolution(data)
+	if err != nil {
+		return fmt.Errorf("read current review resolution: %w", err)
+	}
+	if current != expected || current.SourceArtifactRef != sourceRef {
+		return fmt.Errorf("review resolution changed since it was read; refresh before undoing")
+	}
+	return nil
 }
 
 func resolutionPaths(homePath string, item QueueItem) (sidecarPath, sourceRef string, err error) {
@@ -379,24 +398,6 @@ func resolutionReceipt(id, actor, area string, now time.Time, operation, decisio
 	return receipt
 }
 
-func writeResolutionPair(store *eventstore.Store, receipt envelope.Receipt, sidecarPath string, resolution ReviewResolution) (eventstore.PutResult, error) {
-	if err := receipt.Validate(); err != nil {
-		return eventstore.PutResult{}, fmt.Errorf("review resolution receipt invalid: %w", err)
-	}
-	if store == nil {
-		return eventstore.PutResult{}, fmt.Errorf("review resolution event store required")
-	}
-	put, err := store.PutJSONExclusive(receipt.ID, receipt, " ")
-	if err != nil {
-		return eventstore.PutResult{}, err
-	}
-	if err := writeExclusiveJSON(sidecarPath, resolution); err != nil {
-		_ = store.Remove(receipt.ID)
-		return eventstore.PutResult{}, err
-	}
-	return put, nil
-}
-
 func writeExclusiveJSON(path string, payload any) error {
 	data, err := json.MarshalIndent(payload, "", " ")
 	if err != nil {
@@ -405,21 +406,27 @@ func writeExclusiveJSON(path string, payload any) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	f, err := os.CreateTemp(filepath.Dir(path), ".review-resolution-*")
 	if err != nil {
 		return err
 	}
-	_, writeErr := f.Write(append(data, '\n'))
-	closeErr := f.Close()
-	if writeErr != nil {
-		_ = os.Remove(path)
-		return writeErr
+	defer os.Remove(f.Name())
+	if _, err := f.Write(append(data, '\n')); err != nil {
+		_ = f.Close()
+		return err
 	}
-	if closeErr != nil {
-		_ = os.Remove(path)
-		return closeErr
+	if err := f.Chmod(0o644); err != nil {
+		_ = f.Close()
+		return err
 	}
-	return nil
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Link(f.Name(), path)
 }
 
 func terminalResolutionStatus(status string) bool {

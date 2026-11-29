@@ -34,6 +34,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"compound/internal/home"
 )
 
 // Paths is the core json+md pair a review artifact always writes. Callers that
@@ -140,7 +142,7 @@ func Write(homePath, area, id string, payload any, indent, markdown string) (Pat
 		PlanPath:   filepath.Join(dir, id+".json"),
 		ReviewPath: filepath.Join(dir, id+".md"),
 	}
-	if err := os.WriteFile(paths.PlanPath, append(data, '\n'), 0o644); err != nil {
+	if err := writeReviewArtifactBytes(paths.PlanPath, append(data, '\n')); err != nil {
 		return paths, err
 	}
 	if err := os.WriteFile(paths.ReviewPath, []byte(markdown), 0o644); err != nil {
@@ -167,7 +169,7 @@ func WriteJSON(homePath, area, name string, payload any, indent string) (string,
 	if err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(path, append(data, '\n'), 0o644); err != nil {
+	if err := writeReviewArtifactBytes(path, append(data, '\n')); err != nil {
 		return "", err
 	}
 	return path, nil
@@ -185,10 +187,28 @@ func WriteRaw(homePath, area, name string, data []byte) (string, error) {
 		return "", err
 	}
 	path := filepath.Join(dir, name)
-	if err := os.WriteFile(path, data, 0o644); err != nil {
+	if err := writeReviewArtifactBytes(path, data); err != nil {
 		return "", err
 	}
 	return path, nil
+}
+
+func writeReviewArtifactBytes(path string, data []byte) error {
+	var sidecar string
+	switch {
+	case strings.HasSuffix(path, ".reviewed.json"):
+		sidecar = path
+	case filepath.Ext(path) == ".json" && coreReviewJSON(path):
+		sidecar = strings.TrimSuffix(path, ".json") + ".reviewed.json"
+	default:
+		return os.WriteFile(path, data, 0o644)
+	}
+	return withReviewSidecarLock(sidecar, func() error {
+		if err := requireNoResolutionMutation(sidecar); err != nil {
+			return err
+		}
+		return home.WriteFileAtomic(path, data, 0o644)
+	})
 }
 
 // HashFileTarget reports whether a file owner target exists and its content

@@ -986,10 +986,12 @@ func queueItemForRelWith(path, rel string, listing *queueDirListing) (QueueItem,
 		item.BlockedReason = ""
 		item.NextAction = "owner result recorded: " + FirstNonEmpty(result.ID, filepath.Base(result.Path)) + " (" + result.Status + ")"
 	}
-	if resolution, warning := reviewResolutionForCore(path); resolution != nil {
+	resolution, resolutionWarning := reviewResolutionForCore(path)
+	if resolution != nil {
 		item.Resolution = resolution
-	} else if warning != "" {
-		item.Warnings = append(item.Warnings, warning)
+	}
+	if resolutionWarning != "" {
+		item.Warnings = append(item.Warnings, resolutionWarning)
 	}
 	brief, warnings, err := loadDecisionBriefSidecar(filepath.Dir(path), stem)
 	if err != nil {

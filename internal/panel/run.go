@@ -62,6 +62,9 @@ func ExecuteDryRun(ctx context.Context, homePath string, run Run, caller LensCal
 		} else if !os.IsNotExist(err) {
 			return err
 		}
+		if run.ApplyCheckpoint != nil {
+			return fmt.Errorf("panel run %s has an interrupted apply; resume with --apply", run.ID)
+		}
 		if panelRunExecutionTerminal(run.Status) {
 			result = run
 			return nil

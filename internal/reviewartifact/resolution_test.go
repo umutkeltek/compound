@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"compound/internal/envelope"
 	"compound/internal/eventstore"
 	"compound/internal/home"
 )
@@ -203,7 +204,7 @@ func TestResolveQueueItemRequiresReasonBeforeWriting(t *testing.T) {
 	}
 }
 
-func TestWriteResolutionPairRollsBackReceiptWhenSidecarExclusiveWriteFails(t *testing.T) {
+func TestResolutionMutationWithConflictingSidecarDoesNotWriteReceipt(t *testing.T) {
 	homePath := t.TempDir()
 	store, err := eventstore.Open(homePath)
 	if err != nil {
@@ -214,6 +215,10 @@ func TestWriteResolutionPairRollsBackReceiptWhenSidecarExclusiveWriteFails(t *te
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(sidecarPath, []byte("existing sidecar\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(homePath, "reviews", "bench", "bench_pair.json"), []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -245,7 +250,14 @@ func TestWriteResolutionPairRollsBackReceiptWhenSidecarExclusiveWriteFails(t *te
 		UndoHint:          "compound reviews resolve --item bench_pair --undo --reason '<why>'",
 	}
 
-	if _, err := writeResolutionPair(store, receipt, sidecarPath, resolution); err == nil {
+	txn := reviewResolutionMutation{
+		Next: &resolution, Receipt: receipt,
+		Result: ReviewResolutionResult{
+			SchemaVersion: ReviewResolutionResultSchemaVersion,
+			Operation:     "resolved", ReceiptID: receipt.ID,
+		},
+	}
+	if _, err := beginResolutionMutation(homePath, sidecarPath, resolution.SourceArtifactRef, txn); err == nil {
 		t.Fatal("paired write unexpectedly replaced an existing sidecar")
 	}
 	exists, err := store.Exists(receipt.ID)
@@ -261,5 +273,176 @@ func TestWriteResolutionPairRollsBackReceiptWhenSidecarExclusiveWriteFails(t *te
 	}
 	if string(data) != "existing sidecar\n" {
 		t.Fatalf("existing sidecar changed: %q", data)
+	}
+}
+
+func TestUndoQueueItemRefusesToRemoveReplacementResolution(t *testing.T) {
+	homePath := t.TempDir()
+	if err := home.Init(homePath, "test", resolutionTestNow); err != nil {
+		t.Fatal(err)
+	}
+	const id = "parity_replace_fixture"
+	if _, err := Write(homePath, "parity", id, map[string]any{"id": id}, " ", "# Parity review\n"); err != nil {
+		t.Fatal(err)
+	}
+	readItem := func() QueueItem {
+		t.Helper()
+		report, err := Queue(homePath, QueueOptions{Area: "parity"}, resolutionTestNow)
+		if err != nil || len(report.Items) != 1 {
+			t.Fatalf("read queue: %+v, %v", report, err)
+		}
+		return report.Items[0]
+	}
+	if _, err := ResolveQueueItem(homePath, readItem(), ResolutionInput{
+		Decision: "parked", Reason: "first", Actor: "operator",
+	}, resolutionTestNow); err != nil {
+		t.Fatal(err)
+	}
+	stale := readItem()
+	if _, err := UndoQueueItem(homePath, stale, UndoResolutionInput{
+		Reason: "reopen", Actor: "operator",
+	}, resolutionTestNow.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := ResolveQueueItem(homePath, readItem(), ResolutionInput{
+		Decision: "reviewed", Reason: "replacement", Actor: "operator",
+	}, resolutionTestNow.Add(2*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, err := eventstore.Open(homePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipts, err := events.Scan(eventstore.ScanOptions{Prefixes: []string{"rec_"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := UndoQueueItem(homePath, stale, UndoResolutionInput{
+		Reason: "stale reopen", Actor: "operator",
+	}, resolutionTestNow.Add(3*time.Second)); err == nil || !strings.Contains(err.Error(), "changed") {
+		t.Fatalf("stale undo error = %v", err)
+	}
+	current := readItem()
+	if current.Resolution == nil || current.Resolution.ReceiptID != replacement.ReceiptID {
+		t.Fatalf("replacement resolution was lost: %+v", current.Resolution)
+	}
+	after, err := events.Scan(eventstore.ScanOptions{Prefixes: []string{"rec_"}})
+	if err != nil || len(after) != len(receipts) {
+		t.Fatalf("stale undo changed receipt history: %d => %d, %v", len(receipts), len(after), err)
+	}
+}
+
+func TestReviewReceiptRecoveryFinishesExactResolveAndUndo(t *testing.T) {
+	homePath := t.TempDir()
+	if err := home.Init(homePath, "test", resolutionTestNow); err != nil {
+		t.Fatal(err)
+	}
+	const id, area = "bench_recovery_fixture", "bench"
+	if _, err := Write(homePath, area, id, map[string]any{"id": id}, " ", "# Bench\n"); err != nil {
+		t.Fatal(err)
+	}
+	readItem := func() QueueItem {
+		t.Helper()
+		report, err := Queue(homePath, QueueOptions{Area: area}, resolutionTestNow)
+		if err != nil || len(report.Items) != 1 {
+			t.Fatalf("read queue: %+v, %v", report, err)
+		}
+		return report.Items[0]
+	}
+	countReceipts := func() int {
+		t.Helper()
+		events, err := eventstore.Open(homePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries, err := events.Scan(eventstore.ScanOptions{Prefixes: []string{"rec_"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(entries)
+	}
+	record := recordResolutionReceipt
+	t.Cleanup(func() { recordResolutionReceipt = record })
+	recordResolutionReceipt = func(*eventstore.Store, envelope.Receipt) (eventstore.PutResult, error) {
+		return eventstore.PutResult{}, os.ErrPermission
+	}
+	if _, err := ResolveQueueItem(homePath, readItem(), ResolutionInput{
+		Decision: "parked", Reason: "retain evidence", Actor: "operator",
+	}, resolutionTestNow); err == nil || !strings.Contains(err.Error(), "--recover") {
+		t.Fatalf("receipt publication failure = %v", err)
+	}
+	pending := readItem()
+	if pending.Resolution == nil || countReceipts() != 0 {
+		t.Fatalf("partial resolve has incorrect effect or proof: %+v", pending)
+	}
+	recordResolutionReceipt = record
+	resolved, err := RecoverQueueItemResolution(homePath, pending)
+	if err != nil || resolved.ReceiptID != pending.Resolution.ReceiptID || countReceipts() != 1 {
+		t.Fatalf("resolve recovery = %+v, %v", resolved, err)
+	}
+	recordResolutionReceipt = func(*eventstore.Store, envelope.Receipt) (eventstore.PutResult, error) {
+		return eventstore.PutResult{}, os.ErrPermission
+	}
+	if _, err := UndoQueueItem(homePath, readItem(), UndoResolutionInput{
+		Reason: "reopen", Actor: "operator",
+	}, resolutionTestNow.Add(time.Second)); err == nil || !strings.Contains(err.Error(), "--recover") {
+		t.Fatalf("undo publication failure = %v", err)
+	}
+	if item := readItem(); item.Resolution != nil || countReceipts() != 1 {
+		t.Fatalf("partial undo has incorrect effect or proof: %+v", item)
+	}
+	if _, err := WriteJSON(homePath, area, id+".reviewed.json", map[string]string{
+		"status": "recorded",
+	}, " "); err == nil || !strings.Contains(err.Error(), "needs recovery") {
+		t.Fatalf("owner write crossed pending undo: %v", err)
+	}
+	recordResolutionReceipt = record
+	undone, err := RecoverQueueItemResolution(homePath, readItem())
+	if err != nil || undone.Operation != "undone" || countReceipts() != 2 {
+		t.Fatalf("undo recovery = %+v, %v", undone, err)
+	}
+	if _, err := RecoverQueueItemResolution(homePath, readItem()); err == nil || countReceipts() != 2 {
+		t.Fatalf("repeated recovery changed receipt history: %v", err)
+	}
+}
+
+func TestReviewRecoveryDoesNotApplyToChangedOwnerArtifact(t *testing.T) {
+	homePath := t.TempDir()
+	if err := home.Init(homePath, "test", resolutionTestNow); err != nil {
+		t.Fatal(err)
+	}
+	const id = "bench_changed_owner"
+	paths, err := Write(homePath, "bench", id, map[string]any{"id": id}, " ", "# Initial review\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	readItem := func() QueueItem {
+		t.Helper()
+		report, err := Queue(homePath, QueueOptions{Area: "bench"}, resolutionTestNow)
+		if err != nil || len(report.Items) != 1 {
+			t.Fatalf("read queue: %+v, %v", report, err)
+		}
+		return report.Items[0]
+	}
+	record := recordResolutionReceipt
+	t.Cleanup(func() { recordResolutionReceipt = record })
+	recordResolutionReceipt = func(*eventstore.Store, envelope.Receipt) (eventstore.PutResult, error) {
+		return eventstore.PutResult{}, os.ErrPermission
+	}
+	if _, err := ResolveQueueItem(homePath, readItem(), ResolutionInput{
+		Decision: "parked", Reason: "hold original", Actor: "operator",
+	}, resolutionTestNow); err == nil {
+		t.Fatal("receipt failure did not leave a pending resolution")
+	}
+	if _, err := Write(homePath, "bench", id, map[string]any{"id": id, "status": "new"}, " ", "# New review\n"); err == nil {
+		t.Fatal("owner writer was able to replace a core artifact mid-resolution")
+	}
+	if err := os.WriteFile(paths.PlanPath, []byte("{\"id\":\"bench_changed_owner\",\"status\":\"new\"}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	recordResolutionReceipt = record
+	if _, err := RecoverQueueItemResolution(homePath, readItem()); err == nil || !strings.Contains(err.Error(), "owner revision") {
+		t.Fatalf("recovery adopted a changed source artifact: %v", err)
 	}
 }

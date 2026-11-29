@@ -894,3 +894,80 @@ func annotatedPanelVerdictQueueForTest(t *testing.T, home string) reviewartifact
 	}
 	return report
 }
+
+func TestApplyRecoversInterruptedWorkAndRejectsStaleConcurrentInput(t *testing.T) {
+	homePath := t.TempDir()
+	store, err := Open(homePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := newPanelApplyRunForTest("memory_candidate")
+	stale := run
+	run.ApplyGeneration = 1
+	run.WorkID = panelApplyWorkID(run.ID, run.ApplyGeneration)
+	run.Status = "running"
+	run.ApplyCheckpoint = &panelApplyCheckpoint{
+		RunAttemptID: runattempt.MintDeterministic("old-panel-apply", fixedPanelNow()),
+	}
+	if err := store.SaveRun(run); err != nil {
+		t.Fatal(err)
+	}
+	works, err := work.Open(homePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := works.Create(panelApplyWorkInput(run, panelApplyProofRefs(run, store.runPath(run.ID))), fixedPanelNow()); err != nil {
+		t.Fatal(err)
+	}
+	reqTime := fixedPanelNow().Add(time.Minute)
+	first, err := Apply(homePath, stale, func() time.Time { return reqTime })
+	if err != nil || first.Status != "applied" || first.ApplyGeneration != 2 || first.WorkID == run.WorkID {
+		t.Fatalf("apply recovery = %+v, %v", first, err)
+	}
+	old, err := works.Get(run.WorkID)
+	if err != nil || old.State != "cancelled" {
+		t.Fatalf("old panel apply work = %+v, %v", old, err)
+	}
+	second, err := Apply(homePath, stale, func() time.Time { return reqTime })
+	if err != nil || second.WorkID != first.WorkID || second.ReceiptID != first.ReceiptID ||
+		second.ApplyGeneration != first.ApplyGeneration {
+		t.Fatalf("stale apply started additional work: %+v, %v", second, err)
+	}
+}
+
+func TestApplyRecoversExactCloseAfterLostReturn(t *testing.T) {
+	homePath := t.TempDir()
+	run := newPanelApplyRunForTest("memory_candidate")
+	original := closePanelApplyWork
+	t.Cleanup(func() { closePanelApplyWork = original })
+	closePanelApplyWork = func(store *work.Store, id string, input work.CloseInput, at time.Time) (work.CloseResult, error) {
+		closed, err := original(store, id, input, at)
+		if err != nil {
+			return closed, err
+		}
+		return closed, os.ErrPermission
+	}
+	first, err := Apply(homePath, run, incrementingPanelNowForTest())
+	if err != os.ErrPermission || first.ApplyCheckpoint == nil || first.ApplyCheckpoint.Close == nil || first.Status != "running" {
+		t.Fatalf("missing frozen close after lost reply: %+v, %v", first, err)
+	}
+	works, err := work.Open(homePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed, err := works.Get(first.WorkID)
+	if err != nil || closed.State != "completed" || closed.IDs.TransitionID == "" {
+		t.Fatalf("close did not reach lost-reply point: %+v, %v", closed, err)
+	}
+	closePanelApplyWork = original
+	second, err := Apply(homePath, run, incrementingPanelNowForTest())
+	if err != nil || second.Status != "applied" || second.ApplyCheckpoint != nil ||
+		second.WorkID != first.WorkID || second.TransitionID != closed.IDs.TransitionID || second.ReceiptID == "" {
+		t.Fatalf("close recovery changed work identity or proof: %+v, %v", second, err)
+	}
+	attempt, err := runattempt.Open(homePath).Get(first.ApplyCheckpoint.RunAttemptID)
+	if err != nil || attempt.Status != runattempt.StatusSucceeded || !slices.Contains(attempt.ProofRefs, second.ReceiptID) ||
+		!slices.Contains(attempt.ProofRefs, second.TransitionID) {
+		t.Fatalf("recovered attempt did not attach the exact close proof: %+v, %v", attempt, err)
+	}
+}
