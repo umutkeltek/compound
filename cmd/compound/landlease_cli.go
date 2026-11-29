@@ -54,6 +54,13 @@ func runLandLease(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, landLeaseUsage())
 		return 2
 	}
+	if args[0] == "acquire" || args[0] == "release" || args[0] == "status" || args[0] == "steal" {
+		if err := refuseRepeatedValueFlags(args[1:], map[string]bool{"--holder": true, "--work": true, "--actor": true, "--ttl": true, "--timeout": true, "--reason": true, "--home": true}); err != nil {
+			fmt.Fprintln(stderr, "error:", err)
+			fmt.Fprintln(stderr, landLeaseUsage())
+			return 2
+		}
+	}
 	switch args[0] {
 	case "acquire":
 		return runLandLeaseAcquire(args[1:], stdout, stderr)
