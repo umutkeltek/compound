@@ -57,7 +57,7 @@ func ovsRandomCommitGraphRepo(t *testing.T, seed uint64, commits int) ovsCommitG
 	var stream strings.Builder
 	for i := 0; i < commits; i++ {
 		fmt.Fprintf(&stream, "commit refs/ovs/c%d\nmark :%d\n", i, i+1)
-		fmt.Fprintf(&stream, "committer Example <example@example.com> %d +0000\n", 1700000000+rng.IntN(100000))
+		fmt.Fprintf(&stream, "committer Example <example@example.com> %d +0000\n", 946684800+rng.IntN(100000))
 		message := fmt.Sprintf("c%d", i)
 		fmt.Fprintf(&stream, "data %d\n%s\n", len(message), message)
 		if i > 0 && rng.IntN(8) != 0 {
