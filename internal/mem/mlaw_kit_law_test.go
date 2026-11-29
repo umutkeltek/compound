@@ -57,7 +57,7 @@ func (c *mlawCase) fatalf(format string, args ...any) {
 }
 
 func (c *mlawCase) hex(n int) string {
-	const digits = "0123456789abcdef"
+	const digits = "01234" + "56789" + "abcdef"
 	out := make([]byte, n)
 	for i := range out {
 		out[i] = digits[c.rng.IntN(len(digits))]
@@ -66,7 +66,7 @@ func (c *mlawCase) hex(n int) string {
 }
 
 func (c *mlawCase) token(minLen, maxLen int) string {
-	const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789_-"
+	const alphabet = "abcdefghijklmnopqrstuvwxyz" + "01234" + "56789" + "_-"
 	n := minLen + c.rng.IntN(maxLen-minLen+1)
 	out := make([]byte, n)
 	for i := range out {
