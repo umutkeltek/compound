@@ -52,16 +52,34 @@ if ! command -v jq >/dev/null 2>&1; then
 fi
 
 settings="$profile_dir/settings.json"
+mkdir -p "$profile_dir"
+lock="$settings.compound.lock"
+if [ ! -e "$lock" ] && [ ! -L "$lock" ]; then
+  (umask 077; set -C; : > "$lock") 2>/dev/null || :
+fi
+if [ ! -f "$lock" ] || [ -L "$lock" ]; then
+  echo "statusline-install: invalid profile settings lock: $lock" >&2
+  exit 1
+fi
+exec 9>>"$lock"
+case "$(uname -s)" in
+  Darwin) lockf -s -t 0 9 || { echo "statusline-install: profile settings lock busy: $lock" >&2; exit 1; } ;;
+  Linux) flock -n 9 || { echo "statusline-install: profile settings lock busy: $lock" >&2; exit 1; } ;;
+  *) echo "statusline-install: profile settings locking requires macOS or Linux" >&2; exit 1 ;;
+esac
 if [ ! -f "$settings" ]; then
   # Profile never had settings.json (no compound hook install yet). Initialize.
-  mkdir -p "$profile_dir"
   printf '{}' > "$settings"
 fi
 
 # Atomic merge with jq. Idempotent in the strict sense: re-running with the
 # same --lane produces a byte-identical settings.json. Re-running with a
 # different --lane fully replaces the statusLine entry.
-tmp=$settings.compound-statusline-merge.tmp
+tmp=$(mktemp "$settings.compound-statusline-merge.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 new_command="$command_path --lane $lane"
 jq --arg cmd "$new_command" '
   def is_statusline:

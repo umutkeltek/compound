@@ -142,7 +142,7 @@ adapters/_lib/
 ├── lane-it2.sh                # iTerm2 OSC 6/0/1337 escapes
 ├── lane-launcher.sh           # generates shell functions (claude-zai, etc.)
 ├── lane-statusline.sh         # Claude Code statusLine hook (runs per turn)
-├── statusline-install.sh      # merges statusLine into profile settings.json
+├── statusline-install.sh      # merges statusLine under the same profile settings lock as hook install
 ├── install-lane.sh            # runs compound hook install + statusline + symlinks
 ├── zshrc-snippet.zsh          # one-line drop-in for ~/.zshrc
 ├── zshrc-overlay.zsh          # paints iTerm2 tab color on chpwd/precmd

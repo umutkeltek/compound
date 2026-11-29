@@ -93,6 +93,14 @@ if [ -z "$hook_reg" ] || [ ! -f "$hook_reg" ]; then
   exit 1
 fi
 
+_steering_target="$profile_dir/CLAUDE.md"
+check_steering_target() {
+  if [ -e "$_steering_target" ] && [ ! -L "$_steering_target" ]; then
+    echo "install-lane: refusing to replace non-symlink steering: $_steering_target" >&2
+    exit 1
+  fi
+}
+check_steering_target
 mkdir -p "$profile_dir"
 
 # Resolve THIS lane's hook harness from lanes.json. Every lane that reaches
@@ -127,11 +135,7 @@ LANES_SH_FILE="$_lib_dir/lanes.sh" \
 LANE_STATUSLINE_FILE="$_lib_dir/lane-statusline.sh" \
   sh "$_lib_dir/statusline-install.sh" --profile-dir "$profile_dir" --lane "$lane"
 
-_steering_target="$profile_dir/CLAUDE.md"
-if [ -e "$_steering_target" ] && [ ! -L "$_steering_target" ]; then
-  echo "install-lane: refusing to replace non-symlink steering: $_steering_target" >&2
-  exit 1
-fi
+check_steering_target
 if [ -L "$_steering_target" ]; then
   _curr=$(readlink "$_steering_target")
   if [ "$_curr" != "$steering_source" ]; then

@@ -137,7 +137,7 @@ func TestDrainSpoolReplaysOnceInOrderAndSkipsPartialLines(t *testing.T) {
 	replay := func(line SpoolLine) error {
 		command := commandOf(t, line)
 		if command == "fail-me" {
-			return errors.New("replay failed on purpose")
+			return errors.Join(ErrInvalidSpoolLine, errors.New("replay failed on purpose"))
 		}
 		replayed = append(replayed, command)
 		return nil
@@ -220,5 +220,27 @@ func TestDrainSpoolRefusesASecondDrainer(t *testing.T) {
 	})
 	if !errors.Is(err, ErrSpoolDrainBusy) {
 		t.Fatalf("err = %v, want ErrSpoolDrainBusy", err)
+	}
+}
+
+func TestTransientSpoolReplayRetainsFirstUnfinishedOffset(t *testing.T) {
+	root := spoolTestHome(t)
+	appendSpoolCommands(t, root, lessonTestNow, "first", "retry", "last")
+	unavailable := errors.New("event store unavailable")
+	var seen []string
+	report, err := DrainSpool(root, lessonTestNow, 0, func(line SpoolLine) error {
+		name := commandOf(t, line)
+		if name == "retry" {
+			return unavailable
+		}
+		seen = append(seen, name)
+		return nil
+	})
+	if !errors.Is(err, unavailable) || report.Rejected != 0 || report.Replayed != 1 {
+		t.Fatalf("lost retry boundary: %+v %v", report, err)
+	}
+	report, err = DrainSpool(root, lessonTestNow, 0, func(line SpoolLine) error { seen = append(seen, commandOf(t, line)); return nil })
+	if err != nil || report.Replayed != 2 || strings.Join(seen, ",") != "first,retry,last" {
+		t.Fatalf("replay %v: %+v %v", seen, report, err)
 	}
 }

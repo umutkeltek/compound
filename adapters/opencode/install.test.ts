@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -95,4 +95,104 @@ test("installer refuses adapter drift before writing config", async () => {
     }),
   ).rejects.toThrow("does not match the installed adapter contract")
   await expect(readFile(configPath, "utf8")).rejects.toThrow()
+})
+
+const compileInstallPosture = async () => ({
+  mutation_ready: false,
+  intentions: [
+    { intention: "prepare_context", disposition: "native", native_events: ["session.context"] },
+    { intention: "guard_mutation", disposition: "unsupported" },
+    { intention: "observe_outcome", disposition: "native", native_events: ["tool.execute.after"] },
+  ],
+})
+
+for (const havePriorFiles of [false, true]) {
+  test("authority import failure restores the prior config and plugin (existing=" + havePriorFiles + ")", async () => {
+    const home = await mkdtemp(join(tmpdir(), "compound-opencode-recovery-"))
+    const directory = join(home, ".config", "opencode")
+    const config = join(directory, "opencode.jsonc")
+    const plugin = join(directory, "plugins", "compound.ts")
+    try {
+      if (havePriorFiles) {
+        await mkdir(join(directory, "plugins"), { recursive: true })
+        await writeFile(config, '// fixture comment\n{"theme":"custom"}\n', { mode: 0o640 })
+        await writeFile(plugin, "fixture previous plugin", { mode: 0o600 })
+      }
+      await expect(installOpenCode({
+        home,
+        compoundBinary: "/fixture/compound",
+        compilePosture: compileInstallPosture,
+        importAuthority: async () => {
+          expect(await readFile(plugin, "utf8")).toContain("export default CompoundPlugin")
+          expect(await readFile(config, "utf8")).toContain("./plugins/compound.ts")
+          throw new Error("fixture authority failure")
+        },
+      })).rejects.toThrow("fixture authority failure")
+      if (havePriorFiles) {
+        expect(await readFile(config, "utf8")).toBe('// fixture comment\n{"theme":"custom"}\n')
+        expect((await stat(config)).mode & 0o777).toBe(0o640)
+        expect(await readFile(plugin, "utf8")).toBe("fixture previous plugin")
+        expect((await stat(plugin)).mode & 0o777).toBe(0o600)
+      } else {
+        await expect(stat(config)).rejects.toThrow("ENOENT")
+        await expect(stat(plugin)).rejects.toThrow("ENOENT")
+      }
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+}
+
+test("a failed import preserves an intervening replacement file and the matching plugin", async () => {
+  const home = await mkdtemp(join(tmpdir(), "compound-opencode-edited-recovery-"))
+  const directory = join(home, ".config", "opencode")
+  const config = join(directory, "opencode.jsonc")
+  const plugin = join(directory, "plugins", "compound.ts")
+  const edited = '{"theme":"intervening operator edit","plugin":["./plugins/compound.ts"]}'
+  try {
+    await expect(installOpenCode({
+      home,
+      compoundBinary: "/fixture/compound",
+      compilePosture: compileInstallPosture,
+      importAuthority: async () => {
+        await writeFile(config + ".editor", edited)
+        await rename(config + ".editor", config)
+        throw new Error("fixture authority failure")
+      },
+    })).rejects.toThrow("preserved intervening edits")
+    expect(await readFile(config, "utf8")).toBe(edited)
+    expect(await readFile(plugin, "utf8")).toContain("export default CompoundPlugin")
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test("a second development installer refuses while the first publishes authority", async () => {
+  const home = await mkdtemp(join(tmpdir(), "compound-opencode-install-exclusion-"))
+  const options = { home, compoundBinary: "/fixture/compound", compilePosture: compileInstallPosture }
+  let releaseImport!: () => void
+  let announceImport!: () => void
+  const started = new Promise<void>((resolve) => { announceImport = resolve })
+  const held = new Promise<void>((resolve) => { releaseImport = resolve })
+  const first = installOpenCode({
+    ...options,
+    importAuthority: async () => {
+      announceImport()
+      await held
+      return { hook_count: 3 }
+    },
+  })
+  try {
+    await Promise.race([started, first])
+    await expect(installOpenCode({ ...options, importAuthority: async () => {
+      throw new Error("second installer escaped exclusion")
+    } })).rejects.toThrow("could not lock OpenCode install")
+  } finally {
+    releaseImport()
+    try {
+      await first
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  }
 })

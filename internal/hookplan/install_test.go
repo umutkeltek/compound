@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"compound/internal/harness"
@@ -2038,5 +2039,39 @@ func TestReinstallPreservesHandSetTimeoutOnCompoundBinding(t *testing.T) {
 	cmd, _ := first["command"].(string)
 	if want, _ := InstalledHookCommandForEvent("/bin/compound", "claude-code", "PreToolUse", false); cmd != want {
 		t.Fatalf("replaced Compound command = %q, want current binary", cmd)
+	}
+}
+
+func TestHookInstallHonorsProfileSettingsLock(t *testing.T) {
+	profile := t.TempDir()
+	settings := filepath.Join(profile, "settings.json")
+	before := []byte(`{"statusLine":{"type":"command","command":"star-fixture"}}`)
+	if err := os.WriteFile(settings, before, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := os.OpenFile(settings+".compound.lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	_, err = InstallHooksWithConfigDir(profile, "/fixture/compound", "global", []string{"claude-zai"}, profile, false)
+	if err == nil || !strings.Contains(err.Error(), "profile settings lock") {
+		t.Fatalf("active statusline update did not exclude hook install: %v", err)
+	}
+	if current, err := os.ReadFile(settings); err != nil || string(current) != string(before) {
+		t.Fatalf("locked install changed settings: %s, %v", current, err)
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstallHooksWithConfigDir(profile, "/fixture/compound", "global", []string{"claude-zai"}, profile, false); err != nil {
+		t.Fatal(err)
+	}
+	got := readJSON(t, settings)
+	if got["hooks"] == nil || got["statusLine"].(map[string]any)["command"] != "star-fixture" {
+		t.Fatalf("retry did not preserve statusline with installed hooks: %+v", got)
 	}
 }

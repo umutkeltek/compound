@@ -3699,7 +3699,7 @@ func ImportHookRegistrationTS(homePath, sourcePath string, now time.Time) (Insta
 		return InstalledHooksImportReport{}, err
 	}
 	attestInstalledHookHandlers(&manifest)
-	return importInstalledHooks(homePath, sourcePath, data, manifest, installedHooksRegistryImportedVia, now)
+	return importInstalledHooksWithRollback(homePath, sourcePath, data, manifest, installedHooksRegistryImportedVia, now)
 }
 
 func attestInstalledHookHandlers(manifest *InstalledHooksManifest) {

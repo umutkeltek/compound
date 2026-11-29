@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"syscall"
 
 	"compound/internal/harness"
 	"compound/internal/lanemanifest"
@@ -528,12 +530,80 @@ func installedHookEntry(harnessName, configPath string, staged preparedHookConfi
 	}
 }
 
+func acquireProfileSettingsLocks(configs []preparedHookConfig) ([]*os.File, error) {
+	paths := make(map[string]bool)
+	for _, config := range configs {
+		if filepath.Base(config.path) == "settings.json" {
+			paths[filepath.Clean(config.path)+".compound.lock"] = true
+		}
+	}
+	ordered := make([]string, 0, len(paths))
+	for path := range paths {
+		ordered = append(ordered, path)
+	}
+	sort.Strings(ordered)
+	held := make([]*os.File, 0, len(ordered))
+	for _, path := range ordered {
+		lock, err := lockProfileSettings(path)
+		if err != nil {
+			closeProfileSettingsLocks(held)
+			return nil, err
+		}
+		held = append(held, lock)
+	}
+	return held, nil
+}
+
+func closeProfileSettingsLocks(held []*os.File) {
+	for _, lock := range held {
+		_ = lock.Close()
+	}
+}
+
+func lockProfileSettings(path string) (*os.File, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, err
+	}
+	fd, err := syscall.Open(path, syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open profile settings lock %s: %w", path, err)
+	}
+	lock := os.NewFile(uintptr(fd), path)
+	var info syscall.Stat_t
+	if err := syscall.Fstat(fd, &info); err != nil {
+		_ = lock.Close()
+		return nil, err
+	}
+	if info.Mode&syscall.S_IFMT != syscall.S_IFREG || info.Mode&0o777 != 0o600 ||
+		info.Nlink != 1 || info.Uid != uint32(os.Getuid()) {
+		_ = lock.Close()
+		return nil, fmt.Errorf("profile settings lock %s is not a private owned file", path)
+	}
+	if err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = lock.Close()
+		return nil, fmt.Errorf("profile settings lock %s: %w", path, err)
+	}
+	opened, statErr := lock.Stat()
+	visible, pathErr := os.Lstat(path)
+	if statErr != nil || pathErr != nil || !os.SameFile(opened, visible) || !visible.Mode().IsRegular() {
+		_ = lock.Close()
+		return nil, fmt.Errorf("profile settings lock %s changed during acquisition", path)
+	}
+	return lock, nil
+}
+
 func commitHookInstallTransaction(
 	prepared []preparedHookConfig,
 	report HookInstallReport,
 	publish func(HookInstallReport) error,
 	beforeCommit func(preparedHookConfig) error,
 ) error {
+	held, err := acquireProfileSettingsLocks(prepared)
+	if err != nil {
+		return err
+	}
+	defer closeProfileSettingsLocks(held)
+
 	committed := make([]preparedHookConfig, 0, len(prepared))
 	for _, staged := range prepared {
 		if !staged.shouldWrite {

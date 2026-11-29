@@ -277,9 +277,10 @@ type SpoolDrainReport struct {
 // SpoolReplay rebuilds the records for one spooled call.
 type SpoolReplay func(line SpoolLine) error
 
+var ErrInvalidSpoolLine = errors.New("invalid hook spool input")
+
 // DrainSpool replays every complete, not-yet-drained spool line, oldest day
-// first. A line that cannot be replayed is copied to rejected.ndjson with its
-// error and the cursor moves past it, so one bad line never stalls the queue.
+// first. Malformed input is quarantined and a transient replay failure retains its offset.
 // A trailing partial line (a writer mid-append) is left for the next pass.
 // maxLines bounds one pass; zero means no bound.
 func DrainSpool(homePath string, now time.Time, maxLines int, replay SpoolReplay) (SpoolDrainReport, error) {
@@ -322,8 +323,7 @@ func DrainSpool(homePath string, now time.Time, maxLines int, replay SpoolReplay
 		fileReport, consumed, err := drainSpoolFile(dir, name, &cursor, budget, maxLines > 0, replay, &report)
 		budget -= consumed
 		if err != nil {
-			_ = saveSpoolCursor(dir, cursor)
-			return report, err
+			return report, errors.Join(err, saveSpoolCursor(dir, cursor))
 		}
 		if name < today {
 			info, statErr := os.Stat(filepath.Join(dir, name))
@@ -387,6 +387,9 @@ func drainSpoolFile(dir, name string, cursor *spoolCursor, budget int, bounded b
 		}
 		if replayErr == nil {
 			replayErr = replay(line)
+			if replayErr != nil && !errors.Is(replayErr, ErrInvalidSpoolLine) {
+				return fileReport, consumed, fmt.Errorf("retry hook spool %s offset %d: %w", name, offset, replayErr)
+			}
 		}
 		if replayErr != nil {
 			if err := appendSpoolRejected(dir, name, offset, raw, replayErr); err != nil {

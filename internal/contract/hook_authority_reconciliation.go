@@ -128,36 +128,39 @@ func ImportHookInstallReport(
 		return nil, fmt.Errorf("marshal hook install evidence: %w", err)
 	}
 	attestInstalledHookHandlersAtHome(&manifest, harnessHome)
-	authoritySnapshots, err := snapshotHookInstallAuthority(homePath)
-	if err != nil {
-		return nil, fmt.Errorf("snapshot installed hook authority: %w", err)
-	}
-	if err := prepareHookInstallAuthorityPostimages(
-		authoritySnapshots,
-		homePath,
-		managedHookInstallationRef,
-		sourceData,
-		manifest,
-		installedHooksHookInstallImportedVia,
-		now,
-	); err != nil {
-		return nil, fmt.Errorf("prepare installed hook authority publication: %w", err)
-	}
-	result, err := importInstalledHooks(
-		homePath,
-		managedHookInstallationRef,
-		sourceData,
-		manifest,
-		installedHooksHookInstallImportedVia,
-		now,
+	result, err := importInstalledHooksWithRollback(
+		homePath, managedHookInstallationRef, sourceData, manifest, installedHooksHookInstallImportedVia, now,
 	)
 	if err != nil {
-		return nil, errors.Join(
+		return nil, err
+	}
+	return []InstalledHooksImportReport{result}, nil
+}
+
+func importInstalledHooksWithRollback(
+	homePath, sourcePath string,
+	sourceData []byte,
+	manifest InstalledHooksManifest,
+	importedVia string,
+	now time.Time,
+) (InstalledHooksImportReport, error) {
+	authoritySnapshots, err := snapshotHookInstallAuthority(homePath)
+	if err != nil {
+		return InstalledHooksImportReport{}, fmt.Errorf("snapshot installed hook authority: %w", err)
+	}
+	if err := prepareHookInstallAuthorityPostimages(
+		authoritySnapshots, homePath, sourcePath, sourceData, manifest, importedVia, now,
+	); err != nil {
+		return InstalledHooksImportReport{}, fmt.Errorf("prepare installed hook authority publication: %w", err)
+	}
+	result, err := importInstalledHooks(homePath, sourcePath, sourceData, manifest, importedVia, now)
+	if err != nil {
+		return InstalledHooksImportReport{}, errors.Join(
 			fmt.Errorf("import installed hook authority: %w", err),
 			rollbackHookInstallAuthority(authoritySnapshots),
 		)
 	}
-	return []InstalledHooksImportReport{result}, nil
+	return result, nil
 }
 
 type hookInstallAuthoritySnapshot struct {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -265,16 +266,23 @@ func newHookSpoolReplay(homePath string) (hook.SpoolReplay, error) {
 		return nil, err
 	}
 	deps := hook.Deps{Registry: harness.DefaultRegistry(), Orient: orientation, Policy: policyCfg, HomePath: homePath}
-	if store, err := work.Open(homePath); err == nil {
-		deps.Store = store
+	store, err := work.Open(homePath)
+	if err != nil {
+		return nil, err
 	}
+	deps.Store = store
 	return func(line hook.SpoolLine) error {
 		at, err := time.Parse(time.RFC3339Nano, line.SpooledAt)
 		if err != nil || line.Hook != "pre-tool-use" || len(line.Input) == 0 {
-			return fmt.Errorf("spool line not replayable (hook %q, time %q, %d input bytes)", line.Hook, line.SpooledAt, len(line.Input))
+			return fmt.Errorf("%w: hook %q, time %q, %d input bytes", hook.ErrInvalidSpoolLine, line.Hook, line.SpooledAt, len(line.Input))
 		}
 		fx, err := liveHookFixtureForHome(hookCommandArgs{HookName: line.Hook, Harness: line.Harness, Live: true}, line.Input, at, homePath)
 		if err != nil {
+			var invalid *json.UnmarshalTypeError
+			var syntax *json.SyntaxError
+			if errors.As(err, &invalid) || errors.As(err, &syntax) {
+				return fmt.Errorf("%w: %v", hook.ErrInvalidSpoolLine, err)
+			}
 			return err
 		}
 		fx.CoordinationDelivery, fx.Enforced = nil, false

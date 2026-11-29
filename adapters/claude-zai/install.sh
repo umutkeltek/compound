@@ -40,6 +40,14 @@ if [ ! -f "$steering_source" ]; then
   exit 1
 fi
 
+steering_target=$profile_dir/CLAUDE.md
+check_steering_target() {
+  if [ -e "$steering_target" ] && [ ! -L "$steering_target" ]; then
+    echo "claude-zai install: refusing to replace non-symlink steering: $steering_target" >&2
+    exit 1
+  fi
+}
+check_steering_target
 mkdir -p "$profile_dir"
 "$compound_bin" hook install --harness claude-zai --config-dir "$profile_dir" --binary "$compound_bin"
 
@@ -53,11 +61,7 @@ LANE_STATUSLINE_FILE="$lib_dir/lane-statusline.sh" \
     --profile-dir "$profile_dir" \
     --lane "$lane"
 
-steering_target=$profile_dir/CLAUDE.md
-if [ -e "$steering_target" ] && [ ! -L "$steering_target" ]; then
-  echo "claude-zai install: refusing to replace non-symlink steering: $steering_target" >&2
-  exit 1
-fi
+check_steering_target
 if [ -L "$steering_target" ]; then
   current_target=$(readlink "$steering_target")
   if [ "$current_target" != "$steering_source" ]; then

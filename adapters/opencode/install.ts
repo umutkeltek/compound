@@ -1,4 +1,7 @@
-import { copyFile, mkdir, readFile, rename, stat } from "node:fs/promises"
+import {
+  chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync,
+  readFileSync, renameSync, rmSync, unlinkSync, writeFileSync, type BigIntStats,
+} from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -37,27 +40,113 @@ export type InstallReport = {
   authority_import: unknown
 }
 
-async function exists(path: string): Promise<boolean> {
+type FileSnapshot = { bytes: Buffer; info: BigIntStats }
+type InstallChange = { path: string; before: FileSnapshot | null; after: FileSnapshot }
+
+function sameGeneration(left: BigIntStats, right: BigIntStats): boolean {
+  return left.dev === right.dev && left.ino === right.ino && left.mode === right.mode &&
+    left.mtimeNs === right.mtimeNs && left.ctimeNs === right.ctimeNs
+}
+
+function snapshot(path: string): FileSnapshot | null {
+  const before = lstatSync(path, { bigint: true, throwIfNoEntry: false })
+  if (!before) return null
+  if (!before.isFile()) throw new Error(path + " must be a regular file")
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
-    await stat(path)
-    return true
-  } catch {
-    return false
+    const bytes = readFileSync(fd)
+    const opened = fstatSync(fd, { bigint: true })
+    const visible = lstatSync(path, { bigint: true })
+    if (!opened.isFile() || !sameGeneration(before, opened) || !sameGeneration(opened, visible)) {
+      throw new Error(path + " changed while it was being read")
+    }
+    return { bytes, info: visible }
+  } finally {
+    closeSync(fd)
   }
 }
 
-async function backupOnce(path: string): Promise<string | undefined> {
-  if (!(await exists(path))) return undefined
+function matches(path: string, expected: FileSnapshot | null): boolean {
+  const current = snapshot(path)
+  if (!current || !expected) return current === expected
+  return sameGeneration(current.info, expected.info) && current.bytes.equals(expected.bytes)
+}
+
+function backupOnce(path: string, prior: FileSnapshot | null): string | undefined {
+  if (!prior) return undefined
   const backup = path + ".bak"
-  if (!(await exists(backup))) await copyFile(path, backup)
+  try {
+    writeFileSync(backup, prior.bytes, { flag: "wx", mode: Number(prior.info.mode & 0o777n) })
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
+  }
   return backup
 }
 
-async function writeAtomic(path: string, contents: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true })
-  const temporary = path + ".compound-install.tmp"
-  await Bun.write(temporary, contents)
-  await rename(temporary, path)
+function replaceIfCurrent(path: string, expected: FileSnapshot | null, contents: Buffer, mode: number): FileSnapshot {
+  mkdirSync(dirname(path), { recursive: true })
+  const stage = mkdtempSync(join(dirname(path), ".compound-install-"))
+  const temporary = join(stage, "candidate")
+  try {
+    writeFileSync(temporary, contents, { mode })
+    chmodSync(temporary, mode)
+    const prepared = lstatSync(temporary, { bigint: true })
+    if (!matches(path, expected)) throw new Error(path + " changed before install publication")
+    renameSync(temporary, path)
+    const published = snapshot(path)
+    if (!published || published.info.dev !== prepared.dev || published.info.ino !== prepared.ino ||
+      published.info.mode !== prepared.mode || !published.bytes.equals(contents)) {
+      throw new Error(path + " changed during install publication")
+    }
+    return published
+  } finally {
+    rmSync(stage, { recursive: true, force: true })
+  }
+}
+
+function rollbackInstall(changes: InstallChange[]): void {
+  const edited = changes.filter(({ path, after }) => !matches(path, after))
+  if (edited.length) throw new Error("preserved intervening edits to " + edited.map(({ path }) => path).join(", "))
+  for (const { path, before, after } of changes.toReversed()) {
+    if (before) {
+      replaceIfCurrent(path, after, before.bytes, Number(before.info.mode & 0o777n))
+    } else {
+      if (!matches(path, after)) throw new Error("preserved intervening edits to " + path)
+      unlinkSync(path)
+    }
+  }
+}
+
+async function lockInstall(directory: string): Promise<() => Promise<void>> {
+  mkdirSync(directory, { recursive: true })
+  const proc = Bun.spawn(["sh", "-c", [
+    "umask 077",
+    'if [ -L "$1" ] || { [ -e "$1" ] && [ ! -f "$1" ]; }; then exit 1; fi',
+    'exec 9>>"$1" || exit 1',
+    'case "$(uname -s)" in',
+    '  Darwin) lockf -s -t 0 9 || exit 1 ;;',
+    '  Linux) flock -n 9 || exit 1 ;;',
+    '  *) exit 1 ;;',
+    'esac',
+    'printf "locked\\n"',
+    'exec cat >/dev/null',
+  ].join("\n"), "opencode-install", join(directory, ".compound-install.lock")], {
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "ignore",
+  })
+  const reader = proc.stdout.getReader()
+  const result = await reader.read()
+  reader.releaseLock()
+  if (!result.value || new TextDecoder().decode(result.value) !== "locked\n") {
+    proc.stdin.end()
+    await proc.exited
+    throw new Error("could not lock OpenCode install. Check for another installer and ensure flock or lockf is available.")
+  }
+  return async () => {
+    proc.stdin.end()
+    await proc.exited
+  }
 }
 
 function parseConfig(raw: string, path: string): Record<string, unknown> {
@@ -144,39 +233,64 @@ export async function installOpenCode(options: InstallOptions): Promise<InstallR
     "opencode",
   )
   validateOpenCodePosture(posturePlan)
-  const backups = (
-    await Promise.all([backupOnce(configPath), backupOnce(pluginPath)])
-  ).filter((path): path is string => Boolean(path))
+  const release = await lockInstall(configDir)
+  try {
+    const priorConfig = snapshot(configPath)
+    const priorPlugin = snapshot(pluginPath)
+    const raw = priorConfig?.bytes.toString("utf8") ?? "{}"
+    const config = parseConfig(raw, configPath)
+    // The SDK is a package dependency for authoring plugins, not a runtime plugin factory.
+    // Older host configuration registered it in both places; subtract that invalid runtime entry.
+    const plugins = Array.isArray(config.plugin)
+      ? config.plugin.filter((plugin) => plugin !== pluginSDKPackage)
+      : []
+    if (!plugins.includes(pluginRegistration)) plugins.push(pluginRegistration)
+    config.plugin = plugins
 
-  const raw = (await exists(configPath)) ? await readFile(configPath, "utf8") : "{}"
-  const config = parseConfig(raw, configPath)
-  // The SDK is a package dependency for authoring plugins, not a runtime plugin factory.
-  // Older host configuration registered it in both places; subtract that invalid runtime entry.
-  const plugins = Array.isArray(config.plugin)
-    ? config.plugin.filter((plugin) => plugin !== pluginSDKPackage)
-    : []
-  if (!plugins.includes(pluginRegistration)) plugins.push(pluginRegistration)
-  config.plugin = plugins
+    const serialized = JSON.stringify(config, null, 2) + "\n"
+    JSON.parse(serialized)
+    const plugin = snapshot(pluginSource)
+    if (!plugin) throw new Error("OpenCode plugin source is missing")
+    const backups = [backupOnce(configPath, priorConfig), backupOnce(pluginPath, priorPlugin)]
+      .filter((path): path is string => Boolean(path))
+    const changes: InstallChange[] = []
+    let authorityImport: unknown
+    try {
+      for (const [path, before, bytes, mode] of [
+        [pluginPath, priorPlugin, plugin.bytes, Number((priorPlugin ?? plugin).info.mode & 0o777n)],
+        [configPath, priorConfig, Buffer.from(serialized), priorConfig ? Number(priorConfig.info.mode & 0o777n) : 0o600],
+      ] as const) {
+        const after = replaceIfCurrent(path, before, bytes, mode)
+        changes.push({ path, before, after })
+      }
+      authorityImport = await (options.importAuthority ?? runAuthorityImport)(
+        options.compoundBinary,
+        registrationSource,
+        options.home,
+      )
+      if (changes.some(({ path, after }) => !matches(path, after))) {
+        throw new Error("OpenCode files changed during authority import")
+      }
+    } catch (error) {
+      try {
+        rollbackInstall(changes)
+      } catch (rollbackError) {
+        const describe = (value: unknown) => value instanceof Error ? value.message : String(value)
+        throw new Error(describe(error) + " (" + describe(rollbackError) + ")", { cause: error })
+      }
+      throw error
+    }
 
-  const serialized = JSON.stringify(config, null, 2) + "\n"
-  JSON.parse(serialized)
-  await writeAtomic(configPath, serialized)
-  await mkdir(dirname(pluginPath), { recursive: true })
-  await copyFile(pluginSource, pluginPath)
-
-  const authorityImport = await (options.importAuthority ?? runAuthorityImport)(
-    options.compoundBinary,
-    registrationSource,
-    options.home,
-  )
-
-  return {
-    config_path: configPath,
-    plugin_path: pluginPath,
-    backups,
-    plugin_registration: pluginRegistration,
-    posture_plan: posturePlan,
-    authority_import: authorityImport,
+    return {
+      config_path: configPath,
+      plugin_path: pluginPath,
+      backups,
+      plugin_registration: pluginRegistration,
+      posture_plan: posturePlan,
+      authority_import: authorityImport,
+    }
+  } finally {
+    await release()
   }
 }
 

@@ -174,6 +174,73 @@ hooks:
 	}
 }
 
+func TestImportHookRegistrationTSRollsBackAuthorityWhenProvenanceAppendFails(t *testing.T) {
+	compoundHome := t.TempDir()
+	source := filepath.Join(t.TempDir(), "registration.ts")
+	if err := os.WriteFile(source, []byte(`export const HOOK_REGISTRATIONS = [
+  { harness: "opencode", event: "SessionStart", file: "compound.ts", command: "opencode plugin callback session-start", status: "non_blocking" },
+]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	provenancePath := InstalledHooksSourceAuthorityPath(compoundHome)
+	if err := os.MkdirAll(filepath.Dir(provenancePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	provenanceBefore := []byte("{malformed provenance\n")
+	if err := os.WriteFile(provenancePath, provenanceBefore, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	authorityPath := InstalledHooksPath(compoundHome)
+	if err := os.MkdirAll(filepath.Dir(authorityPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	authorityBefore := []byte(`schema_version: compound.installed_hooks.v0.1
+hooks:
+  - harness: claude_code
+    name: SessionStart
+    event: SessionStart
+    ref: handler:prior
+    revision: ""
+    status: current
+`)
+	if err := os.WriteFile(authorityPath, authorityBefore, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := ImportHookRegistrationTS(compoundHome, source, time.Now()); err == nil ||
+		!strings.Contains(err.Error(), "parse installed hooks source authority") {
+		t.Fatalf("ImportHookRegistrationTS() error = %v, want provenance append failure", err)
+	}
+	authorityAfter, err := os.ReadFile(authorityPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(authorityAfter) != string(authorityBefore) {
+		t.Fatalf("failed publication changed authority:\nbefore=%s\nafter=%s", authorityBefore, authorityAfter)
+	}
+	authorityInfo, err := os.Stat(authorityPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := authorityInfo.Mode().Perm(); got != 0o600 {
+		t.Fatalf("failed publication changed authority mode to %o, want 600", got)
+	}
+	provenanceAfter, err := os.ReadFile(provenancePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(provenanceAfter) != string(provenanceBefore) {
+		t.Fatalf("failed publication changed provenance:\nbefore=%s\nafter=%s", provenanceBefore, provenanceAfter)
+	}
+	info, err := os.Stat(provenancePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o640 {
+		t.Fatalf("failed publication changed provenance mode to %o, want 640", got)
+	}
+}
+
 func TestImportHookInstallReportRollsBackNewAuthorityUnderRestrictiveUmask(t *testing.T) {
 	compoundHome := t.TempDir()
 	harnessHome := t.TempDir()

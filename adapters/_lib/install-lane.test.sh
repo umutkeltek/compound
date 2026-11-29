@@ -155,6 +155,29 @@ LANE_STATUSLINE_FILE="$LIB_DIR/lane-statusline.sh" \
     --profile-dir "$PROFILE" --lane zai >/dev/null
 assert_jq "$PROFILE/settings.json" '(.statusLine.command)'   "$LIB_DIR/lane-statusline.sh --lane zai" "statusline replaced on lane switch back"
 
+PROFILE_CONCURRENT="$TMPDIR/profile-concurrent"
+mkdir -p "$PROFILE_CONCURRENT"
+printf '{"hooks":{"example":[]}}' > "$PROFILE_CONCURRENT/settings.json"
+case "$(uname -s)" in
+  Darwin) lock_settings() { lockf -s -t 0 9; } ;;
+  Linux) lock_settings() { flock -n 9; } ;;
+esac
+(
+  umask 077
+  exec 9>>"$PROFILE_CONCURRENT/settings.json.compound.lock"
+  lock_settings
+  if sh "$LIB_DIR/statusline-install.sh" --profile-dir "$PROFILE_CONCURRENT" \
+    --lane zai --command-path "$LIB_DIR/lane-statusline.sh" >"$TMPDIR/settings-lock.out" 2>&1; then
+    echo "FAIL: active profile settings writer did not exclude statusline install"
+    exit 1
+  fi
+  grep -q "profile settings lock busy" "$TMPDIR/settings-lock.out"
+  assert_eq '{"hooks":{"example":[]}}' "$(cat "$PROFILE_CONCURRENT/settings.json")" "lock refusal preserves newer hook settings"
+)
+sh "$LIB_DIR/statusline-install.sh" --profile-dir "$PROFILE_CONCURRENT" \
+  --lane zai --command-path "$LIB_DIR/lane-statusline.sh" >/dev/null
+assert_jq "$PROFILE_CONCURRENT/settings.json" '(.hooks.example | length)' "0" "retry retains unrelated hook settings"
+
 echo ""
 echo "==> install-lane.sh: end-to-end with stub compound"
 
@@ -172,6 +195,23 @@ echo '{"hooks":{}}' > "$PROFILE2/settings.json"
 # (hook_harness field). For zai-direct that is claude-zai.
 HOOK_INSTALL_LOG="$TMPDIR/hook-install.log"; export HOOK_INSTALL_LOG
 : > "$HOOK_INSTALL_LOG"
+printf 'local steering\n' > "$PROFILE2/CLAUDE.md"
+if sh "$LIB_DIR/install-lane.sh" --lane zai-direct --profile-dir "$PROFILE2" \
+  --compound "$FAKE_BIN/compound" --steering-source "$LIB_DIR/README.md" >/dev/null 2>&1; then
+  echo "FAIL: install-lane accepted a regular steering file"
+  exit 1
+fi
+assert_eq "" "$(cat "$HOOK_INSTALL_LOG")" "steering refusal runs before hook installation"
+assert_eq '{"hooks":{}}' "$(cat "$PROFILE2/settings.json")" "steering refusal preserves settings"
+assert_eq "local steering" "$(cat "$PROFILE2/CLAUDE.md")" "steering refusal preserves the existing file"
+if sh "$LIB_DIR/../claude-zai/install.sh" --profile-dir "$PROFILE2" \
+  --compound "$FAKE_BIN/compound" --steering-source "$LIB_DIR/README.md" >/dev/null 2>&1; then
+  echo "FAIL: dedicated zai installer accepted a regular steering file"
+  exit 1
+fi
+assert_eq "" "$(cat "$HOOK_INSTALL_LOG")" "dedicated zai steering refusal runs before hook installation"
+assert_eq '{"hooks":{}}' "$(cat "$PROFILE2/settings.json")" "dedicated zai refusal preserves settings"
+rm "$PROFILE2/CLAUDE.md"
 LANES_SH_FILE="$LIB_DIR/lanes.sh" \
 LANE_STATUSLINE_FILE="$LIB_DIR/lane-statusline.sh" \
   sh "$LIB_DIR/install-lane.sh" \
