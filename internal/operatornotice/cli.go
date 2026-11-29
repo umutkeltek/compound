@@ -106,11 +106,11 @@ func RunWith(args []string, reviews ReviewsBuilder) {
 			os.Exit(1)
 		}
 		fmt.Println(string(encoded))
-		return
+	} else {
+		fmt.Printf("notice flush transport=%s scanned=%d emitted=%d already=%d refused=%d unnotifiable=%d reconciliation_required=%d doctor=%d\n",
+			report.Transport, report.Scanned, report.Emitted, report.AlreadyNotified,
+			report.Refused, report.Unnotifiable, report.ReconciliationRequired, report.DoctorCount)
 	}
-	fmt.Printf("notice flush transport=%s scanned=%d emitted=%d already=%d refused=%d unnotifiable=%d doctor=%d\n",
-		report.Transport, report.Scanned, report.Emitted, report.AlreadyNotified,
-		report.Refused, report.Unnotifiable, report.DoctorCount)
 	// A nonzero doctor count is a real signal (no standing grant, missing
 	// transport config, unreadable home) and must not read as success.
 	if report.DoctorCount > 0 {

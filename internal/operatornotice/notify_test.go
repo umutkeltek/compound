@@ -285,3 +285,105 @@ func TestNotifyWriteOnce_FromInputsExactCount(t *testing.T) {
 			len(recs2)-len(recs), len(recs), len(recs2))
 	}
 }
+
+func TestNotificationRefusalCanBeRetried(t *testing.T) {
+	homePath := seedHeldHome(t, "work_held_retry")
+	in := attention.Build(attention.Inputs{Workbench: &work.WorkbenchReport{
+		Open: workbenchHeldItems("work_held_retry"),
+	}}, fixedNow)
+	withFailingExecute(t, "policy: hold")
+	first, err := NotifyFromInputs(homePath, "buzz", in, fixedNow)
+	if err != nil || first.Refused != 1 || first.OpenHolds != 0 {
+		t.Fatalf("initial refusal: %+v, %v", first, err)
+	}
+	withFakeExecute(t, "rec_retry", "tr_retry")
+	second, err := NotifyFromInputs(homePath, "buzz", in, fixedNow.Add(time.Minute))
+	if err != nil || second.Emitted != 1 || second.AlreadyNotified != 0 {
+		t.Fatalf("retry after refusal: %+v, %v", second, err)
+	}
+}
+
+func TestNoticeReservationSurvivesCrashAndPreservesChannelCapacity(t *testing.T) {
+	homePath := seedHeldHome(t, "work_held_sending", "work_held_waiting")
+	in := attention.Report{Groups: []attention.Group{
+		needsYouGroup("sending", "work_held_sending", false),
+		needsYouGroup("waiting", "work_held_waiting", false),
+	}}
+	prev := executeFn
+	t.Cleanup(func() { executeFn = prev })
+	executeFn = func(string, string, string, string, time.Time) (string, string, error) {
+		panic("interrupted after dispatch")
+	}
+	func() {
+		defer func() {
+			if got := recover(); got != "interrupted after dispatch" {
+				t.Fatalf("transport did not reach crash point: %v", got)
+			}
+		}()
+		_, _ = NotifyFromInputs(homePath, "buzz", in, fixedNow)
+	}()
+	executeFn = func(string, string, string, string, time.Time) (string, string, error) {
+		t.Error("unresolved dispatch or queued hold was sent")
+		return "", "", fmt.Errorf("unexpected dispatch")
+	}
+	recovered, err := NotifyFromInputs(homePath, "buzz", in, fixedNow.Add(time.Minute))
+	if err != nil || recovered.ReconciliationRequired != 1 || recovered.Queued != 1 || recovered.OpenHolds != 1 {
+		t.Fatalf("recover ambiguous notice: %+v, %v", recovered, err)
+	}
+}
+
+func TestConcurrentFlushesSendOneNotice(t *testing.T) {
+	homePath := seedHeldHome(t, "work_held_race")
+	in := attention.Report{Groups: []attention.Group{needsYouGroup("same", "work_held_race", false)}}
+	prev := executeFn
+	t.Cleanup(func() { executeFn = prev })
+	calls := make(chan struct{}, 2)
+	allowReturn := make(chan struct{})
+	executeFn = func(string, string, string, string, time.Time) (string, string, error) {
+		calls <- struct{}{}
+		<-allowReturn
+		return "rec_race", "tr_race", nil
+	}
+	type result struct {
+		report NoticeReport
+		err    error
+	}
+	results := make(chan result, 2)
+	for range 2 {
+		go func() {
+			report, err := NotifyFromInputs(homePath, "buzz", in, fixedNow)
+			results <- result{report, err}
+		}()
+	}
+	select {
+	case <-calls:
+	case <-time.After(5 * time.Second):
+		close(allowReturn)
+		<-results
+		<-results
+		t.Fatal("no notice reached the transport")
+	}
+	close(allowReturn)
+	first, second := <-results, <-results
+	if first.err != nil || second.err != nil || first.report.Emitted+second.report.Emitted != 1 || len(calls) != 0 {
+		t.Fatalf("flushes = %+v %+v, extra dispatches = %d", first, second, len(calls))
+	}
+}
+
+func TestNoticeTransportRunsOutsideHomeMutationGuard(t *testing.T) {
+	homePath := seedHeldHome(t, "work_held_reentrant")
+	in := reportWith(needsYouGroup("reentrant", "work_held_reentrant", false))
+	prev := executeFn
+	t.Cleanup(func() { executeFn = prev })
+	executeFn = func(string, string, string, string, time.Time) (string, string, error) {
+		acquired, err := home.TryWithHomeMutationGuard(homePath, func(*home.HomeMutationGuard) error { return nil })
+		if err != nil || !acquired {
+			return "", "", fmt.Errorf("transport could not reenter home mutation guard: acquired=%t, %v", acquired, err)
+		}
+		return "rec_reentrant", "tr_reentrant", nil
+	}
+	report, err := NotifyFromInputs(homePath, "buzz", in, fixedNow)
+	if err != nil || report.Emitted != 1 {
+		t.Fatalf("reentrant notice = %+v, %v", report, err)
+	}
+}

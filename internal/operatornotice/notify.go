@@ -13,10 +13,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -41,6 +43,7 @@ const (
 	outcomeEmitted      = "emitted"
 	outcomeRefused      = "refused"
 	outcomeUnnotifiable = "unnotifiable"
+	outcomeReserved     = "reconciliation_required"
 )
 
 // MaxOpenHolds caps how many asks may be unanswered at once.
@@ -116,6 +119,7 @@ const NoticeRecordSchemaVersion = "compound.operatornotice_record.v0.1"
 type NoticeRecord struct {
 	ID             string   `json:"id"`
 	SchemaVersion  string   `json:"schema_version"`
+	ActionIntentID string   `json:"action_intent_id,omitempty"`
 	HoldID         string   `json:"hold_id"`
 	GroupKey       string   `json:"group_key"`
 	GroupArea      string   `json:"group_area"`
@@ -135,19 +139,17 @@ type NoticeRecord struct {
 // NoticeReport is the public return value of Notify / NotifyFromInputs. All
 // counts are integers; the schema is stable and exportable.
 type NoticeReport struct {
-	SchemaVersion   string `json:"schema_version"`
-	GeneratedAt     string `json:"generated_at"`
-	Transport       string `json:"transport"`
-	Scanned         int    `json:"scanned"`
-	AlreadyNotified int    `json:"already_notified"`
-	Emitted         int    `json:"emitted"`
-	Refused         int    `json:"refused"`
-	Unnotifiable    int    `json:"unnotifiable"`
-	DoctorCount     int    `json:"doctor_count"`
+	SchemaVersion          string `json:"schema_version"`
+	GeneratedAt            string `json:"generated_at"`
+	Transport              string `json:"transport"`
+	Scanned                int    `json:"scanned"`
+	AlreadyNotified        int    `json:"already_notified"`
+	Emitted                int    `json:"emitted"`
+	Refused                int    `json:"refused"`
+	Unnotifiable           int    `json:"unnotifiable"`
+	DoctorCount            int    `json:"doctor_count"`
+	ReconciliationRequired int    `json:"reconciliation_required,omitempty"`
 
-	// OpenHolds is how many asks on the current frontier are still unanswered
-	// — the channel occupancy that MaxOpenHolds caps. It is derived from the
-	// frontier, not stored, so it self-corrects when a hold is answered.
 	OpenHolds int `json:"open_holds"`
 	// Queued counts needs-you holds that were eligible but did not get the
 	// channel this flush. They are deliberately left unrecorded so a later
@@ -237,11 +239,6 @@ func NotifyFromInputs(homePath, transport string, in attention.Report, now time.
 	if err := requireManifest(homePath); err != nil {
 		return NoticeReport{}, fmt.Errorf("operatornotice: %w", err)
 	}
-	store, err := eventstore.Open(homePath)
-	if err != nil {
-		return NoticeReport{}, fmt.Errorf("operatornotice: open event store: %w", err)
-	}
-	_ = store
 
 	// Consider ONLY the BandNeedsYou groups. Other bands are operator-visible
 	// but not blocking — wiring them to the buzz transport would create
@@ -276,134 +273,187 @@ func NotifyFromInputs(homePath, transport string, in attention.Report, now time.
 		report.ReturnQueued = queued
 	}
 
-	// Pass A: classify against prior records without emitting anything, so
-	// channel occupancy is known BEFORE the first emit decision. A one-pass
-	// loop would let a hold already occupying the channel be counted after a
-	// new emit had already been sent, overshooting the cap.
+	store, err := eventstore.Open(homePath)
+	if err != nil {
+		return report, fmt.Errorf("operatornotice: open event store: %w", err)
+	}
+	err = serveNotices(store, homePath, transport, pending, through, now, &report)
+	report.DoctorCount = report.Refused + report.Unnotifiable
+	return report, err
+}
+
+func serveNotices(store *eventstore.Store, homePath, transport string, pending []attention.Group, through string, now time.Time, report *NoticeReport) error {
 	type candidate struct {
 		group  attention.Group
 		holdID string
 		workID string
 	}
 	fresh := make([]candidate, 0, len(pending))
-	occupancy := 0
+	seen := map[string]bool{}
 	for _, group := range pending {
 		report.Scanned++
 		holdID := HoldIDFor(group)
+		if seen[holdID] {
+			continue
+		}
+		seen[holdID] = true
 		workID := firstWorkID(group.ItemIDs)
-
-		already, prior, err := findPriorNotification(homePath, holdID)
+		prior, _, err := currentNotice(store, holdID)
 		if err != nil {
 			report.Refused++
 			recordDoctorReadFailure(homePath, group, holdID, err, now)
-			continue
+			return fmt.Errorf("operatornotice: observe channel occupancy: %w", err)
 		}
-		if already {
-			report.AlreadyNotified++
-			// Still on the frontier and already asked = still unanswered, so
-			// it holds the channel. Refused and unnotifiable records do not:
-			// nothing is waiting on the operator for those.
-			if prior != nil && prior.Outcome == outcomeEmitted {
-				occupancy++
+		if prior != nil {
+			switch prior.Outcome {
+			case outcomeEmitted:
+				report.AlreadyNotified++
+				report.OpenHolds++
+				continue
+			case outcomeReserved:
+				report.Refused++
+				report.OpenHolds++
+				report.ReconciliationRequired++
+				continue
+			case outcomeUnnotifiable:
+				if workID == "" {
+					report.Unnotifiable++
+					continue
+				}
 			}
-			continue
 		}
 		fresh = append(fresh, candidate{group: group, holdID: holdID, workID: workID})
 	}
 
-	// Pass B: serve the fresh holds, at most MaxOpenHolds unanswered at once.
 	for _, c := range fresh {
 		group, holdID, workID := c.group, c.holdID, c.workID
-
-		// Unnotifiable: holds without a candidate work id cannot be
-		// expressed as a writable notice. Count it; write the record so
-		// re-scans are still idempotent; emit a doctor finding.
+		notice := NoticeRecord{
+			ID: holdID, HoldID: holdID, SchemaVersion: NoticeRecordSchemaVersion,
+			GroupKey: group.Key, GroupArea: group.Area, GroupSource: group.Source,
+			WorkID: workID, ItemIDs: append([]string{}, group.ItemIDs...),
+			OperatorAsk: group.OperatorSummary, ApproveCommand: decideCommand(group),
+			Transport: transport, NotifiedAt: now.UTC().Format(time.RFC3339),
+		}
 		if workID == "" {
 			report.Unnotifiable++
-			report.DoctorCount++
 			recordDoctorUnnotifiable(homePath, group, holdID, now)
-			persistNoticeRecord(homePath, holdID, group, workID, transport, "", "", "unnotifiable", "no actionable work id", now)
+			notice.Outcome, notice.RefusalReason = outcomeUnnotifiable, "no actionable work id"
+			if _, err := store.PutJSONIfAbsent(notice.ID, &notice, " "); err != nil {
+				return fmt.Errorf("operatornotice: record unnotifiable hold: %w", err)
+			}
 			continue
 		}
-
-		// The channel is full: this hold is eligible but does not get served
-		// now. Deliberately write NOTHING — a record here would read as an
-		// idempotency hit on the next flush and the hold could never be
-		// notified at all. Leaving it unrecorded is what makes it a queue
-		// rather than a silent drop.
-		if occupancy >= MaxOpenHolds {
-			report.Queued++
-			continue
-		}
-
-		// Build the one-line card body and drive the existing act seam.
-		// A PolicyDecision-gate refusal or a transport-exec failure is
-		// counted in the doctor; the target stays byte-identical.
 		card := cardBodyFor(group, holdID, workID, through)
+		reservation := notice
+		reservation.ID = ""
+		reservation.ActionIntentID = noticeActionID(workID, transport, card, now)
+		reservation.Outcome = outcomeReserved
+		attempt, occupied, prior, err := reserveNotice(store, homePath, seen, &reservation)
+		if err != nil {
+			return fmt.Errorf("operatornotice: reserve hold before transport: %w", err)
+		}
+		report.OpenHolds = occupied
+		if reservation.ID == "" {
+			switch {
+			case prior == nil:
+				report.Queued++
+			case prior.Outcome == outcomeEmitted:
+				report.AlreadyNotified++
+			case prior.Outcome == outcomeReserved:
+				report.Refused++
+				report.ReconciliationRequired++
+			}
+			continue
+		}
+		report.OpenHolds++
 		receiptID, transitionID, err := executeFn(homePath, transport, card, workID, now)
 		if err != nil {
 			report.Refused++
-			report.DoctorCount++
 			recordDoctorRefusal(homePath, group, holdID, err, now)
-			persistNoticeRecord(homePath, holdID, group, workID, transport, "", "", "refused", err.Error(), now)
+			if noticeMutationMayHaveOccurred(err) {
+				report.ReconciliationRequired++
+				continue
+			}
+			notice.ID = noticeAttemptID(holdID, "refused", attempt)
+			notice.ActionIntentID = reservation.ActionIntentID
+			notice.Outcome, notice.RefusalReason = outcomeRefused, err.Error()
+			if err := settleNotice(store, homePath, reservation, notice); err != nil {
+				report.ReconciliationRequired++
+				return fmt.Errorf("operatornotice: settle refused hold: %w", err)
+			}
+			report.OpenHolds--
 			continue
 		}
 
-		// Persist the notice record so the next scan is an idempotent hit.
-		// This is the ONLY record NOT written through act.Execute — it is
-		// the idempotency witness, not a Receipt/Transition.
-		if err := persistNoticeRecord(homePath, holdID, group, workID, transport, receiptID, transitionID, "emitted", "", now); err != nil {
-			// The act write succeeded but the idempotency record failed.
-			// Count it in the doctor so the operator sees the impression; a
-			// re-scan would re-emit (the predicate's exact-once promise is
-			// only as strong as the witness).
+		notice.ID = noticeRecordID(holdID, "emitted")
+		notice.ActionIntentID = reservation.ActionIntentID
+		notice.Outcome, notice.ReceiptID, notice.TransitionID = outcomeEmitted, receiptID, transitionID
+		if err := settleNotice(store, homePath, reservation, notice); err != nil {
 			report.Refused++
-			report.DoctorCount++
+			report.ReconciliationRequired++
 			recordDoctorRefusal(homePath, group, holdID, err, now)
-			continue
+			return fmt.Errorf("operatornotice: transport ran; retain reservation for reconciliation: %w", err)
 		}
 		report.Emitted++
-		occupancy++
 	}
-
-	report.OpenHolds = occupancy
-	report.DoctorCount = report.Refused + report.Unnotifiable
-	return report, nil
+	return nil
 }
 
-// persistNoticeRecord writes the idempotency record. The same id space is
-// shared across emitted/refused/unnotifiable outcomes; the Outcome field
-// disambiguates. A write failure is returned so the caller can record a
-// doctor finding.
-func persistNoticeRecord(homePath, holdID string, g attention.Group, workID, transport, receiptID, transitionID, outcome, refusalReason string, now time.Time) error {
-	store, err := eventstore.Open(homePath)
-	if err != nil {
+func reserveNotice(store *eventstore.Store, homePath string, frontier map[string]bool, reservation *NoticeRecord) (attempt, occupied int, prior *NoticeRecord, err error) {
+	err = home.WithHomeMutationGuard(homePath, func(*home.HomeMutationGuard) error {
+		for holdID := range frontier {
+			record, next, err := currentNotice(store, holdID)
+			if err != nil {
+				return err
+			}
+			if record != nil && (record.Outcome == outcomeEmitted || record.Outcome == outcomeReserved) {
+				occupied++
+				if holdID == reservation.HoldID {
+					prior = record
+				}
+			}
+			if holdID == reservation.HoldID {
+				attempt = next
+			}
+		}
+		if prior != nil || occupied >= MaxOpenHolds {
+			return nil
+		}
+		reservation.ID = noticeAttemptID(reservation.HoldID, "reservation", attempt)
+		_, err := store.PutJSONExclusive(reservation.ID, reservation, " ")
 		return err
-	}
-	notice := NoticeRecord{
-		ID:            holdID,
-		SchemaVersion: NoticeRecordSchemaVersion,
-		HoldID:        holdID,
-		GroupKey:      g.Key,
-		GroupArea:     g.Area,
-		GroupSource:   g.Source,
-		WorkID:        workID,
-		ItemIDs:       append([]string{}, g.ItemIDs...),
-		OperatorAsk:   g.OperatorSummary,
-		// The decidable command alone, not the whole rendered card. The record
-		// is the queryable evidence of what the operator was asked to run; a
-		// field named ApproveCommand holding a four-line card body cannot be
-		// joined against anything.
-		ApproveCommand: decideCommand(g),
-		Transport:      transport,
-		Outcome:        outcome,
-		RefusalReason:  refusalReason,
-		ReceiptID:      receiptID,
-		TransitionID:   transitionID,
-		NotifiedAt:     now.UTC().Format(time.RFC3339),
-	}
-	_, err = store.PutJSON(holdID, &notice, " ")
-	return err
+	})
+	return attempt, occupied, prior, err
+}
+
+func settleNotice(store *eventstore.Store, homePath string, reservation, result NoticeRecord) error {
+	return home.WithHomeMutationGuard(homePath, func(*home.HomeMutationGuard) error {
+		current, _, err := currentNotice(store, reservation.HoldID)
+		if err != nil {
+			return err
+		}
+		if current == nil || current.ID != reservation.ID ||
+			current.Outcome != outcomeReserved || current.ActionIntentID != reservation.ActionIntentID ||
+			current.Transport != reservation.Transport || current.WorkID != reservation.WorkID {
+			return fmt.Errorf("notice reservation %s changed before settlement", reservation.ID)
+		}
+		_, err = store.PutJSONExclusive(result.ID, &result, " ")
+		return err
+	})
+}
+
+func noticeMutationMayHaveOccurred(err error) bool {
+	var uncertain interface{ MutationMayHaveOccurred() bool }
+	return errors.As(err, &uncertain) && uncertain.MutationMayHaveOccurred()
+}
+
+func noticeAttemptID(holdID, stage string, attempt int) string {
+	return noticeRecordID(holdID, stage+":"+strconv.Itoa(attempt))
+}
+
+func noticeRecordID(holdID, stage string) string {
+	digest := sha256.Sum256([]byte(holdID + "\x00" + stage))
+	return "opnotice_" + hex.EncodeToString(digest[:])[:24]
 }
 
 // HoldIDFor derives a stable hold id from a band-needs-you group. The id is
@@ -540,32 +590,84 @@ func decideCommand(g attention.Group) string {
 	return strings.Join(parts, " ")
 }
 
-// findPriorNotification returns true if a NoticeRecord with the given hold id
-// already exists in the home's event store. A read error is returned so the
-// caller can count it in the doctor (best-effort: a read failure does NOT
-// block the emit, because the predicate is exactly-one-notification).
 func findPriorNotification(homePath, holdID string) (bool, *NoticeRecord, error) {
 	store, err := eventstore.Open(homePath)
 	if err != nil {
 		return false, nil, err
 	}
-	rec, err := store.Read(holdID)
+	notice, _, err := currentNotice(store, holdID)
+	return notice != nil, notice, err
+}
+
+func currentNotice(store *eventstore.Store, holdID string) (*NoticeRecord, int, error) {
+	emitted, err := readNoticeRecord(store, holdID, noticeRecordID(holdID, "emitted"))
 	if err != nil {
-		// A missing record is the steady-state hit; the event store frames
-		// ENOENT as either "not found" or "no such file" depending on the
-		// engine phase. Both are the absence path — surface only non-ENOENT
-		// errors as the doctor signal.
-		msg := err.Error()
-		if strings.Contains(msg, "not found") || strings.Contains(msg, "no such file") {
-			return false, nil, nil
+		return nil, 0, err
+	}
+	if emitted != nil {
+		if emitted.Outcome != outcomeEmitted {
+			return nil, 0, fmt.Errorf("invalid emitted notice %s", emitted.ID)
 		}
-		return false, nil, err
+		return emitted, 0, nil
+	}
+	legacy, err := readNoticeRecord(store, holdID, holdID)
+	if err != nil {
+		return nil, 0, err
+	}
+	if legacy != nil {
+		switch legacy.Outcome {
+		case outcomeEmitted:
+			return legacy, 0, nil
+		case outcomeRefused:
+			if strings.Contains(strings.ToLower(legacy.RefusalReason), "manual recovery required") {
+				legacy.Outcome = outcomeReserved
+				return legacy, 0, nil
+			}
+		case outcomeUnnotifiable:
+		default:
+			return nil, 0, fmt.Errorf("invalid legacy notice outcome %q at %s", legacy.Outcome, holdID)
+		}
+	}
+	for attempt := 0; ; attempt++ {
+		reserved, err := readNoticeRecord(store, holdID, noticeAttemptID(holdID, "reservation", attempt))
+		if err != nil {
+			return nil, 0, err
+		}
+		if reserved == nil {
+			return legacy, attempt, nil
+		}
+		if reserved.Outcome != outcomeReserved || reserved.ActionIntentID == "" {
+			return nil, 0, fmt.Errorf("invalid notice reservation %s", reserved.ID)
+		}
+		refused, err := readNoticeRecord(store, holdID, noticeAttemptID(holdID, "refused", attempt))
+		if err != nil {
+			return nil, 0, err
+		}
+		if refused == nil {
+			return reserved, attempt, nil
+		}
+		if refused.Outcome != outcomeRefused || refused.ActionIntentID != reserved.ActionIntentID {
+			return nil, 0, fmt.Errorf("notice refusal %s does not settle reservation %s", refused.ID, reserved.ID)
+		}
+	}
+}
+
+func readNoticeRecord(store *eventstore.Store, holdID, id string) (*NoticeRecord, error) {
+	rec, err := store.Read(id)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
 	}
 	var notice NoticeRecord
 	if err := json.Unmarshal(rec.Bytes, &notice); err != nil {
-		return false, nil, err
+		return nil, err
 	}
-	return true, &notice, nil
+	if notice.ID != id || notice.HoldID != holdID || notice.SchemaVersion != NoticeRecordSchemaVersion {
+		return nil, fmt.Errorf("invalid notice record identity %s for hold %s", id, holdID)
+	}
+	return &notice, nil
 }
 
 // firstWorkID picks the first non-empty ItemIDs entry. It favors the canonical
