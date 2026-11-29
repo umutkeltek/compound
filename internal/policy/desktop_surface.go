@@ -76,10 +76,8 @@ func desktopSurfaceGranted(grants []StandingGrant, surface string, now time.Time
 		if strings.TrimSpace(g.DesktopSurface) != surface {
 			continue
 		}
-		if g.ExpiresAt != "" {
-			if t, err := time.Parse(time.RFC3339, g.ExpiresAt); err != nil || !now.Before(t) {
-				continue
-			}
+		if _, ended := grantPastExpiry(g, now); ended {
+			continue
 		}
 		if _, inactive := grantNotYetActive(g, now); inactive {
 			continue

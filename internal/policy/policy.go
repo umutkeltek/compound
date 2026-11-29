@@ -668,11 +668,9 @@ func matchGrant(grants []StandingGrant, ai envelope.ActionIntent, cfg Config, no
 		if g.MutationClass != "" && g.MutationClass != ai.MutationClass {
 			continue
 		}
-		if g.ExpiresAt != "" {
-			if t, err := time.Parse(time.RFC3339, g.ExpiresAt); err == nil && !now.Before(t) {
-				misses = append(misses, fmt.Sprintf("standing grant %q expired at %s", grantID(g), g.ExpiresAt))
-				continue
-			}
+		if miss, ended := grantPastExpiry(g, now); ended {
+			misses = append(misses, miss)
+			continue
 		}
 		if miss, inactive := grantNotYetActive(g, now); inactive {
 			misses = append(misses, miss)
@@ -738,6 +736,20 @@ func grantEnvelopeMisses(g StandingGrant, ai envelope.ActionIntent, cfg Config, 
 		reasons = append(reasons, fmt.Sprintf("standing grant %q covers destination %q, not %q", id, g.Destination, ai.Destination))
 	}
 	return append(reasons, grantCostMisses(g, ai.EstimatedCost)...)
+}
+
+func grantPastExpiry(g StandingGrant, now time.Time) (string, bool) {
+	if g.ExpiresAt == "" {
+		return "", false
+	}
+	t, err := time.Parse(time.RFC3339, g.ExpiresAt)
+	if err != nil {
+		return fmt.Sprintf("standing grant %q has unreadable expires_at %q; inactive", grantID(g), g.ExpiresAt), true
+	}
+	if !now.Before(t) {
+		return fmt.Sprintf("standing grant %q expired at %s", grantID(g), g.ExpiresAt), true
+	}
+	return "", false
 }
 
 // grantNotYetActive reports a grant whose not_before is still ahead of now.

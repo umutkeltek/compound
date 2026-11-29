@@ -279,10 +279,8 @@ func autonomyEnvelopeScopeGrant(ai envelope.ActionIntent, cfg Config, now time.T
 		if g.Destination != "" && strings.TrimSpace(g.Destination) != strings.TrimSpace(ai.Destination) {
 			continue
 		}
-		if g.ExpiresAt != "" {
-			if t, err := time.Parse(time.RFC3339, g.ExpiresAt); err == nil && !now.Before(t) {
-				continue
-			}
+		if _, ended := grantPastExpiry(g, now); ended {
+			continue
 		}
 		// The activation window and the presence key bind here exactly as in
 		// matchGrant: an envelope must not open through a grant the ordinary
