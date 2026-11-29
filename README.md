@@ -4,10 +4,9 @@ Coding agents forget. A new session does not know what you decided yesterday. It
 already happened and asks you the same question again. Compound keeps your goals, decisions, work
 and evidence in local files, so the next session starts from what is already known.
 
-**Status: public alpha, version 0.1.1.** One user, one machine, plain files. Compound works with
-Claude Code and Codex through `compound init`. Development version 0.1.2 also wires OpenCode and
-oh-my-pi. Setup needs a terminal. Compound does
-not yet prove that your later work got easier.
+**Status: public alpha, version 0.1.2.** One user, one machine, plain files. Compound works with
+Claude Code, Codex, OpenCode and oh-my-pi through `compound init`. Setup needs a terminal. Compound
+does not yet prove that your later work got easier.
 
 ## First run (a minute or two)
 
@@ -20,7 +19,7 @@ These lines build the tagged release from source:
 ```sh
 git clone https://github.com/umutkeltek/compound.git
 cd compound
-git checkout --quiet v0.1.1
+git checkout --quiet v0.1.2
 make install
 export PATH="$HOME/.local/bin:$PATH"
 compound init
@@ -40,12 +39,12 @@ What these lines did:
 - The `export PATH=...` line works for this terminal only. If `~/.local/bin` is not in your shell
   profile yet, `compound init` prints the exact line to add.
 
-| Harness | Available in | What `compound init` writes |
+| Harness | Available from | What `compound init` writes |
 |---|---|---|
 | Claude Code | v0.1.1 | hook entries in `~/.claude/settings.json` |
 | Codex | v0.1.1 | hook entries in `~/.codex/hooks.json` |
-| OpenCode | Development 0.1.2; not v0.1.1 | a plugin file, `~/.config/opencode/plugins/compound.ts`, which OpenCode loads on its own |
-| oh-my-pi | Development 0.1.2; not v0.1.1 | a hook file, `~/.omp/agent/hooks/pre/compound.ts` |
+| OpenCode | v0.1.2 | a plugin file, `~/.config/opencode/plugins/compound.ts`, which OpenCode loads on its own |
+| oh-my-pi | v0.1.2 | a hook file, `~/.omp/agent/hooks/pre/compound.ts` |
 
 If no harness is installed, `compound init` prints `No supported harness found.` and names the harnesses
 that version supports. Install one, open it once, then run `compound init` again.
@@ -60,7 +59,7 @@ Everything stays in `~/.compound`.
 - `compound init --check` checks the setup again. It changes nothing, and exits 1 if something still
   needs `compound init`.
 - `compound hook uninstall --harness claude-code` removes Compound's hooks and leaves the rest of
-  your settings alone. Version 0.1.1 also accepts `codex`; `opencode` and `oh-my-pi` require development 0.1.2.
+  your settings alone. It also accepts `codex`, `opencode` and `oh-my-pi` (the last two from v0.1.2).
 
 ## What it is not
 

@@ -59,7 +59,7 @@ Pick one option. Both install `compound` into `~/.local/bin` and create your Com
 
 These are release-consumer instructions, not evidence that a release exists.
 Prebuilt files are attached to releases from 0.1.1 on; 0.1.0 has none. The block below installs
-0.1.1. For a later version, change `VERSION` to one listed on the repository's Releases page.
+0.1.2. For a later version, change `VERSION` to one listed on the repository's Releases page.
 
 Prebuilt files exist for exactly two platforms: `darwin/arm64` on macOS 15 or newer (Apple
 silicon), and `linux/amd64`. On any other machine, use Option B.
@@ -77,7 +77,7 @@ unless every check passes.
 ```sh
 sh <<'EOF'
 set -eu
-VERSION=0.1.1
+VERSION=0.1.2
 if ! printf '%s\n' "$VERSION" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
   echo "VERSION must be strict stable SemVer" >&2; exit 1
 fi
@@ -116,7 +116,7 @@ COMPOUND_VERSION="$VERSION" COMPOUND_RELEASE_TARBALL="$PWD/$ARCHIVE" sh install-
 EOF
 ```
 
-`mkdir` stops the block if `compound-release-0.1.1` already exists, so old files never mix with
+`mkdir` stops the block if `compound-release-0.1.2` already exists, so old files never mix with
 new ones. The fingerprint in the block is the one published in [SECURITY.md](../SECURITY.md).
 
 **What the checks prove.** The checksums catch a damaged or mixed-up download. The signature shows
@@ -145,13 +145,13 @@ This path builds the signed release tag, never the moving `main` branch. It down
 only the tag and refuses to build if the tag points anywhere else.
 
 Set `COMPOUND_RELEASE_REPOSITORY` as in Option A. Go to the folder where you want the source, and
-paste the whole block. It creates two folders there: `compound-0.1.1-source-evidence` for the
+paste the whole block. It creates two folders there: `compound-0.1.2-source-evidence` for the
 checked files and `compound` for the source.
 
 ```sh
 sh <<'EOF'
 set -eu
-VERSION=0.1.1
+VERSION=0.1.2
 REPOSITORY=${COMPOUND_RELEASE_REPOSITORY:?set the public owner/repository identity}
 TAG="v${VERSION}"
 BASE_URL="https://github.com/${REPOSITORY}/releases/download/${TAG}"
@@ -229,9 +229,9 @@ ad-hoc signature as before. The first signed install still asks once; later rebu
 
 ## 2. First run
 
-The signed installation commands above select **v0.1.1**, which wires Claude Code and Codex.
-OpenCode and oh-my-pi setup is in **development 0.1.2**, not in the published v0.1.1 artifacts.
-The version column below distinguishes them; a development checkout is not a supported release.
+The signed installation commands above select **v0.1.2**, which wires Claude Code, Codex,
+OpenCode and oh-my-pi. v0.1.1 wires Claude Code and Codex only; the version column below shows
+which release added each harness. A checkout of `main` is not a supported release.
 
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
@@ -239,7 +239,7 @@ compound version
 compound init
 ```
 
-`compound version` prints `compound 0.1.1 (build ...)`. `compound init` creates the Compound home if
+`compound version` prints `compound 0.1.2 (build ...)`. `compound init` creates the Compound home if
 it is missing and wires each supported harness it finds: a harness is the coding agent you already
 use. It prints one line per harness. With only Claude Code installed, the output looks like this
 (your copy shows full paths):
@@ -248,6 +248,8 @@ use. It prints one line per harness. With only Claude Code installed, the output
 Compound home: ~/.compound (ready)
 Claude Code: wired (~/.claude/settings.json)
 Codex: not found
+OpenCode: not found
+oh-my-pi: not found
 
 Next: start Claude Code in any project. Compound gives it context when the session starts
 and writes a receipt when it ends.
@@ -266,14 +268,14 @@ not delete files from `~/.compound` to clear a warning.
 ## 3. Wire your harness
 
 A hook is a command the harness runs at a fixed point in a session, such as session start or
-after each tool call. Published v0.1.1 wires the first two harnesses below; development 0.1.2 wires all four:
+after each tool call. v0.1.2 wires all four harnesses below; v0.1.1 wires the first two:
 
-| Harness | Available in | Found when this exists | What `compound init` writes | What Compound gets |
+| Harness | Available from | Found when this exists | What `compound init` writes | What Compound gets |
 |---|---|---|---|---|
 | Claude Code | v0.1.1 | `~/.claude` or the `claude` command | hook entries in `~/.claude/settings.json` | briefing, tool calls, session receipt |
 | Codex | v0.1.1 | `~/.codex` or the `codex` command | hook entries in `~/.codex/hooks.json` | briefing, tool calls, session receipt |
-| OpenCode | Development 0.1.2 | `~/.config/opencode` or the `opencode` command | a plugin file, `~/.config/opencode/plugins/compound.ts`, which OpenCode loads on its own | briefing and tool calls; no session receipt, because OpenCode has no session-end event |
-| oh-my-pi | Development 0.1.2 | `~/.omp` or the `omp` command | a hook file, `~/.omp/agent/hooks/pre/compound.ts` | briefing, tool calls, session receipt |
+| OpenCode | v0.1.2 | `~/.config/opencode` or the `opencode` command | a plugin file, `~/.config/opencode/plugins/compound.ts`, which OpenCode loads on its own | briefing and tool calls; no session receipt, because OpenCode has no session-end event |
+| oh-my-pi | v0.1.2 | `~/.omp` or the `omp` command | a hook file, `~/.omp/agent/hooks/pre/compound.ts` | briefing, tool calls, session receipt |
 
 Your other settings stay as they were. Compound changes only its own entries. For OpenCode and
 oh-my-pi it writes only its own file, and it never overwrites or removes a file at that path that

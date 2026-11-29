@@ -6,14 +6,17 @@ for tagged releases, subject to the public-alpha compatibility policy in
 
 ## [Unreleased]
 
-The next corrective candidate is 0.1.2; it is not published by this source change.
+## [0.1.2] - 2026-11-29
+
+Four harnesses from one `compound init` (Claude Code, Codex, OpenCode and oh-my-pi), a memory that
+can be browsed as a tree and corrected, a shorter session brief, and a long list of fixes that
+make commands refuse bad input instead of guessing.
 
 ### Release verification
 - The installed-artifact acceptance now exercises ambiguous ordinary decision statuses, unknown
   maintenance flags with a byte-for-byte home snapshot, failing home-doctor exits, and all four
   documented harness setup commands in isolated profiles. It runs against the packaged executable.
-- Installation guidance distinguishes the published v0.1.1 two-harness setup from development
-  0.1.2 four-harness support. Existing release tags and artifacts remain immutable.
+- Existing release tags and artifacts stay immutable; v0.1.1 is unchanged.
 
 ### Added
 - `compound retention pack --class artifacts|memory-candidate-archive` packs files older than the
@@ -54,6 +57,37 @@ The next corrective candidate is 0.1.2; it is not published by this source chang
 - `compound orient --brief` prints a plain-text brief of at most 6,000 bytes instead of the JSON pack (57-77 KB measured): the checkout's own facts from an optional `state/repo-briefs.json` projection, up to five task-matched memory lines, up to five capability offers with what to read or invoke, and the command for the full pack. Outside Compound's own repo it leaves out Compound's internal state. The orient instruction line and the session-start pointer now say `--brief`.
 - `compound orient --brief` now has facts for a checkout that `state/repo-briefs.json` does not cover, which is every checkout in a new home. It prints the last session that ended in the checkout (time, tool calls, changed files, and the transcript path on a line of its own so it is never cut), and the last session that changed files when that is an older one. Both come from the session receipts Compound already writes, read from a fixed recent window, so an old session is not shown. A checkout with a projection entry prints exactly what it printed before. With no session recorded the line reads `no sessions recorded for this checkout yet`; a receipt store that cannot be read prints why.
 
+- `compound memory tree build|check|find`: one generated tree over the note folders. The note
+  files stay the record. The root index lists every branch within its byte cap, each branch gets a
+  page, and a large topic gets its own page. The same notes always give the same bytes, only changed
+  files are written, and a hand-written index is replaced only with `--adopt` after a kept copy.
+  Every session start rebuilds the tree, so every harness finds the same index.
+- `compound memory note-validity judge|show|mark|undo` records whether a memory note is still true
+  (`current`, `replaced`, `partly` or `ended`). `judge` asks two models from two different
+  providers and records a verdict only when both are sure and agree; `undo` pins a note current
+  until it changes. A judged note is marked, never hidden, and the brief follows the verdict.
+  `compound memory changes --since <time|Nd|Nh>` lists recent corrections first, then new or
+  changed notes, and writes nothing.
+- `compound memory prompt-check [--words] [--json] < message` reads one message and prints the open
+  work items and memory notes that match it, in at most about 1,600 bytes. A short reply or injected
+  text gives nothing. Open work counts only when its title or done-test shares at least three words
+  with the message. It is a command for a per-message hook to call; Compound itself installs no
+  per-message hook for Claude Code, and Codex keeps its full per-message pack.
+- `compound orient --brief` also matches memory by meaning, not only by words, from an index built
+  ahead of time with `compound memory meaning-index`. A slow or missing embedder falls back to word
+  matching within its time budget and says so in one line. An optional note picker (a chat model
+  behind an OpenAI-compatible address, configured in `config/memory-notes.yaml`) can add up to two
+  notes to the brief; it never removes one, sends only note file names and descriptions, and is off
+  unless configured.
+- `compound machine admit|status|contain`: one reading of memory pressure, swap, disk, load per core,
+  running simulators and builds. `admit` tells heavy work to start or wait (exit 75). `contain
+  --apply --work <id>` stops orphan helpers, shuts idle simulators, lowers the priority of long CPU
+  hogs and can restart a configured service whose memory keeps growing. Each step is a reversible
+  governed action with a receipt and a rollback.
+- `compound work close --acknowledge-failed` closes a completed work item that also holds an
+  already-failed attempt. The receipt names the acknowledged attempt; the attempt itself is never
+  rewritten.
+
 ### Removed
 
 - `compound game`, `compound terminal`, `compound behavioral-lens`, `compound executor-lens`,
@@ -73,6 +107,20 @@ The next corrective candidate is 0.1.2; it is not published by this source chang
 
 ### Fixed
 
+- Commands refuse input they used to accept and misread:
+  - `compound work list` and `compound work show` open the store read-only. They used to create
+    files in an empty home.
+  - A single-value flag given twice (`--predicate`, `--by`, `--to`, `--outcome`, `--tip` on the work
+    commands, `--holder` on `land-lease`, `--kind` on `machine admit`, and the `machine status` and
+    `contain` flags) is refused with exit 2. One of the two values used to be dropped silently.
+  - The work commands check their arguments before they open the store for writing, so a refused
+    `work create`, `claim`, `advance`, `close` or `land-check` leaves nothing behind.
+  - `compound work advance --execute --timeout ""` is refused before anything launches.
+  - Every command with a fixed set of flags refuses an unknown flag.
+- Recovery after an interrupted write: the event, activity, memory, review, registry, retention,
+  notice, scheduler, hook spool, console and OpenCode installer paths now finish or roll back a
+  half-done step on the next run instead of losing or duplicating a record.
+- The console moved to patched Next.js 15.5.29 and React 19.1.10.
 - A hook that fails open because its context could not be built now records which of three things
   happened and how long it took. The stored hook record carries `context_failure` (`build_error`,
   `late_completion` or `budget_timeout`) beside `breaker_tripped`, and the event's `duration_ms`

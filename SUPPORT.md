@@ -1,6 +1,6 @@
 # Public-alpha support policy
 
-Version note: the published v0.1.1 `init` wires Claude Code and Codex. OpenCode and oh-my-pi setup described here requires development 0.1.2; it is not in v0.1.1.
+Version note: `compound init` wires Claude Code, Codex, OpenCode and oh-my-pi from v0.1.2 on. v0.1.1 wires Claude Code and Codex only.
 
 Compound is an early developer preview. Support is best-effort through GitHub issues. There is no
 uptime, response-time or backward-compatibility promise.
@@ -20,7 +20,7 @@ ask for a private channel, but it must contain no vulnerability detail.
 | Harnesses | Claude Code, Codex, OpenCode and oh-my-pi, all wired by `compound init` |
 | Hooks | Observation by default; blocking counts only where `compound doctor` proves the exact installed setup |
 | Dashboard | Local and read-only by default; its mutation extension is unsupported, and direct private reads are unavailable |
-| Upgrades | The latest tagged public alpha (today `v0.1.1`), after a verified backup; `main` is a development branch |
+| Upgrades | The latest tagged public alpha (today `v0.1.2`), after a verified backup; `main` is a development branch |
 
 The full boundary and its current gaps are in
 [`docs/security/supported-scope.md`](docs/security/supported-scope.md).
