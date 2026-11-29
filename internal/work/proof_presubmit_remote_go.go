@@ -122,7 +122,7 @@ func decodePresubmitRemoteGoRoute(body []byte) (presubmitRemoteGoRoute, error) {
 		return route, fmt.Errorf("invalid schema_version")
 	case route.Host == "" || strings.HasPrefix(route.Host, "-") || strings.ContainsAny(route.Host, " \t\r\n'\\\"\x00"):
 		return route, fmt.Errorf("invalid host")
-	case !presubmitRemoteGoPath.MatchString(route.Root) || path.Clean(route.Root) != route.Root || strings.Count(route.Root, "/") < 2:
+	case !presubmitRemoteGoPath.MatchString(route.Root) || path.Clean(route.Root) != route.Root || strings.Count(route.Root, "/") < 2 || strings.Contains(route.Root, ".."):
 		return route, fmt.Errorf("invalid root")
 	case !presubmitRemoteGoPath.MatchString(route.Go):
 		return route, fmt.Errorf("invalid go path")

@@ -568,6 +568,7 @@ func TestPresubmitRemoteGoRouteValidationBeforeGates(t *testing.T) {
 		{"relative root", "root", strconv.Quote(strings.TrimPrefix(route.Root, "/"))},
 		{"unclean root", "root", strconv.Quote(route.Root + "/../runs")},
 		{"root slash", "root", `"/"`},
+		{"root with two dots in a name", "root", strconv.Quote(route.Root + "/run..dir")},
 		{"too few root components", "root", strconv.Quote("/" + filepath.Base(route.Root))},
 		{"root unsafe character", "root", strconv.Quote(route.Root + "!")},
 		{"relative go", "go", strconv.Quote(strings.TrimPrefix(route.Go, "/"))},
