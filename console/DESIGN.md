@@ -237,11 +237,14 @@ action seam.
 Purposeful only; tokens from §1.
 
 - Live pulses: `ping` 2s (green data-live dot) · `beat` 1.4s (current trace node) · runbar 2.4s
-  (executing work). Only on genuinely live data.
+  (executing work, using translation). Only on genuinely live data.
 - **Signature interaction — optimistic act:** click → pill shifts to pending shimmer + card lift
   (`--dur-fast`); on confirm → settle to new tone with one soft ring-flash; on error → 1-cycle
   2px shake + inline error + revert.
-- Drawer: translateX `--dur-slow` `--ease-drawer`; scrim `--dur-base`. Palette: scale(.98)→1 +
+- The drawer slides for `--dur-slow` with `--ease-drawer`. Its scrim fades for `--dur-base`.
+  Both reverse from their current position or opacity. Radix keeps them mounted through exit,
+  then focus returns to the opening control.
+- Palette: scale(.98)→1 +
   fade `--dur-fast`. Streaming-in generative blocks: fade+slide `--dur-slower`, no bounce.
 - `prefers-reduced-motion: reduce`: all keyframes/transitions off; pulses become static rings;
   optimistic swap is instant.

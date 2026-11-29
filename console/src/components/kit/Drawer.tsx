@@ -1,7 +1,7 @@
 "use client";
 
 import * as Dialog from "@radix-ui/react-dialog";
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 
 /**
  * Right-side shell (DESIGN.md §3): Radix Dialog, width min(var(--drawer-w),
@@ -22,6 +22,7 @@ export type DrawerProps = {
 };
 
 export function Drawer({ open, onOpenChange, title, meta, footer, size = "default", contextual = false, children }: DrawerProps) {
+  const opener = useRef<HTMLElement | null>(null);
   const width = size === "wide" ? "w-[min(var(--composer-w),96vw)]" : "w-[min(var(--drawer-w),94vw)]";
   const overlay = contextual
     ? "bg-scrim/55"
@@ -30,16 +31,19 @@ export function Drawer({ open, onOpenChange, title, meta, footer, size = "defaul
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay
-          className={`fixed inset-0 z-40 ${overlay}
-                     data-[state=open]:animate-[scrim-in_var(--dur-base)_var(--ease-standard)]
-                     data-[state=closed]:animate-[scrim-out_var(--dur-base)_var(--ease-standard)]
-                     motion-reduce:animate-none`}
+          className={`drawer-scrim fixed inset-0 z-40 ${overlay}`}
         />
         <Dialog.Content
-          className={`fixed inset-y-0 right-0 z-40 flex ${width} flex-col border-l border-hair bg-panel shadow-lg
-                     data-[state=open]:animate-[drawer-in_var(--dur-slow)_var(--ease-drawer)]
-                     data-[state=closed]:animate-[drawer-out_var(--dur-slow)_var(--ease-drawer)]
-                     motion-reduce:animate-none focus:outline-none`}
+          className={`drawer-panel fixed inset-y-0 right-0 z-40 flex ${width} flex-col border-l border-hair bg-panel shadow-lg focus:outline-none`}
+          onOpenAutoFocus={() => {
+            opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+          }}
+          onCloseAutoFocus={(event) => {
+            if (opener.current?.isConnected) {
+              event.preventDefault();
+              opener.current.focus({ preventScroll: true });
+            }
+          }}
         >
           <div className="flex items-start justify-between gap-3 border-b border-hair px-5 py-4">
             <div className="min-w-0">

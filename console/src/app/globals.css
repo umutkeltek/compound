@@ -334,21 +334,28 @@ body {
 }
 
 /* Trace drawer slide + scrim (DESIGN.md §3/§5) */
-@keyframes drawer-in {
-  from { transform: translateX(100%); }
-  to { transform: translateX(0); }
+@media (prefers-reduced-motion: no-preference) {
+  .drawer-panel {
+    transition: transform var(--dur-slow) var(--ease-drawer);
+  }
+  .drawer-scrim {
+    transition: opacity var(--dur-base) var(--ease-standard);
+  }
+  .drawer-panel[data-state="closed"] {
+    transform: translateX(100%);
+    animation: drawer-dismiss var(--dur-slow);
+  }
+  .drawer-scrim[data-state="closed"] {
+    opacity: 0;
+    animation: drawer-dismiss var(--dur-base);
+  }
+  @starting-style {
+    .drawer-panel[data-state="open"] { transform: translateX(100%); }
+    .drawer-scrim[data-state="open"] { opacity: 0; }
+  }
 }
-@keyframes drawer-out {
-  from { transform: translateX(0); }
-  to { transform: translateX(100%); }
-}
-@keyframes scrim-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-@keyframes scrim-out {
-  from { opacity: 1; }
-  to { opacity: 0; }
+@keyframes drawer-dismiss {
+  to { visibility: hidden; }
 }
 
 /* the one animated pill dot (StateBadge tone="live") */
@@ -458,12 +465,13 @@ body {
 /* Runbar — the executing-work signal on a running board card (DESIGN.md §5). */
 .runbar { position: relative; height: 2px; overflow: hidden; background: var(--work-line); border-radius: 9999px; }
 .runbar::after {
-  content: ""; position: absolute; top: 0; bottom: 0; width: 40%;
+  content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 40%;
   background: var(--work-fg); border-radius: 9999px;
   animation: runbar-slide 2.4s var(--ease-standard) infinite;
 }
 @keyframes runbar-slide {
-  0% { left: -40%; } 100% { left: 100%; }
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
 }
 
 /* Vertical envelope trace spine (DESIGN.md §3 trace-drawer). 2px rail,
@@ -496,7 +504,7 @@ body {
   .trace-node[data-status="live"]::after {
     animation: none; opacity: .45; transform: scale(1.4);
   }
-  .runbar::after { animation: none; left: 0; width: 100%; opacity: .5; }
+  .runbar::after { animation: none; width: 100%; opacity: .5; }
 }
 
 /* /work/[id] two-column layout: main + fixed proof/trace sidebar. Kept in CSS
