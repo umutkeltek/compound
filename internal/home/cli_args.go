@@ -58,6 +58,7 @@ func (args CLIArgs) ResolveHome() (string, error) {
 // is global even when a caller intended it as another flag's value.
 func PrepareGlobalCLIArgs(args []string) ([]string, error) {
 	prepared := make([]string, 0, len(args))
+	var selectedHome string
 	for index := 0; index < len(args); index++ {
 		if args[index] != "--home" {
 			prepared = append(prepared, args[index])
@@ -70,10 +71,16 @@ func PrepareGlobalCLIArgs(args []string) ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("resolve --home: %w", err)
 		}
-		if err := os.Setenv("COMPOUND_HOME", absHome); err != nil {
+		if selectedHome != "" && selectedHome != absHome {
+			return nil, fmt.Errorf("conflicting --home values; pass --home once")
+		}
+		selectedHome = absHome
+		index++
+	}
+	if selectedHome != "" {
+		if err := os.Setenv("COMPOUND_HOME", selectedHome); err != nil {
 			return nil, fmt.Errorf("set COMPOUND_HOME: %w", err)
 		}
-		index++
 	}
 	return prepared, nil
 }
