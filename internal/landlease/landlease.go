@@ -473,9 +473,9 @@ func rearmExpiredExactBound(home string, expected StatusResult, now time.Time, b
 		}
 		rearmed = *current
 		rearmed.ProofCoordination = cloneProofCoordination(current.ProofCoordination)
-		rearmed.AcquiredAt = now.UTC().Format(time.RFC3339)
+		rearmed.AcquiredAt = now.UTC().Format(time.RFC3339Nano)
 		rearmed.TTLSeconds = ttlSecs
-		rearmed.ExpiresAt = now.UTC().Add(time.Duration(ttlSecs) * time.Second).Format(time.RFC3339)
+		rearmed.ExpiresAt = now.UTC().Add(time.Duration(ttlSecs) * time.Second).Format(time.RFC3339Nano)
 		return writeLeaseAtomic(statePath, rearmed)
 	})
 	if err != nil {
