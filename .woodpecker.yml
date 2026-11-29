@@ -22,7 +22,9 @@ steps:
     environment:
       GOCACHE: /cache/go-build
       GOMODCACHE: /cache/go-mod
-      HOME: /tmp/compound-ci-home
+      # Not under /tmp: the runtime capture tests need a private folder whose parents nobody else
+      # can write. /tmp (1777) fails that rule, so they fall back to $HOME/.cache, which must pass it.
+      HOME: /compound-ci-home
     volumes:
       - compound-go-build-cache:/cache/go-build
       - compound-go-mod-cache:/cache/go-mod
