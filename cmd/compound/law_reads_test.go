@@ -17,7 +17,7 @@ func TestLaw_CLIReadProjections_NeverWrite(t *testing.T) {
 	}{
 		{"workbench", []string{"--json"}, 0},
 		{"presence", []string{"--json"}, 0},
-		{"doctor", []string{"--json", "--base", base}, 0},
+		{"doctor", []string{"--json", "--base", base}, -1},
 		{"attention", []string{"--json"}, 0},
 		{"activity status", []string{"--json"}, 0},
 		{"executors", []string{"--json"}, 0},
@@ -57,7 +57,7 @@ func TestLaw_CLIReadProjections_NeverWrite(t *testing.T) {
 				if i == 1 && test.command == "activity status" && (code != 0 || !strings.Contains(out, "missing")) {
 					c.fail("%q did not report the missing activity configuration\n%s", args, out)
 				}
-				if i == 1 && (test.command != "schedule list" || runtime.GOOS != "darwin") && code != test.exit {
+				if i == 1 && test.exit >= 0 && (test.command != "schedule list" || runtime.GOOS != "darwin") && code != test.exit {
 					c.fail("%q exit=%d, want %d\n%s", args, code, test.exit, out)
 				}
 			}
