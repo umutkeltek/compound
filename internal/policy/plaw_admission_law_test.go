@@ -147,6 +147,35 @@ func TestLaw_StandingGrant_AuthorityEndsAtExpiry(t *testing.T) {
 			}
 		}
 	}
+
+	t.Run("unreadable-expiry", func(t *testing.T) {
+		root := t.TempDir()
+		configDir := filepath.Join(root, "config")
+		if err := os.Mkdir(configDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		body := []byte(`standing_grants:
+  - id: grant_fixture
+    capability: filesystem.write
+    mutation_class: public
+    expires_at: "!"
+`)
+		if err := os.WriteFile(filepath.Join(configDir, "policy.yaml"), body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		intent := mkAction("public", "manual", "fixture.txt", "narrow")
+		if decision := Evaluate(intent, DefaultConfig(), fixedNow); Allowed(decision) {
+			t.Fatalf("control action must require a grant: %s", decision.Outcome)
+		}
+		cfg, _, err := LoadConfig(root)
+		if err != nil {
+			return
+		}
+		decision := Evaluate(intent, cfg, fixedNow)
+		if Allowed(decision) || decision.StandingGrantID != "" {
+			t.Fatalf("unreadable expires_at conferred authority: outcome=%s grant=%q", decision.Outcome, decision.StandingGrantID)
+		}
+	})
 }
 
 func TestLaw_ExactApproval_ConsumptionIsTerminal(t *testing.T) {
