@@ -154,10 +154,6 @@ func Plan(ctx context.Context, s Sample, r Reading, st State, l Limits, models M
 	return capSteps(steps)
 }
 
-// serviceRestarts plans a restart for each watched service that holds more
-// memory than its limit. It waits until nobody has used the Mac for the quiet
-// window, unless the service is past its urgent size, and restarts a service
-// at most once per cooldown, whatever the last attempt's result.
 func serviceRestarts(s Sample, st State, l Limits, now time.Time) []Step {
 	var steps []Step
 	for _, rule := range l.ServiceRestarts {
@@ -266,9 +262,6 @@ func (e CommandExecutor) Do(ctx context.Context, step Step) error {
 	return nil
 }
 
-// cameBack proves a restart worked: a process with the service's name and a
-// new pid must appear within 30 seconds. Otherwise the step fails, so the
-// receipt and the status say the service is down.
 func (e CommandExecutor) cameBack(ctx context.Context, runner Runner, step Step) error {
 	wait := e.Wait
 	if wait == nil {

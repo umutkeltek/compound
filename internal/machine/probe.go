@@ -149,9 +149,6 @@ func (p Probe) Sample(ctx context.Context) Sample {
 	return s
 }
 
-// sampleServices reads the memory footprint of each watched service and how
-// long the Mac has had no keyboard or mouse input. Resident size is not
-// enough: a leaking service is mostly compressed or swapped out.
 func (p Probe) sampleServices(ctx context.Context, s *Sample) {
 	if len(p.Services) == 0 {
 		return
@@ -179,7 +176,6 @@ func (p Probe) sampleServices(ctx context.Context, s *Sample) {
 	}
 }
 
-// parseTopMem reads the MEM column of `top -stats pid,mem` for pid ("37G", "512M+").
 func parseTopMem(out string, pid int) (int64, bool) {
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Fields(line)
@@ -204,7 +200,6 @@ func parseTopMem(out string, pid int) (int64, bool) {
 	return 0, false
 }
 
-// parseHIDIdle reads HIDIdleTime (nanoseconds) from ioreg and returns seconds.
 func parseHIDIdle(out string) (int64, bool) {
 	for _, line := range strings.Split(out, "\n") {
 		i := strings.Index(line, `"HIDIdleTime" = `)

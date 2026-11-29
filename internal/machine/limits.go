@@ -16,10 +16,6 @@ type ModelServer struct {
 	Unload  []string `json:"unload"`
 }
 
-// ServiceRestart restarts a background service whose memory keeps growing.
-// The service must come back by itself (launchd KeepAlive). Command runs
-// without a terminal, so a root service needs a no-password permission for
-// exactly that command.
 type ServiceRestart struct {
 	Name          string   `json:"name"`
 	MaxGB         float64  `json:"max_gb"`
