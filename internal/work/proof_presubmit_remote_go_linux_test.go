@@ -253,7 +253,7 @@ func TestPresubmitRemoteGoLinuxLifelineAndCleanup(t *testing.T) {
 		for slot := range 4 {
 			f.lockSlot(slot)
 		}
-		if output, code, _ := f.run("busy", f.tree, f.source, ""); code != 96 ||
+		if output, code, _ := f.run("busy", f.tree, f.source, ""); code != 93 ||
 			!strings.Contains(output, "every slot is busy") ||
 			strings.Contains(output, "presubmit-remote: start") {
 			t.Fatalf("all slots held: exit=%d output=%s", code, output)
