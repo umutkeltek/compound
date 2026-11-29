@@ -32,6 +32,7 @@ Exit codes (run): 0 drained (possibly no-op); 1 native sweep failed;
 2 sweep succeeded but some work needs proof or owner attention.
 """
 
+import ctypes
 import fcntl
 import glob
 import json
@@ -287,10 +288,68 @@ def stage_schedule_file(directory, body, mode):
         raise
 
 
+def rename_schedule_file(source, destination, *, exchange=False):
+    system = ctypes.CDLL(None, use_errno=True)
+    src, dst = os.fsencode(source), os.fsencode(destination)
+    if sys.platform == "darwin":
+        fn = system.renamex_np
+        fn.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+        result = fn(src, dst, 2 if exchange else 4)
+    elif sys.platform.startswith("linux") and hasattr(system, "renameat2"):
+        fn = system.renameat2
+        fn.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+        result = fn(-100, src, -100, dst, 2 if exchange else 1)
+    else:
+        raise RuntimeError("conditional rename unavailable for schedule installation")
+    if result != 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code), str(destination))
+
+
+class ScheduleChanged(RuntimeError):
+    pass
+
+
+def moved_schedule_matches(path, expected):
+    observed = readable_schedule_file(path)
+    return (observed is not None and observed[0] == expected[0]
+            and observed[1][:-1] == expected[1][:-1])
+
+
 def publish_schedule_file(path, staged, expected):
     if schedule_file_snapshot(path) != expected:
-        raise RuntimeError(f"preserved intervening change to {path}")
-    os.replace(staged, path)
+        raise ScheduleChanged(f"preserved intervening change to {path}")
+    if expected is None:
+        rename_schedule_file(staged, path)
+        return
+
+    directory = Path(tempfile.mkdtemp(dir=path.parent, prefix=".stale-drain-recovery."))
+    displaced = directory / "displaced"
+    retain = False
+    try:
+        if staged is None:
+            rename_schedule_file(path, displaced)
+        else:
+            os.rename(staged, displaced)
+            prepared = schedule_file_snapshot(displaced)
+            rename_schedule_file(displaced, path, exchange=True)
+        retain = True
+        if moved_schedule_matches(displaced, expected):
+            retain = False
+            return
+        if staged is None:
+            rename_schedule_file(displaced, path)
+            retain = False
+        elif moved_schedule_matches(path, prepared):
+            rename_schedule_file(displaced, path, exchange=True)
+            retain = not moved_schedule_matches(displaced, prepared)
+        raise ScheduleChanged(f"preserved intervening change to {path}")
+    finally:
+        if retain:
+            print(f"check {path} against retained schedule file {displaced}", file=sys.stderr)
+        else:
+            displaced.unlink(missing_ok=True)
+            directory.rmdir()
 
 
 def launchctl(*args):
@@ -332,16 +391,17 @@ def restore_schedule(domain, path, previous, prior_path, prior_definition, insta
         current_path = None
 
     if installed is not None and not changed:
-        if previous is None:
-            if schedule_file_snapshot(path) != installed:
-                raise RuntimeError(f"preserved intervening change to {path}")
-            path.unlink()
-        else:
-            staged = stage_schedule_file(path.parent, previous[0], previous[1][2])
-            try:
-                publish_schedule_file(path, staged, installed)
-            finally:
-                staged.unlink(missing_ok=True)
+        try:
+            if previous is None:
+                publish_schedule_file(path, None, installed)
+            else:
+                staged = stage_schedule_file(path.parent, previous[0], previous[1][2])
+                try:
+                    publish_schedule_file(path, staged, installed)
+                finally:
+                    staged.unlink(missing_ok=True)
+        except (ScheduleChanged, FileExistsError, FileNotFoundError):
+            changed = True
     if changed:
         print(f"preserved intervening change to {path}", file=sys.stderr)
 

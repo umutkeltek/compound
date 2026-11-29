@@ -84,6 +84,77 @@ class StaleDrainScheduleTest(unittest.TestCase):
             with patch.object(subprocess, "run", self.command), contextlib.redirect_stderr(self.error):
                 return command(1, 4, 20)
 
+    def race_after_snapshot(self, function, winner, when=1):
+        snapshot = function.__globals__["schedule_file_snapshot"]
+        reads = 0
+
+        def read(path):
+            nonlocal reads
+            result = snapshot(path)
+            if path == self.path:
+                reads += 1
+            if path == self.path and reads == when:
+                os.replace(winner, path)
+            return result
+        return patch.dict(function.__globals__, {"schedule_file_snapshot": read})
+
+    def test_publication_keeps_file_replaced_after_review(self):
+        publish = self.namespace["publish_schedule_file"]
+        snapshot = self.namespace["schedule_file_snapshot"]
+        for exists in (False, True):
+            with self.subTest(exists=exists):
+                if exists:
+                    self.write_prior(loaded=False)
+                expected = snapshot(self.path)
+                winner = self.root / "editor"
+                winner.write_bytes(b"intervening edit")
+                staged = self.root / "staged"
+                staged.write_bytes(b"candidate")
+                with self.race_after_snapshot(publish, winner):
+                    with self.assertRaises((OSError, RuntimeError)):
+                        publish(self.path, staged, expected)
+                self.assertEqual(self.path.read_bytes(), b"intervening edit")
+
+    def test_failed_first_load_preserves_file_replaced_during_rollback(self):
+        restore = self.namespace["restore_schedule"]
+        self.path.write_bytes(b"failed candidate")
+        installed = self.namespace["schedule_file_snapshot"](self.path)
+        winner = self.root / "editor"
+        winner.write_bytes(b"intervening edit")
+        with self.race_after_snapshot(restore, winner, when=2), patch.object(subprocess, "run", self.command):
+            with contextlib.redirect_stderr(self.error):
+                restore(self.domain, self.path, None, None, None, installed, True)
+        self.assertIn("preserved intervening change", self.error.getvalue())
+        self.assertEqual(self.path.read_bytes(), b"intervening edit")
+
+    def test_rollback_collision_keeps_both_intervening_files(self):
+        self.write_prior(loaded=False)
+        expected = self.namespace["schedule_file_snapshot"](self.path)
+        staged = self.root / "staged"
+        staged.write_bytes(b"candidate")
+        winner = self.root / "editor"
+        winner.write_bytes(b"first edit")
+        publish = self.namespace["publish_schedule_file"]
+        rename = self.namespace["rename_schedule_file"]
+        calls = 0
+
+        def competing_rename(source, destination, *, exchange=False):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                winner.write_bytes(b"second edit")
+                os.replace(winner, self.path)
+            rename(source, destination, exchange=exchange)
+
+        with self.race_after_snapshot(publish, winner):
+            with patch.dict(publish.__globals__, {"rename_schedule_file": competing_rename}):
+                with self.assertRaises(RuntimeError), contextlib.redirect_stderr(self.error):
+                    publish(self.path, staged, expected)
+        self.assertEqual(self.path.read_bytes(), b"first edit")
+        retained, = self.root.glob(".stale-drain-recovery.*/displaced")
+        self.assertEqual(retained.read_bytes(), b"second edit")
+        self.assertIn(str(retained), self.error.getvalue())
+
     def test_failed_replacement_restores_prior_file_and_loaded_service(self):
         self.write_prior(loaded=True)
         self.assertEqual(self.run_schedule(), 1)
