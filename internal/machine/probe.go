@@ -40,6 +40,7 @@ type Probe struct {
 	Sleep      func(time.Duration)
 	DataVolume string
 	LocksDir   string
+	Services   []string
 	Timeout    time.Duration
 	SimTimeout time.Duration
 }
@@ -84,7 +85,7 @@ func (p Probe) run(ctx context.Context, s *Sample, label string, timeout time.Du
 
 func (p Probe) Sample(ctx context.Context) Sample {
 	p = p.defaults()
-	s := Sample{TakenAt: p.Now().UTC(), PressureLevel: -1, FreePercent: -1, DataFreeBytes: -1}
+	s := Sample{TakenAt: p.Now().UTC(), PressureLevel: -1, FreePercent: -1, DataFreeBytes: -1, InputIdleSeconds: -1}
 	first, firstOK := p.run(ctx, &s, "vm_stat", p.Timeout, "vm_stat")
 	firstAt := p.Now()
 	if out, ok := p.run(ctx, &s, "sysctl", p.Timeout, "sysctl", "hw.ncpu", "hw.memsize",
@@ -111,6 +112,7 @@ func (p Probe) Sample(ctx context.Context) Sample {
 	if statsOK {
 		s.Processes = parseProcesses(stats, args)
 	}
+	p.sampleServices(ctx, &s)
 	if out, ok := p.run(ctx, &s, "simulator list", p.SimTimeout, "xcrun", "simctl", "list", "devices", "booted", "-j"); ok {
 		if sims, err := parseBootedSimulators(out); err == nil {
 			s.Simulators = sims
@@ -145,6 +147,77 @@ func (p Probe) Sample(ctx context.Context) Sample {
 		}
 	}
 	return s
+}
+
+// sampleServices reads the memory footprint of each watched service and how
+// long the Mac has had no keyboard or mouse input. Resident size is not
+// enough: a leaking service is mostly compressed or swapped out.
+func (p Probe) sampleServices(ctx context.Context, s *Sample) {
+	if len(p.Services) == 0 {
+		return
+	}
+	for _, name := range p.Services {
+		proc, ok := s.process(name)
+		if !ok {
+			continue
+		}
+		out, ok := p.run(ctx, s, "top "+name, p.Timeout, "top", "-l", "1", "-s", "0", "-pid", strconv.Itoa(proc.PID), "-stats", "pid,mem")
+		if !ok {
+			continue
+		}
+		if bytes, ok := parseTopMem(out, proc.PID); ok {
+			if s.Footprints == nil {
+				s.Footprints = map[string]int64{}
+			}
+			s.Footprints[name] = bytes
+		}
+	}
+	if out, ok := p.run(ctx, s, "input idle", p.Timeout, "ioreg", "-c", "IOHIDSystem", "-d", "4", "-k", "HIDIdleTime"); ok {
+		if idle, ok := parseHIDIdle(out); ok {
+			s.InputIdleSeconds = idle
+		}
+	}
+}
+
+// parseTopMem reads the MEM column of `top -stats pid,mem` for pid ("37G", "512M+").
+func parseTopMem(out string, pid int) (int64, bool) {
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(line)
+		if len(f) != 2 || f[0] != strconv.Itoa(pid) {
+			continue
+		}
+		v := strings.TrimRight(f[1], "+-")
+		mult := map[byte]float64{'B': 1, 'K': 1 << 10, 'M': 1 << 20, 'G': 1 << 30, 'T': 1 << 40}
+		if len(v) < 2 {
+			return 0, false
+		}
+		m, ok := mult[v[len(v)-1]]
+		if !ok {
+			return 0, false
+		}
+		n, err := strconv.ParseFloat(v[:len(v)-1], 64)
+		if err != nil || n < 0 {
+			return 0, false
+		}
+		return int64(n * m), true
+	}
+	return 0, false
+}
+
+// parseHIDIdle reads HIDIdleTime (nanoseconds) from ioreg and returns seconds.
+func parseHIDIdle(out string) (int64, bool) {
+	for _, line := range strings.Split(out, "\n") {
+		i := strings.Index(line, `"HIDIdleTime" = `)
+		if i < 0 {
+			continue
+		}
+		n, err := strconv.ParseInt(strings.TrimSpace(line[i+len(`"HIDIdleTime" = `):]), 10, 64)
+		if err != nil || n < 0 {
+			return 0, false
+		}
+		return n / 1e9, true
+	}
+	return 0, false
 }
 
 type deviceLock struct {

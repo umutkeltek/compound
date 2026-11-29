@@ -53,6 +53,7 @@ type State struct {
 	Demoted          map[string]int64     `json:"demoted,omitempty"`
 	LastAdmit        map[string]time.Time `json:"last_admit,omitempty"`
 	LastRefusalLog   map[string]time.Time `json:"last_refusal_log,omitempty"`
+	Restarted        map[string]time.Time `json:"restarted,omitempty"`
 	Incident         *Incident            `json:"incident,omitempty"`
 	ClosedIncident   *Incident            `json:"closed_incident,omitempty"`
 	ReportedIncident string               `json:"reported_incident,omitempty"`
@@ -82,6 +83,9 @@ func (st *State) init() {
 	}
 	if st.LastRefusalLog == nil {
 		st.LastRefusalLog = map[string]time.Time{}
+	}
+	if st.Restarted == nil {
+		st.Restarted = map[string]time.Time{}
 	}
 }
 

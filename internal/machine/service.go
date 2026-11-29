@@ -116,7 +116,7 @@ func NewService(home string) (Service, error) {
 	}
 	models := HTTPModelClient{}
 	return Service{Home: home, Limits: limits, Models: models,
-		Probe: Probe{LocksDir: limits.LocksDir, DataVolume: limits.DataVolume},
+		Probe: Probe{LocksDir: limits.LocksDir, DataVolume: limits.DataVolume, Services: limits.serviceNames()},
 		Exec:  CommandExecutor{Models: models, Limits: limits}}, nil
 }
 
@@ -229,6 +229,9 @@ func (svc Service) Contain(ctx context.Context, apply bool, workID string) (Cont
 			byPID[strconv.Itoa(p.PID)] = p
 		}
 		for _, o := range report.Outcomes {
+			if o.Step.Action == ActionServiceRestart && o.Result != "refused_by_policy" {
+				st.Restarted[o.Step.Target] = o.At
+			}
 			if o.Result != "done" {
 				continue
 			}
@@ -309,5 +312,6 @@ func IncidentStory(inc Incident) string {
 
 func words(action string) string {
 	return map[string]string{ActionSimulatorShutdown: "shut down", ActionHelperTerminate: "stopped orphan helper",
-		ActionProcessBackground: "moved to background priority", ActionModelUnload: "unloaded"}[action]
+		ActionProcessBackground: "moved to background priority", ActionModelUnload: "unloaded",
+		ActionServiceRestart: "restarted service"}[action]
 }

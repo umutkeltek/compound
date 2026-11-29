@@ -200,6 +200,21 @@ func StatusText(s Sample, r Reading, st State, l Limits, actions []Outcome, now 
 	fmt.Fprintf(&b, "Memory: %d%% free, %.1f GB wired, %.1f GB swap, swapping %.1f MB/s; internal disk %.1f GB free; load %.0f/%.0f/%.0f on %d cores\n",
 		s.FreePercent, gb(float64(s.WiredBytes)), gb(float64(s.SwapUsedBytes)), s.SwapOutBytesPerSecond/float64(1<<20),
 		gb(float64(s.DataFreeBytes)), s.Load1, s.Load5, s.Load15, s.CPUs)
+	for _, rule := range l.ServiceRestarts {
+		size := "not measured"
+		if bytes, ok := s.Footprints[rule.Name]; ok {
+			size = fmt.Sprintf("%.1f GB", float64(bytes)/float64(gib))
+		}
+		last := "never restarted by Compound"
+		if at, ok := st.Restarted[rule.Name]; ok {
+			last = "last restart " + clock(at, "01-02 15:04")
+		}
+		fmt.Fprintf(&b, "Service watch: %s holds %s; restart above %.0f GB after %d min without input", rule.Name, size, rule.MaxGB, rule.QuietMinutes)
+		if rule.UrgentGB > 0 {
+			fmt.Fprintf(&b, ", at once above %.0f GB", rule.UrgentGB)
+		}
+		fmt.Fprintf(&b, "; %s\n", last)
+	}
 	if len(s.Slow)+len(s.Missing) > 0 {
 		fmt.Fprintf(&b, "Probes: slow %v, missing %v\n", s.Slow, s.Missing)
 	}

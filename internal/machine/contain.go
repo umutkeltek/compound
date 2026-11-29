@@ -24,6 +24,7 @@ const (
 	ActionHelperTerminate   = "helper_terminate"
 	ActionProcessBackground = "process_background"
 	ActionModelUnload       = "model_unload"
+	ActionServiceRestart    = "service_restart"
 	containCapability       = "machine.capacity.contain"
 	containActor            = "compound.machine"
 	containMutationClass    = "local_reversible"
@@ -39,6 +40,7 @@ type Step struct {
 	Rollback string   `json:"rollback"`
 	Command  []string `json:"command,omitempty"`
 	Server   string   `json:"server,omitempty"`
+	PID      int      `json:"pid,omitempty"`
 }
 
 type ModelClient interface {
@@ -64,6 +66,7 @@ func Plan(ctx context.Context, s Sample, r Reading, st State, l Limits, models M
 			Rollback: "none needed; the tool starts a new helper when it next drives a simulator",
 			Command:  []string{"kill", "-TERM", strconv.Itoa(p.PID)}})
 	}
+	steps = append(steps, serviceRestarts(s, st, l, now)...)
 	pressured := st.Level != LevelOK && (st.Level == LevelOverloaded || st.Streak >= l.PressureTicks)
 	planned := map[string]bool{}
 	for _, sim := range s.Simulators {
@@ -151,6 +154,43 @@ func Plan(ctx context.Context, s Sample, r Reading, st State, l Limits, models M
 	return capSteps(steps)
 }
 
+// serviceRestarts plans a restart for each watched service that holds more
+// memory than its limit. It waits until nobody has used the Mac for the quiet
+// window, unless the service is past its urgent size, and restarts a service
+// at most once per cooldown, whatever the last attempt's result.
+func serviceRestarts(s Sample, st State, l Limits, now time.Time) []Step {
+	var steps []Step
+	for _, rule := range l.ServiceRestarts {
+		p, ok := s.process(rule.Name)
+		bytes, measured := s.Footprints[rule.Name]
+		if !ok || !measured {
+			continue
+		}
+		size := float64(bytes) / float64(gib)
+		if size < rule.MaxGB {
+			continue
+		}
+		if last, ok := st.Restarted[rule.Name]; ok && now.Sub(last) < time.Duration(rule.CooldownHours)*time.Hour {
+			continue
+		}
+		why := ""
+		switch {
+		case rule.UrgentGB > 0 && size >= rule.UrgentGB:
+			why = fmt.Sprintf("it holds %.1f GB of memory, past the %.0f GB that cannot wait (limit %.0f GB)", size, rule.UrgentGB, rule.MaxGB)
+		case s.InputIdleSeconds >= int64(rule.QuietMinutes)*60:
+			why = fmt.Sprintf("it holds %.1f GB of memory (limit %.0f GB) and nobody has used the Mac for %s", size, rule.MaxGB, age(s.InputIdleSeconds))
+		default:
+			continue
+		}
+		steps = append(steps, Step{Action: ActionServiceRestart, Target: rule.Name, PID: p.PID,
+			Label:    fmt.Sprintf("%s (pid %d)", rule.Name, p.PID),
+			Why:      why,
+			Rollback: "none needed; macOS starts the service again by itself within seconds",
+			Command:  append([]string{}, rule.Command...)})
+	}
+	return steps
+}
+
 func wiredOverloaded(r Reading) bool {
 	for _, s := range r.Signals {
 		if s.Name == "memory_wired" && s.Level == LevelOverloaded {
@@ -197,6 +237,7 @@ type CommandExecutor struct {
 	Runner Runner
 	Models ModelClient
 	Limits Limits
+	Wait   func(time.Duration)
 }
 
 func (e CommandExecutor) Do(ctx context.Context, step Step) error {
@@ -219,7 +260,30 @@ func (e CommandExecutor) Do(ctx context.Context, step Step) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w %s", strings.Join(step.Command, " "), err, strings.TrimSpace(out))
 	}
+	if step.Action == ActionServiceRestart {
+		return e.cameBack(ctx, runner, step)
+	}
 	return nil
+}
+
+// cameBack proves a restart worked: a process with the service's name and a
+// new pid must appear within 30 seconds. Otherwise the step fails, so the
+// receipt and the status say the service is down.
+func (e CommandExecutor) cameBack(ctx context.Context, runner Runner, step Step) error {
+	wait := e.Wait
+	if wait == nil {
+		wait = time.Sleep
+	}
+	for i := 0; i < 15; i++ {
+		wait(2 * time.Second)
+		out, _ := runner.Run(ctx, 10*time.Second, "pgrep", "-x", step.Target)
+		for _, f := range strings.Fields(out) {
+			if pid, err := strconv.Atoi(f); err == nil && pid != step.PID {
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("%s did not come back with a new pid within 30s (old pid %d)", step.Target, step.PID)
 }
 
 func Apply(ctx context.Context, home, workID string, steps []Step, ex Executor, now func() time.Time) ([]Outcome, error) {
@@ -298,7 +362,7 @@ func containIntent(workID string, step Step, at time.Time) envelope.ActionIntent
 	stamp := at.Format(time.RFC3339Nano)
 	digest := sha256.Sum256([]byte(workID + "\x00" + step.Action + "\x00" + step.Target + "\x00" + stamp))
 	kind := map[string]string{ActionSimulatorShutdown: "simulator", ActionHelperTerminate: "process",
-		ActionProcessBackground: "process", ActionModelUnload: "model"}[step.Action]
+		ActionProcessBackground: "process", ActionModelUnload: "model", ActionServiceRestart: "service"}[step.Action]
 	return envelope.ActionIntent{
 		Header: envelope.Header{SchemaVersion: envelope.SVActionIntent, ID: "act_" + hex.EncodeToString(digest[:8]), CreatedAt: stamp,
 			Producer: envelope.Producer{Kind: "cli", Name: "compound"}, IDs: envelope.IDs{WorkID: workID},

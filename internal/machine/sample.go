@@ -42,28 +42,39 @@ func (p Process) StartUnix(now time.Time) int64 {
 func sameStart(a, b int64) bool { return a-b <= 90 && b-a <= 90 }
 
 type Sample struct {
-	TakenAt               time.Time   `json:"taken_at"`
-	CPUs                  int         `json:"cpus"`
-	MemoryBytes           int64       `json:"memory_bytes"`
-	PressureLevel         int         `json:"pressure_level"`
-	FreePercent           int         `json:"free_percent"`
-	WiredBytes            int64       `json:"wired_bytes"`
-	SwapUsedBytes         int64       `json:"swap_used_bytes"`
-	SwapOutBytesPerSecond float64     `json:"swap_out_bytes_per_second"`
-	Load1                 float64     `json:"load1"`
-	Load5                 float64     `json:"load5"`
-	Load15                float64     `json:"load15"`
-	DataFreeBytes         int64       `json:"data_free_bytes"`
-	Simulators            []Simulator `json:"simulators"`
-	Builds                int         `json:"builds"`
-	Processes             []Process   `json:"-"`
-	Missing               []string    `json:"missing,omitempty"`
-	Slow                  []string    `json:"slow,omitempty"`
+	TakenAt               time.Time        `json:"taken_at"`
+	CPUs                  int              `json:"cpus"`
+	MemoryBytes           int64            `json:"memory_bytes"`
+	PressureLevel         int              `json:"pressure_level"`
+	FreePercent           int              `json:"free_percent"`
+	WiredBytes            int64            `json:"wired_bytes"`
+	SwapUsedBytes         int64            `json:"swap_used_bytes"`
+	SwapOutBytesPerSecond float64          `json:"swap_out_bytes_per_second"`
+	Load1                 float64          `json:"load1"`
+	Load5                 float64          `json:"load5"`
+	Load15                float64          `json:"load15"`
+	DataFreeBytes         int64            `json:"data_free_bytes"`
+	Simulators            []Simulator      `json:"simulators"`
+	Builds                int              `json:"builds"`
+	Processes             []Process        `json:"-"`
+	Footprints            map[string]int64 `json:"footprints,omitempty"`
+	InputIdleSeconds      int64            `json:"input_idle_seconds"`
+	Missing               []string         `json:"missing,omitempty"`
+	Slow                  []string         `json:"slow,omitempty"`
 }
 
 const gib = int64(1) << 30
 
 func clock(t time.Time, layout string) string { return t.In(time.Now().Location()).Format(layout) }
+
+func (s Sample) process(name string) (Process, bool) {
+	for _, p := range s.Processes {
+		if p.Name() == name {
+			return p, true
+		}
+	}
+	return Process{}, false
+}
 
 func (s Sample) Booted(udid string) bool {
 	for _, sim := range s.Simulators {

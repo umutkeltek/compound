@@ -16,37 +16,51 @@ type ModelServer struct {
 	Unload  []string `json:"unload"`
 }
 
+// ServiceRestart restarts a background service whose memory keeps growing.
+// The service must come back by itself (launchd KeepAlive). Command runs
+// without a terminal, so a root service needs a no-password permission for
+// exactly that command.
+type ServiceRestart struct {
+	Name          string   `json:"name"`
+	MaxGB         float64  `json:"max_gb"`
+	UrgentGB      float64  `json:"urgent_gb"`
+	QuietMinutes  int      `json:"quiet_minutes"`
+	CooldownHours int      `json:"cooldown_hours"`
+	Command       []string `json:"command"`
+}
+
 type Limits struct {
-	MaxSimulators              int            `json:"max_simulators"`
-	MaxBuilds                  int            `json:"max_builds"`
-	FreePercentBusy            int            `json:"free_percent_busy"`
-	FreePercentOverloaded      int            `json:"free_percent_overloaded"`
-	WiredBusyFraction          float64        `json:"wired_busy_fraction"`
-	WiredOverloadedFraction    float64        `json:"wired_overloaded_fraction"`
-	SwapOutBusyMBps            float64        `json:"swap_out_busy_mb_per_second"`
-	SwapOutOverloadedMBps      float64        `json:"swap_out_overloaded_mb_per_second"`
-	SwapUsedBusyFraction       float64        `json:"swap_used_busy_fraction"`
-	SwapUsedOverloadedFraction float64        `json:"swap_used_overloaded_fraction"`
-	DiskBusyGB                 float64        `json:"disk_busy_gb"`
-	DiskOverloadedGB           float64        `json:"disk_overloaded_gb"`
-	LoadBusyPerCPU             float64        `json:"load_busy_per_cpu"`
-	LoadOverloadedPerCPU       float64        `json:"load_overloaded_per_cpu"`
-	CooldownMinutes            int            `json:"cooldown_minutes"`
-	PaceSeconds                map[string]int `json:"pace_seconds"`
-	BusyPaceSeconds            map[string]int `json:"busy_pace_seconds"`
-	IdleSimulatorMinutes       int            `json:"idle_simulator_minutes"`
-	PressureSimulatorMinutes   int            `json:"pressure_simulator_minutes"`
-	PressureTicks              int            `json:"pressure_ticks"`
-	OverloadTicks              int            `json:"overload_ticks"`
-	HelperOrphanMinutes        int            `json:"helper_orphan_minutes"`
-	OrphanHelpers              []string       `json:"orphan_helpers"`
-	HogCPUPercent              float64        `json:"hog_cpu_percent"`
-	HogTicks                   int            `json:"hog_ticks"`
-	HogNames                   []string       `json:"hog_names"`
-	Protected                  []string       `json:"protected"`
-	ModelServers               []ModelServer  `json:"model_servers"`
-	LocksDir                   string         `json:"locks_dir"`
-	DataVolume                 string         `json:"data_volume"`
+	MaxSimulators              int              `json:"max_simulators"`
+	MaxBuilds                  int              `json:"max_builds"`
+	FreePercentBusy            int              `json:"free_percent_busy"`
+	FreePercentOverloaded      int              `json:"free_percent_overloaded"`
+	WiredBusyFraction          float64          `json:"wired_busy_fraction"`
+	WiredOverloadedFraction    float64          `json:"wired_overloaded_fraction"`
+	SwapOutBusyMBps            float64          `json:"swap_out_busy_mb_per_second"`
+	SwapOutOverloadedMBps      float64          `json:"swap_out_overloaded_mb_per_second"`
+	SwapUsedBusyFraction       float64          `json:"swap_used_busy_fraction"`
+	SwapUsedOverloadedFraction float64          `json:"swap_used_overloaded_fraction"`
+	DiskBusyGB                 float64          `json:"disk_busy_gb"`
+	DiskOverloadedGB           float64          `json:"disk_overloaded_gb"`
+	LoadBusyPerCPU             float64          `json:"load_busy_per_cpu"`
+	LoadOverloadedPerCPU       float64          `json:"load_overloaded_per_cpu"`
+	CooldownMinutes            int              `json:"cooldown_minutes"`
+	PaceSeconds                map[string]int   `json:"pace_seconds"`
+	BusyPaceSeconds            map[string]int   `json:"busy_pace_seconds"`
+	IdleSimulatorMinutes       int              `json:"idle_simulator_minutes"`
+	PressureSimulatorMinutes   int              `json:"pressure_simulator_minutes"`
+	PressureTicks              int              `json:"pressure_ticks"`
+	OverloadTicks              int              `json:"overload_ticks"`
+	HelperOrphanMinutes        int              `json:"helper_orphan_minutes"`
+	OrphanHelpers              []string         `json:"orphan_helpers"`
+	HogCPUPercent              float64          `json:"hog_cpu_percent"`
+	HogTicks                   int              `json:"hog_ticks"`
+	HogNames                   []string         `json:"hog_names"`
+	Protected                  []string         `json:"protected"`
+	ModelServers               []ModelServer    `json:"model_servers"`
+	ServiceRestarts            []ServiceRestart `json:"service_restarts"`
+	LocksDir                   string           `json:"locks_dir"`
+	DataVolume                 string           `json:"data_volume"`
 }
 
 var Kinds = []string{"simulator", "build", "agent", "browser", "model", "maintenance"}
@@ -129,10 +143,24 @@ func (l Limits) Validate() error {
 	if l.PressureTicks < 1 || l.OverloadTicks < 1 || l.HogTicks < 1 {
 		problems = append(problems, "tick counts must be at least 1")
 	}
+	for _, r := range l.ServiceRestarts {
+		if r.Name == "" || r.MaxGB <= 0 || len(r.Command) == 0 || r.CooldownHours < 1 || r.QuietMinutes < 0 ||
+			(r.UrgentGB != 0 && r.UrgentGB < r.MaxGB) {
+			problems = append(problems, fmt.Sprintf("service_restarts %q needs a name, max_gb > 0, a command, cooldown_hours >= 1 and urgent_gb of 0 or at least max_gb", r.Name))
+		}
+	}
 	if len(problems) > 0 {
 		return errors.New("machine limits: " + strings.Join(problems, "; "))
 	}
 	return nil
+}
+
+func (l Limits) serviceNames() []string {
+	var names []string
+	for _, r := range l.ServiceRestarts {
+		names = append(names, r.Name)
+	}
+	return names
 }
 
 func (l Limits) pace(kind string, busy bool) int {

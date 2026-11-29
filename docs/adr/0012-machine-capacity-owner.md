@@ -49,7 +49,10 @@ Three observations shaped the design:
    simulators that no live lock holds and no process drives, after 30 idle minutes or after 3 under
    sustained pressure; under sustained overload keep only the longest-running simulator; move
    configured CPU hogs that have spun for ten spaced checks to background priority; unload listed
-   local models when the machine is overloaded and wired memory is the cause. Protected processes
+   local models when the machine is overloaded and wired memory is the cause; restart a configured
+   background service (`service_restarts`) whose memory footprint passed its limit, once nobody has
+   used the Mac for the quiet window or at once past its urgent size, at most once per cooldown,
+   and fail the step unless a process with a new pid appears within 30 seconds. Protected processes
    (window server, login, audio, screen capture, SSH, configured remote-desktop and operator apps)
    are never touched. Each step is a `local_reversible` ActionIntent with a rollback, evaluated by
    policy and the autonomy halt, and recorded with a PolicyDecision, Receipt and Transition against an
@@ -72,6 +75,9 @@ cannot answer.
   an overloaded threshold looser than its busy threshold is refused.
 - Demoting a process to background priority is undone with `taskpolicy -B -p PID`; a shut-down
   simulator is booted again with `xcrun simctl boot UDID`; stopped helpers and unloaded models come
-  back on their next use.
+  back on their next use; a restarted service comes back by itself (launchd keeps it alive). The
+  footprint is read with `top`, not resident size, because a leaking service is mostly compressed
+  or swapped out. A root service needs a no-password permission for exactly the configured command;
+  without it the step fails, is recorded, and waits out the cooldown.
 - Containment never deletes data, never stops agent sessions or terminal multiplexers, never reboots
   and never logs out. Those remain operator decisions.
