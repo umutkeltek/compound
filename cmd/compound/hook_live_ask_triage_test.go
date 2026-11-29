@@ -136,10 +136,6 @@ func TestInstalledHookRuntimeSupportResolvesFixtureOutsideRepoCWD(t *testing.T) 
 	}
 }
 
-// TestCanonicalClaudeFamilyExecutesEveryInstalledLiveHookEvent runs every binding the
-// installer actually wrote for each Claude lane. It is deliberately not "all five events":
-// claude_code installs no UserPromptSubmit binding, and asserting an event the lane does
-// not install would prove a hook that no session ever fires.
 func TestCanonicalClaudeFamilyExecutesEveryInstalledLiveHookEvent(t *testing.T) {
 	testBinary := compoundTestBinary(t)
 	poisonDir := t.TempDir()
@@ -185,14 +181,8 @@ func TestCanonicalClaudeFamilyExecutesEveryInstalledLiveHookEvent(t *testing.T) 
 			if err != nil {
 				t.Fatalf("install %s hooks: %v", harnessCase.installer, err)
 			}
-			// claude_code serves its startup context once and installs no per-turn
-			// UserPromptSubmit binding, so it carries four bindings where the isolated
-			// lanes carry five.
-			perTurnContext := harnessCase.installer != "claude-code"
-			wantBindings := 4
-			if perTurnContext {
-				wantBindings = 5
-			}
+			perTurnContext := true
+			wantBindings := 5
 			if len(report.Entries) != 1 || len(report.Entries[0].Bindings) != wantBindings {
 				t.Fatalf("%s install report = %+v, want one entry with %d bindings", harnessCase.installer, report, wantBindings)
 			}
@@ -284,8 +274,11 @@ func TestCanonicalClaudeFamilyExecutesEveryInstalledLiveHookEvent(t *testing.T) 
 						}
 					}
 				}
-				if event.name == "UserPromptSubmit" && (!strings.Contains(context, "# Compound Context Injection") || !strings.Contains(context, "Orientation served this session at `hook_")) {
+				if event.name == "UserPromptSubmit" && harnessCase.fullPack && (!strings.Contains(context, "# Compound Context Injection") || !strings.Contains(context, "Orientation served this session at `hook_")) {
 					t.Fatalf("UserPromptSubmit did not consume SessionStart orientation:\n%s", context)
+				}
+				if event.name == "UserPromptSubmit" && !harnessCase.fullPack && strings.Contains(context, "# Compound Context Injection") {
+					t.Fatalf("the light per-message check built a full context injection:\n%s", context)
 				}
 			}
 			if wantSpool {

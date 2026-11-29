@@ -1,0 +1,232 @@
+package contract
+
+import (
+	"bufio"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"compound/internal/work"
+)
+
+const (
+	PromptRecallMaxBytes  = 1600
+	promptRecallMinTokens = 3
+	promptRecallWords     = 2
+	promptRecallWork      = 3
+	promptRecallNotes     = 2
+	promptRecallLineMax   = 190
+	wordsPageMaxBytes     = 256 << 10
+)
+
+type WordsHit struct {
+	Page      string `json:"page"`
+	Section   string `json:"section"`
+	Statement string `json:"statement"`
+	Day       string `json:"day"`
+	Quote     string `json:"quote"`
+}
+
+type WorkHit struct {
+	ID        string `json:"id"`
+	State     string `json:"state"`
+	Created   string `json:"created"`
+	Predicate string `json:"predicate"`
+}
+
+type PromptRecall struct {
+	Words []WordsHit      `json:"words"`
+	Work  []WorkHit       `json:"work"`
+	Notes []MemoryTreeHit `json:"notes"`
+}
+
+var wordsQuoteLine = regexp.MustCompile(`^\s+- his words, ([0-9]{4}-[0-9]{2}-[0-9]{2}): (.*)$`)
+
+var promptRecallOpenStates = map[string]bool{
+	"proposed": true, "ready": true, "claimed": true, "running": true, "verifying": true, "held": true, "blocked": true,
+}
+
+var promptRecallSkippedSections = map[string]bool{
+	"Changed or replaced":                            true,
+	"Replaced by a newer rule (do not act on these)": true,
+}
+
+func PromptRecallFor(homePath, prompt string) PromptRecall {
+	var out PromptRecall
+	query := briefTokens(promptRecallText(prompt))
+	if len(query) < promptRecallMinTokens {
+		return out
+	}
+	cfg, err := LoadMemoryNotesConfig(homePath)
+	if err == nil {
+		out.Words = FindHisWords(cfg.WordsDirs, query, promptRecallWords)
+	}
+	out.Work = findOpenWork(homePath, query, promptRecallWork)
+	if hits, _, err := FindMemoryTree(homePath, promptRecallText(prompt), promptRecallNotes); err == nil {
+		out.Notes = hits
+	}
+	return out
+}
+
+func promptRecallText(prompt string) string {
+	text := prompt
+	for _, tag := range []string{"system-reminder", "task-notification", "pasted_content"} {
+		for {
+			open := strings.Index(text, "<"+tag)
+			if open < 0 {
+				break
+			}
+			end := strings.Index(text[open:], "</"+tag+">")
+			if end < 0 {
+				text = text[:open]
+				break
+			}
+			text = text[:open] + text[open+end+len("</"+tag+">"):]
+		}
+	}
+	return strings.TrimSpace(text)
+}
+
+func FindHisWords(dirs []string, query map[string]bool, limit int) []WordsHit {
+	var docs []briefDoc
+	hits := map[string]WordsHit{}
+	for _, dir := range dirs {
+		dir = filepath.Clean(strings.TrimSpace(dir))
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			if entry.IsDir() || !strings.HasSuffix(name, ".md") {
+				continue
+			}
+			for i, h := range readWordsPage(filepath.Join(dir, name)) {
+				key := fmt.Sprintf("%s#%d", name, i)
+				hits[key] = h
+				docs = append(docs, briefDoc{key: key, title: h.Statement, text: h.Quote, body: h.Page, seq: wordsDaySeq(h.Day), weight: 1})
+			}
+		}
+	}
+	var out []WordsHit
+	for _, d := range rankBriefDocs(docs, query, briefRank{minShared: 3, relative: 0.5, normalize: true}) {
+		if len(out) >= limit {
+			break
+		}
+		out = append(out, hits[d.key])
+	}
+	return out
+}
+
+func readWordsPage(path string) []WordsHit {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	page := strings.TrimSuffix(filepath.Base(path), ".md")
+	var out []WordsHit
+	section := ""
+	read := 0
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64<<10), 1<<20)
+	for sc.Scan() {
+		line := sc.Text()
+		read += len(line) + 1
+		if read > wordsPageMaxBytes {
+			break
+		}
+		switch {
+		case strings.HasPrefix(line, "## "):
+			section = strings.TrimSpace(strings.TrimPrefix(line, "## "))
+		case section == "" || promptRecallSkippedSections[section]:
+		case strings.HasPrefix(line, "- "):
+			out = append(out, WordsHit{Page: page, Section: section, Statement: oneLine(strings.TrimPrefix(line, "- "))})
+		default:
+			if m := wordsQuoteLine.FindStringSubmatch(line); m != nil && len(out) > 0 && out[len(out)-1].Day == "" {
+				out[len(out)-1].Day = m[1]
+				out[len(out)-1].Quote = strings.Trim(oneLine(m[2]), `"`)
+			}
+		}
+	}
+	return out
+}
+
+func wordsDaySeq(day string) int64 {
+	at, err := time.Parse("2006-01-02", day)
+	if err != nil {
+		return 0
+	}
+	return at.Unix()
+}
+
+func findOpenWork(homePath string, query map[string]bool, limit int) []WorkHit {
+	store, err := work.Open(homePath)
+	if err != nil {
+		return nil
+	}
+	items, err := store.List()
+	if err != nil {
+		return nil
+	}
+	var docs []briefDoc
+	byID := map[string]WorkHit{}
+	for _, w := range items {
+		if !promptRecallOpenStates[w.State] {
+			continue
+		}
+		created := w.CreatedAt
+		if len(created) >= 10 {
+			created = created[:10]
+		}
+		byID[w.ID] = WorkHit{ID: w.ID, State: w.State, Created: created, Predicate: oneLine(w.SuccessPredicate)}
+		docs = append(docs, briefDoc{key: w.ID, title: w.DesiredOutcome, text: w.SuccessPredicate, body: w.ID, seq: wordsDaySeq(created), weight: 1})
+	}
+	ranked := rankBriefDocs(docs, query, briefRank{minShared: 3, relative: 0.5, normalize: true})
+	var out []WorkHit
+	for _, d := range ranked {
+		if len(out) >= limit {
+			break
+		}
+		out = append(out, byID[d.key])
+	}
+	return out
+}
+
+func (r PromptRecall) Empty() bool {
+	return len(r.Words) == 0 && len(r.Work) == 0 && len(r.Notes) == 0
+}
+
+func (r PromptRecall) Render() string {
+	if r.Empty() {
+		return ""
+	}
+	lines := []string{"Before acting on this message, check what already exists:"}
+	for _, w := range r.Words {
+		line := "- He said this before"
+		if w.Day != "" {
+			line += " (" + w.Day + ")"
+		}
+		line += ": " + clip(w.Statement, promptRecallLineMax) + " [" + w.Page + "]"
+		lines = append(lines, line)
+	}
+	for _, w := range r.Work {
+		lines = append(lines, fmt.Sprintf("- Open work %s (%s, since %s): %s", w.ID, w.State, w.Created, clip(w.Predicate, promptRecallLineMax)))
+	}
+	for _, n := range r.Notes {
+		lines = append(lines, fmt.Sprintf("- Note: %s › %s › %s (%s)", n.Branch, n.Topic, n.Title, n.Path))
+	}
+	lines = append(lines, "If one of these covers it, continue that one instead of starting something new.")
+	out := strings.Join(lines, "\n")
+	for len(out) > PromptRecallMaxBytes && len(lines) > 2 {
+		lines = append(lines[:len(lines)-2], lines[len(lines)-1])
+		out = strings.Join(lines, "\n")
+	}
+	return clip(out, PromptRecallMaxBytes)
+}

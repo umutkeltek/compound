@@ -98,15 +98,20 @@ func Plan(ctx context.Context, s Sample, r Reading, st State, l Limits, models M
 			}
 		}
 		sort.SliceStable(rest, func(i, j int) bool { return rest[i].BootedSeconds > rest[j].BootedSeconds })
+		harm := overloadedBeyondCPU(r)
 		for i, sim := range rest {
-			if i == 0 {
+			inUse := sim.Held() || sim.Driven()
+			if i == 0 || (inUse && !harm) {
 				continue
 			}
-			owner := "no holder"
-			if sim.Held() {
-				owner = "held by " + sim.Holder
+			owner := "no job held or drove it"
+			switch {
+			case sim.Held():
+				owner = "it was held by " + sim.Holder + ", but " + strings.Join(harmReasons(r), "; ")
+			case sim.Driven():
+				owner = "it was in use by " + strings.Join(sim.Drivers, ", ") + ", but " + strings.Join(harmReasons(r), "; ")
 			}
-			steps = append(steps, shutdownStep(sim, fmt.Sprintf("the machine has been overloaded for %d checks; only the oldest running simulator (%s) keeps going (%s)", st.Streak, rest[0].Name, owner)))
+			steps = append(steps, shutdownStep(sim, fmt.Sprintf("the machine has been overloaded for %d checks and only the oldest simulator, %s, keeps going; %s", st.Streak, rest[0].Name, owner)))
 		}
 	}
 	if st.Level != LevelOK && (r.Busy("cpu") || st.Level == LevelOverloaded) {
@@ -185,6 +190,18 @@ func serviceRestarts(s Sample, st State, l Limits, now time.Time) []Step {
 			Command:  append([]string{}, rule.Command...)})
 	}
 	return steps
+}
+
+func overloadedBeyondCPU(r Reading) bool { return len(harmReasons(r)) > 0 }
+
+func harmReasons(r Reading) []string {
+	var out []string
+	for _, s := range r.Signals {
+		if s.Dimension != "cpu" && s.Level == LevelOverloaded {
+			out = append(out, s.Words)
+		}
+	}
+	return out
 }
 
 func wiredOverloaded(r Reading) bool {

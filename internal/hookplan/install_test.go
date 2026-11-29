@@ -105,14 +105,7 @@ func TestInstallHooksAllHarnesses(t *testing.T) {
 	}
 	for i, entry := range publicReport.Entries {
 		harnessName := rep.Entries[i].Harness
-		// claude-code is one short because it drops per-turn UserPromptSubmit injection,
-		// taking its orientation at SessionStart only. codex (post rule_delta, see
-		// adapter_codex.go IntentionRecordReceipt) now binds SessionEnd too, so it matches
-		// the full 5-binding shape like the isolated Claude lanes.
 		wantBindings := 5
-		if harnessName == "claude-code" {
-			wantBindings = 4
-		}
 		if len(entry.Bindings) != wantBindings {
 			t.Fatalf("%s reports %d bindings, want %d managed lifecycle events", harnessName, len(entry.Bindings), wantBindings)
 		}

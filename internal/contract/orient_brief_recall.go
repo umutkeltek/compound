@@ -63,7 +63,8 @@ type MemoryNotesConfig struct {
 	// digit replaced by "-" (the per-project folder naming some harnesses
 	// use). The folder of the checkout, or of its nearest parent that has
 	// one, is read too.
-	CheckoutDirsRoot string `yaml:"checkout_dirs_root"`
+	CheckoutDirsRoot string   `yaml:"checkout_dirs_root"`
+	WordsDirs        []string `yaml:"words_dirs"`
 	// Meaning names the embedder for meaning match (orient_brief_meaning.go).
 	// Absent means word match only.
 	Meaning MeaningConfig `yaml:"meaning"`

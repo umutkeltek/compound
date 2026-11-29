@@ -461,6 +461,7 @@ func TestHookLiveSessionStartParityRecordsContextSpineRefs(t *testing.T) {
 }
 
 func TestHookLiveUserPromptSubmitReturnsExactRelevantPrivateContextWithoutWork(t *testing.T) {
+	t.Setenv(hook.SessionPackEnv, "full")
 	homePath := t.TempDir()
 	t.Setenv("COMPOUND_HOME", homePath)
 	if err := home.Init(homePath, "test", cliTestNow); err != nil {
@@ -623,6 +624,7 @@ func TestLiveHookParityJournalUsesCapturedRetrievalLatency(t *testing.T) {
 }
 
 func TestHookLiveCodexUserPromptSubmitEmitsNativeContext(t *testing.T) {
+	t.Setenv(hook.SessionPackEnv, "full")
 	homePath := t.TempDir()
 	t.Setenv("COMPOUND_HOME", homePath)
 	if err := home.Init(homePath, "test", cliTestNow); err != nil {
@@ -645,6 +647,7 @@ func TestHookLiveCodexUserPromptSubmitEmitsNativeContext(t *testing.T) {
 }
 
 func TestHookLiveCodexUserPromptSubmitBreakerReturnsNativeContextWarning(t *testing.T) {
+	t.Setenv(hook.SessionPackEnv, "full")
 	homePath := t.TempDir()
 	t.Setenv("COMPOUND_HOME", homePath)
 	if err := home.Init(homePath, "test", cliTestNow); err != nil {

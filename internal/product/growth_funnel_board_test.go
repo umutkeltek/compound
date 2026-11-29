@@ -12,6 +12,7 @@ import (
 
 func init() {
 	ascFunnelCellSource["sessions"] = struct{ key, name, population string }{"app_sessions_standard", "App Sessions Standard", "published_session_counts"}
+	ascFunnelCellSource["app_installs"] = struct{ key, name, population string }{"app_store_installation_and_deletion_standard", "App Store Installation and Deletion Standard", "published_install_counts"}
 	ascFunnelCellSource["subscription_trial_starts"] = struct{ key, name, population string }{"app_store_subscription_event_report_standard", "App Store Subscription Event Report Standard", "published_subscription_trial_start_counts"}
 	ascFunnelCellSource["subscription_renewals"] = struct{ key, name, population string }{"app_store_subscription_event_report_standard", "App Store Subscription Event Report Standard", "published_subscription_renewal_counts"}
 }
@@ -184,7 +185,7 @@ func TestGrowthFunnelFollowsTheMoneyModelAndNamesWhatLightsEachDarkStep(t *testi
 		day := growthDay(off)
 		sales = append(sales, salesKindsLine("900000041", day, 10, 0, 0, 1, 5, &yes))
 		analytics = append(analytics,
-			ascFunnelLine("900000041", day, map[string]float64{"impressions": 100, "product_page_views": 20, "sessions": 40}, nil),
+			ascFunnelLine("900000041", day, map[string]float64{"impressions": 100, "product_page_views": 20, "sessions": 40, "app_installs": 3}, nil),
 			ascFunnelLine("900000042", day, map[string]float64{"impressions": 50, "subscription_trial_starts": 2, "subscription_renewals": 1}, nil))
 	}
 	writeASCSeries(t, home, sales...)
@@ -205,8 +206,11 @@ func TestGrowthFunnelFollowsTheMoneyModelAndNamesWhatLightsEachDarkStep(t *testi
 		}
 	}
 	opened := stage["opened_app"]
-	if opened.Status != GrowthPartial || !opened.Sample || opened.Value == nil || !strings.Contains(opened.Note, "sample") {
-		t.Fatalf("opened_app = %+v, want Apple sessions as a partial sample", opened)
+	if opened.Status != GrowthPartial || !opened.Sample || opened.Value == nil || !strings.Contains(opened.Note, "Installs") {
+		t.Fatalf("opened_app = %+v, want Apple installs as a partial sample", opened)
+	}
+	if d := stage["first_time_downloads"]; d.Value == nil || *opened.Value > *d.Value {
+		t.Fatalf("opened_app %v exceeds downloads %+v: sessions leaked into the step", *opened.Value, d)
 	}
 	if r := stage["refunds"]; r.Status == GrowthBlind && !strings.Contains(r.Note, "Sales report") {
 		t.Fatalf("refunds = %+v, a dark refunds step must name the Sales report", r)
