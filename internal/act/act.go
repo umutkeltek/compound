@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -56,10 +57,7 @@ func recordEnvelopeWithStore(store envelopePersistenceStore, id string, value an
 	if err != nil {
 		return fmt.Errorf("prove event %s persistence through Store.Read: %w", id, err)
 	}
-	if record.ID != id {
-		return fmt.Errorf("prove event %s persistence through Store.Read: resolved id %q", id, record.ID)
-	}
-	return nil
+	return checkActProofRecord(id, record, value)
 }
 
 // recordEnvelopeFn indirects recordEnvelope so a test can force the post-write persistence failure
@@ -100,7 +98,11 @@ func afterWriteFailure(store *ArtifactStore, adapter Adapter, ai envelope.Action
 	if rbErr := restoreAdapterPreImage(adapter, ai.Target, pre); rbErr != nil {
 		return recordRecoveryFinding(store.Home(), ai, preRef, postRef, cause, rbErr, now)
 	}
-	return fmt.Errorf("act: %w — target rolled back to pre-image %s", cause, preRef)
+	rolledBack := fmt.Errorf("act: %w — target rolled back to pre-image %s", cause, preRef)
+	if verifiedLocalRollback(adapter, ai.Target, pre) {
+		return &actNoEffectError{cause: rolledBack}
+	}
+	return rolledBack
 }
 
 // RecoveryRequiredError carries evidence of an unresolved external effect. It
@@ -194,7 +196,7 @@ func ExecuteRevert(store *ArtifactStore, adapter Adapter, ai envelope.ActionInte
 	return execute(store, adapter, ai, pd, preImage, true, now)
 }
 
-func execute(store *ArtifactStore, adapter Adapter, ai envelope.ActionIntent, pd envelope.PolicyDecision, newValue []byte, restore bool, now time.Time) (Result, error) {
+func execute(store *ArtifactStore, adapter Adapter, ai envelope.ActionIntent, pd envelope.PolicyDecision, newValue []byte, restore bool, now time.Time) (out Result, resultErr error) {
 	if store == nil {
 		return Result{}, fmt.Errorf("act: artifact store required")
 	}
@@ -212,20 +214,87 @@ func execute(store *ArtifactStore, adapter Adapter, ai envelope.ActionIntent, pd
 		}
 	}
 
+	journal, err := openActProofJournal(store.Home(), ai, newValue, restore)
+	if err != nil {
+		return Result{}, err
+	}
+	defer journal.close()
+	retained, err := journal.read()
+	if err == nil {
+		if restore && retained.Phase == "completed" {
+			return Result{}, fmt.Errorf("act: explicit revert %s already completed with receipt %s", ai.ID, retained.ReceiptID)
+		}
+		return journal.replay(store, ai, retained)
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return Result{}, err
+	}
+	if err := journal.requireNoOtherPendingRequest(); err != nil {
+		return Result{}, &RecoveryRequiredError{ActionIntentID: ai.ID, Cause: err, detail: err.Error()}
+	}
+
 	// PREFLIGHT before any mutation: prove the canonical event store is writable, so a persistence
 	// failure that would otherwise strand a mutated-but-unreceipted target becomes a pre-write abort.
 	// On failure the target is byte-identical — the adapter was never touched.
 	if err := preflightEventStore(store.Home()); err != nil {
-		return Result{}, err
+		return Result{}, &actNoEffectError{cause: err}
+	}
+
+	var localMutation localActMutation
+	switch adapter.(type) {
+	case ConfigKeyAdapter, *ConfigKeyAdapter:
+		localMutation, err = openConfigKeyMutation(ai.Target)
+		if err != nil {
+			return Result{}, &actNoEffectError{cause: fmt.Errorf("act: open config key target: %w", err)}
+		}
+	case FileArtifactAdapter, *FileArtifactAdapter:
+		localMutation = &fileArtifactMutation{}
+	}
+	if localMutation != nil {
+		defer localMutation.close()
+		adapter = localMutation
 	}
 
 	pre, err := adapter.ReadCurrent(ai.Target)
 	if err != nil {
-		return Result{}, fmt.Errorf("act: capture pre-image: %w", err)
+		return Result{}, &actNoEffectError{cause: fmt.Errorf("act: capture pre-image: %w", err)}
 	}
 	preRef, err := store.Put(pre)
 	if err != nil {
-		return Result{}, fmt.Errorf("act: store pre-image: %w", err)
+		return Result{}, &actNoEffectError{cause: fmt.Errorf("act: store pre-image: %w", err)}
+	}
+
+	if restore && localMutation != nil {
+		digest := sha256.Sum256(newValue)
+		restoreRef := home.ArtifactRefPrefix + hex.EncodeToString(digest[:])
+		if ai.Preview != revertImagePreview(restoreRef, preRef) {
+			return Result{}, &actNoEffectError{cause: errors.New("local revert no longer matches the approved image pair")}
+		}
+	}
+
+	proof := actProofPublication{Phase: "prepared", At: now.UTC().Format(time.RFC3339Nano), PreImageRef: preRef}
+	if err := journal.write(proof); err != nil {
+		return Result{}, &actNoEffectError{cause: fmt.Errorf("act: reserve exact proof outcome before write: %w", err)}
+	}
+	clearReservation := false
+	defer func() {
+		if clearReservation {
+			if err := journal.clear(); err != nil {
+				resultErr = errors.Join(resultErr, err)
+			}
+		}
+	}()
+	compensate := func(postRef string, cause error) error {
+		if proof.Phase == "proof_pending" {
+			proof.Phase = "rollback_pending"
+			if err := journal.write(proof); err != nil {
+				return actProofInterrupted(ai, proof, journal.path, errors.Join(cause, err))
+			}
+		}
+		err := afterWriteFailure(store, adapter, ai, preRef, postRef, pre, cause, now)
+		var unresolved *RecoveryRequiredError
+		clearReservation = !errors.As(err, &unresolved)
+		return err
 	}
 
 	var writeErr error
@@ -248,9 +317,17 @@ func execute(store *ArtifactStore, adapter Adapter, ai envelope.ActionIntent, pd
 			if readErr == nil {
 				postRef, putErr = store.Put(post)
 			}
-			return Result{}, afterWriteFailure(store, adapter, ai, preRef, postRef, pre, errors.Join(writeErr, readErr, putErr), now)
+			return Result{}, compensate(postRef, errors.Join(writeErr, readErr, putErr))
 		}
-		return Result{}, fmt.Errorf("act: write: %w", writeErr)
+		if !mayHaveChangedOnWriteError(adapter) {
+			clearReservation = true
+			failure := fmt.Errorf("act: write: %w", writeErr)
+			if localMutation != nil {
+				return Result{}, &actNoEffectError{cause: failure}
+			}
+			return Result{}, failure
+		}
+		return Result{}, actProofInterrupted(ai, proof, journal.path, writeErr)
 	}
 
 	// From here the target is MUTATED. Every failure below is routed through afterWriteFailure, which
@@ -258,39 +335,56 @@ func execute(store *ArtifactStore, adapter Adapter, ai envelope.ActionIntent, pd
 	// finding) — so no path returns an error with the target left silently mutated and unreceipted.
 	post, err := adapter.ReadCurrent(ai.Target)
 	if err != nil {
-		return Result{}, afterWriteFailure(store, adapter, ai, preRef, "", pre, fmt.Errorf("act: read-back post-image: %w", err), now)
+		return Result{}, compensate("", fmt.Errorf("act: read-back post-image: %w", err))
 	}
 	postRef, err := store.Put(post)
 	if err != nil {
-		return Result{}, afterWriteFailure(store, adapter, ai, preRef, "", pre, fmt.Errorf("act: store post-image: %w", err), now)
+		return Result{}, compensate("", fmt.Errorf("act: store post-image: %w", err))
 	}
 
 	receipt, transition := receiptAndTransition(ai, preRef, postRef, pre, post, now)
 	if err := receipt.Validate(); err != nil {
-		return Result{}, afterWriteFailure(store, adapter, ai, preRef, postRef, pre, fmt.Errorf("act: emitted receipt invalid: %w", err), now)
+		return Result{}, compensate(postRef, fmt.Errorf("act: emitted receipt invalid: %w", err))
 	}
 	if err := transition.Validate(); err != nil {
-		return Result{}, afterWriteFailure(store, adapter, ai, preRef, postRef, pre, fmt.Errorf("act: emitted transition invalid: %w", err), now)
+		return Result{}, compensate(postRef, fmt.Errorf("act: emitted transition invalid: %w", err))
 	}
-	// RECORD the receipt and transition to the home's canonical event store, so the returned
-	// ids are resolvable envelope files the event readers (executorlens, eventsource, capgraph,
-	// distiller) can see — not a dangling in-memory reference. A governed write that cannot be
-	// recorded is a failed governed write; preflight makes this near-impossible, but if it still
-	// fails the target is rolled back rather than left mutated-but-unreceipted.
-	if err := recordEnvelopeFn(store.Home(), receipt.ID, &receipt); err != nil {
-		return Result{}, afterWriteFailure(store, adapter, ai, preRef, postRef, pre, fmt.Errorf("act: record receipt %s: %w", receipt.ID, err), now)
+	proof.Phase = "proof_pending"
+	proof.PostImageRef = postRef
+	proof.ReceiptID = receipt.ID
+	proof.TransitionID = transition.ID
+	if err := journal.write(proof); err != nil {
+		return Result{}, compensate(postRef, fmt.Errorf("act: retain proof outcome: %w", err))
 	}
-	if err := recordEnvelopeFn(store.Home(), transition.ID, &transition); err != nil {
-		return Result{}, afterWriteFailure(store, adapter, ai, preRef, postRef, pre, fmt.Errorf("act: record transition %s: %w", transition.ID, err), now)
-	}
-	return Result{
+	result := Result{
 		Receipt:      receipt,
 		Transition:   transition,
 		PreImageRef:  preRef,
 		PostImageRef: postRef,
 		PreImage:     pre,
 		PostImage:    post,
-	}, nil
+	}
+	receiptDefinitelyAbsent, publicationErr := publishActProof(store.Home(), result)
+	if publicationErr != nil && receiptDefinitelyAbsent {
+		return Result{}, compensate(postRef, publicationErr)
+	}
+	if localMutation != nil {
+		if err := localMutation.commit(); err != nil {
+			proof.Phase = "blocked"
+			recordErr := journal.write(proof)
+			return result, recordRecoveryFinding(store.Home(), ai, preRef, postRef,
+				errors.Join(publicationErr, recordErr, fmt.Errorf("local file publication cleanup requires recovery: %w", err)),
+				errors.New("automatic rollback after proof publication would invalidate the proof"), now)
+		}
+	}
+	if publicationErr != nil {
+		return observedActProof(store.Home(), result), actProofInterrupted(ai, proof, journal.path, publicationErr)
+	}
+	proof.Phase = "completed"
+	if err := journal.write(proof); err != nil {
+		return result, actProofInterrupted(ai, proof, journal.path, err)
+	}
+	return result, nil
 }
 
 // Gate reports whether Execute WOULD admit this (ai, pd) pair — the same
@@ -381,9 +475,13 @@ func RevertIntent(orig envelope.ActionIntent, res Result, now time.Time) envelop
 	ai.ID = idFor("act_", "revert", orig.ID, res.PreImageRef, res.PostImageRef, ts(now))
 	ai.CreatedAt = now.UTC().Format(time.RFC3339)
 	ai.Action = "revert:" + strings.TrimSpace(orig.Action)
-	ai.Preview = "restore pre-image " + res.PreImageRef + " over " + res.PostImageRef
+	ai.Preview = revertImagePreview(res.PreImageRef, res.PostImageRef)
 	ai.RollbackPlan = "restore post-image artifact " + res.PostImageRef
 	return ai
+}
+
+func revertImagePreview(preRef, postRef string) string {
+	return "restore pre-image " + preRef + " over " + postRef
 }
 
 func header(sv, id string, ai envelope.ActionIntent, now time.Time) envelope.Header {

@@ -281,6 +281,26 @@ func RemoveRootedRegularFileDurableValidated(homePath, path, kind string, valida
 	return removeRootedRegularFileDurableValidatedAt(root, relativePath, displayPath, kind, validator, nil, false)
 }
 
+func RemoveRootedRegularFileIfCurrent(root *os.Root, leaf, kind string, expected []byte, expectedInfo os.FileInfo) error {
+	if root == nil || expectedInfo == nil || !expectedInfo.Mode().IsRegular() {
+		return fmt.Errorf("%s removal requires a rooted regular-file preimage", kind)
+	}
+	if err := validateRootedCASLeaf(leaf); err != nil {
+		return err
+	}
+	return removeRootedRegularFileDurableValidatedAt(root, leaf, filepath.Join(root.Name(), leaf), kind, func(body []byte) error {
+		if !bytes.Equal(body, expected) {
+			return fmt.Errorf("%s content changed before removal", kind)
+		}
+		return nil
+	}, func(info os.FileInfo) error {
+		if !os.SameFile(info, expectedInfo) || info.Mode() != expectedInfo.Mode() || !info.ModTime().Equal(expectedInfo.ModTime()) {
+			return fmt.Errorf("%s identity changed before removal", kind)
+		}
+		return nil
+	}, false)
+}
+
 // RecoverRootedRegularFileRemovalDurableValidated completes or retries one
 // validated removal transaction. Unlike RemoveRootedRegularFileDurableValidated,
 // an already-absent canonical file and removal chain is accepted: that state can

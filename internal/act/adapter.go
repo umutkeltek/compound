@@ -14,8 +14,6 @@ package act
 import (
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -65,66 +63,27 @@ func NewConfigKeyAdapter() Adapter { return ConfigKeyAdapter{} }
 // (e.g. "providerA", "true"). A missing file, missing key, or non-mapping node on
 // the path is an explicit error, never a silent empty read.
 func (ConfigKeyAdapter) ReadCurrent(target envelope.ActionTarget) ([]byte, error) {
-	root, _, err := loadConfig(target.Path)
+	mutation, err := openConfigKeyMutation(target)
 	if err != nil {
 		return nil, err
 	}
-	leaf, err := navigate(root, target.ID)
-	if err != nil {
-		return nil, err
-	}
-	return marshalScalar(leaf)
+	defer mutation.close()
+	return mutation.ReadCurrent(target)
 }
 
-// write replaces the existing value at Target.ID with newValue (parsed as a YAML/JSON
-// scalar, so "providerB" stays a string and "false" becomes a bool) and re-serializes
-// the whole file in its original format. The key must already exist — this repoints a
-// key, it does not create one. It is UNEXPORTED so it is unreachable outside package
-// act: Execute is the only caller, and only after an allowing PolicyDecision.
 func (ConfigKeyAdapter) write(target envelope.ActionTarget, newValue []byte) error {
-	root, isJSON, err := loadConfig(target.Path)
+	mutation, err := openConfigKeyMutation(target)
 	if err != nil {
 		return err
 	}
-	var parsed any
-	if err := yaml.Unmarshal(newValue, &parsed); err != nil {
-		return fmt.Errorf("config-key write: parse new value: %w", err)
-	}
-	if err := setLeaf(root, target.ID, parsed); err != nil {
+	defer mutation.close()
+	if _, err := mutation.ReadCurrent(target); err != nil {
 		return err
 	}
-	return writeConfig(target.Path, root, isJSON)
-}
-
-func loadConfig(path string) (map[string]any, bool, error) {
-	if strings.TrimSpace(path) == "" {
-		return nil, false, fmt.Errorf("config-key adapter requires target.path")
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, false, err
-	}
-	root := map[string]any{}
-	if err := yaml.Unmarshal(data, &root); err != nil {
-		return nil, false, fmt.Errorf("config-key: parse %s: %w", path, err)
-	}
-	return root, strings.EqualFold(filepath.Ext(path), ".json"), nil
-}
-
-func writeConfig(path string, root map[string]any, isJSON bool) error {
-	var data []byte
-	var err error
-	if isJSON {
-		if data, err = json.MarshalIndent(root, "", "  "); err == nil {
-			data = append(data, '\n')
-		}
-	} else {
-		data, err = yaml.Marshal(root)
-	}
-	if err != nil {
+	if err := mutation.write(target, newValue); err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0o644)
+	return mutation.commit()
 }
 
 // navigate walks the dotted key through nested mappings and returns the leaf value.
@@ -250,52 +209,15 @@ func decodeFilePreImage(b []byte) (exists bool, content []byte) {
 // existing file is captured as exists=true plus its bytes. It is never an error for
 // the target to be missing: staging a brand-new artifact is the normal case.
 func (FileArtifactAdapter) ReadCurrent(target envelope.ActionTarget) ([]byte, error) {
-	if strings.TrimSpace(target.Path) == "" {
-		return nil, fmt.Errorf("file-artifact adapter requires target.path")
-	}
-	data, err := os.ReadFile(target.Path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return encodeFilePreImage(false, nil), nil
-		}
-		return nil, err
-	}
-	return encodeFilePreImage(true, data), nil
+	mutation := &fileArtifactMutation{}
+	defer mutation.close()
+	return mutation.ReadCurrent(target)
 }
 
-// write materializes newValue at Target.Path as opaque bytes. Adapter control
-// data is never decoded on the forward path, so a legitimate file whose exact
-// content matches filePreImageSchema is still written byte-for-byte.
-func (FileArtifactAdapter) write(target envelope.ActionTarget, newValue []byte) error {
-	if strings.TrimSpace(target.Path) == "" {
-		return fmt.Errorf("file-artifact adapter requires target.path")
-	}
-	return writeFileArtifact(target.Path, newValue)
+func (FileArtifactAdapter) write(target envelope.ActionTarget, value []byte) error {
+	return applyFileArtifactMutation(target, value, false)
 }
 
-// restorePreImage is the distinct rollback path used by ExecuteRevert and
-// Execute's post-write failure cleanup.
-func (FileArtifactAdapter) restorePreImage(target envelope.ActionTarget, preImage []byte) error {
-	if strings.TrimSpace(target.Path) == "" {
-		return fmt.Errorf("file-artifact adapter requires target.path")
-	}
-	exists, content := decodeFilePreImage(preImage)
-	if !exists {
-		// Restoring an absent pre-image: remove the target. A missing target is
-		// already the desired state, so a not-exist removal is not an error.
-		if err := os.Remove(target.Path); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		return nil
-	}
-	return writeFileArtifact(target.Path, content)
-}
-
-func writeFileArtifact(path string, content []byte) error {
-	if dir := filepath.Dir(path); dir != "" && dir != "." {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return err
-		}
-	}
-	return os.WriteFile(path, content, 0o644)
+func (FileArtifactAdapter) restorePreImage(target envelope.ActionTarget, image []byte) error {
+	return applyFileArtifactMutation(target, image, true)
 }

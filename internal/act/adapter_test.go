@@ -183,6 +183,19 @@ func TestFileArtifactModifyThenRevertRestoresBytes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load pre-image: %v", err)
 	}
+	if err := os.WriteFile(path, []byte("newer owner"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ExecuteRevert(store, adapter, revert, revertPD, preImage, later); err == nil {
+		t.Fatal("revert overwrote a later generation")
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != "newer owner" {
+		t.Fatalf("revert changed later generation: %q %v", got, err)
+	}
+	_, expected := decodeFilePreImage(res.PostImage)
+	if err := os.WriteFile(path, expected, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := ExecuteRevert(store, adapter, revert, revertPD, preImage, later); err != nil {
 		t.Fatalf("revert failed: %v", err)
 	}
