@@ -337,7 +337,78 @@ func workCommandNeedsWritableStore(sub string, args []string) bool {
 	if sub == "sweep-stale" {
 		return work.SweepStaleCLIRequiresWritableStore(args)
 	}
+	if _, governed := workMutationArgSpecs[sub]; governed {
+		return workMutationArgumentsError(sub, args) == nil &&
+			(sub != "create" || strings.TrimSpace(valueFlag(args, "--owner")) != "" && strings.TrimSpace(valueFlag(args, "--predicate")) != "")
+	}
 	return delegateCommandNeedsWritableStore(sub, args)
+}
+
+type workMutationArgSpec struct {
+	value, boolean map[string]bool
+	positional     int
+	repeatable     []string
+}
+
+var workMutationArgSpecs = map[string]workMutationArgSpec{
+	"create": {value: map[string]bool{
+		"--work-id": true, "--owner": true, "--predicate": true, "--outcome": true, "--by": true, "--actor": true,
+		"--state": true, "--context-pack": true, "--canonical-surface": true, "--route-decision-id": true, "--risk": true, "--privacy": true,
+		"--non-goal": true, "--non-goals": true, "--evidence-ref": true, "--evidence": true,
+		"--target-worktree-root": true, "--target-local-ref": true, "--expected-base-sha": true, "--publication-ref": true,
+		"--predicted-outcome": true, "--predicted-move-type": true, "--prediction-note": true,
+		"--deviation-lane": true, "--deviation-card": true, "--deviation-class": true, "--deviation-risk": true,
+		"--plan-class": true, "--rework-of": true,
+		"--creator-harness": true, "--creator-model": true, "--creator-lane": true,
+		"--launch-profile": true, "--effort": true,
+	}, boolean: map[string]bool{"--local-only": true}, repeatable: []string{"--non-goal", "--non-goals", "--evidence-ref", "--evidence"}},
+	"claim": {value: map[string]bool{"--by": true, "--lane": true}, positional: -1},
+	"advance": {value: map[string]bool{
+		"--delivery-action": true, "--delivery-kind": true, "--delivery-evidence": true,
+		"--expected-work-state": true, "--expected-policy-decision": true, "--expected-action-intent": true,
+		"--to": true, "--by": true, "--actor": true, "--lane": true, "--run-attempt": true, "--artifact": true, "--verification": true,
+		"--context-pack": true, "--note": true, "--reason": true, "--previous-origin": true,
+		"--target-worktree-root": true, "--target-local-ref": true, "--expected-base-sha": true, "--publication-ref": true,
+		"--harness": true, "--prompt": true, "--workspace": true, "--permission-mode": true, "--timeout": true,
+		"--launch-profile": true, "--effort": true, "--expected-selection-revision": true, "--expected-execution-tuple": true, "--expected-work-revision": true,
+	}, boolean: map[string]bool{"--steal": true, "--local-only": true, "--execute": true, "--resume-verifying": true, "--keep-verifying-on-failure": true}, positional: 1, repeatable: []string{"--run-attempt"}},
+	"close": {value: map[string]bool{
+		"--outcome": true, "--move-type": true, "--summary": true, "--by": true, "--actor": true,
+		"--used": true, "--missed": true, "--false-triggered": true, "--failure-surface": true, "--failure-mechanism": true,
+		"--capability-class": true, "--lane": true, "--proof": true, "--proof-ref": true,
+		"--memory-candidate": true, "--memory-promoted": true, "--memory-parked": true, "--memory-rejected": true,
+		"--opens-branch": true, "--reason": true, "--acknowledge-abandoned": true, "--acknowledge-failed": true, "--verification-rejected": true,
+		"--transcript": true, "--non-use": true, "--non-use-evidence": true,
+	}, boolean: map[string]bool{"--changed": true, "--steal": true}, positional: -1, repeatable: []string{"--proof", "--proof-ref", "--opens-branch", "--reason", "--acknowledge-abandoned", "--acknowledge-failed", "--verification-rejected"}},
+	"land-check": {value: map[string]bool{"--tip": true, "--repo": true, "--target-ref": true, "--actor": true, "--reason": true}, boolean: map[string]bool{"--steal": true, "--dry-run": true, "--json": true}, positional: 1},
+}
+
+func workMutationArgumentsError(sub string, args []string) error {
+	spec := workMutationArgSpecs[sub]
+	if idx := indexOf(args, "--"); sub == "advance" && idx >= 0 {
+		args = args[:idx]
+	}
+	if spec.positional >= 0 {
+		if err := validateWorkArguments(args, spec.value, spec.boolean, spec.positional); err != nil {
+			return err
+		}
+	} else {
+		if err := validateKnownFlags(args, spec.value, spec.boolean); err != nil {
+			return err
+		}
+		workID := ""
+		for i := 0; i < len(args) && workID == ""; i++ {
+			if spec.value[args[i]] {
+				i++
+			} else if !strings.HasPrefix(args[i], "-") {
+				workID = args[i]
+			}
+		}
+		if workID == "" {
+			return fmt.Errorf("%s requires a <work_id>", sub)
+		}
+	}
+	return refuseRepeatedValueFlags(args, spec.value, spec.repeatable...)
 }
 
 func cmdWork(args []string) {
@@ -722,17 +793,7 @@ func cmdWork(args []string) {
 		}
 	case "create":
 		usage := workUsage("create")
-		if err := validateWorkArguments(rest, map[string]bool{
-			"--work-id": true, "--owner": true, "--predicate": true, "--outcome": true, "--by": true, "--actor": true,
-			"--state": true, "--context-pack": true, "--canonical-surface": true, "--route-decision-id": true, "--risk": true, "--privacy": true,
-			"--non-goal": true, "--non-goals": true, "--evidence-ref": true, "--evidence": true,
-			"--target-worktree-root": true, "--target-local-ref": true, "--expected-base-sha": true, "--publication-ref": true,
-			"--predicted-outcome": true, "--predicted-move-type": true, "--prediction-note": true,
-			"--deviation-lane": true, "--deviation-card": true, "--deviation-class": true, "--deviation-risk": true,
-			"--plan-class": true, "--rework-of": true,
-			"--creator-harness": true, "--creator-model": true, "--creator-lane": true,
-			"--launch-profile": true, "--effort": true,
-		}, map[string]bool{"--local-only": true}, 0); err != nil {
+		if err := workMutationArgumentsError(sub, rest); err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
 			fmt.Fprintln(os.Stderr, usage)
 			os.Exit(2)
@@ -1471,8 +1532,8 @@ func cmdWork(args []string) {
 			fmt.Printf("plan: %s\n", plan.PlanPath)
 		}
 	case "claim":
-		claimFlags := map[string]bool{"--by": true, "--lane": true}
-		if err := validateKnownFlags(rest, claimFlags, nil); err != nil {
+		claimFlags := workMutationArgSpecs["claim"].value
+		if err := workMutationArgumentsError(sub, rest); err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
 			fmt.Fprintln(os.Stderr, workUsage("claim"))
 			os.Exit(2)
@@ -1576,16 +1637,8 @@ func cmdWork(args []string) {
 		delivery, deliveryErr := parseWorkDeliveryRequest(rest)
 		die(deliveryErr)
 		usage := workUsage("advance")
-		advanceValueFlags := map[string]bool{
-			"--delivery-action": true, "--delivery-kind": true, "--delivery-evidence": true,
-			"--expected-work-state": true, "--expected-policy-decision": true, "--expected-action-intent": true,
-			"--to": true, "--by": true, "--actor": true, "--lane": true, "--run-attempt": true, "--artifact": true, "--verification": true,
-			"--context-pack": true, "--note": true, "--reason": true, "--previous-origin": true,
-			"--target-worktree-root": true, "--target-local-ref": true, "--expected-base-sha": true, "--publication-ref": true,
-			"--harness": true, "--prompt": true, "--workspace": true, "--permission-mode": true, "--timeout": true,
-			"--launch-profile": true, "--effort": true, "--expected-selection-revision": true, "--expected-execution-tuple": true, "--expected-work-revision": true,
-		}
-		if err := validateWorkArguments(rest, advanceValueFlags, map[string]bool{"--steal": true, "--local-only": true, "--execute": true, "--resume-verifying": true, "--keep-verifying-on-failure": true}, 1); err != nil {
+		advanceValueFlags := workMutationArgSpecs["advance"].value
+		if err := workMutationArgumentsError(sub, rest); err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
 			fmt.Fprintln(os.Stderr, usage)
 			os.Exit(2)
@@ -1745,10 +1798,8 @@ func cmdWork(args []string) {
 		runWorkCollaborate(store, rest, time.Now())
 	case "land-check":
 		usage := workUsage("land-check")
-		landCheckValueFlags := map[string]bool{"--tip": true, "--repo": true, "--target-ref": true, "--actor": true, "--reason": true}
-		if err := validateWorkArguments(rest,
-			landCheckValueFlags,
-			map[string]bool{"--steal": true, "--dry-run": true, "--json": true}, 1); err != nil {
+		landCheckValueFlags := workMutationArgSpecs["land-check"].value
+		if err := workMutationArgumentsError(sub, rest); err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
 			fmt.Fprintln(os.Stderr, usage)
 			os.Exit(2)
@@ -2016,38 +2067,8 @@ func cmdWork(args []string) {
 		}
 	case "close":
 		closeUsage := "usage: compound work close <work_id> --outcome completed|failed|cancelled --move-type <type> [--summary S] [--changed] [--by A|--actor A] [--proof REF[,REF]...] [--proof-ref REF] [--used C] [--missed C] [--false-triggered C] [--failure-surface S] [--failure-mechanism M] [--capability-class C] [--lane L] [--memory-candidate C] [--memory-promoted C] [--memory-parked C] [--memory-rejected C] [--opens-branch slug:owner:kind]... [--acknowledge-abandoned ratt_X --reason R]... [--acknowledge-failed ratt_X --reason R]... [--verification-rejected ratt_X --reason R]... [--steal --reason R] [--transcript PATH] [--non-use REF --non-use-evidence REF]\n  (passing --used at all — even --used \"\" for declared-none — stamps skills.used_declared=true, records an explicit use declaration; absence of other refs remains unknown)\n  (--transcript PATH, or COMPOUND_TRANSCRIPT_PATH, runs the same reference detector as SessionEnd and records matches as references only; an absent or unreadable transcript is fail-open — unknown, never ignored, never a blocked close)\n  (--opens-branch declares a future branch on the emitted transition: kind is opens|blocks|supersedes|validates|retires|routes_to; the owner may itself contain colons)\n  (a work held by another actor's lease refuses close unless --by/--actor matches the holder, or --steal --reason \"...\" is given)\n  (--capability-class declares the attempt's routing class on the receipt and must be a known class; omitted, the receipt carries none and nothing is inferred. --lane stamps the receipt's producer lane and must resolve to an imported agent-lane node)"
-		closeValueFlags := map[string]bool{
-			"--outcome":               true,
-			"--move-type":             true,
-			"--summary":               true,
-			"--by":                    true,
-			"--actor":                 true,
-			"--used":                  true,
-			"--missed":                true,
-			"--false-triggered":       true,
-			"--failure-surface":       true,
-			"--failure-mechanism":     true,
-			"--capability-class":      true,
-			"--lane":                  true,
-			"--proof":                 true,
-			"--proof-ref":             true,
-			"--memory-candidate":      true,
-			"--memory-promoted":       true,
-			"--memory-parked":         true,
-			"--memory-rejected":       true,
-			"--opens-branch":          true,
-			"--reason":                true,
-			"--acknowledge-abandoned": true,
-			"--acknowledge-failed":    true,
-			"--verification-rejected": true,
-			"--transcript":            true,
-			"--non-use":               true,
-			"--non-use-evidence":      true,
-		}
-		if err := validateKnownFlags(rest, closeValueFlags, map[string]bool{
-			"--changed": true,
-			"--steal":   true,
-		}); err != nil {
+		closeValueFlags := workMutationArgSpecs["close"].value
+		if err := workMutationArgumentsError(sub, rest); err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
 			fmt.Fprintln(os.Stderr, closeUsage)
 			os.Exit(2)

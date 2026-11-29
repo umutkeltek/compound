@@ -15,6 +15,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -2334,6 +2335,21 @@ func validateKnownFlags(args []string, valueFlags, boolFlags map[string]bool) er
 			continue
 		}
 		return fmt.Errorf("unknown flag %s", arg)
+	}
+	return nil
+}
+
+func refuseRepeatedValueFlags(args []string, valueFlags map[string]bool, repeatable ...string) error {
+	seen := map[string]bool{}
+	for i := 0; i < len(args) && args[i] != "--"; i++ {
+		if !valueFlags[args[i]] {
+			continue
+		}
+		if seen[args[i]] {
+			return fmt.Errorf("%s given more than once; pass it once", args[i])
+		}
+		seen[args[i]] = !slices.Contains(repeatable, args[i])
+		i++
 	}
 	return nil
 }
