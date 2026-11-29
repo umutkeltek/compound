@@ -84,11 +84,9 @@ func TestImportHookInstallReportPublishesAllHarnessesAsOneAuthorityUpdate(t *tes
 	if strings.Join(result.Harnesses, ",") != strings.Join(wantHarnesses, ",") {
 		t.Fatalf("combined harnesses = %v, want %v", result.Harnesses, wantHarnesses)
 	}
-	// 29 = four isolated Claude lanes at five bindings each, plus codex at five (native SessionEnd added 2026-08-26;
-	// SessionEnd receipt) and claude_code at four (no per-turn UserPromptSubmit).
-	if result.IncomingHookCount != 29 || len(result.Manifest.Hooks) != 29 {
+	if result.IncomingHookCount != 30 || len(result.Manifest.Hooks) != 30 {
 		t.Fatalf(
-			"combined manifest incoming=%d hooks=%d, want all 29 lifecycle bindings",
+			"combined manifest incoming=%d hooks=%d, want all 30 lifecycle bindings",
 			result.IncomingHookCount,
 			len(result.Manifest.Hooks),
 		)

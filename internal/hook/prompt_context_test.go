@@ -21,6 +21,7 @@ import (
 )
 
 func TestLiveUserPromptIsWorkNeutralAndPersistsOpaqueExactContext(t *testing.T) {
+	t.Setenv(SessionPackEnv, "full")
 	homePath := t.TempDir()
 	manifest, err := capgraph.LoadSkillManifest(filepath.Join("..", "..", "fixtures", "skills", "harness-split.yaml"))
 	if err != nil {
@@ -284,6 +285,7 @@ func TestRenderInjectionReservesBudgetAcrossPathologicalHighSignalSections(t *te
 }
 
 func TestLiveUserPromptBreadthEchoCannotPersistRawQuery(t *testing.T) {
+	t.Setenv(SessionPackEnv, "full")
 	homePath := t.TempDir()
 	t.Setenv("COMPOUND_TEST_FAKE_BREADTH_SIDECAR", "1")
 	t.Setenv("COMPOUND_TEST_FAKE_BREADTH_ECHO_OBSERVED", "1")
@@ -305,6 +307,7 @@ func TestLiveUserPromptBreadthEchoCannotPersistRawQuery(t *testing.T) {
 }
 
 func TestLiveUserPromptMaterializesRuntimeOnce(t *testing.T) {
+	t.Setenv(SessionPackEnv, "full")
 	homePath := t.TempDir()
 	seedPromptContextMemory(t, homePath)
 	graph, err := capgraph.Open(homePath)
@@ -360,6 +363,7 @@ func TestLiveUserPromptMaterializesRuntimeOnce(t *testing.T) {
 }
 
 func TestLiveUserPromptBreakerCreatesOnlyFailOpenTelemetry(t *testing.T) {
+	t.Setenv(SessionPackEnv, "full")
 	homePath := t.TempDir()
 	store, err := work.Open(homePath)
 	if err != nil {

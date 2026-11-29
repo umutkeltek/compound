@@ -246,20 +246,9 @@ func compileDefaultPosture(request DefaultPostureRequest, observeVersion func(st
 
 // defaultPostureIntentions names the lifecycle intentions a harness's default posture
 // requests, in the order their bindings are installed.
-//
-// Session orientation (IntentionPrepareContext) and per-turn injection
-// (IntentionPrepareTurnContext) are requested separately because they are separately
-// wanted. claude_code asks for orientation only: its per-turn build spent the whole
-// inject budget re-deriving what SessionStart had already delivered, and a build that
-// overruns the budget fails open, so the injection it paid for was not reliably there.
-// Every other lane keeps both -- for them the per-turn hook is the only channel that
-// reaches a session already in flight. Adapters that cannot do per-turn injection at all
-// (opencode) are never asked for it, so the request stays honest rather than compiling to
-// an unsupported intention.
 func defaultPostureIntentions(registryName string) []HarnessIntention {
 	intentions := []HarnessIntention{IntentionPrepareContext}
-	perTurnContext := registryName != "claude_code" &&
-		(registryName == "codex" || strings.HasPrefix(registryName, "claude"))
+	perTurnContext := registryName == "codex" || strings.HasPrefix(registryName, "claude")
 	if perTurnContext {
 		intentions = append(intentions, IntentionPrepareTurnContext)
 	}

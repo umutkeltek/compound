@@ -666,6 +666,9 @@ func sessionStartDoorMap(fx Fixture, deps Deps, now time.Time) string {
 }
 
 func userPrompt(name string, fx Fixture, deps Deps, now time.Time) (Result, error) {
+	if userPromptIsOnDemand(fx) {
+		return userPromptOnDemand(name, fx, deps, now)
+	}
 	mode := hookRequestedMode(name, fx)
 	built, breaker, err := buildContextWithBreaker(name, fx, deps, mode, now)
 	if breaker != nil {
@@ -784,6 +787,9 @@ func liveUserPrompt(name string, fx Fixture, deps Deps, now time.Time, mode stri
 		Surface:         injectionSurfaceTask,
 		OrientationNote: orientationNoteForSession(deps.HomePath, fx.SessionID, fx.Harness),
 	})
+	if recall := promptRecallWithin(deps.HomePath, fx.Prompt, promptRecallBudget); recall != "" {
+		rendered = strings.TrimRight(rendered, "\n") + "\n\n" + recall + "\n"
+	}
 	var injection *InjectionArtifact
 	if strings.TrimSpace(deps.HomePath) != "" {
 		if deps.BeforeContextPersist != nil {

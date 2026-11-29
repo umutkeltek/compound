@@ -783,3 +783,23 @@ note files stay the record; the tree is rebuildable and never edited by hand.
   the background) and prints one line naming the root, so a harness that does not load the folder still
   finds it. `compound memory tree find <words>` ranks the notes with the brief's word ranking and prints each
   hit's place in the tree.
+
+## The per-message check (2026-11-29)
+
+Every message the operator sends to an interactive Claude or Codex session first passes a light check. It
+builds no ContextPack and creates no work. It ranks three things against the message with the brief's word
+ranking and prints at most about 1,600 bytes:
+
+- his own earlier words: the lines of the his-words pages (`words_dirs` in `config/memory-notes.yaml`), with
+  the day he said them; the sections of rules he replaced are never read;
+- open work: work items in a state that is not terminal, with their id, state and start day;
+- notes: the two best memory tree hits, with their branch and topic.
+
+The text ends with "If one of these covers it, continue that one instead of starting something new." A short
+reply ("okay go ahead"), injected text (system reminders, task notices, pasted blocks) and a home without
+config give nothing. The check is bounded at 0.7 s; past that the message goes on with no text.
+
+claude_code had no per-message hook before, so it gets this check alone. Codex and the isolated Claude lanes
+keep their full per-message ContextPack and get the same check added to its end (it is part of the persisted
+injection, so the served text and the stored one stay identical). `COMPOUND_SESSION_PACK=full` gives
+claude_code the full path too.
