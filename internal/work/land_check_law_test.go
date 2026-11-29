@@ -103,6 +103,18 @@ func TestLaw_LandCheckProof_AnyChangedFieldIsRefused(t *testing.T) {
 				c.fatalf("land-check with changed field %s was accepted as recorded proof: original=%+v tampered=%+v", name, fixture.report, tampered)
 			}
 		}
+		for _, name := range []string{"WorkID", "RepoPath", "CandidateTipSHA", "CandidateArtifactRef", "AttachedCandidateTipSHA", "ExpectedBaseSHA", "RepositoryFingerprint", "TargetBranchRef", "PublicationMode", "PublicationRef"} {
+			resealed := fixture.report
+			lawMutateField(c, reflect.ValueOf(&resealed).Elem().FieldByName(name))
+			if err := sealLandCheckReport(&resealed); err != nil {
+				c.fatalf("reseal: %v", err)
+			}
+			resealed.EvidenceRef = landCheckEvidencePrefix + resealed.ID
+			resealed.ProofPath = filepath.Join(home, "work", "land-checks", resealed.ID+".json")
+			if err := validateRecordedLandCheck(fixture.work, resealed.EvidenceRef, resealed.ID, resealed.ProofPath, resealed); err == nil {
+				c.fatalf("land-check honestly resealed with %s no longer bound to its work was accepted: %s=%v", name, name, reflect.ValueOf(resealed).FieldByName(name))
+			}
+		}
 		for _, schema := range []string{LegacyLandCheckSchemaVersion, PreviousLandCheckSchemaVersion, "compound.work_land_check.v" + c.token(1, 3)} {
 			resealed := fixture.report
 			resealed.SchemaVersion = schema
