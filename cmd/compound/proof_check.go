@@ -1372,6 +1372,8 @@ func runProofCheckStepContext(ctx context.Context, repo string, step proofCheckS
 		output, err = runProofCheckBunTools(ctx, repo)
 	} else if runner, owns := proofCheckHomeOwningGates[step.Name]; owns {
 		output, err = runner(ctx, repo, step)
+	} else if route, ok := work.PresubmitRemoteGoGate(ctx, repo, step, proofCheckCommandContext); ok {
+		output, result.PresubmitRemote, err = work.RunPresubmitRemoteGoGate(ctx, repo, step, route, proofCheckCommandContext)
 	} else {
 		executable, executableErr := work.ProofRuntimeExecutable(ctx, step.Command[0], proofCheckRuntimeExecutable)
 		if executableErr != nil {

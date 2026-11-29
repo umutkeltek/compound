@@ -371,6 +371,7 @@ func ProofCheckPresubmitVerdictLine(report ProofCheckReport, path string) string
 	if strings.TrimSpace(path) != "" {
 		out = " out=" + path
 	}
+	out += " go_test_host=" + presubmitRemoteGoVerdict(report)
 	total := len(report.Steps)
 	switch {
 	case report.DryRun:

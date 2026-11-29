@@ -695,8 +695,8 @@ early on completion. It accommodates up to six unchanged sequential 30-minute te
 plus preparation and non-test gates. Generic governed harness execution remains capped
 at 45 minutes; gate selection and test timeouts do not change. Native presubmit uses
 existing `system_full` capacity and the existing inherited execution barrier because its
-build/vet/test phases share the same constrained host. It adds no queue, daemon, transport
-enrollment or canonical reservation kind.
+build and vet still use the local host. It adds no queue, daemon, transport enrollment or
+canonical reservation kind.
 
 Optional --wait DURATION retains one existing FIFO ticket through ordinary live
 capacity contention, bounded independently of the active budget. Preparation uses
@@ -1761,6 +1761,22 @@ These are source capabilities and synthetic acceptance results. A deployed route
 current runner digest, real remote canonical run, interruption recovery, cleanup
 and timings require their own inspected runtime evidence. No duration or nightly
 execution claim follows from configuration alone.
+
+### Presubmit remote Go test gates
+
+A native presubmit can route all of its `go-test*` gates to a Linux host through
+`$COMPOUND_HOME/config/presubmit-remote-go.json`. It checks the route once for
+the attempt and keeps tests local for a macOS-specific source change, a local
+Go version mismatch, or a failed host probe. Each remote gate sends the tracked
+tree from the sealed HEAD and checks the reconstructed tree before running the
+same test arguments in a locked, reusable slot directory. The SSH stdin stays
+open until the SSH child exits. Loss of that stream stops the remote test and
+cleans the run directory. A remote failure fails the gate directly.
+
+This execution is non-certifying. The local presubmit process still owns the
+proof slot, and routing writes no coordination or proof-domain record. It needs
+no v0.3 cutover. The report records the route digest and observed execution
+evidence; the verdict ends with `go_test_host=remote|local|local_fallback|none`.
 
 ### Source-derived proof capacities and conflict FIFO
 

@@ -173,7 +173,7 @@ never signals stored PIDs or recorded groups, certifies source, or substitutes f
 new presubmit or canonical proof. Escaped groups/sessions and persistence
 impossibility remain explicit limits; retain uncertainty rather than claiming cleanup.
 
-One command, one final `presubmit: ok|FAILED non_certifying=true scope=... passed=... failed=...`
+One command, one final `presubmit: ok|FAILED non_certifying=true scope=... passed=... failed=... go_test_host=...`
 stdout line; exit `0` is the only green (`1` execution, gate, or report failure; `2` usage). Commit first: the scope is derived from the base and HEAD
 commits, and the build and vet gates run `go run ./scripts/testbattery build|vet --source-head HEAD_SHA`,
 which refuse a dirty tree. Gates, in order: build and vet of the Git source inventory, `gofmt` on
@@ -181,6 +181,23 @@ tracked `*.go`, `git diff --check BASE...HEAD`, `architecture doctor --strict`,
 `go test -short -count=1 -timeout=30m <affected packages>` (plus the restricted CLI run below),
 `console-tsc` when a console input changed, and `redact-public` of the changed files. The `--out` JSON
 carries the derived scope under `presubmit.plan`.
+
+#### Go test gates on the routed Linux host
+
+A native presubmit can read a private route from
+`$COMPOUND_HOME/config/presubmit-remote-go.json`. The route specifies an SSH alias,
+an absolute run directory and Go executable on the host, a Go version, a timeout,
+a minimum free-space requirement, and optional ceremony-owned ignored inputs.
+Only the Go test gates use the route. They all stay local if the diff changes a
+`*_darwin.go` or `*_darwin_test.go` file, the local Go version differs from the
+route, or the Linux probe fails. An invalid route fails before any gate. After
+remote launch, a failure fails that gate and there is no local rerun.
+
+The last verdict field is `go_test_host=remote` for routed tests, `local` when no
+route is set, `local_fallback` when the run chose local with a warning, or `none`
+when no Go test gate ran. When presubmit routes tests to Linux, the post-land
+verifier supplies macOS test evidence. Governance-core diffs still run the full
+local battery before landing. To undo routing, remove the route file.
 
 Then the redact gate (§5), unpiped, as its own command; the presubmit's `redact-public` step does
 not replace it. Read each verdict; exit `0` is the only green.

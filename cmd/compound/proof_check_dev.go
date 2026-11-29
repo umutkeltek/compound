@@ -120,6 +120,16 @@ func runNonCertifyingProofCheckContext(ctx context.Context, repoPath string, dry
 	}
 	if authority, ok := work.PresubmitExecutionFromContext(ctx); ok {
 		report.SourceSnapshot = authority.SourceSnapshot
+		if mode == "--presubmit" {
+			homePath, routeErr := home.Resolve("")
+			if routeErr == nil {
+				ctx, routeErr = work.ContextWithPresubmitRemoteGo(ctx, homePath)
+			}
+			if routeErr != nil {
+				report.Status = "failed"
+				return report, routeErr
+			}
+		}
 	}
 	if err := work.SealPresubmitInventory(ctx, steps, presubmit); err != nil {
 		report.Status = "failed"
@@ -128,9 +138,13 @@ func runNonCertifyingProofCheckContext(ctx context.Context, repoPath string, dry
 	if dryRun {
 		report.Status = "planned"
 	}
-	return work.RunNonCertifyingProofGates(ctx, report, steps, func(ctx context.Context, step work.ProofCheckStep) work.ProofCheckStep {
+	report, err = work.RunNonCertifyingProofGates(ctx, report, steps, func(ctx context.Context, step work.ProofCheckStep) work.ProofCheckStep {
 		return runProofCheckStepContext(ctx, repo, step, baseRef)
 	})
+	if warning := work.PresubmitRemoteGoFallbackWarning(ctx); warning != "" {
+		report.Warnings = append(report.Warnings, warning)
+	}
+	return report, err
 }
 
 func proofCheckValidateDevelopmentOutPath(path string) error {
