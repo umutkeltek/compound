@@ -93,6 +93,9 @@ func runWorkAdvanceExecute(homePath string, store *work.Store, workID string, re
 		target = "running"
 	}
 	launchTimeout, err := executewire.ParseLaunchTimeoutFlag(valueFlag(rest, "--timeout"))
+	if err == nil && hasFlag(rest, "--timeout") && strings.TrimSpace(valueFlag(rest, "--timeout")) == "" {
+		err = fmt.Errorf("--timeout must be a non-blank duration such as 40m; omit it for the default %s", executewire.DefaultLaunchTimeout)
+	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v; no RunAttempt minted and envelope was not advanced\n", err)
 		workAdvanceExecuteExit(2)
