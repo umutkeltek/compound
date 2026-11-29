@@ -3,6 +3,7 @@ package work
 import (
 	"bytes"
 	"fmt"
+	"hash/fnv"
 	"io/fs"
 	"math/rand/v2"
 	"os"
@@ -316,11 +317,9 @@ func mcFocused(st mcState, a mcAction, sampleEvery uint64) bool {
 	if !mcStructuralGuard(guard) || sampleEvery <= 1 {
 		return true
 	}
-	h := uint64(14695981039346656037)
-	for _, c := range st.String() + "|" + a.String() {
-		h = (h ^ uint64(c)) * 1099511628211
-	}
-	return h%sampleEvery == 0
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(st.String() + "|" + a.String()))
+	return h.Sum64()%sampleEvery == 0
 }
 
 func mcAlphabet(items int) []mcAction {
