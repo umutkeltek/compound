@@ -88,6 +88,9 @@ type StandingGrantsSourceAuthorityRecord struct {
 }
 
 func ImportStandingGrants(homePath, sourcePath string, now time.Time) (StandingGrantsImportReport, error) {
+	if err := standingGrantSourceRefusal(sourcePath); err != nil {
+		return StandingGrantsImportReport{}, err
+	}
 	var report StandingGrantsImportReport
 	var importErr error
 	err := homepkg.WithAutonomyAdmissionLock(homePath, func() error {
@@ -95,6 +98,18 @@ func ImportStandingGrants(homePath, sourcePath string, now time.Time) (StandingG
 		return importErr
 	})
 	return report, err
+}
+
+func standingGrantSourceRefusal(sourcePath string) error {
+	source, _, err := loadStandingGrantSource(sourcePath)
+	if err != nil {
+		return err
+	}
+	if err := validateStandingGrantImportAuthority(source); err != nil {
+		return err
+	}
+	_, err = NormalizeStandingGrantSource(source)
+	return err
 }
 
 func importStandingGrantsLocked(homePath, sourcePath string, now time.Time) (StandingGrantsImportReport, error) {
