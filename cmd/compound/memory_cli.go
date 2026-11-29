@@ -76,6 +76,8 @@ func memoryUsage(sub string) string {
 		return "usage: compound memory search <query> [--lane L] [--k N] [--json]"
 	case "show-output":
 		return "usage: compound memory show-output <cid>  (writes the exact externalized tool-output body for sha256:<hex> to stdout)"
+	case "tree":
+		return memoryTreeUsage
 	case "render-harness-digest":
 		return "usage: compound memory render-harness-digest --harness <name> --out <absolute path> [--json]"
 	case "digest-doctor":
@@ -85,7 +87,7 @@ func memoryUsage(sub string) string {
 	case "note-use":
 		return hook.NoteUseUsage
 	default:
-		return "usage: compound memory <candidate <trace.json>|candidates --json|import-page <markdown>|import-topics <topics.json>|confirmation <candidate_id> --quote <text> --reviewed-by operator:<id>|adjudicate <id> --verdict V|recall [entity] [--as-of N] [--topic topic-slug] [--include-needs-review] [--include-evidence]|timeline <entity>|fold [--entity E] [--json]|position <entity> [--as-of N] [--topic topic-slug] [--json]|graph <seed> [--direction up|down] [--kind K]|write-plan --candidate C --target brain.md|query <text>|search <query> [--lane L]|show-output <cid>|canon [--json]|aliases <show|rebuild|expand Q>|engine-doctor <text>|engine-compare <text> [--allow-expansion]|engine-config|bakeoff <init|seed|run>|concur --claim C --content Q --lanes a,b [--threshold N] [--json]|parity-replay --fixture F --consumer orient|query [--resume-from checkpoint.json]|parity-freeze --from-journal --window-days N --control-report report.json|temperature [--rebuild]|observation [--json] [--record]|render-harness-digest --harness H --out FILE|digest-doctor --path FILE|promote-driver [--confirm] [--json]|lesson --why W --how H --by A [--skill S] [--trigger TOOL:REGEX]|lesson retire/amend/restore <claim_id> --by A|doctor>"
+		return "usage: compound memory <candidate <trace.json>|candidates --json|import-page <markdown>|import-topics <topics.json>|confirmation <candidate_id> --quote <text> --reviewed-by operator:<id>|adjudicate <id> --verdict V|recall [entity] [--as-of N] [--topic topic-slug] [--include-needs-review] [--include-evidence]|timeline <entity>|fold [--entity E] [--json]|position <entity> [--as-of N] [--topic topic-slug] [--json]|graph <seed> [--direction up|down] [--kind K]|write-plan --candidate C --target brain.md|query <text>|search <query> [--lane L]|show-output <cid>|canon [--json]|aliases <show|rebuild|expand Q>|engine-doctor <text>|engine-compare <text> [--allow-expansion]|engine-config|bakeoff <init|seed|run>|concur --claim C --content Q --lanes a,b [--threshold N] [--json]|parity-replay --fixture F --consumer orient|query [--resume-from checkpoint.json]|parity-freeze --from-journal --window-days N --control-report report.json|temperature [--rebuild]|observation [--json] [--record]|tree <build|check|find WORDS>|render-harness-digest --harness H --out FILE|digest-doctor --path FILE|promote-driver [--confirm] [--json]|lesson --why W --how H --by A [--skill S] [--trigger TOOL:REGEX]|lesson retire/amend/restore <claim_id> --by A|doctor>"
 	}
 }
 func cmdMemory(args []string) {
@@ -95,6 +97,10 @@ func cmdMemory(args []string) {
 	}
 	if args[0] == "meaning-index" {
 		cmdMemoryMeaningIndex(args[1:]) // in main.go beside cmdOrient, the brief's owner
+		return
+	}
+	if args[0] == "tree" {
+		cmdMemoryTree(args[1:])
 		return
 	}
 	if args[0] == "note-validity" || args[0] == "changes" {
@@ -1020,4 +1026,109 @@ func memoryAdjudicateEnrichHints(c mem.Candidate, claim mem.Claim) (string, stri
 	}
 	token := firstNonEmpty(claim.Entity, c.Predicate, c.Entity)
 	return hint, token
+}
+
+const memoryTreeUsage = "usage: compound memory tree build [--adopt] [--json] | tree check [--json] | tree find <words...> [--limit N] [--json]\n" +
+	"  build  write the tree over the note folders (config/memory-tree.yaml): the root file, then one page per branch; only changed files are written\n" +
+	"  check  compute the tree and exit 1 when any file would change (nothing is written)\n" +
+	"  find   rank the notes against the words and say where each one sits in the tree\n" +
+	"  --adopt  replace a hand-written root once, after a copy is kept under the tree folder's _before/"
+
+func cmdMemoryTree(args []string) {
+	if len(args) == 0 || hasUsageFlag(args) {
+		fmt.Println(memoryTreeUsage)
+		if len(args) == 0 {
+			os.Exit(2)
+		}
+		return
+	}
+	sub, rest := args[0], args[1:]
+	asJSON, adopt, limit := false, false, 10
+	var words []string
+	for i := 0; i < len(rest); i++ {
+		switch a := rest[i]; {
+		case a == "--json":
+			asJSON = true
+		case a == "--adopt" && sub == "build":
+			adopt = true
+		case a == "--limit" && sub == "find" && i+1 < len(rest):
+			n, err := strconv.Atoi(rest[i+1])
+			if err != nil || n <= 0 {
+				fmt.Fprintln(os.Stderr, memoryTreeUsage)
+				os.Exit(2)
+			}
+			limit = n
+			i++
+		case strings.HasPrefix(a, "--"):
+			fmt.Fprintln(os.Stderr, memoryTreeUsage)
+			os.Exit(2)
+		default:
+			words = append(words, a)
+		}
+	}
+	homePath, err := home.Resolve("")
+	die(err)
+	switch sub {
+	case "build", "check":
+		if len(words) > 0 {
+			fmt.Fprintln(os.Stderr, memoryTreeUsage)
+			os.Exit(2)
+		}
+		report, err := contract.BuildMemoryTree(homePath, contract.MemoryTreeOptions{Write: sub == "build", Adopt: adopt})
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "memory tree:", err)
+			os.Exit(1)
+		}
+		drift := 0
+		for _, f := range report.Files {
+			if f.Changed {
+				drift++
+			}
+		}
+		if asJSON {
+			printJSON(report)
+		} else {
+			fmt.Printf("memory tree %s: %d notes in %d branches, unsorted %d; root %d bytes; %d files written, %d unchanged",
+				sub, report.Notes, report.Branches, report.Unsorted, report.RootBytes, report.Written, report.Unchanged)
+			if sub == "check" {
+				fmt.Printf(", %d would change", drift)
+			}
+			fmt.Println()
+			for _, k := range report.Kept {
+				fmt.Println("kept:", k)
+			}
+			for _, p := range report.Problems {
+				fmt.Println("problem:", p)
+			}
+		}
+		if sub == "check" && drift > 0 {
+			os.Exit(1)
+		}
+	case "find":
+		if len(words) == 0 {
+			fmt.Fprintln(os.Stderr, memoryTreeUsage)
+			os.Exit(2)
+		}
+		hits, problems, err := contract.FindMemoryTree(homePath, strings.Join(words, " "), limit)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "memory tree:", err)
+			os.Exit(1)
+		}
+		if asJSON {
+			printJSON(map[string]any{"hits": hits, "problems": problems})
+			return
+		}
+		if len(hits) == 0 {
+			fmt.Println("no note matches")
+		}
+		for _, h := range hits {
+			fmt.Printf("%s › %s › %s (%s)\n  %s\n  %s\n", h.Branch, h.Topic, h.Title, h.Date.Format("2006-01-02"), h.Line, h.Path)
+		}
+		for _, p := range problems {
+			fmt.Println("problem:", p)
+		}
+	default:
+		fmt.Fprintln(os.Stderr, memoryTreeUsage)
+		os.Exit(2)
+	}
 }

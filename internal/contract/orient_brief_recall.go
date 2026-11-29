@@ -422,6 +422,7 @@ func readNoteDocs(dirs []string, now time.Time) ([]briefDoc, map[string]BriefNot
 // metadata:) reads user: such a note is never sent to the note picker.
 type noteHead struct {
 	title, description, body, kind string
+	branch, label                  string
 	modified                       time.Time
 	links                          []string
 	personal                       bool
@@ -456,6 +457,10 @@ func readNoteHead(path string) noteHead {
 		switch strings.TrimSpace(key) {
 		case "name":
 			out.title = value
+		case "branch":
+			out.branch = value
+		case "title":
+			out.label = value
 		case "description":
 			out.description = value
 		case "type":

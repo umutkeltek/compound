@@ -756,3 +756,30 @@ Recall was measured only by hand-written must-see sets. It now also leaves a rec
   2026-11-28, the guard would have parked 0 of the replacements since 2026-11-03 and 7 of the 23
   promotion-path replacements in the whole history. All 7 came from one curated page whose two host facts
   replaced each other in one slot.
+
+## The memory tree: one generated map over the note folders (2026-11-29)
+
+A harness that loads a note folder's index file at session start reads only its first bytes, so a hand-kept
+index has to be trimmed by whichever agent finds it full, and notes grouped by date cannot be found by topic.
+`compound memory tree build` replaces the hand-kept index with a view built from the notes themselves. The
+note files stay the record; the tree is rebuildable and never edited by hand.
+
+- **Levels.** The root (`<notes dir>/MEMORY.md` by default) lists every branch with its note count, newest
+  date and topics, then pinned notes and the newest notes, and always fits its byte cap (`root_bytes`,
+  default 12,000): newest notes and line lengths shrink first, branches never drop. Each branch has one page
+  under `<notes dir>/_tree/`, its topics newest first; a topic of more than 25 notes gets its own page and
+  the branch shows its 5 newest. The note is the leaf.
+- **Placement**, first match wins: the note's front matter `branch: Branch/Topic`, the config's `places` map,
+  the config's ordered word `rules` on the file name, the same rules on the description, else `Unsorted`
+  (counted on the root). Branch names, places, titles and rules live in the private
+  `config/memory-tree.yaml`; without that file the tree is off and nothing is written.
+- **Idempotent.** The same notes and config give the same bytes (no clock in the output); only changed files
+  are written, each through a temporary file and a rename, so builds from several accounts at once agree.
+  `compound memory tree check` exits 1 when any file would change.
+- **Nothing lost.** A root without the generated marker line is replaced only with `--adopt`, after a copy is
+  kept under `_tree/_before/`. List lines of the old root that the new one does not carry and that point to
+  no existing note are kept in `_tree/_hand-lines.md`, each once. A page no longer built is reported and left.
+- **Every harness.** Every live session start rebuilds the tree (bounded at 1.5 s; a slower build finishes in
+  the background) and prints one line naming the root, so a harness that does not load the folder still
+  finds it. `compound memory tree find <words>` ranks the notes with the brief's word ranking and prints each
+  hit's place in the tree.

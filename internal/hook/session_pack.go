@@ -124,6 +124,11 @@ func pointerHarnessAndCwd(fx Fixture) (string, string) {
 // the command that prints it in full.
 func composeSessionStart(fx Fixture, deps Deps, now time.Time) string {
 	head := onDemandPackPointer(fx) + "\n" + processPointer(fx)
+	if fx.Live && strings.TrimSpace(deps.HomePath) != "" {
+		if tree := memoryTreeAtStart(deps.HomePath, memoryTreeStartBudget); tree != "" {
+			head += "\n" + tree
+		}
+	}
 	laws := contract.TierZeroLawLineCompact(fx.Cwd)
 	lawsShort := ""
 	if laws != "" {
@@ -200,4 +205,28 @@ func joinSessionStartParts(parts ...string) string {
 		}
 	}
 	return strings.Join(kept, "\n\n")
+}
+
+const memoryTreeStartBudget = 1500 * time.Millisecond
+
+func memoryTreeAtStart(homePath string, budget time.Duration) string {
+	type built struct {
+		report contract.MemoryTreeReport
+		err    error
+	}
+	done := make(chan built, 1)
+	go func() {
+		r, err := contract.BuildMemoryTree(homePath, contract.MemoryTreeOptions{Write: true})
+		done <- built{r, err}
+	}()
+	select {
+	case b := <-done:
+		if b.err != nil || !b.report.Enabled || len(b.report.Roots) == 0 {
+			return ""
+		}
+		return fmt.Sprintf("Memory is one tree: `%s` lists %d branches (%d notes, a page per branch, newest first); `compound memory tree find <words>` says where a note sits.",
+			pointerShellWord(safeMD(b.report.Roots[0])), b.report.Branches, b.report.Notes)
+	case <-time.After(budget):
+		return ""
+	}
 }
