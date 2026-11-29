@@ -36,6 +36,10 @@ func ResultsDue(homePath string, store *mem.Store, now time.Time) ([]ResultDue, 
 	if err != nil {
 		return nil, err
 	}
+	return inventory.resultsDue(store, now)
+}
+
+func (inventory *reportInventory) resultsDue(store *mem.Store, now time.Time) ([]ResultDue, error) {
 	groups, err := inventory.authorityGroups(store)
 	if err != nil {
 		return nil, err
@@ -45,11 +49,15 @@ func ResultsDue(homePath string, store *mem.Store, now time.Time) ([]ResultDue, 
 		seen := map[string]int{}
 		var rows []ResultDue
 		for _, spelling := range group.spellings {
+			opts := DoctorOptions{Now: now}
+			if opts.Now.IsZero() {
+				opts.Now = time.Now()
+			}
 			tl, err := inventory.timeline(spelling)
 			if err != nil {
 				return nil, err
 			}
-			doctor, err := doctorForTimeline(homePath, tl, DoctorOptions{Now: now})
+			doctor, err := doctorForTimeline(inventory.home, tl, opts)
 			if err != nil {
 				return nil, err
 			}

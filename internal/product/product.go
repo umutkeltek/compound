@@ -1618,6 +1618,9 @@ func DoctorForRegisteredProduct(homePath string, store *mem.Store, productID str
 }
 
 func DoctorWithOptions(homePath, productID string, opts DoctorOptions) (DoctorReport, error) {
+	if opts.Now.IsZero() {
+		opts.Now = time.Now()
+	}
 	tl, err := LoadTimeline(homePath, productID)
 	if err != nil {
 		return DoctorReport{}, err

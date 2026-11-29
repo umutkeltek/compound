@@ -1,5 +1,7 @@
 package product
 
+import "os"
+
 type reportInventory struct {
 	home       string
 	signals    map[string][]Signal
@@ -39,4 +41,16 @@ func (inventory *reportInventory) timeline(id string) (Timeline, error) {
 		Signals:    inventory.signals[id],
 		Hypotheses: inventory.hypotheses[id],
 	})
+}
+
+func (inventory *reportInventory) sameHome(other string) bool {
+	if inventory.home == other {
+		return true
+	}
+	root, err := os.Stat(inventory.home)
+	if err != nil {
+		return false
+	}
+	otherRoot, err := os.Stat(other)
+	return err == nil && os.SameFile(root, otherRoot)
 }

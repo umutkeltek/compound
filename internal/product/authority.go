@@ -174,7 +174,7 @@ func (inventory *reportInventory) authorityGroups(store *mem.Store) ([]authority
 	}
 	sort.Strings(out)
 	var signalRows map[string]int
-	if store != nil && store.HomePath() == inventory.home {
+	if store != nil && inventory.sameHome(store.HomePath()) {
 		signalRows = inventory.signalRows
 	}
 	return foldAuthorityProducts(store, out, signalRows), nil
