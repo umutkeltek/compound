@@ -79,6 +79,10 @@ func (c *mlawCase) pick(options ...string) string {
 	return options[c.rng.IntN(len(options))]
 }
 
+func (c *mlawCase) pickInt(options ...int) int {
+	return options[c.rng.IntN(len(options))]
+}
+
 func (c *mlawCase) pickOther(current string, options ...string) string {
 	for {
 		if next := c.pick(options...); next != current {
