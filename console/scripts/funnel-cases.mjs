@@ -1,0 +1,239 @@
+import assert from "node:assert/strict";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+
+import { mapGrowthModel } from "../src/lib/growth.ts";
+import { findBannedPhrases } from "../src/lib/plain-words.ts";
+import { darkStepSource, mapFunnelBoard, percent, transitionWords } from "../src/lib/funnel.ts";
+import {
+  FULL_FUNNEL_NEEDS_NEWER_DATA,
+  FoldedApps,
+  FunnelCounts,
+  FunnelLegend,
+  LeakBoard,
+  PortfolioFunnel,
+  funnelAnswer,
+  portfolioSteps,
+  weekly,
+} from "../src/components/growth/Funnel.tsx";
+import { AppNumbers } from "../src/components/growth/AppNumbers.tsx";
+
+const text = (html) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;|&apos;/g, "'").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/\s+/g, " ").trim();
+const win = { window_start: "2030-02-12", window_end: "2030-03-13" };
+const step = (id, label, value, extra = {}) => ({ id, label, value, as_of: "2030-03-13", status: value == null ? "blind" : "measured", note: value == null ? "Nothing measures this stage today." : "", ...(value == null ? {} : win), ...extra });
+const funnel = (seen, page, dl, paid, paidNote) => [
+  step("impressions", "App Store impressions", seen),
+  step("product_page_views", "Product page views", page),
+  step("first_time_downloads", "New downloads", dl),
+  step("activation", "Activation", null),
+  step("paywall_views", "Paywall views", null, paidNote ? { note: paidNote } : {}),
+  step("purchases", "Purchases", paid),
+  step("renewals", "Renewals", null),
+];
+const kpi = (value, unit = "count", extra = {}) => ({ value, previous: value, has_data: true, latest_date: "2030-03-13", days_reported: 30, days_in_window: 30, unit, ...win, ...extra });
+const app = (id, name, f, extra = {}) => ({
+  product_id: id,
+  name,
+  aliases: [],
+  freshness: { latest_date: "2030-03-13", stale: false, sources: [{ source: "app_store_connect", latest_date: "2030-03-13", days_since: 1, stale: false }] },
+  kpis: { proceeds_usd: kpi(812.4, "usd"), units: kpi(f[2].value ?? 0) },
+  series: {},
+  funnel: f,
+  ...extra,
+});
+const t = (id, from, to, n_from, n_to, extra = {}) => ({
+  id, from, to, rate: n_to / n_from, previous_rate: null, middle: null, n_from, n_to, judgeable: n_from >= 30 && n_to >= 3, tone: "neutral", ...extra,
+});
+
+const board = {
+  ...win,
+  middle: { seen_page: 0.04, page_download: 0.48, download_paid: 0.07 },
+  apps: [
+    {
+      product_id: "product:pocket-log", name: "Pocket Log", model: "one_time",
+      transitions: [
+        t("seen_page", "impressions", "product_page_views", 12000, 790, { previous_rate: 0.069, middle: 0.04, tone: "good" }),
+        t("page_download", "product_page_views", "first_time_downloads", 790, 450, { previous_rate: 0.5, middle: 0.48, tone: "good" }),
+        t("download_paid", "first_time_downloads", "purchases", 450, 36, { previous_rate: 0.11, middle: 0.07, tone: "bad" }),
+      ],
+      biggest_leak: { transition_id: "download_paid", kind: "fell", sentence: "8 of every 100 downloaders paid, down from 11." },
+      worth: { usd_month: 214.6, downloads_month: null, basis: "own_previous" },
+    },
+    {
+      product_id: "product:tide-chart", name: "Tide Chart", model: "free",
+      transitions: [
+        t("seen_page", "impressions", "product_page_views", 1300, 150, { middle: 0.04, tone: "good" }),
+        t("page_download", "product_page_views", "first_time_downloads", 150, 22, { middle: 0.48, tone: "bad" }),
+      ],
+      biggest_leak: { transition_id: "page_download", kind: "below_middle", sentence: "The page loses most of its visitors." },
+      worth: { usd_month: null, downloads_month: 48, basis: "middle" },
+    },
+    {
+      product_id: "product:quiet-lamp", name: "Quiet Lamp", model: "monthly",
+      transitions: [
+        t("seen_page", "impressions", "product_page_views", 700, 20, { middle: 0.04, tone: "bad" }),
+        t("page_download", "product_page_views", "first_time_downloads", 20, 18, { middle: 0.48 }),
+        t("download_paid", "first_time_downloads", "purchases", 18, 1, { middle: 0.07 }),
+      ],
+      biggest_leak: { transition_id: "seen_page", kind: "below_middle", sentence: "Few people tap the card in search." },
+      worth: { usd_month: null, downloads_month: 5, basis: "middle" },
+    },
+  ],
+  all: {
+    product_id: "", name: "All apps", model: "", app_count: 5, biggest_leak: null, worth: null,
+    transitions: [
+      t("seen_page", "impressions", "product_page_views", 14300, 965),
+      t("page_download", "product_page_views", "first_time_downloads", 965, 492),
+      t("download_paid", "first_time_downloads", "purchases", 492, 37),
+    ],
+  },
+  too_few: ["product:small-step"],
+  free_by_design: ["product:tide-chart", "product:open-meter"],
+};
+
+const apps = [
+  app("product:pocket-log", "Pocket Log", funnel(12000, 790, 450, 36, "Stays dark: this app promises no tracking."), {
+    kpis: { proceeds_usd: kpi(812.4, "usd"), units: kpi(450), ad_cpa_usd: kpi(1.2, "usd"), ad_conversions: kpi(98), ad_spend_usd: kpi(117.6, "usd") },
+    series: { ad_spend_usd: [{ date: "2030-03-12", value: 4 }] },
+  }),
+  app("product:tide-chart", "Tide Chart", funnel(1300, 150, 22, null)),
+  app("product:quiet-lamp", "Quiet Lamp", funnel(700, 20, 18, 1)),
+  app("product:small-step", "Small Step", funnel(90, 4, 2, null)),
+  app("product:open-meter", "Open Meter", funnel(800, 40, 30, null)),
+];
+const payload = { schema_version: "compound.product_growth.v0.2", generated_at: "2030-03-14T00:00:00Z", portfolio: { totals: { proceeds_usd: kpi(900, "usd") } }, apps };
+const withBoard = mapGrowthModel({ ...payload, funnel_board: board });
+const without = mapGrowthModel(payload);
+const visible = [];
+const seeAll = (html) => {
+  const words = text(html);
+  visible.push(words);
+  return words;
+};
+
+{
+  assert.equal(without.funnelBoard, null, "an older binary has no board");
+  assert.equal(mapFunnelBoard("nope"), null);
+  assert.equal(mapFunnelBoard([]), null);
+  const b = withBoard.funnelBoard;
+  assert.ok(b, "the board is read");
+  assert.equal(b.apps.length, 3);
+  assert.equal(b.all.appCount, 5);
+  assert.equal(b.apps[0].transitions[2].previousRate, 0.11);
+  assert.equal(b.apps[0].biggestLeak.kind, "fell");
+  assert.equal(b.apps[1].worth.usdMonth, null);
+  assert.equal(b.apps[1].worth.downloadsMonth, 48);
+  assert.deepEqual(b.freeByDesign, ["product:tide-chart", "product:open-meter"]);
+  const odd = mapFunnelBoard({ apps: [{ product_id: "product:x", transitions: [{ id: "a" }, { id: "b", from: "impressions", to: "purchases", tone: "loud" }] }] });
+  assert.equal(odd.apps[0].transitions.length, 1, "a transition without both ends is dropped");
+  assert.equal(odd.apps[0].transitions[0].tone, "neutral", "an unknown tone reads as neutral, never as good or bad");
+  assert.equal(odd.apps[0].transitions[0].rate, null, "a missing rate stays unknown, never zero");
+}
+
+console.log("funnel cases ok: funnel_board maps, unknown stays unknown, absent board is null");
+
+{
+  const b = withBoard.funnelBoard;
+  const answer = funnelAnswer(b, withBoard.apps);
+  visible.push(answer);
+  assert.ok(answer.startsWith("From Feb 12 to Mar 13, 14,300 people saw one of your 5 apps in the App Store."), answer);
+  assert.ok(answer.includes("492 downloaded and 37 paid."), answer);
+  assert.ok(answer.includes("The leak that costs the most is in Pocket Log. 8 of every 100 downloaders paid, down from 11."), answer);
+  assert.ok(answer.includes("Fixing it is worth about $215 a month, at its own earlier rate."), answer);
+
+  const flow = seeAll(renderToStaticMarkup(createElement(PortfolioFunnel, { board: b, apps: withBoard.apps })));
+  for (const want of ["Saw it", "14,300", "Opened page", "965", "Downloaded", "492", "Paid", "37", "6.7% opened the page", "51.0% downloaded", "7.5% of downloaders paid"]) {
+    assert.ok(flow.includes(want), `all-apps funnel shows ${want}: ${flow}`);
+  }
+  const steps = portfolioSteps(b.all, withBoard.apps, new Set(b.apps.map((a) => a.productId)));
+  assert.deepEqual(steps.map((s) => s.name), ["Saw it", "Opened page", "Downloaded", "Got started · Reached the paywall", "Paid"], "dark steps between measured steps fold into one dashed column; none after the last measured step");
+  assert.equal(steps[3].value, null, "a dark step has no number");
+  const flowHtml = renderToStaticMarkup(createElement(PortfolioFunnel, { board: b, apps: withBoard.apps }));
+  assert.ok(flowHtml.includes("border-dashed") && flowHtml.includes("data-dark-step"), "the dark step is drawn dashed");
+
+  const boardHtml = renderToStaticMarkup(createElement(LeakBoard, { board: b, apps: withBoard.apps }));
+  const words = seeAll(boardHtml);
+  assert.ok(words.indexOf("Pocket Log") < words.indexOf("Tide Chart") && words.indexOf("Tide Chart") < words.indexOf("Quiet Lamp"), "apps keep the board's ranking");
+  for (const want of ["One-time purchase", "Monthly plan", "Buying fell", "Store page", "Store card", "≈ $215", "+48", "downloads a month", "was 11.0%", "no paid step", "too few to judge"]) {
+    assert.ok(words.includes(want), `leak board shows ${want}`);
+  }
+  assert.ok(boardHtml.includes("text-crit") && boardHtml.includes("text-good"), "the leak is red and above-middle steps are green");
+  assert.ok(!/\b0\.0%/.test(words), "no step reads as zero");
+  assert.ok(!/product:|seen_page|page_download|download_paid|one_time|below_middle/.test(words), `no internal ids in the board: ${words}`);
+
+  const legend = seeAll(renderToStaticMarkup(createElement(FunnelLegend)));
+  assert.ok(legend.includes("above your apps' middle") && legend.includes("not measured yet"), legend);
+  const folded = seeAll(renderToStaticMarkup(createElement(FoldedApps, { board: b, apps: withBoard.apps })));
+  assert.equal(folded, "Too few visits to judge yet: Small Step. Their first job is getting seen. Free by design: Open Meter, so its funnel ends at the download.", "too few and free by design fold into one line; an app on the board is not repeated");
+}
+
+console.log("funnel cases ok: the tab answers in one sentence, draws all apps and ranks the leaks from the board");
+
+{
+  const app = withBoard.apps[0];
+  const html = renderToStaticMarkup(createElement(AppNumbers, { app, board: withBoard.funnelBoard }));
+  const words = seeAll(html);
+  assert.ok(words.includes("Pocket Log, step by step"), words);
+  assert.ok(words.includes("Feb 12 – Mar 13, compared with the 30 days before."), "the funnel names its days");
+  assert.ok(words.includes("6.6% of viewers opened the page") && words.includes("was 6.9% · your apps' middle 4.0%"), words);
+  assert.ok(words.includes("↓ 8.0% of downloaders paid"), "the leaking step is marked down");
+  assert.ok(html.includes("data-step-by-step") && !html.includes("data-funnel-period"), "the step-by-step funnel replaces the old strip");
+  const dark = (html.match(/data-dark-step/g) ?? []).length;
+  assert.equal(dark, 3, "three dark steps, each dashed");
+  assert.ok(words.includes("Only a count inside the app would light this."), "a dark step names what would light it");
+  assert.ok(words.includes("Stays dark: this app promises no tracking."), "a specific note from the data is shown as written");
+  assert.ok(words.includes("Apple's subscription event report would light this."), words);
+  assert.ok(!/Got started \d|Reached the paywall \d|Renewed \d/.test(words), "a dark step never shows a number");
+  assert.ok(words.includes("Biggest drop") && words.includes("Buying fell") && words.includes("11.0%") && words.includes("36 of 450"), words);
+  assert.ok(words.includes("Fixing it is worth about $215 a month, at its own earlier rate."), words);
+  assert.ok(words.includes("Ads next to sales") && words.includes("Cost per install") && words.includes("from 450 new downloads"), "the ads card shows when ads and sales both have numbers");
+  assert.ok(!html.includes("data-volume-card"), "the views-and-downloads card stays hidden without a daily views series");
+
+  const free = renderToStaticMarkup(createElement(AppNumbers, { app: withBoard.apps[3], board: withBoard.funnelBoard }));
+  const freeWords = seeAll(free);
+  assert.ok(freeWords.includes("Too few visits to judge the share between steps yet."), freeWords);
+  assert.ok(!free.includes("data-biggest-drop") && !free.includes("data-ads-sales-card"), "no leak card and no ads card without the data");
+
+  assert.equal(darkStepSource({ id: "activation", note: "Nothing measures this stage today." }), "Only a count inside the app would light this.");
+  assert.equal(darkStepSource({ id: "mystery_step", note: "" }), "Nothing measures this step yet.");
+  assert.equal(percent(null), "—");
+  assert.equal(transitionWords({ from: "first_time_downloads", to: "purchases", rate: 0.083 }), "8.3% of downloaders paid");
+
+  const daily = Array.from({ length: 70 }, (_, i) => ({ date: new Date(Date.UTC(2030, 0, 3 + i)).toISOString().slice(0, 10), value: i === 20 ? null : 10 }));
+  const weeks = weekly(daily, "2030-03-13", 10);
+  assert.equal(weeks.length, 10);
+  assert.equal(weeks[9].value, 70);
+  assert.equal(weekly([], "2030-03-13", 3).every((w) => w.value === null), true, "a week with no data is a gap, never zero");
+  const volumeApp = mapGrowthModel({ ...payload, apps: [{ ...apps[0], series: { impressions: daily.map((p) => ({ ...p, value: 100 })), units: daily } }], funnel_board: board }).apps[0];
+  const volume = seeAll(renderToStaticMarkup(createElement(AppNumbers, { app: volumeApp, board: withBoard.funnelBoard })));
+  assert.ok(volume.includes("Views and downloads, week by week") && volume.includes("Store views went from 700 to 700 a week"), volume);
+}
+
+console.log("funnel cases ok: the app page shows each step, the share moving on, dashed dark steps and the biggest drop");
+
+{
+  const html = renderToStaticMarkup(createElement(AppNumbers, { app: without.apps[0], board: without.funnelBoard }));
+  const words = seeAll(html);
+  assert.ok(words.includes(FULL_FUNNEL_NEEDS_NEWER_DATA), words);
+  assert.ok(html.includes("data-funnel-fallback") && !html.includes("data-step-by-step"), "the old funnel strip stays");
+  assert.ok(words.includes("12,000") && words.includes("450"), "today's counts still show");
+  const counts = renderToStaticMarkup(createElement(FunnelCounts, { apps: without.apps }));
+  const countWords = seeAll(counts);
+  assert.ok(countWords.includes("Pocket Log") && countWords.includes("Saw it") && countWords.includes("12,000"), countWords);
+  assert.ok(counts.includes("data-dark-step") && !/>0</.test(counts), "blind steps are dashed, never 0");
+  const noAll = { ...withBoard.funnelBoard, all: null };
+  const noAllWords = seeAll(renderToStaticMarkup(createElement(PortfolioFunnel, { board: noAll, apps: withBoard.apps })));
+  assert.ok(noAllWords.includes("The all-apps funnel needs the newer growth data."), noAllWords);
+  const noAllAnswer = funnelAnswer(noAll, withBoard.apps);
+  assert.ok(noAllAnswer.startsWith("The leak that costs the most is in Pocket Log."), noAllAnswer);
+}
+
+console.log("funnel cases ok: without funnel_board the page keeps today's funnel and says the full one needs newer data");
+
+{
+  const all = visible.join(" \n ");
+  assert.deepEqual(findBannedPhrases(all), [], "no banned phrase on the funnel views");
+  assert.ok(!/\bCPA\b|conversion rate|cohort|transition/i.test(all), "no internal or analyst words");
+}
+
+console.log("funnel cases ok: no banned phrases, no internal words");

@@ -97,6 +97,13 @@ export const NAV_SECTIONS: readonly NavSection[] = [
         keywords: ["overview", "portfolio", "revenue", "proceeds", "downloads", "money"],
       },
       {
+        label: "Funnel",
+        href: "/apps/funnel",
+        description: "Where people leave on the way from seeing an app to paying, and what fixing it is worth.",
+        nextAction: null,
+        keywords: ["funnel", "conversion", "leak", "where people leave", "drop off", "paywall", "store page"],
+      },
+      {
         label: "Growth gaps",
         href: "/growth",
         description: "Find what limits growth and where better evidence would help.",

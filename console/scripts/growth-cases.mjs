@@ -152,3 +152,4 @@ console.log("growth cases ok: v0.2 maps, folded moves keep every area, profile s
 
 // One app's page: its work, numbers, results and ads (scripts/app-page-cases.mjs).
 await import("./app-page-cases.mjs");
+await import("./funnel-cases.mjs");

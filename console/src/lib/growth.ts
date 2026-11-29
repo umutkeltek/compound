@@ -1,4 +1,5 @@
 import { runProjection, type ProjectionStatus } from "@/lib/compound";
+import { mapFunnelBoard, type FunnelBoard } from "@/lib/funnel";
 
 /*
  * App growth intelligence — read model for `compound product growth --json`
@@ -24,7 +25,7 @@ export type KpiKey =
   | "iap_units"
   | "updates"
   | "redownloads";
-export type SeriesKey = "proceeds_usd" | "units" | "web_clicks" | "ad_spend_usd" | "ad_conversions";
+export type SeriesKey = "proceeds_usd" | "units" | "web_clicks" | "ad_spend_usd" | "ad_conversions" | "impressions" | "product_page_views";
 
 export type Kpi = {
   value: number | null;
@@ -212,6 +213,7 @@ export type GrowthModel = {
     allocation: Allocation[];
   };
   apps: GrowthApp[];
+  funnelBoard: FunnelBoard | null;
 };
 
 export type GrowthRead = {
@@ -454,6 +456,7 @@ export function mapGrowthModel(j: unknown): GrowthModel | null {
       }),
     },
     apps: list(o.apps).map(mapApp),
+    funnelBoard: mapFunnelBoard(o.funnel_board),
   };
 }
 

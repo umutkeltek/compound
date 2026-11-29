@@ -623,6 +623,22 @@ matrix and the pale red fill above.
   text. A profile dimension that is not on file is a dashed "Not on file" chip, and the page says
   once what filling it in would change ("5 areas cannot be judged until the objective is on file").
 
+### 11.1.1 Funnel (2026-11-29)
+
+`/apps/funnel` (tab "Funnel") asks "Where do people leave?" and answers in one sentence built from
+`funnel_board` in `compound product growth --json`: how many people saw an app, downloaded and paid,
+the costliest leak in the data's own words, and what fixing it is worth. Below: all apps as one
+funnel (log-scaled bars, the share moving between steps), then the leak board (apps in the data's
+order, each step's share against "your apps' middle" with a tick, the leak in red, above-middle in
+green), one legend, and one folded line for apps with too few visits and apps free by design. On an
+app page the step-by-step funnel replaces the strip: log-scaled bars, the share moving on with the
+previous window and the middle, dark steps dashed with the data's note on what would light them,
+and a "Biggest drop" card. A weekly views-and-downloads card shows only with a daily views series,
+and an ads-next-to-sales card only when both have numbers. The console computes no rate; a step
+with no source is "not measured", never 0. Without `funnel_board` (an older binary) both views keep
+today's counts and say once that the full funnel needs the newer data (`lib/funnel.ts`,
+`components/growth/Funnel.tsx`, `scripts/funnel-cases.mjs`).
+
 ### 11.2 The four main pages answer one question each (2026-11-13)
 
 Today, Work, Decide and Live open with their question as the page title and the answer right under
@@ -767,8 +783,8 @@ exercise these seams, including cold page reads and stale or partial authority.
   task and starts nothing. Never claim that operator mode enables browser writes,
   that unavailable actions are queued for repair, or that Park/Dismiss works
   without checking its actual authority.
-- Tab names are words he would say out loud: All decisions, All apps, Growth
-  gaps, Results, Ads, Working now, All agents, Waiting on each other, Memory,
+- Tab names are words he would say out loud: All decisions, All apps, Funnel,
+  Growth gaps, Results, Ads, Working now, All agents, Waiting on each other, Memory,
   Rules, Sources, Models and cost. Earlier names (Decide, Portfolio, Live,
   Coordination, Routing, Map, Views) are aliases so `PageHeader name=` callers
   keep working; they are not shown. Supporting copy explains consequences and
