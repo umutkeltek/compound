@@ -18,6 +18,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"compound/internal/home"
 )
 
 // ApplyAuthorityRef names the apply registry for evidence refs.
@@ -256,6 +258,7 @@ func BuildApplyPlan(req ApplyRequest) (ApplyPlan, error) {
 			TrashPath:  trash,
 			Bytes:      c.bytes,
 			MTime:      c.mtime.UTC().Format(time.RFC3339),
+			sourceInfo: c.info,
 		}
 		plan.Steps = append(plan.Steps, step)
 		running += c.bytes
@@ -279,6 +282,7 @@ type applyCandidate struct {
 	rel       string
 	bytes     int64
 	mtime     time.Time
+	info      fs.FileInfo
 }
 
 // scanClass walks one class root under home and returns eligible regular
@@ -336,6 +340,7 @@ func scanClass(home string, class ApplyClass, ageFloor time.Duration, now time.T
 			rel:       rel,
 			bytes:     info.Size(),
 			mtime:     info.ModTime(),
+			info:      info,
 		})
 		return nil
 	})
@@ -388,7 +393,7 @@ func ExecuteApplyPlan(plan ApplyPlan, now time.Time) (ApplyPlan, error) {
 		if wErr := journal.writeLine(intentLine); wErr != nil {
 			return plan, fmt.Errorf("apply step %s: durable intent receipt: %w", step.SourcePath, wErr)
 		}
-		if err := moveToTrash(step.SourcePath, step.TrashPath); err != nil {
+		if err := moveToTrash(step); err != nil {
 			rec.Phase = applyPhaseFailed
 			if failedLine, mErr := json.Marshal(rec); mErr == nil {
 				_ = journal.writeLine(failedLine)
@@ -421,20 +426,41 @@ func ExecuteApplyPlan(plan ApplyPlan, now time.Time) (ApplyPlan, error) {
 // moveToTrash creates the trash leaf and atomically renames the source into
 // it. Atomic only within one filesystem: the apply verb guarantees both
 // sides live under COMPOUND_HOME so the rename is atomic in practice.
-func moveToTrash(source, trash string) error {
-	if err := os.MkdirAll(filepath.Dir(trash), 0o755); err != nil {
+var moveRetentionFile = home.RenameNoReplace
+
+func moveToTrash(step ApplyStep) error {
+	if err := os.MkdirAll(filepath.Dir(step.TrashPath), 0o755); err != nil {
 		return err
 	}
-	if err := os.Rename(source, trash); err != nil {
-		// If the target already exists (a previous partial apply), the
-		// rename fails with EEXIST. Surface a useful error rather than the
-		// raw errno.
+	current, err := os.Lstat(step.SourcePath)
+	if err != nil {
+		return err
+	}
+	if !sameRetentionSource(step.sourceInfo, current) {
+		return fmt.Errorf("retention source changed since planning: %s", step.SourcePath)
+	}
+	if err := moveRetentionFile(step.SourcePath, step.TrashPath); err != nil {
 		if os.IsExist(err) {
-			return fmt.Errorf("trash target already exists: %s", trash)
+			return fmt.Errorf("trash target already exists: %s", step.TrashPath)
 		}
 		return err
 	}
+	moved, err := os.Lstat(step.TrashPath)
+	if err != nil {
+		return fmt.Errorf("cannot verify moved retention source at %s; reconciliation required: %w", step.TrashPath, err)
+	}
+	if !sameRetentionSource(step.sourceInfo, moved) {
+		if err := moveRetentionFile(step.TrashPath, step.SourcePath); err != nil {
+			return fmt.Errorf("retention source changed during move; reconciliation required for %s and %s: %w", step.SourcePath, step.TrashPath, err)
+		}
+		return fmt.Errorf("retention source changed during move; restored replacement to %s", step.SourcePath)
+	}
 	return nil
+}
+
+func sameRetentionSource(expected, current fs.FileInfo) bool {
+	return expected != nil && current.Mode().IsRegular() && os.SameFile(expected, current) &&
+		current.Size() == expected.Size() && current.ModTime().Equal(expected.ModTime())
 }
 
 // EmptyTrashRequest is the operator's empty-trash request, normalized.

@@ -9,6 +9,9 @@ import (
 )
 
 func restoreRenameNoReplace(parent *os.File, from, to string) error {
-	fd := int(parent.Fd())
-	return unix.Renameat2(fd, from, fd, to, unix.RENAME_NOREPLACE)
+	return renameNoReplace(parent, from, parent, to)
+}
+
+func renameNoReplace(fromDir *os.File, from string, toDir *os.File, to string) error {
+	return unix.Renameat2(int(fromDir.Fd()), from, int(toDir.Fd()), to, unix.RENAME_NOREPLACE)
 }

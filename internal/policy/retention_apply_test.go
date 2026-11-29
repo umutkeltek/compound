@@ -740,3 +740,111 @@ func TestApplyJournalsIntentBeforeMutation(t *testing.T) {
 		t.Fatalf("reader returned %+v, want exactly one committed row", read)
 	}
 }
+
+func TestApplyRefusesOccupiedTrashAndChangedSource(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want string
+	}{
+		{name: "occupied trash", want: "trash target already exists"},
+		{name: "changed source", want: "retention source changed since planning"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home, _ := seedApplyHome(t)
+			plan, err := BuildApplyPlan(ApplyRequest{
+				Home: home, ClassIDs: []string{"tool-output"},
+				OlderThan: 14 * 24 * time.Hour, Now: fixedNow,
+			})
+			if err != nil || len(plan.Steps) != 1 {
+				t.Fatalf("plan = %+v, %v", plan, err)
+			}
+			step := plan.Steps[0]
+			sourceBefore, err := os.ReadFile(step.SourcePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.name == "occupied trash" {
+				if err := os.MkdirAll(filepath.Dir(step.TrashPath), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(step.TrashPath, []byte("older recoverable body"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := os.Rename(step.SourcePath, filepath.Join(home, "retained-old-source")); err != nil {
+					t.Fatal(err)
+				}
+				sourceBefore = []byte("replacement at the original pathname")
+				if err := os.WriteFile(step.SourcePath, sourceBefore, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			result, err := ExecuteApplyPlan(plan, fixedNow)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || result.AppliedCount != 0 {
+				t.Fatalf("unsafe apply = %+v, %v", result, err)
+			}
+			got, err := os.ReadFile(step.SourcePath)
+			if err != nil || string(got) != string(sourceBefore) {
+				t.Fatalf("source changed: %q, %v", got, err)
+			}
+			body, err := os.ReadFile(step.TrashPath)
+			if tc.name == "occupied trash" {
+				if err != nil || string(body) != "older recoverable body" {
+					t.Fatalf("existing trash was replaced: %q, %v", body, err)
+				}
+			} else if !os.IsNotExist(err) {
+				t.Fatalf("stale source was published in trash: %q, %v", body, err)
+			}
+		})
+	}
+}
+
+func TestApplyDetectsReplacementBetweenSourceCheckAndRename(t *testing.T) {
+	for _, blockedRestore := range []bool{false, true} {
+		t.Run(map[bool]string{false: "restore", true: "reconcile"}[blockedRestore], func(t *testing.T) {
+			home, _ := seedApplyHome(t)
+			plan, err := BuildApplyPlan(ApplyRequest{
+				Home: home, ClassIDs: []string{"tool-output"},
+				OlderThan: 14 * 24 * time.Hour, Now: fixedNow,
+			})
+			if err != nil || len(plan.Steps) != 1 {
+				t.Fatalf("plan = %+v, %v", plan, err)
+			}
+			step := plan.Steps[0]
+			original := moveRetentionFile
+			t.Cleanup(func() { moveRetentionFile = original })
+			moveRetentionFile = func(from, to string) error {
+				if from != step.SourcePath {
+					return original(from, to)
+				}
+				if err := os.Rename(from, filepath.Join(home, "retained-original")); err != nil {
+					return err
+				}
+				if err := os.WriteFile(from, []byte("replacement"), 0o600); err != nil {
+					return err
+				}
+				if err := original(from, to); err != nil {
+					return err
+				}
+				if blockedRestore {
+					return os.WriteFile(from, []byte("later replacement"), 0o600)
+				}
+				return nil
+			}
+			got, err := ExecuteApplyPlan(plan, fixedNow)
+			if err == nil || !strings.Contains(err.Error(), "changed during move") || got.AppliedCount != 0 {
+				t.Fatalf("replacement was falsely receipted: %+v, %v", got, err)
+			}
+			source, sourceErr := os.ReadFile(step.SourcePath)
+			trash, trashErr := os.ReadFile(step.TrashPath)
+			if blockedRestore {
+				if !strings.Contains(err.Error(), "reconciliation required") || sourceErr != nil ||
+					string(source) != "later replacement" || trashErr != nil || string(trash) != "replacement" {
+					t.Fatalf("conflicting source restore lost evidence: %q %v, %q %v, %v", source, sourceErr, trash, trashErr, err)
+				}
+			} else if sourceErr != nil || string(source) != "replacement" || !os.IsNotExist(trashErr) {
+				t.Fatalf("replacement was not restored: %q %v, %q %v", source, sourceErr, trash, trashErr)
+			}
+		})
+	}
+}

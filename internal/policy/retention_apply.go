@@ -14,6 +14,7 @@ package policy
 
 import (
 	"fmt"
+	"io/fs"
 	"sort"
 	"strings"
 	"time"
@@ -171,6 +172,7 @@ type ApplyStep struct {
 	TrashPath  string `json:"trash_path"`
 	Bytes      int64  `json:"bytes"`
 	MTime      string `json:"mtime"`
+	sourceInfo fs.FileInfo
 }
 
 // ApplyClassConflictError is returned when the operator's --class list

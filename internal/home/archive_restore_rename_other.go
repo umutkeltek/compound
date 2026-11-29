@@ -8,6 +8,10 @@ import (
 	"runtime"
 )
 
-func restoreRenameNoReplace(*os.File, string, string) error {
-	return fmt.Errorf("atomic no-replace restore publication is unsupported on %s", runtime.GOOS)
+func restoreRenameNoReplace(parent *os.File, from, to string) error {
+	return renameNoReplace(parent, from, parent, to)
+}
+
+func renameNoReplace(*os.File, string, *os.File, string) error {
+	return fmt.Errorf("atomic no-replace publication is unsupported on %s", runtime.GOOS)
 }
