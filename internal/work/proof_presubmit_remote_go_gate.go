@@ -26,7 +26,7 @@ type PresubmitRemoteEvidence struct {
 	TarBytes    int64  `json:"tar_bytes"`
 }
 
-//go:embed presubmit_remote_go.sh
+//go:embed proof_presubmit_remote_go.sh
 var presubmitRemoteGoScript string
 
 var (
