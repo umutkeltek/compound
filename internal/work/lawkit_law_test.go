@@ -1,6 +1,7 @@
 package work
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"hash/fnv"
@@ -11,6 +12,7 @@ import (
 	"reflect"
 	"sort"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -243,4 +245,53 @@ func (c *lawCase) mutateLeaf(leaf lawLeaf) {
 		}
 		v.Set(reflect.Append(v, extra))
 	}
+}
+
+func lawTreeBytes(t *testing.T, root string) map[string][]byte {
+	t.Helper()
+	out := map[string][]byte{}
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, relErr := filepath.Rel(root, path)
+		if relErr != nil {
+			return relErr
+		}
+		if d.IsDir() {
+			out[rel+"/"] = nil
+			return nil
+		}
+		data, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return readErr
+		}
+		out[rel] = data
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("snapshot tree %s: %v", root, err)
+	}
+	return out
+}
+
+func lawNonAppendChanges(before, after map[string][]byte, appendOnlyPrefix string) []string {
+	var diff []string
+	for path, data := range before {
+		other, ok := after[path]
+		switch {
+		case !ok:
+			diff = append(diff, "removed "+path)
+		case strings.HasPrefix(path, appendOnlyPrefix) && bytes.HasPrefix(other, data):
+		case !bytes.Equal(other, data):
+			diff = append(diff, "changed "+path)
+		}
+	}
+	for path := range after {
+		if _, ok := before[path]; !ok && !strings.HasPrefix(path, appendOnlyPrefix) {
+			diff = append(diff, "added "+path)
+		}
+	}
+	sort.Strings(diff)
+	return diff
 }
