@@ -350,14 +350,14 @@ func productEntitiesForClaim(fence productRecallFence, claim mem.Claim) (map[str
 		add(alias, false)
 	}
 	for _, topicRef := range claim.TopicRefs {
-		add(topicRef, strings.HasPrefix(strings.ToLower(strings.TrimSpace(topicRef)), "product:"))
+		add(topicRef, false)
 	}
 	for key, value := range claim.Qualifiers {
 		switch productFieldKey(key) {
 		case "product", "productid", "productref", "scopeproduct":
 			add(value, true)
 		case "domain", "domains", "topic", "scope", "scopes":
-			add(value, strings.HasPrefix(strings.ToLower(strings.TrimSpace(value)), "product:"))
+			add(value, false)
 		}
 	}
 	switch productFieldKey(claim.Predicate) {
