@@ -1928,6 +1928,9 @@ func parseHookArgs(args []string) (hookCommandArgs, error) {
 			parsed.ParityLogDir = args[i]
 			continue
 		}
+		if strings.HasPrefix(arg, "-") {
+			return parsed, fmt.Errorf("unknown hook argument %s\n%s", arg, hookUsage)
+		}
 		if parsed.FixturePath != "" {
 			return parsed, fmt.Errorf(hookUsage)
 		}
