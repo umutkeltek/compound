@@ -61,6 +61,10 @@ func latentTaxUsage() string {
 }
 
 func runLatentTaxValidate(args []string, stdout, stderr io.Writer) int {
+	if err := (commandFlags{"--task-set PATH", "--arms PATH", "--falsifiers PATH"}).validate("latent-tax validate", args); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
 	taskSetPath := flagValue(args, "--task-set")
 	armsPath := flagValue(args, "--arms")
 	if strings.TrimSpace(taskSetPath) == "" || strings.TrimSpace(armsPath) == "" {
@@ -100,6 +104,10 @@ func runLatentTaxValidate(args []string, stdout, stderr io.Writer) int {
 }
 
 func runLatentTaxPlan(args []string, stdout, stderr io.Writer) int {
+	if err := (commandFlags{"--task-set PATH", "--arms PATH", "--home DIR", "--out PATH", "--json"}).validate("latent-tax plan", args); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
 	taskSetPath := flagValue(args, "--task-set")
 	armsPath := flagValue(args, "--arms")
 	if strings.TrimSpace(taskSetPath) == "" || strings.TrimSpace(armsPath) == "" {
@@ -150,6 +158,10 @@ func runLatentTaxPlan(args []string, stdout, stderr io.Writer) int {
 }
 
 func runLatentTaxReport(args []string, stdout, stderr io.Writer) int {
+	if err := (commandFlags{"--run-index PATH", "--task-set PATH", "--arms PATH", "--falsifiers PATH", "--home DIR", "--out PATH", "--json"}).validate("latent-tax report", args); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
 	runIndexPath := flagValue(args, "--run-index")
 	if strings.TrimSpace(runIndexPath) == "" {
 		fmt.Fprintln(stderr, "usage: compound latent-tax report --run-index <file> [--task-set <file>] [--arms <file>] [--falsifiers <file>] [--home <dir>] [--out <file>] [--json]")
