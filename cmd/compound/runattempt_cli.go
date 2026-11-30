@@ -43,6 +43,7 @@ func cmdRunAttempt(args []string) {
 	default:
 		fmt.Fprintf(os.Stderr, "unknown run-attempt subcommand: %s\n\n", args[0])
 		printRunAttemptUsage()
+		os.Exit(2)
 	}
 }
 
