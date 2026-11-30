@@ -161,7 +161,7 @@ func cmdMemory(args []string) {
 		if hasFlag(rest, "--pending") {
 			flags = append(flags, "--pending", "--limit N", "--scan-limit N", "--after CURSOR", "--yes", "--dry-run")
 		} else {
-			flags = append(flags, "--undo", "--judge", "--judges-ref PATH", "--confirmation-ref REF", "--by ACTOR", "--reason TEXT")
+			flags = append(flags, "--undo", "--judge", "--judges-ref PATH", "--confirmation-ref REF", "--by ACTOR", "--reason TEXT", "--basis BASIS")
 		}
 	case "recall":
 		flags = commandFlags{"--as-of SEQ", "--topic SLUG", "--include-retired", "--include-needs-review", "--include-evidence", "--json"}
