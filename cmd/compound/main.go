@@ -5715,6 +5715,7 @@ func projectionUsage() string {
 }
 
 func cmdProjectionDashboardReadModel(args []string) {
+	commandFlags{"--max-age-hours N", "--writeback", "--source-observe", "--record-context", "--repo-kind KIND"}.require("projection dashboard-read-model", args)
 	if len(args) < 1 {
 		fmt.Fprintln(os.Stderr, "usage: compound projection dashboard-read-model <read-model.json> [--max-age-hours N] [--writeback] [--source-observe] [--record-context --repo-kind K]")
 		os.Exit(2)
@@ -5841,6 +5842,7 @@ func cmdProjection(args []string) {
 		fmt.Fprintln(os.Stderr, projectionUsage())
 		os.Exit(2)
 	}
+	commandFlags{"--writeback", "--source-observe", "--record-context", "--repo-kind KIND"}.require("projection doctor", args[1:])
 	if len(args) < 2 {
 		fmt.Fprintln(os.Stderr, "usage: compound projection doctor <freshness.yaml> [--writeback] [--source-observe] [--record-context --repo-kind K]")
 		os.Exit(2)
