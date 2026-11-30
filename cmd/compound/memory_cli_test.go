@@ -284,6 +284,22 @@ func TestMemoryAdjudicateAgentDemotesButCannotPromote(t *testing.T) {
 	if item := listed(); item.AdjudicatedBy != agent || item.AdjudicationProvenance != mem.AdjudicationProvenanceAgent || item.Reason != reason {
 		t.Fatalf("agent no_promote stamped by=%q provenance=%q reason=%q", item.AdjudicatedBy, item.AdjudicationProvenance, item.Reason)
 	}
+
+	const basis = "curated_page"
+	out, runErr = runMemoryCLIAsChild(t, homePath, "adjudicate", id, "--verdict", "no_promote", "--by", agent, "--basis", basis)
+	if runErr != nil {
+		t.Fatalf("agent no_promote with a basis: %v\noutput:\n%s", runErr, out)
+	}
+	if item := listed(); item.Reason != basis {
+		t.Fatalf("a ruling that names only its basis stored reason=%q, want %q", item.Reason, basis)
+	}
+	out, runErr = runMemoryCLIAsChild(t, homePath, "adjudicate", id, "--verdict", "no_promote", "--by", agent, "--basis", basis, "--reason", reason)
+	if runErr != nil {
+		t.Fatalf("agent no_promote with a basis and a reason: %v\noutput:\n%s", runErr, out)
+	}
+	if item := listed(); item.Reason != reason {
+		t.Fatalf("a ruling with a reason and a basis stored reason=%q, want the reason %q", item.Reason, reason)
+	}
 }
 
 // TestMemoryCandidatesKindPointerNamesForeignDoor (falsifier 3):

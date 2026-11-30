@@ -612,7 +612,11 @@ func cmdMemory(args []string) {
 			// (actor defaults to "operator"; agents may only demote) and the
 			// --reason, so a ruled-on candidate leaves the needs-your-call
 			// queue while staying as evidence. See mem.AdjudicateStamped.
-			res, err = store.AdjudicateStamped(candidateID, verdict, flag("--work"), flag("--by"), flag("--reason"), time.Now())
+			reason := flag("--reason")
+			if reason == "" {
+				reason = flag("--basis")
+			}
+			res, err = store.AdjudicateStamped(candidateID, verdict, flag("--work"), flag("--by"), reason, time.Now())
 		}
 		// Falsifier 2 (work_3c70f011f6ba): wrap "not found: <id>.json" with the searched location + door hint.
 		if err != nil {
