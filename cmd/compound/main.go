@@ -2046,6 +2046,7 @@ func cmdWriteback(args []string) {
 }
 
 func cmdWritebackGate(args []string) {
+	commandFlags{"--policy PATH", "--record"}.require("writeback gate", args)
 	if len(args) < 1 {
 		fmt.Fprintln(os.Stderr, "usage: compound writeback gate <gate.json> --policy <policy-decision.json> [--record]")
 		os.Exit(2)
@@ -2074,6 +2075,7 @@ func cmdWritebackGate(args []string) {
 }
 
 func cmdWritebackNoPromote(args []string) {
+	commandFlags{"--candidate REF", "--kind KIND", "--basis TEXT", "--evidence REFS", "--owner-kind KIND", "--owner-ref REF", "--expiry TIME", "--policy-version VERSION"}.require("writeback no-promote", args)
 	candidate := valueFlag(args, "--candidate")
 	kind := valueFlag(args, "--kind")
 	basis := valueFlag(args, "--basis")
