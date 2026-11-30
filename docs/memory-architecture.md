@@ -572,7 +572,7 @@ failed sources, incomplete capture, unfinished backfill and stale refreshes are
 visible. Similarity candidates do not assert that an answer is supported.
 
 For automatic capture, supply an approved `corpus_lanes` configuration to
-`compound-memory-service setup --binary /absolute/bin/compound --home
+`compound-memory-service setup --binary /absolute/bin/compound --memory-home
 /absolute/compound-home --workspace /absolute/project --config sources.json`
 inside an authorized `work advance --execute` setup action. The source installer
 ships this helper; it does not silently enable capture. Each lane declares a
