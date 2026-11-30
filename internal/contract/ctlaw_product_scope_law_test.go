@@ -50,6 +50,9 @@ func TestLaw_ProductRecall_RequiresOneMatchingStructuralOwner(t *testing.T) {
 			{sibling + separator + own, "foreign"},
 			{own + separator + "PRODUCT:unknown", "unknown"},
 			{"PRODUCT:unknown" + separator + own, "unknown"},
+			{"architecture" + separator + "PRODUCT:unknown", "unknown"},
+			{"architecture" + separator + "  Product:Unknown ", "unknown"},
+			{"architecture" + separator + sibling, "foreign"},
 			{"product:" + stem + "/north", "unknown"},
 			{"product:" + stem + ":north", "unknown"},
 			{"product:" + stem + ".north", "unknown"},
@@ -71,13 +74,16 @@ func TestLaw_ProductRecall_RequiresOneMatchingStructuralOwner(t *testing.T) {
 		ownClaim := mem.Claim{Entity: own, Object: "Compare " + sibling}
 		globalClaim := mem.Claim{Entity: "global-rule", Object: "Compare " + sibling}
 		conflictingClaim := mem.Claim{Entity: own, TopicRefs: []string{sibling}}
-		aliasedSibling := mem.Claim{Entity: "workspace:fixture:" + stem + "-south"}
+		aliasPrefix := []string{"workspace:", "repo:", "WORKSPACE:", "Repo:"}[trial%4]
+		aliasedSibling := mem.Claim{Entity: aliasPrefix + "fixture:" + stem + "-south"}
+		upperOwnClaim := mem.Claim{Entity: "  " + strings.ToUpper(own) + " "}
 		strictEmpty := mem.Claim{Entity: own, Qualifiers: map[string]string{"scope_product": " \t "}}
 		for _, example := range []struct {
 			claim mem.Claim
 			want  bool
 		}{
 			{ownClaim, !fence.Required || fence.Entity == own},
+			{upperOwnClaim, !fence.Required || fence.Entity == own},
 			{globalClaim, true},
 			{conflictingClaim, !fence.Required},
 			{aliasedSibling, !fence.Required},
