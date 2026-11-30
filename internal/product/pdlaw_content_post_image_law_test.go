@@ -12,7 +12,7 @@ var (
 	pdlawPostMarkers   = []string{"schedule", "scheduled", "queued"}
 	pdlawPostNegatives = []string{"failed", "error", "rejected", "denied", "cancelled"}
 	pdlawPostPositives = []string{"ok", "published", "succeeded"}
-	pdlawPostWords     = []string{"ok", "OK", " ok ", "published", "succeeded", "Published", "SUCCEEDED", "failed", "error", "rejected", "denied", "cancelled", "schedule", "scheduled", "queued", "SCHEDULED", "processing", "sent", "complete", "success", "done", "delivered", "pending", "published\n", "o k", "ok ", "okayed", "200", "0", "-", "publish"}
+	pdlawPostWords     = []string{"ok", "OK", " ok ", "published", "succeeded", "Published", "SUCCEEDED", "failed", "error", "rejected", "denied", "cancelled", "schedule", "scheduled", "queued", "SCHEDULED", "processing", "sent", "complete", "success", "done", "delivered", "pending", "published\n", "o k", "ok ", "okayed", "200", "0", "-", "publish", "FAILED", "Rejected", " error ", "Queued"}
 )
 
 type pdlawPostValue struct {
@@ -217,6 +217,9 @@ func TestLaw_ContentPostImage_PublicationNeedsPositiveProofAndOneObject(t *testi
 		pdlawCheckPostImage(c, pdlawPostSpec{wrap: "plain", oneObject: true, pairs: []pdlawPostPair{{"id", id}, {"type", pdlawPostString("processing")}}}, now)
 		pdlawCheckPostImage(c, pdlawPostSpec{wrap: "plain", oneObject: true, pairs: []pdlawPostPair{{"id", id}, {"status", pdlawPostString("ok")}, {"type", pdlawPostString("failed")}}}, now)
 		pdlawCheckPostImage(c, pdlawPostSpec{wrap: "plain", oneObject: true, pairs: []pdlawPostPair{{"id", id}, {"status", pdlawPostString("ok")}, {"type", pdlawPostString("processing")}}}, now)
+		for _, failure := range []string{"FAILED", "Cancelled", " denied "} {
+			pdlawCheckPostImage(c, pdlawPostSpec{wrap: "plain", oneObject: true, pairs: []pdlawPostPair{{"id", id}, {"status", pdlawPostString("ok")}, {"type", pdlawPostString(failure)}}}, now)
+		}
 		pdlawCheckPostImage(c, pdlawPostSpec{wrap: "plain", oneObject: true, pairs: []pdlawPostPair{{"id", id}, {"status", pdlawPostString("queued")}}}, now)
 	}
 	pdlawCheckPostImage(c, pdlawPostSpec{wrap: "plain", oneObject: true, pairs: []pdlawPostPair{{"status", pdlawPostString("scheduled")}, {"schedule_id", pdlawPostString("job-9")}}}, now)
