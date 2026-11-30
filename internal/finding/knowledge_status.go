@@ -13,14 +13,18 @@ const (
 	StatusDisputed   = "disputed"
 	StatusStale      = "stale"
 	StatusClosed     = "closed"
+	MaxFlagIDs       = 3
 )
 
 type KnowledgeState struct {
 	Status        string   `json:"status"`
 	SupersededBy  string   `json:"superseded_by,omitempty"`
 	DisputedBy    []string `json:"disputed_by,omitempty"`
+	DisputedMore  int      `json:"disputed_more,omitempty"`
 	ConflictsWith []string `json:"conflicts_with,omitempty"`
+	ConflictsMore int      `json:"conflicts_more,omitempty"`
 	ReviewDue     string   `json:"review_due,omitempty"`
+	OverdueSince  string   `json:"overdue_since,omitempty"`
 }
 
 func (s KnowledgeState) Current() bool {
@@ -53,6 +57,31 @@ func reviewDue(e KnowledgeEntry, cat FacetCatalog) string {
 	return at.AddDate(0, 0, days).Format(knowledgeDayLayout)
 }
 
+func firstIDs(set map[string]bool) ([]string, int) {
+	ids := make([]string, 0, len(set))
+	for id := range set {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	if len(ids) > MaxFlagIDs {
+		return ids[:MaxFlagIDs], len(ids) - MaxFlagIDs
+	}
+	return ids, 0
+}
+
+func conflictKey(f map[string][]string) string {
+	parts := make([]string, 0, 3)
+	for _, dim := range []string{"product", "channel", "audience"} {
+		if len(f[dim]) == 0 {
+			return ""
+		}
+		values := append([]string(nil), f[dim]...)
+		sort.Strings(values)
+		parts = append(parts, strings.Join(values, ","))
+	}
+	return strings.Join(parts, "|")
+}
+
 func KnowledgeStates(entries []KnowledgeEntry, cat FacetCatalog, now time.Time) map[string]KnowledgeState {
 	states := make(map[string]KnowledgeState, len(entries))
 	supersededBy := map[string]string{}
@@ -65,6 +94,9 @@ func KnowledgeStates(entries []KnowledgeEntry, cat FacetCatalog, now time.Time) 
 	}
 	today := now.UTC().Format(knowledgeDayLayout)
 	for _, e := range entries {
+		if e.Edge {
+			continue
+		}
 		st := KnowledgeState{Status: StatusCurrent}
 		switch {
 		case supersededBy[e.ID] != "":
@@ -72,51 +104,77 @@ func KnowledgeStates(entries []KnowledgeEntry, cat FacetCatalog, now time.Time) 
 		case e.Knowledge.Kind == KindCommitment && !e.Open:
 			st.Status = StatusClosed
 		}
-		if due := reviewDue(e, cat); due != "" && due < today && st.Current() {
-			st.ReviewDue = due
+		if st.Current() {
+			if due := reviewDue(e, cat); due != "" && due < today {
+				st.ReviewDue = due
+			}
+			if e.Knowledge.Kind == KindCommitment && e.Due != "" && e.Due < today {
+				st.OverdueSince = e.Due
+			}
 		}
 		states[e.ID] = st
 	}
+	disputes := map[string]map[string]bool{}
+	link := func(a, b string) {
+		if disputes[a] == nil {
+			disputes[a] = map[string]bool{}
+		}
+		disputes[a][b] = true
+	}
 	for _, e := range entries {
-		if !states[e.ID].Current() {
+		if e.Edge || !states[e.ID].Current() {
 			continue
 		}
 		for _, other := range e.Knowledge.Contradicts {
-			if o, ok := states[other]; ok && o.Current() {
-				o.DisputedBy = appendUnique(o.DisputedBy, e.ID)
-				states[other] = o
-				self := states[e.ID]
-				self.DisputedBy = appendUnique(self.DisputedBy, other)
-				states[e.ID] = self
+			if o, ok := states[other]; ok && o.Current() && other != e.ID {
+				link(other, e.ID)
+				link(e.ID, other)
 			}
 		}
 	}
-	groups := map[string][]KnowledgeEntry{}
-	for _, e := range entries {
-		if e.Knowledge.Kind != KindResult || !states[e.ID].Current() || e.Knowledge.Outcome == "" {
-			continue
-		}
-		f := e.Knowledge.Facets
-		if len(f["product"])+len(f["channel"])+len(f["audience"]) == 0 {
-			continue
-		}
-		key := strings.Join(f["product"], ",") + "|" + strings.Join(f["channel"], ",") + "|" + strings.Join(f["audience"], ",")
-		groups[key] = append(groups[key], e)
+	for id, set := range disputes {
+		st := states[id]
+		st.DisputedBy, st.DisputedMore = firstIDs(set)
+		states[id] = st
 	}
-	for _, group := range groups {
-		for _, a := range group {
-			for _, b := range group {
-				if a.ID != b.ID && a.Knowledge.Outcome != b.Knowledge.Outcome {
-					st := states[a.ID]
-					st.ConflictsWith = appendUnique(st.ConflictsWith, b.ID)
-					states[a.ID] = st
+	groups := map[string]map[string][]string{}
+	for _, e := range entries {
+		if e.Edge || e.Knowledge.Kind != KindResult || e.Knowledge.Outcome == "" || !states[e.ID].Current() {
+			continue
+		}
+		key := conflictKey(e.Knowledge.Facets)
+		if key == "" {
+			continue
+		}
+		if groups[key] == nil {
+			groups[key] = map[string][]string{}
+		}
+		groups[key][e.Knowledge.Outcome] = append(groups[key][e.Knowledge.Outcome], e.ID)
+	}
+	for _, byOutcome := range groups {
+		if len(byOutcome) < 2 {
+			continue
+		}
+		for outcome, ids := range byOutcome {
+			var opponents []string
+			for other, list := range byOutcome {
+				if other != outcome {
+					opponents = append(opponents, list...)
 				}
+			}
+			sort.Strings(opponents)
+			first, more := opponents, 0
+			if len(first) > MaxFlagIDs {
+				first, more = opponents[:MaxFlagIDs], len(opponents)-MaxFlagIDs
+			}
+			for _, id := range ids {
+				st := states[id]
+				st.ConflictsWith, st.ConflictsMore = first, more
+				states[id] = st
 			}
 		}
 	}
 	for id, st := range states {
-		sort.Strings(st.DisputedBy)
-		sort.Strings(st.ConflictsWith)
 		if st.Current() {
 			switch {
 			case len(st.DisputedBy) > 0 || len(st.ConflictsWith) > 0:
@@ -130,42 +188,103 @@ func KnowledgeStates(entries []KnowledgeEntry, cat FacetCatalog, now time.Time) 
 	return states
 }
 
-func KnowledgeHistory(entries []KnowledgeEntry, id string) ([]KnowledgeEntry, error) {
-	byID := map[string]KnowledgeEntry{}
-	next := map[string]string{}
+type HistoryStep struct {
+	Entry  KnowledgeEntry `json:"note"`
+	Typed  bool           `json:"typed"`
+	Branch bool           `json:"branch,omitempty"`
+}
+
+func KnowledgeHistory(entries []KnowledgeEntry, id string, load func(string) (KnowledgeEntry, bool)) ([]HistoryStep, error) {
+	typed := map[string]KnowledgeEntry{}
+	successors := map[string][]string{}
+	created := map[string]string{}
 	for _, e := range entries {
-		byID[e.ID] = e
-		if s := strings.TrimSpace(e.Supersedes); s != "" {
-			if prior, ok := next[s]; !ok || prior < e.ID {
-				next[s] = e.ID
+		if !e.Edge {
+			typed[e.ID] = e
+		}
+		created[e.ID] = e.CreatedAt
+		if s := strings.TrimSpace(e.Supersedes); s != "" && !contains(successors[s], e.ID) {
+			successors[s] = append(successors[s], e.ID)
+		}
+	}
+	for prior := range successors {
+		list := successors[prior]
+		sort.SliceStable(list, func(i, j int) bool {
+			if created[list[i]] != created[list[j]] {
+				return created[list[i]] < created[list[j]]
+			}
+			return list[i] < list[j]
+		})
+	}
+	lookup := func(id string) (HistoryStep, bool) {
+		if e, ok := typed[id]; ok {
+			return HistoryStep{Entry: e, Typed: true}, true
+		}
+		if load != nil {
+			if e, ok := load(id); ok {
+				return HistoryStep{Entry: e, Typed: e.Knowledge.Kind != ""}, true
+			}
+		}
+		return HistoryStep{}, false
+	}
+	start, ok := lookup(id)
+	if !ok {
+		return nil, fmt.Errorf("%s is not a known finding", id)
+	}
+	chain := []HistoryStep{start}
+	seen := map[string]bool{id: true}
+	for {
+		prior := strings.TrimSpace(chain[0].Entry.Supersedes)
+		if prior == "" || seen[prior] {
+			break
+		}
+		step, ok := lookup(prior)
+		if !ok {
+			break
+		}
+		seen[prior] = true
+		chain = append([]HistoryStep{step}, chain...)
+	}
+	var out []HistoryStep
+	for i, step := range chain {
+		out = append(out, step)
+		if i+1 < len(chain) {
+			for _, sid := range successors[step.Entry.ID] {
+				if sid != chain[i+1].Entry.ID && !seen[sid] {
+					if branch, ok := lookup(sid); ok {
+						branch.Branch = true
+						out = append(out, branch)
+					}
+				}
 			}
 		}
 	}
-	start, ok := byID[id]
-	if !ok {
-		return nil, fmt.Errorf("%s is not a knowledge note in the index", id)
-	}
-	seen := map[string]bool{start.ID: true}
-	for {
-		prior, ok := byID[strings.TrimSpace(start.Supersedes)]
-		if !ok || seen[prior.ID] {
+	for cur := id; ; {
+		next := successors[cur]
+		if len(next) == 0 {
 			break
 		}
-		seen[prior.ID] = true
-		start = prior
-	}
-	chain := []KnowledgeEntry{start}
-	visited := map[string]bool{start.ID: true}
-	for cur := start.ID; ; {
-		nid, ok := next[cur]
-		if !ok || visited[nid] {
+		if len(next) > 1 {
+			for _, sid := range next {
+				if branch, ok := lookup(sid); ok && !seen[sid] {
+					branch.Branch = true
+					out = append(out, branch)
+				}
+			}
 			break
 		}
-		visited[nid] = true
-		chain = append(chain, byID[nid])
-		cur = nid
+		if seen[next[0]] {
+			break
+		}
+		step, ok := lookup(next[0])
+		if !ok {
+			break
+		}
+		seen[next[0]] = true
+		out = append(out, step)
+		cur = next[0]
 	}
-	return chain, nil
+	return out, nil
 }
 
 type KnowledgeListItem struct {
@@ -179,26 +298,26 @@ type KnowledgeFilter struct {
 	All    bool
 }
 
-func ListKnowledge(homePath string, filter KnowledgeFilter, now time.Time) ([]KnowledgeListItem, error) {
-	entries, err := LoadKnowledgeIndex(homePath)
-	if err != nil {
-		return nil, err
-	}
+func ListKnowledge(homePath string, filter KnowledgeFilter, now time.Time) ([]KnowledgeListItem, []string, error) {
 	cat, err := LoadFacetCatalog(homePath)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	entries, problems := LoadKnowledgeIndex(homePath, cat)
 	want := map[string][]string{}
 	for _, raw := range filter.Facets {
 		dim, value, err := ParseFacet(raw)
 		if err != nil {
-			return nil, err
+			return nil, problems, err
 		}
 		want[dim] = append(want[dim], value)
 	}
 	states := KnowledgeStates(entries, cat, now)
 	var out []KnowledgeListItem
 	for _, e := range entries {
+		if e.Edge {
+			continue
+		}
 		st := states[e.ID]
 		if !filter.All && !st.Current() {
 			continue
@@ -217,7 +336,7 @@ func ListKnowledge(homePath string, filter KnowledgeFilter, now time.Time) ([]Kn
 		}
 		return out[i].Entry.ID < out[j].Entry.ID
 	})
-	return out, nil
+	return out, problems, nil
 }
 
 func facetsCover(have, want map[string][]string) bool {
@@ -272,22 +391,41 @@ type KnowledgeDoctor struct {
 	IndexLines   int            `json:"index_lines"`
 	IndexPresent bool           `json:"index_present"`
 	IndexParity  bool           `json:"index_parity"`
+	Missing      []string       `json:"missing_from_index,omitempty"`
+	Unknown      []string       `json:"unknown_in_index,omitempty"`
 	Problems     []string       `json:"problems,omitempty"`
 }
 
 func knowledgeDoctor(homePath string, all []Finding, now time.Time) *KnowledgeDoctor {
 	var entries []KnowledgeEntry
+	home := map[string]bool{}
 	for _, f := range all {
-		if f.Knowledge != nil {
+		switch {
+		case f.Knowledge != nil:
 			entries = append(entries, KnowledgeEntryOf(f))
+			home[f.ID] = true
+		case strings.TrimSpace(f.Supersedes) != "":
+			entries = append(entries, KnowledgeEntry{ID: f.ID, Supersedes: strings.TrimSpace(f.Supersedes), Edge: true})
 		}
 	}
-	lines, present, err := KnowledgeIndexLines(homePath)
-	if len(entries) == 0 && lines == 0 && err == nil {
+	ids, present, err := KnowledgeIndexIDs(homePath)
+	if len(home) == 0 && len(ids) == 0 && err == nil {
 		return nil
 	}
-	rep := &KnowledgeDoctor{Notes: len(entries), ByKind: map[string]int{}, ByCertainty: map[string]int{}, IndexLines: lines, IndexPresent: present}
-	rep.IndexParity = present && lines == len(entries)
+	rep := &KnowledgeDoctor{Notes: len(home), ByKind: map[string]int{}, ByCertainty: map[string]int{}, IndexLines: len(ids), IndexPresent: present}
+	for id := range home {
+		if !ids[id] {
+			rep.Missing = append(rep.Missing, id)
+		}
+	}
+	for id := range ids {
+		if !home[id] {
+			rep.Unknown = append(rep.Unknown, id)
+		}
+	}
+	sort.Strings(rep.Missing)
+	sort.Strings(rep.Unknown)
+	rep.IndexParity = present && len(rep.Missing) == 0 && len(rep.Unknown) == 0
 	if err != nil {
 		rep.Problems = append(rep.Problems, "knowledge index unreadable: "+err.Error())
 	}
@@ -295,10 +433,14 @@ func knowledgeDoctor(homePath string, all []Finding, now time.Time) *KnowledgeDo
 	if err != nil {
 		rep.Problems = append(rep.Problems, err.Error())
 	}
-	_, feedProblems := LoadKnowledgeFeed(homePath)
+	rep.Problems = append(rep.Problems, cat.Problems()...)
+	_, feedProblems := LoadKnowledgeFeed(homePath, cat)
 	rep.Problems = append(rep.Problems, feedProblems...)
 	states := KnowledgeStates(entries, cat, now)
 	for _, e := range entries {
+		if e.Edge {
+			continue
+		}
 		rep.ByKind[e.Knowledge.Kind]++
 		rep.ByCertainty[e.Knowledge.Certainty]++
 		st := states[e.ID]
@@ -327,9 +469,9 @@ func (r *KnowledgeDoctor) Text() string {
 	fmt.Fprintf(&b, "# knowledge notes: %d (%d superseded); by kind %s; by certainty %s\n", r.Notes, r.Superseded, countList(r.ByKind), countList(r.ByCertainty))
 	parity := "matches"
 	if !r.IndexParity {
-		parity = "DOES NOT match; run `compound finding reindex`"
+		parity = fmt.Sprintf("DOES NOT match (%d missing, %d unknown); run `compound finding reindex`", len(r.Missing), len(r.Unknown))
 	}
-	fmt.Fprintf(&b, "- index: %d lines for %d notes (%s)\n", r.IndexLines, r.Notes, parity)
+	fmt.Fprintf(&b, "- index: %d notes for %d in the home (%s)\n", r.IndexLines, r.Notes, parity)
 	for _, row := range []struct {
 		label string
 		ids   []string

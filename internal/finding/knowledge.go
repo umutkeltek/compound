@@ -2,8 +2,8 @@ package finding
 
 import (
 	_ "embed"
-	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 )
@@ -41,6 +42,8 @@ const (
 	FacetCatalogRelPath = "config/knowledge-facets.yaml"
 
 	maxFacetValueBytes     = 64
+	maxRefBytes            = 128
+	maxFacetWeight         = 10
 	maxFacetValuesPerDim   = 8
 	facetCatalogMaxBytes   = 64 << 10
 	knowledgeDayLayout     = "2006-01-02"
@@ -84,6 +87,7 @@ var (
 	scopeDims      = map[string]bool{"campaign": true, "experiment": true, "product": true}
 	facetValueForm = regexp.MustCompile(`^[a-z0-9._/:-]+$`)
 	feedRefForm    = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*:\S+$`)
+	findingIDForm  = regexp.MustCompile(`^find_[0-9a-f]{12}$`)
 )
 
 func IsOperatorKind(k Knowledge) bool {
@@ -131,97 +135,30 @@ func parseDay(field, value string) error {
 	return nil
 }
 
-func prepareKnowledge(homePath string, f *Finding, cat FacetCatalog) error {
-	k := *f.Knowledge
-	k.Kind = strings.ToLower(strings.TrimSpace(k.Kind))
-	if k.Kind == "" {
-		return refuse("kind is required (one of objective, instruction, decision, idea, suggestion, assumption, observation, result)")
-	}
-	if !recordKinds[k.Kind] {
-		return refuse("kind %q is unknown (one of objective, instruction, decision, idea, suggestion, assumption, observation, result)", k.Kind)
-	}
-	k.By = strings.TrimSpace(k.By)
-	switch {
-	case k.By == ByOperator:
-	case k.By == "" || k.By == "agent":
-		name := strings.TrimSpace(f.ProducedBy)
-		if name == "" {
-			name = knowledgeAgentFallback
+func DisplayText(s string) string {
+	return strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
 		}
-		k.By = "agent:" + strings.TrimPrefix(name, "agent:")
-	case strings.HasPrefix(k.By, "agent:") && len(k.By) > len("agent:"):
-	default:
-		return refuse("by %q must be operator or agent:<name>", k.By)
-	}
-	k.Quote, k.Source, k.Correction = strings.TrimSpace(k.Quote), strings.TrimSpace(k.Source), strings.TrimSpace(k.Correction)
-	operator := k.By == ByOperator
-	if operator && (k.Quote == "" || k.Source == "") {
-		return refuse("a note by operator needs --quote (his exact words) and --source (where he said it)")
-	}
-	if operatorOnly[k.Kind] && !operator {
-		return refuse("kind %s is only for his own words: use --by operator with --quote and --source, or record a suggestion", k.Kind)
-	}
-	if k.Kind == KindSuggestion && operator {
-		return refuse("a suggestion is an agent's; his words are an idea, an instruction, an objective or a decision")
-	}
-	k.Certainty = strings.ToLower(strings.TrimSpace(k.Certainty))
-	if k.Certainty == "" {
-		k.Certainty = CertaintyUnknown
-	}
-	if !certainties[k.Certainty] {
-		return refuse("certainty %q is unknown (one of measured, observed, inferred, assumed, unknown)", k.Certainty)
-	}
-	if k.Kind == KindAssumption {
-		k.Certainty = CertaintyAssumed
-	}
-	facets, err := normalizeFacets(k.Facets, cat)
+		return r
+	}, s)), " ")
+}
+
+type knowledgeCheck struct {
+	producedBy string
+	evidence   int
+	supersedes string
+	feed       bool
+	refExists  func(id string) error
+}
+
+func prepareKnowledge(homePath string, f *Finding, cat FacetCatalog) error {
+	k, err := checkKnowledge(*f.Knowledge, cat, knowledgeCheck{
+		producedBy: f.ProducedBy, evidence: len(dedupe(f.EvidenceRefs)), supersedes: f.Supersedes,
+		refExists: func(id string) error { return findingExists(homePath, id) },
+	})
 	if err != nil {
 		return err
-	}
-	k.Facets = facets
-	if err := applyScope(&k); err != nil {
-		return err
-	}
-	if k.Kind == KindDecision && !operator && k.Scope == "" {
-		return refuse("an agent decision needs a scope so it stays inside it: add --scope campaign:<name> (or experiment:<name>, product:<name>)")
-	}
-	for _, d := range []struct{ field, value string }{{"occurred_from", k.OccurredFrom}, {"occurred_until", k.OccurredUntil}, {"review_by", k.ReviewBy}} {
-		if err := parseDay(d.field, d.value); err != nil {
-			return err
-		}
-	}
-	if k.OccurredUntil != "" && k.OccurredFrom == "" {
-		k.OccurredFrom = k.OccurredUntil
-	}
-	if k.OccurredUntil != "" && k.OccurredUntil < k.OccurredFrom {
-		return refuse("occurred_until %s is before occurred_from %s", k.OccurredUntil, k.OccurredFrom)
-	}
-	k.Outcome = strings.ToLower(strings.TrimSpace(k.Outcome))
-	if k.Kind == KindResult {
-		if !outcomes[k.Outcome] {
-			return refuse("a result needs --outcome worked, failed or inconclusive")
-		}
-		if len(k.Facets["channel"]) == 0 && len(k.Facets["experiment"]) == 0 {
-			return refuse("a result needs at least one --facet channel=<value> or --facet experiment=<value>")
-		}
-	} else if k.Outcome != "" {
-		return refuse("--outcome is only for a result")
-	}
-	if k.Kind == KindObservation && (k.Certainty == CertaintyMeasured || k.Certainty == CertaintyObserved) && k.Source == "" && len(dedupe(f.EvidenceRefs)) == 0 {
-		return refuse("an observation with certainty %s needs --source or at least one --evidence ref", k.Certainty)
-	}
-	if k.Correction != "" && strings.TrimSpace(f.Supersedes) == "" {
-		return refuse("--correction needs --supersedes <the id it replaces>")
-	}
-	k.Contradicts, k.Supports = dedupe(k.Contradicts), dedupe(k.Supports)
-	for _, id := range append(append([]string(nil), k.Contradicts...), k.Supports...) {
-		if strings.HasPrefix(id, "find_") {
-			if err := findingExists(homePath, id); err != nil {
-				return err
-			}
-		} else if !feedRefForm.MatchString(id) {
-			return refuse("%s is neither a finding id (find_...) nor a feed line id (prefix:id)", id)
-		}
 	}
 	if s := strings.TrimSpace(f.Supersedes); s != "" {
 		if err := findingExists(homePath, s); err != nil {
@@ -230,6 +167,114 @@ func prepareKnowledge(homePath string, f *Finding, cat FacetCatalog) error {
 	}
 	f.Knowledge = &k
 	return nil
+}
+
+func checkKnowledge(k Knowledge, cat FacetCatalog, in knowledgeCheck) (Knowledge, error) {
+	k.Kind = strings.ToLower(strings.TrimSpace(k.Kind))
+	if k.Kind == "" {
+		return k, refuse("kind is required (one of objective, instruction, decision, idea, suggestion, assumption, observation, result)")
+	}
+	if !recordKinds[k.Kind] && !(in.feed && k.Kind == KindCommitment) {
+		return k, refuse("kind %q is unknown (one of objective, instruction, decision, idea, suggestion, assumption, observation, result)", clipUTF8(k.Kind, 40))
+	}
+	k.By = strings.TrimSpace(k.By)
+	switch {
+	case k.By == ByOperator:
+	case k.By == "" || k.By == "agent":
+		name := strings.TrimPrefix(DisplayText(in.producedBy), "agent:")
+		if name == "" {
+			name = knowledgeAgentFallback
+		}
+		k.By = "agent:" + name
+	case strings.HasPrefix(k.By, "agent:") && DisplayText(strings.TrimPrefix(k.By, "agent:")) != "":
+	default:
+		return k, refuse("by must be operator or agent:<name>")
+	}
+	k.Quote, k.Source, k.Correction = strings.TrimSpace(k.Quote), strings.TrimSpace(k.Source), strings.TrimSpace(k.Correction)
+	operator := k.By == ByOperator
+	if k.Kind != KindCommitment {
+		if operator && (DisplayText(k.Quote) == "" || DisplayText(k.Source) == "") {
+			return k, refuse("a note by operator needs --quote (his exact words) and --source (where he said it), both visible")
+		}
+		if operatorOnly[k.Kind] && !operator {
+			return k, refuse("kind %s is only for his own words: use --by operator with --quote and --source, or record a suggestion", k.Kind)
+		}
+		if k.Kind == KindSuggestion && operator {
+			return k, refuse("a suggestion is an agent's; his words are an idea, an instruction, an objective or a decision")
+		}
+	}
+	k.Certainty = strings.ToLower(strings.TrimSpace(k.Certainty))
+	if k.Certainty == "" {
+		k.Certainty = CertaintyUnknown
+	}
+	if !certainties[k.Certainty] {
+		return k, refuse("certainty must be one of measured, observed, inferred, assumed, unknown")
+	}
+	if k.Kind == KindAssumption {
+		k.Certainty = CertaintyAssumed
+	}
+	facets, err := normalizeFacets(k.Facets, cat)
+	if err != nil {
+		return k, err
+	}
+	k.Facets = facets
+	if err := applyScope(&k); err != nil {
+		return k, err
+	}
+	for dim, values := range k.Facets {
+		if len(values) > maxFacetValuesPerDim {
+			return k, refuse("facet %s has %d values; at most %d", dim, len(values), maxFacetValuesPerDim)
+		}
+	}
+	if k.Kind == KindDecision && !operator && k.Scope == "" {
+		return k, refuse("an agent decision needs a scope so it stays inside it: add --scope campaign:<name> (or experiment:<name>, product:<name>)")
+	}
+	for _, d := range []struct{ field, value string }{{"occurred_from", k.OccurredFrom}, {"occurred_until", k.OccurredUntil}, {"review_by", k.ReviewBy}} {
+		if err := parseDay(d.field, d.value); err != nil {
+			return k, err
+		}
+	}
+	if k.OccurredUntil != "" && k.OccurredFrom == "" {
+		k.OccurredFrom = k.OccurredUntil
+	}
+	if k.OccurredUntil != "" && k.OccurredUntil < k.OccurredFrom {
+		return k, refuse("occurred_until %s is before occurred_from %s", k.OccurredUntil, k.OccurredFrom)
+	}
+	k.Outcome = strings.ToLower(strings.TrimSpace(k.Outcome))
+	if k.Kind == KindResult {
+		if !outcomes[k.Outcome] {
+			return k, refuse("a result needs --outcome worked, failed or inconclusive")
+		}
+		if len(k.Facets["channel"]) == 0 && len(k.Facets["experiment"]) == 0 {
+			return k, refuse("a result needs at least one --facet channel=<value> or --facet experiment=<value>")
+		}
+	} else if k.Outcome != "" {
+		return k, refuse("--outcome is only for a result")
+	}
+	if k.Kind == KindObservation && (k.Certainty == CertaintyMeasured || k.Certainty == CertaintyObserved) && DisplayText(k.Source) == "" && in.evidence == 0 {
+		return k, refuse("an observation with certainty %s needs --source or at least one --evidence ref", k.Certainty)
+	}
+	if !in.feed && k.Correction != "" && strings.TrimSpace(in.supersedes) == "" {
+		return k, refuse("--correction needs --supersedes <the id it replaces>")
+	}
+	k.Contradicts, k.Supports = dedupe(k.Contradicts), dedupe(k.Supports)
+	for _, id := range append(append([]string(nil), k.Contradicts...), k.Supports...) {
+		switch {
+		case len(id) > maxRefBytes:
+			return k, refuse("a linked id is longer than %d bytes", maxRefBytes)
+		case strings.HasPrefix(id, "find_") && in.refExists != nil:
+			if err := in.refExists(id); err != nil {
+				return k, err
+			}
+		case strings.HasPrefix(id, "find_"):
+			if !findingIDForm.MatchString(id) {
+				return k, refuse("%s is not a finding id", id)
+			}
+		case !feedRefForm.MatchString(id):
+			return k, refuse("a linked id is neither a finding id (find_...) nor a feed line id (prefix:id)")
+		}
+	}
+	return k, nil
 }
 
 func findingExists(homePath, id string) error {
@@ -259,9 +304,6 @@ func normalizeFacets(in map[string][]string, cat FacetCatalog) (map[string][]str
 			}
 			out[dim] = appendUnique(out[dim], value)
 		}
-		if len(out[dim]) > maxFacetValuesPerDim {
-			return nil, refuse("facet %s has %d values; at most %d", dim, len(out[dim]), maxFacetValuesPerDim)
-		}
 	}
 	for dim := range out {
 		sort.Strings(out[dim])
@@ -278,11 +320,11 @@ func applyScope(k *Knowledge) error {
 	dim, value, ok := strings.Cut(raw, ":")
 	dim = strings.ToLower(strings.TrimSpace(dim))
 	if !ok || !scopeDims[dim] {
-		return refuse("scope %q must read campaign:<name>, experiment:<name> or product:<name>", raw)
+		return refuse("scope must read campaign:<name>, experiment:<name> or product:<name>")
 	}
 	norm, err := NormalizeFacetValue(value)
 	if err != nil {
-		return refuse("scope %q: %v", raw, err)
+		return refuse("scope must read campaign:<name>, experiment:<name> or product:<name> with a-z 0-9 . _ / : - only")
 	}
 	k.Scope = dim + ":" + norm
 	if k.Facets == nil {
@@ -388,6 +430,7 @@ type FacetCatalog struct {
 	weights   map[string]float64
 	aliases   []FacetAlias
 	staleDays map[string]int
+	problems  []string
 }
 
 type facetCatalogFile struct {
@@ -421,20 +464,12 @@ func LoadFacetCatalog(homePath string) (FacetCatalog, error) {
 	if strings.TrimSpace(homePath) == "" {
 		return cat, nil
 	}
-	path := filepath.Join(homePath, filepath.FromSlash(FacetCatalogRelPath))
-	info, err := os.Stat(path)
-	if errors.Is(err, os.ErrNotExist) {
+	data, present, err := readRegularCapped(filepath.Join(homePath, filepath.FromSlash(FacetCatalogRelPath)), FacetCatalogRelPath, facetCatalogMaxBytes, false)
+	if !present {
 		return cat, nil
 	}
 	if err != nil {
-		return cat, fmt.Errorf("%s: %w", FacetCatalogRelPath, err)
-	}
-	if info.Size() > facetCatalogMaxBytes {
-		return cat, fmt.Errorf("%s is %d bytes, above the %d-byte read limit", FacetCatalogRelPath, info.Size(), facetCatalogMaxBytes)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return cat, fmt.Errorf("%s: %w", FacetCatalogRelPath, err)
+		return cat, err
 	}
 	var overlay facetCatalogFile
 	if err := yaml.Unmarshal(data, &overlay); err != nil {
@@ -450,12 +485,17 @@ func (c *FacetCatalog) merge(file facetCatalogFile) {
 		if name == "" {
 			continue
 		}
-		if _, ok := c.weights[name]; !ok || dim.Weight != nil {
-			weight := 1.0
-			if dim.Weight != nil {
-				weight = *dim.Weight
+		_, known := c.weights[name]
+		switch {
+		case dim.Weight != nil && !math.IsNaN(*dim.Weight) && !math.IsInf(*dim.Weight, 0) && *dim.Weight >= 0 && *dim.Weight <= maxFacetWeight:
+			c.weights[name] = *dim.Weight
+		case dim.Weight != nil:
+			c.problems = append(c.problems, fmt.Sprintf("%s: weight of %s must be a number from 0 to %d; the default is used", FacetCatalogRelPath, clipUTF8(name, 40), maxFacetWeight))
+			if !known {
+				c.weights[name] = 1
 			}
-			c.weights[name] = weight
+		case !known:
+			c.weights[name] = 1
 		}
 		for rawValue, value := range dim.Values {
 			norm, err := NormalizeFacetValue(rawValue)
@@ -482,6 +522,10 @@ func (c *FacetCatalog) merge(file facetCatalogFile) {
 		}
 		return a.Phrase < b.Phrase
 	})
+}
+
+func (c FacetCatalog) Problems() []string {
+	return append([]string(nil), c.problems...)
 }
 
 func (c FacetCatalog) Known(dim string) bool {

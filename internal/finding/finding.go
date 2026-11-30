@@ -139,15 +139,6 @@ func RecordWithStatus(homePath string, f Finding, now time.Time) (RecordResult, 
 	if len(f.Body) > MaxBodyBytes {
 		return RecordResult{}, fmt.Errorf("finding body exceeds the 1 MiB limit")
 	}
-	if f.Knowledge != nil {
-		cat, err := LoadFacetCatalog(homePath)
-		if err != nil {
-			return RecordResult{}, err
-		}
-		if err := prepareKnowledge(homePath, &f, cat); err != nil {
-			return RecordResult{}, err
-		}
-	}
 	f.ID = "find_" + digest12(f.Topic+"|"+f.Body)
 	f.CID = CID(f.Body)
 	f.SourceClass = "evidence" // findings are evidence, never promoted truth
@@ -157,6 +148,17 @@ func RecordWithStatus(homePath string, f Finding, now time.Time) (RecordResult, 
 	}
 	f.EvidenceRefs = dedupe(f.EvidenceRefs)
 	dir := filepath.Join(homePath, Subdir)
+	if f.Knowledge != nil {
+		if _, err := os.Stat(filepath.Join(dir, f.ID+".json")); errors.Is(err, os.ErrNotExist) {
+			cat, err := LoadFacetCatalog(homePath)
+			if err != nil {
+				return RecordResult{}, err
+			}
+			if err := prepareKnowledge(homePath, &f, cat); err != nil {
+				return RecordResult{}, err
+			}
+		}
+	}
 	if err := ensurePrivateDirectory(dir); err != nil {
 		return RecordResult{}, err
 	}
@@ -255,11 +257,7 @@ func RecordWithStatus(homePath string, f Finding, now time.Time) (RecordResult, 
 	if err := syncFindingDirectoryFunc(dir); err != nil {
 		syncErr = fmt.Errorf("sync finding directory: %w", err)
 	}
-	var indexErr error
-	if f.Knowledge != nil {
-		indexErr = indexKnowledgeAfterPublish(homePath, f)
-	}
-	return result, errors.Join(cleanupErr, syncErr, indexErr)
+	return result, errors.Join(cleanupErr, syncErr, indexAfterPublish(homePath, f))
 }
 
 // syncDir dir.Sync so a successful Put means the name-to-inode link is durable across a
@@ -298,7 +296,7 @@ func duplicateAfterDirectorySync(dir string, kept Finding) (RecordResult, error)
 		return result, fmt.Errorf("sync finding directory for duplicate: %w", err)
 	}
 	if kept.Knowledge != nil {
-		return result, indexKnowledgeAfterPublish(filepath.Dir(filepath.Dir(dir)), kept)
+		return result, indexAfterPublish(filepath.Dir(filepath.Dir(dir)), kept)
 	}
 	return result, nil
 }

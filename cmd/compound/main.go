@@ -2831,6 +2831,19 @@ func cmdFindingShow(args []string) {
 		fmt.Fprintln(os.Stderr, "error:", err, "(run `compound home init`)")
 		os.Exit(1)
 	}
+	if strings.Contains(id, ":") {
+		shown, text, ok := contract.KnowledgeShow(homePath, nil, id, time.Now().UTC())
+		if !ok {
+			fmt.Fprintln(os.Stderr, "error: no finding or outside feed line", id)
+			os.Exit(1)
+		}
+		if jsonOut {
+			printJSON(shown)
+		} else {
+			fmt.Print(text)
+		}
+		return
+	}
 	f, err := finding.Show(homePath, id)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
@@ -2851,6 +2864,9 @@ func cmdFindingShow(args []string) {
 	fmt.Print("\n")
 	if len(f.EvidenceRefs) > 0 {
 		fmt.Printf("evidence: %s\n", strings.Join(f.EvidenceRefs, ", "))
+	}
+	if _, text, ok := contract.KnowledgeShow(homePath, &f, f.ID, time.Now().UTC()); ok {
+		fmt.Print(text)
 	}
 	fmt.Print("\n")
 	fmt.Println(f.Body)

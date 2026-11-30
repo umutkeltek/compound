@@ -550,6 +550,17 @@ entries:
       - which operational findings are recorded
       - where do I record a finding
     aliases: [finding, findings, operational note]
+  - id: finding.knowledge
+    command: finding
+    line: compound finding recall --task "<question>" --product {product}
+    run: false
+    note: put your question in --task; run it yourself
+    summary: what is known about a product's buyers, channels and earlier tries, with sources
+    questions:
+      - what do we know about <product> buyers
+      - what did we try for <product> and what happened
+      - what failed before on a channel for <product>
+    aliases: [buyers, customers, tried before, what happened, learned, evidence]
   - id: placement
     command: placement
     line: compound placement resolve <path>

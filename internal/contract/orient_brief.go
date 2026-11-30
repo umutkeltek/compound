@@ -206,6 +206,7 @@ func RenderOrientBriefServed(in OrientBriefInput) (string, OrientBriefServed) {
 	served := orientBriefServed(*recall, shown, body[:written], written-notesAt)
 	served.Knowledge, served.KnowledgeBytes = knowledgeServed(recall.Knowledge, body[:written])
 	served.KnowledgeMS, served.KnowledgeCandidates = recall.KnowledgeMS, recall.KnowledgeCandidates
+	served.KnowledgeProblems, served.KnowledgeTimedOut = recall.KnowledgeProblems, recall.KnowledgeTimedOut
 	return b.String(), served
 }
 

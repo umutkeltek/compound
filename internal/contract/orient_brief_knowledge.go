@@ -1,6 +1,7 @@
 package contract
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"path/filepath"
@@ -18,9 +19,16 @@ const (
 	knowledgeRelatedLimit         = 5
 	knowledgeOperatorShare        = 2
 	knowledgeCommitmentShare      = 2
-	knowledgeLineMax              = 300
-	knowledgeSourceMax            = 80
+	knowledgeEvidenceFloor        = 2
+	knowledgeLineMax              = 240
+	knowledgeSourceMax            = 60
 	knowledgeRelatedTextMax       = 120
+	knowledgeMaxWhy               = 6
+	knowledgeMaxFlags             = 4
+	knowledgeWhyMax               = 80
+	knowledgeServedMaxBytes       = 16 << 10
+	knowledgeProblemsMax          = 5
+	knowledgeProblemMaxBytes      = 200
 	knowledgeHopSeeds             = 3
 	knowledgeHopShare             = 0.5
 	knowledgeTimeBonus            = 0.5
@@ -29,6 +37,9 @@ const (
 	knowledgeStalePenalty         = 0.6
 	knowledgeWordWeight           = 1.0
 	knowledgeRarityFloor          = 0.3
+	knowledgeDeadlineCheckEvery   = 256
+	orientBriefKnowledgeDeadline  = 300 * time.Millisecond
+	promptRecallKnowledgeDeadline = 150 * time.Millisecond
 	briefKnowledgeMeaningGate     = 3.0
 	meaningKeyKnowledge           = "knowledge:"
 	orientBriefKnowledgeHeader    = "What Compound knows for this work (evidence with its source; check before you rely on it):"
@@ -42,14 +53,17 @@ const (
 )
 
 type KnowledgeQuery struct {
-	Task    string
-	Cwd     string
-	Facets  []string
-	Now     time.Time
-	Limit   int
-	Mix     bool
-	NoHop   bool
-	Exclude map[string]bool
+	Task     string
+	Cwd      string
+	Facets   []string
+	Now      time.Time
+	Limit    int
+	Mix      bool
+	Floors   bool
+	NoHop    bool
+	Exclude  map[string]bool
+	Deadline time.Duration
+	start    time.Time
 }
 
 type KnowledgeScoreParts struct {
@@ -72,6 +86,7 @@ type KnowledgeHit struct {
 	Flags []string               `json:"flags,omitempty"`
 	Entry finding.KnowledgeEntry `json:"-"`
 	group string
+	floor bool
 }
 
 type KnowledgeRecall struct {
@@ -81,6 +96,7 @@ type KnowledgeRecall struct {
 	Problems   []string       `json:"problems,omitempty"`
 	MeaningOff string         `json:"meaning_off,omitempty"`
 	Millis     float64        `json:"ms"`
+	TimedOut   bool           `json:"timed_out,omitempty"`
 }
 
 func RecallKnowledge(homePath string, q KnowledgeQuery) KnowledgeRecall {
@@ -88,16 +104,21 @@ func RecallKnowledge(homePath string, q KnowledgeQuery) KnowledgeRecall {
 }
 
 func recallKnowledge(homePath string, q KnowledgeQuery, sem briefSemantic) KnowledgeRecall {
-	started := time.Now()
-	entries, problems := finding.LoadKnowledge(homePath)
+	if q.start.IsZero() {
+		q.start = time.Now()
+	}
+	var problems []string
 	cat, err := finding.LoadFacetCatalog(homePath)
 	if err != nil {
 		problems = append(problems, err.Error())
 	}
+	problems = append(problems, cat.Problems()...)
+	entries, loadProblems := finding.LoadKnowledge(homePath, cat)
+	problems = append(problems, loadProblems...)
 	out := recallKnowledgeEntries(entries, cat, q, sem)
 	out.Problems = append(problems, out.Problems...)
 	out.MeaningOff = sem.Off
-	out.Millis = math.Round(float64(time.Since(started).Microseconds())/10) / 100
+	out.Millis = math.Round(float64(time.Since(q.start).Microseconds())/10) / 100
 	return out
 }
 
@@ -105,9 +126,30 @@ type knowledgeFacet struct {
 	dim, value string
 }
 
+func finite(x float64) float64 {
+	if math.IsNaN(x) || math.IsInf(x, 0) {
+		return 0
+	}
+	return x
+}
+
 func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetCatalog, q KnowledgeQuery, sem briefSemantic) KnowledgeRecall {
-	out := KnowledgeRecall{Hits: []KnowledgeHit{}, Candidates: len(entries), TaskFacets: []string{}}
-	if len(entries) == 0 {
+	if q.start.IsZero() {
+		q.start = time.Now()
+	}
+	out := KnowledgeRecall{Hits: []KnowledgeHit{}, TaskFacets: []string{}}
+	for _, e := range entries {
+		if !e.Edge {
+			out.Candidates++
+		}
+	}
+	late := func() bool { return q.Deadline > 0 && time.Since(q.start) > q.Deadline }
+	stop := func() KnowledgeRecall {
+		out.Hits, out.TimedOut = []KnowledgeHit{}, true
+		out.Problems = append(out.Problems, fmt.Sprintf("knowledge recall stopped at its %d ms deadline; no notes shown", q.Deadline.Milliseconds()))
+		return out
+	}
+	if out.Candidates == 0 {
 		return out
 	}
 	now := q.Now
@@ -120,9 +162,12 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 	for _, f := range task {
 		out.TaskFacets = append(out.TaskFacets, f.dim+"="+f.value)
 	}
+	if late() {
+		return stop()
+	}
 	var live []finding.KnowledgeEntry
 	for _, e := range entries {
-		if q.Exclude[e.ID] || !states[e.ID].Current() {
+		if e.Edge || q.Exclude[e.ID] || !states[e.ID].Current() {
 			continue
 		}
 		if dim, value := finding.ScopeParts(e.Knowledge.Scope); value != "" && !taskHasScope(task, dim, value) {
@@ -152,7 +197,10 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 		}
 		return knowledgeRarityFloor + (1-knowledgeRarityFloor)*math.Log(1+n/count)/math.Log(1+n)
 	}
-	words := knowledgeWordScores(live, q)
+	words := knowledgeWordScores(live, knowledgeWordQuery(entries, cat, q))
+	if late() {
+		return stop()
+	}
 	meaning, meaningZ := knowledgeMeaningScores(live, sem)
 	taskProducts := []string{}
 	for _, f := range task {
@@ -165,8 +213,28 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 		admitted bool
 		dims     map[string]bool
 	}
+	finish := func(s *scored) {
+		e := s.hit.Entry
+		p := &s.hit.Parts
+		p.Facet, p.Word, p.Meaning, p.Hop = finite(p.Facet), finite(p.Word), finite(p.Meaning), finite(p.Hop)
+		p.Time = finite(1 + knowledgeTimeBonus*knowledgeFreshness(e, now))
+		p.Kind = 1
+		if finding.IsOperatorKind(e.Knowledge) || e.Knowledge.Outcome == finding.OutcomeFailed {
+			p.Kind = knowledgeKindBoost
+		}
+		p.Stale = 1
+		st := states[e.ID]
+		if st.ReviewDue != "" {
+			p.Stale = knowledgeStalePenalty
+		}
+		s.hit.Score = finite(math.Round((p.Facet+p.Word+p.Meaning+p.Hop)*p.Time*p.Kind*p.Stale*1000) / 1000)
+		s.hit.Flags = knowledgeFlags(e, st, taskProducts)
+	}
 	all := make([]scored, 0, len(live))
-	for _, e := range live {
+	for i, e := range live {
+		if i%knowledgeDeadlineCheckEvery == 0 && late() {
+			return stop()
+		}
 		s := scored{hit: KnowledgeHit{ID: e.ID, Kind: e.Knowledge.Kind, Entry: e, group: knowledgeGroup(e)}, dims: map[string]bool{}}
 		for dim, values := range e.Knowledge.Facets {
 			best, bestValue := 0.0, ""
@@ -175,13 +243,17 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 					if t.dim != dim {
 						continue
 					}
-					if m := finding.FacetMatch(v, t.value); m > best {
+					m := finding.FacetMatch(v, t.value)
+					if m < 0.75 && dim != "channel" {
+						m = 0
+					}
+					if m > best {
 						best, bestValue = m, v
 					}
 				}
 			}
 			if best > 0 {
-				s.hit.Parts.Facet += cat.Weight(dim) * rarity(dim, bestValue) * best
+				s.hit.Parts.Facet += finite(cat.Weight(dim)) * rarity(dim, bestValue) * best
 				s.dims[dim] = true
 			}
 		}
@@ -206,26 +278,11 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 		if meaningPass {
 			s.hit.Why = append(s.hit.Why, knowledgeWhyMeaning)
 		}
+		finish(&s)
 		all = append(all, s)
 	}
-	finish := func(s *scored) {
-		e := s.hit.Entry
-		base := s.hit.Parts.Facet + s.hit.Parts.Word + s.hit.Parts.Meaning + s.hit.Parts.Hop
-		s.hit.Parts.Time = 1 + knowledgeTimeBonus*knowledgeFreshness(e, now)
-		s.hit.Parts.Kind = 1
-		if finding.IsOperatorKind(e.Knowledge) || e.Knowledge.Outcome == finding.OutcomeFailed {
-			s.hit.Parts.Kind = knowledgeKindBoost
-		}
-		s.hit.Parts.Stale = 1
-		st := states[e.ID]
-		if st.ReviewDue != "" {
-			s.hit.Parts.Stale = knowledgeStalePenalty
-		}
-		s.hit.Score = math.Round(base*s.hit.Parts.Time*s.hit.Parts.Kind*s.hit.Parts.Stale*1000) / 1000
-		s.hit.Flags = knowledgeFlags(e, st, taskProducts)
-	}
-	for i := range all {
-		finish(&all[i])
+	if late() {
+		return stop()
 	}
 	if !q.NoHop {
 		var direct []scored
@@ -234,10 +291,7 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 				direct = append(direct, s)
 			}
 		}
-		sortScored := func(list []scored) {
-			sort.SliceStable(list, func(i, j int) bool { return knowledgeLess(list[i].hit, list[j].hit) })
-		}
-		sortScored(direct)
+		sort.SliceStable(direct, func(i, j int) bool { return knowledgeLess(direct[i].hit, direct[j].hit) })
 		var seeds []knowledgeFacet
 		for i, s := range direct {
 			if i == knowledgeHopSeeds {
@@ -265,10 +319,11 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 			best, via := 0.0, knowledgeFacet{}
 			for _, seed := range seeds {
 				for _, v := range all[i].hit.Entry.Knowledge.Facets[seed.dim] {
-					if m := finding.FacetMatch(v, seed.value); m > 0 {
-						if score := knowledgeHopShare * cat.Weight(seed.dim) * rarity(seed.dim, v) * m; score > best {
-							best, via = score, knowledgeFacet{seed.dim, seed.value}
-						}
+					if v != seed.value {
+						continue
+					}
+					if score := knowledgeHopShare * finite(cat.Weight(seed.dim)) * rarity(seed.dim, v); score > best {
+						best, via = score, seed
 					}
 				}
 			}
@@ -287,23 +342,103 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 		}
 	}
 	sort.SliceStable(ranked, func(i, j int) bool { return knowledgeLess(ranked[i], ranked[j]) })
+	orderCommitments(ranked, states)
 	limit := q.Limit
 	if limit <= 0 {
 		limit = orientBriefKnowledgeLimit
 	}
-	taken := map[string]int{}
-	for _, h := range ranked {
-		if len(out.Hits) == limit {
-			break
-		}
-		if q.Mix {
-			if (h.group == knowledgeGroupOperator && taken[h.group] >= knowledgeOperatorShare) || (h.group == knowledgeGroupCommitment && taken[h.group] >= knowledgeCommitmentShare) {
-				continue
-			}
-		}
-		taken[h.group]++
+	for _, h := range selectKnowledge(ranked, q, limit) {
+		h.Why = boundStrings(h.Why, knowledgeMaxWhy, knowledgeWhyMax)
 		h.Line = knowledgeLine(h)
 		out.Hits = append(out.Hits, h)
+	}
+	return out
+}
+
+func orderCommitments(ranked []KnowledgeHit, states map[string]finding.KnowledgeState) {
+	var at []int
+	var list []KnowledgeHit
+	for i, h := range ranked {
+		if h.group == knowledgeGroupCommitment {
+			at = append(at, i)
+			list = append(list, h)
+		}
+	}
+	sort.SliceStable(list, func(i, j int) bool {
+		oi, oj := states[list[i].ID].OverdueSince != "", states[list[j].ID].OverdueSince != ""
+		if oi != oj {
+			return oi
+		}
+		if list[i].Score != list[j].Score {
+			return list[i].Score > list[j].Score
+		}
+		di, dj := list[i].Entry.Due, list[j].Entry.Due
+		if (di == "") != (dj == "") {
+			return di != ""
+		}
+		return di < dj
+	})
+	for k, i := range at {
+		ranked[i] = list[k]
+	}
+}
+
+func selectKnowledge(ranked []KnowledgeHit, q KnowledgeQuery, limit int) []KnowledgeHit {
+	picked, floor := map[int]bool{}, map[int]bool{}
+	count := map[string]int{}
+	capped := func(h KnowledgeHit) bool {
+		if !q.Mix {
+			return false
+		}
+		switch h.group {
+		case knowledgeGroupOperator:
+			return count[h.group] >= knowledgeOperatorShare
+		case knowledgeGroupCommitment:
+			return count[h.group] >= knowledgeCommitmentShare
+		}
+		return false
+	}
+	take := func(i int, isFloor bool) {
+		picked[i], floor[i] = true, isFloor
+		count[ranked[i].group]++
+	}
+	if q.Floors {
+		for i, h := range ranked {
+			if len(picked) < limit && h.group == knowledgeGroupCommitment {
+				take(i, true)
+				break
+			}
+		}
+		for i, h := range ranked {
+			if len(picked) < limit && !picked[i] && h.Entry.Knowledge.Kind == finding.KindResult && h.Entry.Knowledge.Outcome == finding.OutcomeFailed {
+				take(i, true)
+				break
+			}
+		}
+		for i, h := range ranked {
+			if len(picked) >= limit || count[knowledgeGroupEvidence] >= knowledgeEvidenceFloor {
+				break
+			}
+			if !picked[i] && h.group == knowledgeGroupEvidence {
+				take(i, true)
+			}
+		}
+	}
+	for i, h := range ranked {
+		if len(picked) >= limit {
+			break
+		}
+		if picked[i] || capped(h) {
+			continue
+		}
+		take(i, false)
+	}
+	var out []KnowledgeHit
+	for i, h := range ranked {
+		if picked[i] {
+			h.floor = floor[i]
+			out = append(out, h)
+		}
 	}
 	return out
 }
@@ -346,9 +481,20 @@ func sortedDims(dims map[string]bool) []string {
 	return out
 }
 
+func boundStrings(list []string, n, max int) []string {
+	if len(list) > n {
+		list = list[:n]
+	}
+	out := make([]string, 0, len(list))
+	for _, s := range list {
+		out = append(out, clipBytes(finding.DisplayText(s), max))
+	}
+	return out
+}
+
 func taskHasScope(task []knowledgeFacet, dim, value string) bool {
 	for _, t := range task {
-		if t.dim == dim && (t.value == value || strings.HasPrefix(t.value, value+":") || strings.HasPrefix(value, t.value+":")) {
+		if t.dim == dim && t.value == value {
 			return true
 		}
 	}
@@ -374,16 +520,27 @@ func knowledgeFreshness(e finding.KnowledgeEntry, now time.Time) float64 {
 	return math.Pow(0.5, age/knowledgeHalfLifeDays)
 }
 
+func idList(ids []string, more int) string {
+	text := strings.Join(ids, ", ")
+	if more > 0 {
+		text += fmt.Sprintf(" (+%d more)", more)
+	}
+	return text
+}
+
 func knowledgeFlags(e finding.KnowledgeEntry, st finding.KnowledgeState, taskProducts []string) []string {
 	var flags []string
+	if st.OverdueSince != "" {
+		flags = append(flags, "overdue since "+st.OverdueSince)
+	}
 	if st.ReviewDue != "" {
 		flags = append(flags, "may be out of date (review was due "+st.ReviewDue+")")
 	}
-	for _, id := range st.DisputedBy {
-		flags = append(flags, "disputed by "+id)
+	if len(st.DisputedBy) > 0 {
+		flags = append(flags, "disputed by "+idList(st.DisputedBy, st.DisputedMore))
 	}
-	for _, id := range st.ConflictsWith {
-		flags = append(flags, "conflicts with "+id)
+	if len(st.ConflictsWith) > 0 {
+		flags = append(flags, "conflicts with "+idList(st.ConflictsWith, st.ConflictsMore))
 	}
 	if products := e.Knowledge.Facets["product"]; len(products) > 0 && len(taskProducts) > 0 {
 		same := false
@@ -395,8 +552,15 @@ func knowledgeFlags(e finding.KnowledgeEntry, st finding.KnowledgeState, taskPro
 			}
 		}
 		if !same {
-			flags = append(flags, "from another product ("+strings.Join(products, ", ")+")")
+			shown, more := products, 0
+			if len(shown) > finding.MaxFlagIDs {
+				shown, more = products[:finding.MaxFlagIDs], len(products)-finding.MaxFlagIDs
+			}
+			flags = append(flags, "from another product ("+idList(shown, more)+")")
 		}
+	}
+	if len(flags) > knowledgeMaxFlags {
+		flags = flags[:knowledgeMaxFlags]
 	}
 	return flags
 }
@@ -419,63 +583,84 @@ func knowledgeTaskFacets(entries []finding.KnowledgeEntry, cat finding.FacetCata
 		}
 		add(dim, value)
 	}
-	text := " " + strings.Join(knowledgeWords(q.Task), " ") + " "
-	words := map[string]bool{}
+	taskWords := map[string]bool{}
 	for _, w := range knowledgeWords(q.Task) {
+		taskWords[w] = true
+	}
+	words := map[string]bool{}
+	for w := range taskWords {
 		words[w] = true
 	}
-	if repo := filepath.Base(filepath.Clean(strings.TrimSpace(q.Cwd))); repo != "" && repo != "." && repo != string(filepath.Separator) {
-		for _, w := range knowledgeWords(repo) {
-			words[w] = true
+	for w := range knowledgeCwdWords(q.Cwd) {
+		words[w] = true
+	}
+	if len(words) == 0 {
+		return out, problems
+	}
+	known := map[knowledgeFacet]bool{}
+	for _, e := range entries {
+		if e.Edge {
+			continue
+		}
+		for dim, values := range e.Knowledge.Facets {
+			for _, v := range values {
+				known[knowledgeFacet{dim, v}] = true
+			}
 		}
 	}
-	if len(words) > 0 {
-		known := map[knowledgeFacet]bool{}
-		for _, e := range entries {
-			for dim, values := range e.Knowledge.Facets {
-				for _, v := range values {
-					known[knowledgeFacet{dim, v}] = true
-				}
-			}
+	keys := make([]knowledgeFacet, 0, len(known))
+	for f := range known {
+		keys = append(keys, f)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i].dim != keys[j].dim {
+			return keys[i].dim < keys[j].dim
 		}
-		var keys []knowledgeFacet
-		for f := range known {
-			keys = append(keys, f)
-		}
-		sort.Slice(keys, func(i, j int) bool {
-			if keys[i].dim != keys[j].dim {
-				return keys[i].dim < keys[j].dim
-			}
-			return keys[i].value < keys[j].value
-		})
-		for _, f := range keys {
+		return keys[i].value < keys[j].value
+	})
+	for _, f := range keys {
+		need, from := knowledgeWords(f.value), taskWords
+		if f.dim != "campaign" && f.dim != "experiment" {
 			last := f.value
 			if i := strings.LastIndex(last, ":"); i >= 0 {
 				last = last[i+1:]
 			}
-			segment := knowledgeWords(last)
-			if len(segment) == 0 {
-				continue
-			}
-			all := true
-			for _, w := range segment {
-				if !words[w] {
-					all = false
-					break
-				}
-			}
-			if all {
-				add(f.dim, f.value)
+			need, from = knowledgeWords(last), words
+		}
+		if len(need) == 0 {
+			continue
+		}
+		all := true
+		for _, w := range need {
+			if !from[w] {
+				all = false
+				break
 			}
 		}
-		for _, alias := range cat.Aliases() {
-			phrase := " " + strings.Join(knowledgeWords(alias.Phrase), " ") + " "
-			if strings.TrimSpace(phrase) != "" && strings.Contains(text, phrase) {
-				add(alias.Dim, alias.Value)
-			}
+		if all {
+			add(f.dim, f.value)
+		}
+	}
+	text := " " + strings.Join(knowledgeWords(q.Task), " ") + " "
+	for _, alias := range cat.Aliases() {
+		phrase := " " + strings.Join(knowledgeWords(alias.Phrase), " ") + " "
+		if strings.TrimSpace(phrase) != "" && strings.Contains(text, phrase) {
+			add(alias.Dim, alias.Value)
 		}
 	}
 	return out, problems
+}
+
+func knowledgeCwdWords(cwd string) map[string]bool {
+	out := map[string]bool{}
+	repo := filepath.Base(filepath.Clean(strings.TrimSpace(cwd)))
+	if repo == "" || repo == "." || repo == string(filepath.Separator) {
+		return out
+	}
+	for _, w := range knowledgeWords(repo) {
+		out[w] = true
+	}
+	return out
 }
 
 func knowledgeWords(text string) []string {
@@ -499,23 +684,48 @@ func knowledgeSeq(e finding.KnowledgeEntry) int64 {
 	return 0
 }
 
-func knowledgeWordScores(entries []finding.KnowledgeEntry, q KnowledgeQuery) map[string]float64 {
-	query := briefQueryTokens(Input{Task: q.Task, Cwd: q.Cwd})
-	if strings.TrimSpace(q.Task) == "" || len(query) == 0 {
+func knowledgeWordQuery(entries []finding.KnowledgeEntry, cat finding.FacetCatalog, q KnowledgeQuery) map[string]bool {
+	query := briefTokens(q.Task)
+	if len(query) == 0 {
+		return query
+	}
+	names := map[string]bool{filepath.Base(filepath.Clean(strings.TrimSpace(q.Cwd))): true}
+	for _, e := range entries {
+		for _, v := range e.Knowledge.Facets["product"] {
+			names[v] = true
+		}
+	}
+	for _, raw := range q.Facets {
+		if dim, value, err := finding.ParseFacet(raw); err == nil && dim == "product" {
+			names[value] = true
+		}
+	}
+	for _, alias := range cat.Aliases() {
+		if alias.Dim == "product" {
+			names[alias.Phrase] = true
+			names[alias.Value] = true
+		}
+	}
+	for name := range names {
+		for token := range briefTokens(name) {
+			delete(query, token)
+		}
+	}
+	return query
+}
+
+func knowledgeWordScores(entries []finding.KnowledgeEntry, query map[string]bool) map[string]float64 {
+	if len(query) == 0 {
 		return nil
 	}
 	var candidates []briefDoc
 	for _, e := range entries {
 		d := knowledgeDoc(e)
-		shares := false
 		for token := range briefTokens(d.title + " " + d.text) {
 			if query[token] {
-				shares = true
+				candidates = append(candidates, d)
 				break
 			}
-		}
-		if shares {
-			candidates = append(candidates, d)
 		}
 	}
 	ranked := rankBriefDocs(candidates, query, briefRank{minShared: 2, normalize: true, corpusN: len(entries)})
@@ -526,7 +736,7 @@ func knowledgeWordScores(entries []finding.KnowledgeEntry, q KnowledgeQuery) map
 	best := ranked[0].score
 	for _, d := range ranked {
 		if best > 0 {
-			out[d.key] = math.Round(knowledgeWordWeight*d.score/best*1000) / 1000
+			out[d.key] = finite(math.Round(knowledgeWordWeight*d.score/best*1000) / 1000)
 		}
 	}
 	return out
@@ -546,19 +756,19 @@ func knowledgeMeaningScores(entries []finding.KnowledgeEntry, sem briefSemantic)
 		values = append(values, v)
 	}
 	mean, sd := meaningStats(values)
-	if sd <= 0 {
+	if sd <= 0 || math.IsNaN(sd) {
 		return nil, nil
 	}
 	scores, zs := map[string]float64{}, map[string]float64{}
 	for id, v := range sims {
-		z := (v - mean) / sd
+		z := finite((v - mean) / sd)
 		zs[id] = z
 		if z > briefMeaningBase {
 			part := (z - briefMeaningBase) / (briefMeaningFull - briefMeaningBase)
 			if part > 1 {
 				part = 1
 			}
-			scores[id] = math.Round(briefMeaningWeight*part*1000) / 1000
+			scores[id] = finite(math.Round(briefMeaningWeight*part*1000) / 1000)
 		}
 	}
 	return scores, zs
@@ -584,80 +794,152 @@ func knowledgeCertaintyWords(c string) string {
 	return c
 }
 
-func knowledgeLabel(e finding.KnowledgeEntry) (string, string) {
+func knowledgeLabel(e finding.KnowledgeEntry) (string, string, bool) {
 	k := e.Knowledge
 	date := knowledgeDate(e)
-	text := sanitizeBriefText(e.Body)
+	text := finding.DisplayText(e.Body)
 	switch {
 	case finding.IsOperatorKind(k):
 		label := map[string]string{finding.KindObjective: "goal", finding.KindInstruction: "instruction", finding.KindIdea: "idea", finding.KindDecision: "decision"}[k.Kind]
-		words := sanitizeBriefText(k.Quote)
-		if words == "" {
-			words = text
+		if quote := finding.DisplayText(k.Quote); quote != "" {
+			return "His words, " + date + ", " + label + ": ", quote, true
 		}
-		return "His words, " + date + ", " + label + ": ", `"` + words + `"`
+		return "Recorded as his " + label + " without his words, " + date + ": ", text, false
 	case k.Kind == finding.KindResult && k.Outcome == finding.OutcomeFailed:
-		return "Tried and failed, " + date + ": ", text
+		return "Tried and failed, " + date + ": ", text, false
 	case k.Kind == finding.KindResult:
-		return "Result, " + knowledgeCertaintyWords(k.Certainty) + ", " + date + ", " + k.Outcome + ": ", text
+		return "Result, " + knowledgeCertaintyWords(k.Certainty) + ", " + date + ", " + k.Outcome + ": ", text, false
 	case k.Kind == finding.KindObservation:
-		return "Observation, " + knowledgeCertaintyWords(k.Certainty) + ", " + date + ": ", text
+		return "Observation, " + knowledgeCertaintyWords(k.Certainty) + ", " + date + ": ", text, false
 	case k.Kind == finding.KindSuggestion:
-		return "Agent suggestion, " + knowledgeCertaintyWords(k.Certainty) + ", " + date + ": ", text
+		return "Agent suggestion, " + knowledgeCertaintyWords(k.Certainty) + ", " + date + ": ", text, false
 	case k.Kind == finding.KindAssumption:
-		return "Assumption, not checked, " + date + ": ", text
+		return "Assumption, not checked, " + date + ": ", text, false
 	case k.Kind == finding.KindDecision:
-		return "Agent decision for " + k.Scope + ", " + date + ": ", text
+		return "Agent decision for " + k.Scope + ", " + date + ": ", text, false
 	case k.Kind == finding.KindCommitment:
 		if e.Due != "" {
-			return "Open, due " + e.Due + ": ", text
+			return "Open, due " + e.Due + ": ", text, false
 		}
-		return "Open, no due date: ", text
+		return "Open, no due date: ", text, false
 	}
-	return "Note, " + date + ": ", text
+	return "Note, " + date + ": ", text, false
+}
+
+func knowledgeSource(e finding.KnowledgeEntry) string {
+	src := finding.DisplayText(e.Knowledge.Source)
+	if src == "" {
+		for _, ref := range e.EvidenceRefs {
+			if src = finding.DisplayText(ref); src != "" {
+				break
+			}
+		}
+	}
+	return displaySource(src)
+}
+
+func displaySource(s string) string {
+	if s == "" {
+		return ""
+	}
+	if scheme, rest, ok := strings.Cut(s, "://"); ok && scheme != "" && !strings.ContainsAny(scheme, " /") {
+		return clipBytes(rest, knowledgeSourceMax)
+	}
+	if strings.Contains(s, "/") && !strings.Contains(s, " ") {
+		parts := strings.Split(strings.TrimRight(s, "/"), "/")
+		if len(parts) > 2 {
+			s = ".../" + strings.Join(parts[len(parts)-2:], "/")
+		}
+		if len(s) > knowledgeSourceMax {
+			cut := len(s) - (knowledgeSourceMax - 3)
+			for cut < len(s) && s[cut]&0xC0 == 0x80 {
+				cut++
+			}
+			s = "..." + s[cut:]
+		}
+		return s
+	}
+	return clipBytes(s, knowledgeSourceMax)
+}
+
+func knowledgeTail(id string, why, flags []string) string {
+	tail := "[" + id + "]"
+	if len(why) > 0 {
+		tail += " why: " + strings.Join(why, ", ")
+	}
+	for _, flag := range flags {
+		tail += "; " + flag
+	}
+	return finding.DisplayText(tail)
 }
 
 func knowledgeLine(h KnowledgeHit) string {
-	prefix, text := knowledgeLabel(h.Entry)
-	suffix := ""
-	if source := clipBytes(sanitizeBriefText(h.Entry.Knowledge.Source), knowledgeSourceMax); source != "" {
-		suffix += " (" + source + ")"
+	prefix, text, quoted := knowledgeLabel(h.Entry)
+	budget := knowledgeLineMax - len("- ")
+	tail := knowledgeTail(h.ID, h.Why, h.Flags)
+	srcPart := ""
+	if src := knowledgeSource(h.Entry); src != "" {
+		srcPart = " (" + src + ")"
 	}
-	suffix += " [" + h.ID + "]"
-	if len(h.Why) > 0 {
-		suffix += " why: " + strings.Join(h.Why, ", ")
+	room := budget - len(prefix) - len(srcPart) - len(tail) - 1
+	if room < 16 && srcPart != "" {
+		srcPart = ""
+		room = budget - len(prefix) - len(tail) - 1
 	}
-	for _, flag := range h.Flags {
-		suffix += "; " + flag
+	for _, level := range []struct{ why, flag int }{{2, 48}, {1, 32}} {
+		if room >= 8 {
+			break
+		}
+		var compact []string
+		for _, f := range h.Flags {
+			compact = append(compact, clipBytes(f, level.flag))
+		}
+		why := h.Why
+		if len(why) > level.why {
+			why = why[:level.why]
+		}
+		tail = knowledgeTail(clipBytes(h.ID, 40), why, compact)
+		room = budget - len(prefix) - len(srcPart) - len(tail) - 1
 	}
-	suffix = sanitizeBriefText(suffix)
-	room := knowledgeLineMax - len("- ") - len(prefix) - len(suffix) - 1
-	if room < 24 {
-		return clipBytes(sanitizeBriefText(prefix+text+" "+suffix), knowledgeLineMax-len("- "))
+	body := ""
+	switch {
+	case room >= 8 && quoted:
+		body = `"` + clipBytes(text, room-2) + `"`
+	case room >= 8:
+		body = clipBytes(text, room)
 	}
-	return prefix + clipBytes(text, room) + " " + suffix
+	line := strings.TrimRight(prefix+body+srcPart, " ") + " " + tail
+	return clipBytes(finding.DisplayText(line), budget)
 }
 
 func orientBriefKnowledge(hits []KnowledgeHit) []string {
 	if len(hits) == 0 {
 		return nil
 	}
-	lines := []string{orientBriefKnowledgeHeader}
-	for _, h := range hits {
-		lines = append(lines, "- "+h.Line)
-	}
+	kept := append([]KnowledgeHit(nil), hits...)
 	size := func() int {
-		n := 1
-		for _, l := range lines {
-			n += len(l) + 1
+		n := 1 + len(orientBriefKnowledgeHeader) + 1
+		for _, h := range kept {
+			n += len("- "+h.Line) + 1
 		}
 		return n
 	}
-	for len(lines) > 1 && size() > orientBriefKnowledgeMaxBytes {
-		lines = lines[:len(lines)-1]
+	for len(kept) > 0 && size() > orientBriefKnowledgeMaxBytes {
+		drop := len(kept) - 1
+		for i := len(kept) - 1; i >= 0; i-- {
+			if !kept[i].floor {
+				drop = i
+				break
+			}
+		}
+		kept = append(kept[:drop], kept[drop+1:]...)
 	}
-	if len(lines) == 1 {
+	if len(kept) == 0 {
 		return nil
+	}
+	lines := []string{orientBriefKnowledgeHeader}
+	for _, h := range kept {
+		lines = append(lines, "- "+h.Line)
 	}
 	return lines
 }
@@ -686,10 +968,10 @@ func RelatedKnowledge(homePath string, f finding.Finding, now time.Time) []Knowl
 		return out
 	}
 	sort.Strings(facets)
-	recall := RecallKnowledge(homePath, KnowledgeQuery{Facets: facets, Now: now, Limit: knowledgeRelatedLimit, NoHop: true, Exclude: map[string]bool{f.ID: true}})
+	recall := RecallKnowledge(homePath, KnowledgeQuery{Facets: facets, Now: now, Limit: knowledgeRelatedLimit, NoHop: true, Exclude: map[string]bool{f.ID: true}, Deadline: orientBriefKnowledgeDeadline})
 	for _, h := range recall.Hits {
-		text := sanitizeBriefText(h.Entry.Body)
-		if q := sanitizeBriefText(h.Entry.Knowledge.Quote); q != "" && finding.IsOperatorKind(h.Entry.Knowledge) {
+		text := finding.DisplayText(h.Entry.Body)
+		if q := finding.DisplayText(h.Entry.Knowledge.Quote); q != "" && finding.IsOperatorKind(h.Entry.Knowledge) {
 			text = q
 		}
 		out = append(out, KnowledgeRelated{ID: h.ID, Kind: h.Kind, Text: clipBytes(text, knowledgeRelatedTextMax)})
@@ -698,7 +980,7 @@ func RelatedKnowledge(homePath string, f finding.Finding, now time.Time) []Knowl
 }
 
 func KnowledgeBriefLines(homePath string, in Input, facets []string, now time.Time) []string {
-	recall := RecallKnowledge(homePath, KnowledgeQuery{Task: in.Task, Cwd: in.Cwd, Facets: facets, Now: now, Limit: orientBriefKnowledgeLimit, Mix: true})
+	recall := RecallKnowledge(homePath, KnowledgeQuery{Task: in.Task, Cwd: in.Cwd, Facets: facets, Now: now, Limit: orientBriefKnowledgeLimit, Mix: true, Floors: true, Deadline: orientBriefKnowledgeDeadline})
 	return orientBriefKnowledge(recall.Hits)
 }
 
@@ -711,14 +993,32 @@ func knowledgeServed(hits []KnowledgeHit, written []string) ([]BriefServedKnowle
 	bytes := 0
 	for _, h := range hits {
 		if lines["- "+h.Line] {
-			out = append(out, BriefServedKnowledge{ID: h.ID, Score: h.Score, Why: append([]string{}, h.Why...), Flags: append([]string(nil), h.Flags...)})
+			out = append(out, BriefServedKnowledge{ID: h.ID, Score: h.Score, Why: boundStrings(h.Why, knowledgeMaxWhy, knowledgeWhyMax), Flags: boundStrings(h.Flags, knowledgeMaxFlags, 512)})
 			bytes += len("- "+h.Line) + 1
 		}
 	}
 	if len(out) > 0 {
 		bytes += len(orientBriefKnowledgeHeader) + 2
 	}
-	return out, bytes
+	return boundServedKnowledge(out), bytes
+}
+
+func boundServedKnowledge(list []BriefServedKnowledge) []BriefServedKnowledge {
+	size := func() int {
+		data, _ := json.Marshal(list)
+		return len(data)
+	}
+	for i := len(list) - 1; i >= 0 && size() > knowledgeServedMaxBytes; i-- {
+		list[i].Why, list[i].Flags = []string{}, nil
+	}
+	for size() > knowledgeServedMaxBytes && len(list) > 0 {
+		list = list[:len(list)-1]
+	}
+	return list
+}
+
+func boundProblems(problems []string) []string {
+	return boundStrings(problems, knowledgeProblemsMax, knowledgeProblemMaxBytes)
 }
 
 func knowledgeHitsText(hits []KnowledgeHit, parts bool) string {

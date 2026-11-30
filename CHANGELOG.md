@@ -12,7 +12,8 @@ for tagged releases, subject to the public-alpha compatibility policy in
   `--contradicts`, `--supports`) and refuses notes that break who-may-say-what before writing anything. Such notes
   are shown in `compound orient --brief` (cap 7,500 bytes, 1,500 of them for these notes) and in
   `compound memory prompt-check` as labelled evidence with the reason each was shown. New verbs: `finding history`,
-  `finding recall`, `finding served`, `finding reindex`, `finding list --knowledge`; `orient --facet`. ADR-0018.
+  `finding recall`, `finding served`, `finding reindex`, `finding list --knowledge`; `orient --facet`;
+  `finding show` prints a note's knowledge block and current status, also for an outside feed line. ADR-0018.
 
 ## [0.1.2] - 2026-11-29
 

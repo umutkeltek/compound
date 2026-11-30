@@ -26,6 +26,8 @@ type OrientBriefServed struct {
 	KnowledgeMS         float64
 	KnowledgeBytes      int
 	KnowledgeCandidates int
+	KnowledgeProblems   []string
+	KnowledgeTimedOut   bool
 }
 
 type BriefServedKnowledge struct {
@@ -50,6 +52,8 @@ type BriefServedRecord struct {
 	KnowledgeMS         float64                `json:"knowledge_ms"`
 	KnowledgeBytes      int                    `json:"knowledge_bytes"`
 	KnowledgeCandidates int                    `json:"knowledge_candidates"`
+	KnowledgeProblems   []string               `json:"knowledge_problems,omitempty"`
+	KnowledgeTimedOut   bool                   `json:"knowledge_timed_out,omitempty"`
 }
 
 func briefDecisionLine(d BriefMemoryItem) string {
@@ -125,6 +129,8 @@ func NewBriefServedRecord(in OrientBriefInput, served OrientBriefServed, brief s
 		KnowledgeMS:         served.KnowledgeMS,
 		KnowledgeBytes:      served.KnowledgeBytes,
 		KnowledgeCandidates: served.KnowledgeCandidates,
+		KnowledgeProblems:   boundProblems(served.KnowledgeProblems),
+		KnowledgeTimedOut:   served.KnowledgeTimedOut,
 	}
 	for _, n := range served.Notes {
 		rec.Notes = append(rec.Notes, briefNoteKey(n))

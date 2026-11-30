@@ -126,6 +126,8 @@ type OrientBriefRecall struct {
 	Knowledge           []KnowledgeHit
 	KnowledgeMS         float64
 	KnowledgeCandidates int
+	KnowledgeProblems   []string
+	KnowledgeTimedOut   bool
 }
 
 // BriefMemoryItem is one decision or lesson line.
@@ -192,8 +194,9 @@ func loadOrientBriefRecall(homePath string, in Input, pack envelope.ContextPack,
 	out.Notes, out.More = notes.notes, out.More+notes.more
 	out.NotesBeforePicker, out.PickerOff = notes.before, notes.pickerOff
 	out.Problems = append(out.Problems, notes.problems...)
-	knowledge := recallKnowledge(homePath, KnowledgeQuery{Task: in.Task, Cwd: in.Cwd, Facets: facets, Now: now, Limit: orientBriefKnowledgeLimit, Mix: true}, sem)
+	knowledge := recallKnowledge(homePath, KnowledgeQuery{Task: in.Task, Cwd: in.Cwd, Facets: facets, Now: now, Limit: orientBriefKnowledgeLimit, Mix: true, Floors: true, Deadline: orientBriefKnowledgeDeadline}, sem)
 	out.Knowledge, out.KnowledgeMS, out.KnowledgeCandidates = knowledge.Hits, knowledge.Millis, knowledge.Candidates
+	out.KnowledgeProblems, out.KnowledgeTimedOut = boundProblems(knowledge.Problems), knowledge.TimedOut
 	return out
 }
 

@@ -1,7 +1,6 @@
 package finding
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -16,12 +15,14 @@ import (
 )
 
 const (
-	KnowledgeIndexRelPath = "indexes/finding-knowledge.jsonl"
-	KnowledgeFeedRelPath  = "state/knowledge-projection.jsonl"
-	knowledgeLockRelPath  = "indexes/finding-knowledge.lock"
-	knowledgeBodyClip     = 600
-	KnowledgeFeedMaxBytes = 4 << 20
-	knowledgeLineMaxBytes = 1 << 20
+	KnowledgeIndexRelPath  = "indexes/finding-knowledge.jsonl"
+	KnowledgeFeedRelPath   = "state/knowledge-projection.jsonl"
+	knowledgeLockRelPath   = "indexes/finding-knowledge.lock"
+	knowledgeBodyClip      = 600
+	KnowledgeFeedMaxBytes  = 4 << 20
+	KnowledgeIndexMaxBytes = 4 << 20
+	knowledgeLineMaxBytes  = 1 << 20
+	KnowledgeIndexMissing  = "knowledge index missing; `compound finding reindex` builds it (the meaning-index job also does)"
 )
 
 type KnowledgeEntry struct {
@@ -36,6 +37,7 @@ type KnowledgeEntry struct {
 	Knowledge    Knowledge `json:"knowledge"`
 	Open         bool      `json:"open,omitempty"`
 	Due          string    `json:"due,omitempty"`
+	Edge         bool      `json:"edge,omitempty"`
 	Feed         bool      `json:"-"`
 }
 
@@ -66,6 +68,71 @@ func knowledgeIndexPath(homePath string) string {
 	return filepath.Join(homePath, filepath.FromSlash(KnowledgeIndexRelPath))
 }
 
+func readRegularCapped(path, label string, limit int64, tail bool) ([]byte, bool, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, true, fmt.Errorf("%s: %w", label, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, true, fmt.Errorf("%s is not a regular file", label)
+	}
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, true, fmt.Errorf("%s: %w", label, err)
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil {
+		return nil, true, fmt.Errorf("%s: %w", label, err)
+	}
+	if !opened.Mode().IsRegular() {
+		return nil, true, fmt.Errorf("%s is not a regular file", label)
+	}
+	if tail && opened.Size() > limit {
+		if _, err := file.Seek(opened.Size()-limit, io.SeekStart); err != nil {
+			return nil, true, fmt.Errorf("%s: %w", label, err)
+		}
+		data, err := io.ReadAll(io.LimitReader(file, limit))
+		if err != nil {
+			return nil, true, fmt.Errorf("%s: %w", label, err)
+		}
+		if i := bytes.IndexByte(data, '\n'); i >= 0 {
+			data = data[i+1:]
+		}
+		return data, true, &capError{label: label, size: opened.Size(), limit: limit, part: "newest"}
+	}
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil {
+		return nil, true, fmt.Errorf("%s: %w", label, err)
+	}
+	if int64(len(data)) > limit {
+		data = data[:limit]
+		return data, true, &capError{label: label, size: opened.Size(), limit: limit, part: "first"}
+	}
+	return data, true, nil
+}
+
+type capError struct {
+	label       string
+	size, limit int64
+	part        string
+}
+
+func (e *capError) Error() string {
+	return fmt.Sprintf("%s is %d bytes; only the %s %d were read", e.label, e.size, e.part, e.limit)
+}
+
+func readProblem(err error) (string, bool) {
+	var capped *capError
+	if err == nil {
+		return "", false
+	}
+	return err.Error(), errors.As(err, &capped)
+}
+
 func withKnowledgeLock(homePath string, fn func() error) error {
 	dir := filepath.Join(homePath, "indexes")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -83,248 +150,366 @@ func withKnowledgeLock(homePath string, fn func() error) error {
 	return fn()
 }
 
-func appendKnowledgeIndex(homePath string, f Finding) error {
+func appendKnowledgeRow(homePath string, row KnowledgeEntry) error {
 	return withKnowledgeLock(homePath, func() error {
-		path := knowledgeIndexPath(homePath)
-		existing, err := os.ReadFile(path)
-		if errors.Is(err, os.ErrNotExist) {
-			_, err := rebuildKnowledgeIndexLocked(homePath)
-			return err
-		}
-		if err != nil {
-			return err
-		}
-		if bytes.Contains(existing, []byte(`{"id":"`+f.ID+`",`)) {
+		err := appendKnowledgeRowLocked(homePath, row)
+		if err == nil {
 			return nil
 		}
-		line, err := json.Marshal(KnowledgeEntryOf(f))
-		if err != nil {
-			return err
-		}
-		file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
-		if err != nil {
-			return err
-		}
-		if _, err := file.Write(append(line, '\n')); err != nil {
-			file.Close()
-			return err
-		}
-		if err := file.Sync(); err != nil {
-			file.Close()
-			return err
-		}
-		return file.Close()
-	})
-}
-
-func indexKnowledgeAfterPublish(homePath string, f Finding) error {
-	if err := appendKnowledgeIndex(homePath, f); err != nil {
 		if rmErr := os.Remove(knowledgeIndexPath(homePath)); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
 			return fmt.Errorf("knowledge index: %w (and the stale index could not be removed: %v)", err, rmErr)
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
-func RebuildKnowledgeIndex(homePath string) (int, error) {
+func appendKnowledgeRowLocked(homePath string, row KnowledgeEntry) error {
+	path := knowledgeIndexPath(homePath)
+	existing, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		_, _, err := rebuildKnowledgeIndexLocked(homePath)
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	if bytes.Contains(existing, []byte(`{"id":"`+row.ID+`",`)) {
+		return nil
+	}
+	line, err := json.Marshal(row)
+	if err != nil {
+		return err
+	}
+	out := append(line, '\n')
+	if len(existing) > 0 && existing[len(existing)-1] != '\n' {
+		out = append([]byte{'\n'}, out...)
+	}
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := file.Write(out); err != nil {
+		file.Close()
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		file.Close()
+		return err
+	}
+	return file.Close()
+}
+
+func indexAfterPublish(homePath string, f Finding) error {
+	if f.Knowledge != nil {
+		return appendKnowledgeRow(homePath, KnowledgeEntryOf(f))
+	}
+	prior := strings.TrimSpace(f.Supersedes)
+	if prior == "" || validID(prior) != nil {
+		return nil
+	}
+	data, err := os.ReadFile(filepath.Join(homePath, Subdir, prior+".json"))
+	if err != nil {
+		return nil
+	}
+	var target struct {
+		Knowledge *Knowledge `json:"knowledge"`
+	}
+	if json.Unmarshal(data, &target) != nil || target.Knowledge == nil {
+		return nil
+	}
+	return appendKnowledgeRow(homePath, KnowledgeEntry{ID: f.ID, CreatedAt: f.CreatedAt, Supersedes: prior, Edge: true})
+}
+
+func RebuildKnowledgeIndex(homePath string) (int, []string, error) {
 	var n int
+	var problems []string
 	err := withKnowledgeLock(homePath, func() error {
-		entries, err := rebuildKnowledgeIndexLocked(homePath)
-		n = len(entries)
+		var err error
+		n, problems, err = rebuildKnowledgeIndexLocked(homePath)
 		return err
 	})
-	return n, err
+	return n, problems, err
 }
 
-func knowledgeFindings(homePath string) ([]KnowledgeEntry, error) {
-	all, err := List(homePath, "")
-	if err != nil {
-		return nil, err
+func rebuildKnowledgeIndexLocked(homePath string) (int, []string, error) {
+	dir := filepath.Join(homePath, Subdir)
+	names, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return 0, nil, err
 	}
-	var out []KnowledgeEntry
-	for _, f := range all {
-		if f.Knowledge != nil {
-			out = append(out, KnowledgeEntryOf(f))
+	var rows, edges []KnowledgeEntry
+	var problems []string
+	typed := map[string]bool{}
+	for _, de := range names {
+		if de.IsDir() || !strings.HasSuffix(de.Name(), ".json") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, de.Name()))
+		if err != nil {
+			problems = append(problems, de.Name()+": "+err.Error())
+			continue
+		}
+		var f Finding
+		if err := json.Unmarshal(data, &f); err != nil {
+			problems = append(problems, de.Name()+" is not valid JSON")
+			continue
+		}
+		switch {
+		case f.Knowledge != nil:
+			rows = append(rows, KnowledgeEntryOf(f))
+			typed[f.ID] = true
+		case strings.TrimSpace(f.Supersedes) != "":
+			edges = append(edges, KnowledgeEntry{ID: f.ID, CreatedAt: f.CreatedAt, Supersedes: strings.TrimSpace(f.Supersedes), Edge: true})
 		}
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		if out[i].CreatedAt != out[j].CreatedAt {
-			return out[i].CreatedAt < out[j].CreatedAt
+	for _, e := range edges {
+		if typed[e.Supersedes] {
+			rows = append(rows, e)
 		}
-		return out[i].ID < out[j].ID
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		if rows[i].CreatedAt != rows[j].CreatedAt {
+			return rows[i].CreatedAt < rows[j].CreatedAt
+		}
+		return rows[i].ID < rows[j].ID
 	})
-	return out, nil
-}
-
-func rebuildKnowledgeIndexLocked(homePath string) ([]KnowledgeEntry, error) {
-	entries, err := knowledgeFindings(homePath)
-	if err != nil {
-		return nil, err
-	}
 	var buf bytes.Buffer
-	for _, e := range entries {
+	for _, e := range rows {
 		line, err := json.Marshal(e)
 		if err != nil {
-			return nil, err
+			return len(typed), problems, err
 		}
 		buf.Write(line)
 		buf.WriteByte('\n')
 	}
-	dir := filepath.Join(homePath, "indexes")
-	tmp, err := os.CreateTemp(dir, ".finding-knowledge-*.tmp")
+	if err := os.MkdirAll(filepath.Join(homePath, "indexes"), 0o700); err != nil {
+		return len(typed), problems, err
+	}
+	tmp, err := os.CreateTemp(filepath.Join(homePath, "indexes"), ".finding-knowledge-*.tmp")
 	if err != nil {
-		return entries, err
+		return len(typed), problems, err
 	}
 	tmpPath := tmp.Name()
 	defer os.Remove(tmpPath)
 	if _, err := tmp.Write(buf.Bytes()); err != nil {
 		tmp.Close()
-		return entries, err
+		return len(typed), problems, err
 	}
 	if err := tmp.Sync(); err != nil {
 		tmp.Close()
-		return entries, err
+		return len(typed), problems, err
 	}
 	if err := tmp.Close(); err != nil {
-		return entries, err
+		return len(typed), problems, err
 	}
-	return entries, os.Rename(tmpPath, knowledgeIndexPath(homePath))
+	return len(typed), problems, os.Rename(tmpPath, knowledgeIndexPath(homePath))
 }
 
-func LoadKnowledgeIndex(homePath string) ([]KnowledgeEntry, error) {
-	if strings.TrimSpace(homePath) == "" {
-		return nil, nil
-	}
-	file, err := os.Open(knowledgeIndexPath(homePath))
+func KnowledgeIndexStale(homePath string) (bool, error) {
+	entries, err := os.ReadDir(filepath.Join(homePath, Subdir))
 	if errors.Is(err, os.ErrNotExist) {
-		if _, statErr := os.Stat(filepath.Join(homePath, Subdir)); statErr != nil {
-			return nil, nil
-		}
-		var entries []KnowledgeEntry
-		lockErr := withKnowledgeLock(homePath, func() error {
-			var err error
-			if _, statErr := os.Stat(knowledgeIndexPath(homePath)); statErr == nil {
-				return nil
-			}
-			entries, err = rebuildKnowledgeIndexLocked(homePath)
-			return err
-		})
-		if entries != nil || lockErr != nil {
-			return entries, lockErr
-		}
-		file, err = os.Open(knowledgeIndexPath(homePath))
+		return false, nil
 	}
 	if err != nil {
-		return nil, err
+		return false, err
 	}
-	defer file.Close()
-	entries, problems := readKnowledgeLines(file, false)
-	if len(problems) > 0 {
-		return entries, fmt.Errorf("%s: %s", KnowledgeIndexRelPath, strings.Join(problems, "; "))
+	index, err := os.Lstat(knowledgeIndexPath(homePath))
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
 	}
-	return entries, nil
+	if err != nil {
+		return false, err
+	}
+	for _, de := range entries {
+		if de.IsDir() || !strings.HasSuffix(de.Name(), ".json") {
+			continue
+		}
+		info, err := de.Info()
+		if err == nil && info.ModTime().After(index.ModTime()) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
-func readKnowledgeLines(r io.Reader, feed bool) ([]KnowledgeEntry, []string) {
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 64<<10), knowledgeLineMaxBytes)
+func RefreshKnowledgeIndex(homePath string) (string, []string, error) {
+	stale, err := KnowledgeIndexStale(homePath)
+	if err != nil || !stale {
+		return "current", nil, err
+	}
+	n, problems, err := RebuildKnowledgeIndex(homePath)
+	return fmt.Sprintf("rebuilt: %d notes", n), problems, err
+}
+
+func parseKnowledgeLines(data []byte, feed bool, cat FacetCatalog) ([]KnowledgeEntry, []string) {
 	var out []KnowledgeEntry
 	var problems []string
 	seen := map[string]bool{}
-	line := 0
-	for sc.Scan() {
-		line++
-		raw := bytes.TrimSpace(sc.Bytes())
+	lines := bytes.Split(data, []byte("\n"))
+	for i, raw := range lines {
+		if i == len(lines)-1 {
+			if len(bytes.TrimSpace(raw)) > 0 {
+				problems = append(problems, fmt.Sprintf("line %d is torn (no newline at the end); skipped", i+1))
+			}
+			break
+		}
+		raw = bytes.TrimSpace(raw)
 		if len(raw) == 0 {
+			continue
+		}
+		if len(raw) > knowledgeLineMaxBytes {
+			problems = append(problems, fmt.Sprintf("line %d is longer than %d bytes; skipped", i+1, knowledgeLineMaxBytes))
 			continue
 		}
 		var e KnowledgeEntry
 		if err := json.Unmarshal(raw, &e); err != nil {
-			problems = append(problems, fmt.Sprintf("line %d is not valid JSON", line))
+			problems = append(problems, fmt.Sprintf("line %d is not valid JSON", i+1))
 			continue
 		}
+		problem := indexEntryProblem(&e, cat)
 		if feed {
-			if problem := feedEntryProblem(&e); problem != "" {
-				problems = append(problems, fmt.Sprintf("line %d: %s", line, problem))
-				continue
-			}
-			e.Feed = true
+			problem = feedEntryProblem(&e, cat)
 		}
-		if seen[e.ID] {
+		if problem != "" {
+			problems = append(problems, fmt.Sprintf("line %d: %s", i+1, problem))
 			continue
 		}
-		seen[e.ID] = true
+		key := e.ID
+		if e.Edge {
+			key = "edge:" + e.ID
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
 		out = append(out, e)
-	}
-	if err := sc.Err(); err != nil {
-		problems = append(problems, "read stopped: "+err.Error())
 	}
 	return out, problems
 }
 
-func feedEntryProblem(e *KnowledgeEntry) string {
-	e.ID = strings.TrimSpace(e.ID)
-	switch {
-	case e.ID == "":
-		return "no id"
-	case strings.HasPrefix(e.ID, "find_"):
-		return fmt.Sprintf("id %s starts with find_, which only Compound's own findings may use", e.ID)
+func indexEntryProblem(e *KnowledgeEntry, cat FacetCatalog) string {
+	if !findingIDForm.MatchString(e.ID) {
+		return "id is not a finding id"
 	}
-	e.Knowledge.Kind = strings.ToLower(strings.TrimSpace(e.Knowledge.Kind))
-	if !KnownKind(e.Knowledge.Kind) {
-		return fmt.Sprintf("%s has unknown kind %q", e.ID, e.Knowledge.Kind)
-	}
-	facets := map[string][]string{}
-	for dim, values := range e.Knowledge.Facets {
-		for _, v := range values {
-			if norm, err := NormalizeFacetValue(v); err == nil {
-				facets[strings.ToLower(strings.TrimSpace(dim))] = appendUnique(facets[strings.ToLower(strings.TrimSpace(dim))], norm)
-			}
+	if e.Edge {
+		if !findingIDForm.MatchString(e.Supersedes) {
+			return "edge row without a finding to supersede"
 		}
+		return ""
 	}
-	e.Knowledge.Facets = facets
-	if dim, value := ScopeParts(e.Knowledge.Scope); value != "" {
-		e.Knowledge.Facets[dim] = appendUnique(e.Knowledge.Facets[dim], value)
+	k, err := checkKnowledge(e.Knowledge, cat, knowledgeCheck{producedBy: e.ProducedBy, evidence: len(e.EvidenceRefs), supersedes: e.Supersedes})
+	if err != nil {
+		return e.ID + ": " + knowledgeReason(err)
 	}
-	e.Body = clipUTF8(e.Body, knowledgeBodyClip)
+	e.Knowledge = k
 	return ""
 }
 
-func LoadKnowledgeFeed(homePath string) ([]KnowledgeEntry, []string) {
+func knowledgeReason(err error) string {
+	var refusal *KnowledgeRefusal
+	if errors.As(err, &refusal) {
+		return refusal.Reason
+	}
+	return err.Error()
+}
+
+func feedEntryProblem(e *KnowledgeEntry, cat FacetCatalog) string {
+	e.ID = DisplayText(e.ID)
+	switch {
+	case e.ID == "":
+		return "no id"
+	case len(e.ID) > maxRefBytes:
+		return fmt.Sprintf("id is longer than %d bytes", maxRefBytes)
+	case strings.HasPrefix(e.ID, "find_"):
+		return fmt.Sprintf("id %s starts with find_, which only Compound's own findings may use", e.ID)
+	case !feedRefForm.MatchString(e.ID):
+		return fmt.Sprintf("id %s must read prefix:id", e.ID)
+	}
+	for _, field := range []*string{&e.Topic, &e.Body, &e.CreatedAt, &e.WorkID, &e.ProducedBy, &e.Due,
+		&e.Knowledge.Kind, &e.Knowledge.By, &e.Knowledge.Certainty, &e.Knowledge.Scope, &e.Knowledge.OccurredFrom,
+		&e.Knowledge.OccurredUntil, &e.Knowledge.ReviewBy, &e.Knowledge.Outcome, &e.Knowledge.Quote,
+		&e.Knowledge.Source, &e.Knowledge.Correction} {
+		*field = DisplayText(*field)
+	}
+	for _, list := range [][]string{e.EvidenceRefs, e.Knowledge.Contradicts, e.Knowledge.Supports} {
+		for i := range list {
+			list[i] = DisplayText(list[i])
+		}
+	}
+	e.Supersedes, e.Edge = "", false
+	if err := parseDay("due", e.Due); err != nil {
+		return e.ID + ": " + knowledgeReason(err)
+	}
+	producer := e.ProducedBy
+	if producer == "" {
+		producer = "feed"
+	}
+	k, err := checkKnowledge(e.Knowledge, cat, knowledgeCheck{producedBy: producer, evidence: len(dedupe(e.EvidenceRefs)), feed: true})
+	if err != nil {
+		return e.ID + ": " + knowledgeReason(err)
+	}
+	e.Knowledge = k
+	e.Body = clipUTF8(e.Body, knowledgeBodyClip)
+	e.Feed = true
+	return ""
+}
+
+func LoadKnowledgeIndex(homePath string, cat FacetCatalog) ([]KnowledgeEntry, []string) {
 	if strings.TrimSpace(homePath) == "" {
 		return nil, nil
 	}
-	path := filepath.Join(homePath, filepath.FromSlash(KnowledgeFeedRelPath))
-	file, err := os.Open(path)
-	if errors.Is(err, os.ErrNotExist) {
+	data, present, err := readRegularCapped(knowledgeIndexPath(homePath), KnowledgeIndexRelPath, KnowledgeIndexMaxBytes, true)
+	if !present {
+		if _, statErr := os.Stat(filepath.Join(homePath, Subdir)); statErr == nil {
+			return nil, []string{KnowledgeIndexMissing}
+		}
 		return nil, nil
 	}
-	if err != nil {
-		return nil, []string{KnowledgeFeedRelPath + ": " + err.Error()}
-	}
-	defer file.Close()
 	var problems []string
-	if info, err := file.Stat(); err == nil && info.Size() > KnowledgeFeedMaxBytes {
-		problems = append(problems, fmt.Sprintf("%s is %d bytes; only the first %d were read", KnowledgeFeedRelPath, info.Size(), KnowledgeFeedMaxBytes))
+	if text, capped := readProblem(err); text != "" {
+		problems = append(problems, text)
+		if !capped {
+			return nil, problems
+		}
 	}
-	entries, lineProblems := readKnowledgeLines(io.LimitReader(file, KnowledgeFeedMaxBytes), true)
+	entries, lineProblems := parseKnowledgeLines(data, false, cat)
+	for _, p := range lineProblems {
+		problems = append(problems, KnowledgeIndexRelPath+" "+p)
+	}
+	return entries, problems
+}
+
+func LoadKnowledgeFeed(homePath string, cat FacetCatalog) ([]KnowledgeEntry, []string) {
+	if strings.TrimSpace(homePath) == "" {
+		return nil, nil
+	}
+	data, present, err := readRegularCapped(filepath.Join(homePath, filepath.FromSlash(KnowledgeFeedRelPath)), KnowledgeFeedRelPath, KnowledgeFeedMaxBytes, false)
+	if !present {
+		return nil, nil
+	}
+	var problems []string
+	if text, capped := readProblem(err); text != "" {
+		problems = append(problems, text)
+		if !capped {
+			return nil, problems
+		}
+	}
+	entries, lineProblems := parseKnowledgeLines(data, true, cat)
 	for _, p := range lineProblems {
 		problems = append(problems, KnowledgeFeedRelPath+" "+p)
 	}
 	return entries, problems
 }
 
-func LoadKnowledge(homePath string) ([]KnowledgeEntry, []string) {
-	entries, err := LoadKnowledgeIndex(homePath)
-	var problems []string
-	if err != nil {
-		problems = append(problems, "knowledge index unreadable ("+err.Error()+"); `compound finding reindex` rebuilds it")
-	}
-	feed, feedProblems := LoadKnowledgeFeed(homePath)
+func LoadKnowledge(homePath string, cat FacetCatalog) ([]KnowledgeEntry, []string) {
+	entries, problems := LoadKnowledgeIndex(homePath, cat)
+	feed, feedProblems := LoadKnowledgeFeed(homePath, cat)
 	problems = append(problems, feedProblems...)
 	seen := map[string]bool{}
 	for _, e := range entries {
-		seen[e.ID] = true
+		if !e.Edge {
+			seen[e.ID] = true
+		}
 	}
 	for _, e := range feed {
 		if !seen[e.ID] {
@@ -334,13 +519,10 @@ func LoadKnowledge(homePath string) ([]KnowledgeEntry, []string) {
 	return entries, problems
 }
 
-func KnowledgeIndexLines(homePath string) (int, bool, error) {
-	data, err := os.ReadFile(knowledgeIndexPath(homePath))
-	if errors.Is(err, os.ErrNotExist) {
-		return 0, false, nil
-	}
-	if err != nil {
-		return 0, true, err
+func KnowledgeIndexIDs(homePath string) (map[string]bool, bool, error) {
+	data, present, err := readRegularCapped(knowledgeIndexPath(homePath), KnowledgeIndexRelPath, 1<<30, false)
+	if !present || err != nil {
+		return nil, present, err
 	}
 	ids := map[string]bool{}
 	for _, raw := range bytes.Split(data, []byte("\n")) {
@@ -348,11 +530,12 @@ func KnowledgeIndexLines(homePath string) (int, bool, error) {
 			continue
 		}
 		var e struct {
-			ID string `json:"id"`
+			ID   string `json:"id"`
+			Edge bool   `json:"edge"`
 		}
-		if json.Unmarshal(raw, &e) == nil {
+		if json.Unmarshal(raw, &e) == nil && !e.Edge {
 			ids[e.ID] = true
 		}
 	}
-	return len(ids), true, nil
+	return ids, true, nil
 }

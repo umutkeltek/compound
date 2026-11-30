@@ -36,11 +36,24 @@ experiment note inside its scope, hides superseded notes, flags stale, disputed
 and conflicting notes, flags notes from another product, and mixes the result
 so his statements cannot crowd out evidence.
 
-The brief shows these notes in their own section with a reason per line,
-inside their own 1,500-byte room; the brief cap rises from 6,000 to 7,500
-bytes by exactly that room. With no matching note the brief is byte-for-byte
-what it was. Each brief logs which notes it showed, why, the recall time and
-the bytes added.
+The brief shows these notes in their own section with a reason per line
+(240 bytes at most; the body gives way first, then the source, never the id,
+the reason or a warning), inside their own 1,500-byte room; the brief cap rises
+from 6,000 to 7,500 bytes by exactly that room. Inside its limit of 6 the brief
+keeps at most 2 of his statements and 2 open commitments, and at least 1 open
+commitment (overdue first), 1 failed result and 2 evidence lines when they
+exist. With no matching note the brief is byte-for-byte what it was. Each brief
+logs which notes it showed, why, the recall time and the bytes added.
+
+The brief and prompt-check never build the index: with no index they show no
+notes and log one problem. The writer builds it when it is missing, and the
+meaning-index job rebuilds it when it is missing or older than the newest
+finding. Reads refuse anything but a regular file and stop at 4 MiB (the newest
+part of the index). Recall has a deadline (300 ms in the brief, 150 ms in
+prompt-check) and shows nothing past it, with the reason in the served record.
+Feed rows pass the same typed rules as a record and can never supersede a
+finding. Note text enters the meaning index only when the embedder runs on this
+machine (a loopback address).
 
 ## Consequences
 

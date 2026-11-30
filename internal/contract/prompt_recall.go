@@ -78,7 +78,7 @@ func PromptRecallWith(homePath, prompt string, opt PromptRecallOptions) PromptRe
 	if hits, _, err := FindMemoryTree(homePath, promptRecallText(prompt), promptRecallNotes); err == nil {
 		out.Notes = hits
 	}
-	if hits := RecallKnowledge(homePath, KnowledgeQuery{Task: promptRecallText(prompt), Now: opt.Now, Limit: promptRecallKnowledgeLimit, Mix: true}).Hits; len(hits) > 0 {
+	if hits := RecallKnowledge(homePath, KnowledgeQuery{Task: promptRecallText(prompt), Now: opt.Now, Limit: promptRecallKnowledgeLimit, Mix: true, Deadline: promptRecallKnowledgeDeadline}).Hits; len(hits) > 0 {
 		out.Knowledge = hits
 	}
 	return out
@@ -239,17 +239,26 @@ func (r PromptRecall) Render() string {
 	for _, n := range r.Notes {
 		lines = append(lines, fmt.Sprintf("- Note: %s › %s › %s (%s)", n.Branch, n.Topic, n.Title, n.Path))
 	}
-	if len(r.Knowledge) > 0 {
-		lines = append(lines, orientBriefKnowledgeHeader)
-		for _, h := range r.Knowledge {
-			lines = append(lines, "- "+h.Line)
-		}
-	}
 	lines = append(lines, "If one of these covers it, continue that one instead of starting something new.")
 	out := strings.Join(lines, "\n")
 	for len(out) > PromptRecallMaxBytes && len(lines) > 2 {
 		lines = append(lines[:len(lines)-2], lines[len(lines)-1])
 		out = strings.Join(lines, "\n")
+	}
+	if len(r.Knowledge) > 0 {
+		final := lines[len(lines)-1]
+		head := append([]string(nil), lines[:len(lines)-1]...)
+		var section []string
+		for _, h := range r.Knowledge {
+			trial := append(append(append(append([]string(nil), head...), orientBriefKnowledgeHeader), section...), "- "+h.Line, final)
+			if len(strings.Join(trial, "\n")) > PromptRecallMaxBytes {
+				break
+			}
+			section = append(section, "- "+h.Line)
+		}
+		if len(section) > 0 {
+			out = strings.Join(append(append(append(head, orientBriefKnowledgeHeader), section...), final), "\n")
+		}
 	}
 	return clip(out, PromptRecallMaxBytes)
 }

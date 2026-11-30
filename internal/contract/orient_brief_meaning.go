@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -198,13 +200,39 @@ func BriefMeaningItems(homePath string, claims []mem.Claim) ([]MeaningItem, []st
 	for _, d := range rules {
 		items = append(items, MeaningItem{Key: meaningKeyRule + d.key, Text: strings.TrimSpace(d.title + ": " + d.text)})
 	}
-	knowledge, knowledgeProblems := finding.LoadKnowledge(homePath)
+	if !meaningLoopback(cfg.Meaning) {
+		if cfg.Meaning.Enabled() {
+			problems = append(problems, "knowledge notes left out of the meaning index: the embedder is not on this machine")
+		}
+		return items, problems
+	}
+	cat, err := finding.LoadFacetCatalog(homePath)
+	if err != nil {
+		problems = append(problems, err.Error())
+	}
+	knowledge, knowledgeProblems := finding.LoadKnowledge(homePath, cat)
 	problems = append(problems, knowledgeProblems...)
 	for _, e := range knowledge {
+		if e.Edge {
+			continue
+		}
 		d := knowledgeDoc(e)
 		items = append(items, MeaningItem{Key: meaningKeyKnowledge + e.ID, Text: strings.TrimSpace(d.title + ". " + d.text)})
 	}
 	return items, problems
+}
+
+func meaningLoopback(cfg MeaningConfig) bool {
+	u, err := url.Parse(strings.TrimSpace(cfg.BaseURL))
+	if err != nil || !cfg.Enabled() {
+		return false
+	}
+	host := u.Hostname()
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // noteMeaningText is what a note's vector stands for: its name, its
@@ -519,10 +547,11 @@ func expandNoteLinks(ranked, all []briefDoc, semScores map[string]float64) []bri
 // MeaningIndexReport is what `compound memory meaning-index` prints.
 type MeaningIndexReport struct {
 	MeaningRefreshStats
-	Index    string   `json:"index"`
-	Seconds  float64  `json:"seconds"`
-	Problems []string `json:"problems,omitempty"`
-	Error    string   `json:"error,omitempty"`
+	KnowledgeIndex string   `json:"knowledge_index,omitempty"`
+	Index          string   `json:"index"`
+	Seconds        float64  `json:"seconds"`
+	Problems       []string `json:"problems,omitempty"`
+	Error          string   `json:"error,omitempty"`
 }
 
 // RunMeaningIndex refreshes the brief's meaning index for a home: it lists
@@ -530,6 +559,12 @@ type MeaningIndexReport struct {
 // new or changed ones and rewrites the index only when something changed.
 func RunMeaningIndex(ctx context.Context, homePath string) (MeaningIndexReport, error) {
 	report := MeaningIndexReport{Index: MeaningIndexPath(homePath)}
+	state, indexProblems, indexErr := finding.RefreshKnowledgeIndex(homePath)
+	report.KnowledgeIndex = state
+	report.Problems = append(report.Problems, indexProblems...)
+	if indexErr != nil {
+		report.Problems = append(report.Problems, "knowledge index: "+indexErr.Error())
+	}
 	cfg, err := LoadMemoryNotesConfig(homePath)
 	if err != nil {
 		return report, err
@@ -547,7 +582,7 @@ func RunMeaningIndex(ctx context.Context, homePath string) (MeaningIndexReport, 
 	}
 	started := time.Now()
 	items, problems := BriefMeaningItems(homePath, claims)
-	report.Problems = problems
+	report.Problems = append(report.Problems, problems...)
 	report.MeaningRefreshStats, err = RefreshMeaningIndex(ctx, homePath, cfg.Meaning, items)
 	report.Seconds = time.Since(started).Seconds()
 	if err != nil {

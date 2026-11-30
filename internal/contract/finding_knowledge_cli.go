@@ -18,7 +18,7 @@ import (
 const FindingKnowledgeUsage = "" +
 	"  list --knowledge [--facet d=v]... [--kind K] [--all] [--json]   knowledge notes with their status (current, superseded, disputed, stale)\n" +
 	"  history <id> [--json]                                          the chain of corrections, oldest first\n" +
-	"  recall --task T [--cwd D] [--facet d=v]... [--limit N] [--json] the brief's recall with every score part and reason; logs nothing\n" +
+	"  recall --task T [--cwd D] [--facet d=v]... [--product NAME] [--limit N] [--json] the brief's recall with every score part and reason; logs nothing\n" +
 	"  served [--since 7d] [--pack ctx_ID] [--json]                   what briefs showed: count, recall time, bytes added, and why\n" +
 	"  reindex                                                        rebuild indexes/finding-knowledge.jsonl from the finding home"
 
@@ -74,7 +74,7 @@ func FindingKnowledgeCLI(homePath string, args []string, stdout, stderr io.Write
 	var err error
 	switch args[0] {
 	case "list":
-		code, err = knowledgeListCLI(homePath, args[1:], stdout, now)
+		code, err = knowledgeListCLI(homePath, args[1:], stdout, stderr, now)
 	case "history":
 		code, err = knowledgeHistoryCLI(homePath, args[1:], stdout)
 	case "recall":
@@ -87,9 +87,13 @@ func FindingKnowledgeCLI(homePath string, args []string, stdout, stderr io.Write
 			return 2
 		}
 		var n int
-		n, err = finding.RebuildKnowledgeIndex(homePath)
+		var problems []string
+		n, problems, err = finding.RebuildKnowledgeIndex(homePath)
 		if err == nil {
 			fmt.Fprintf(stdout, "knowledge index rebuilt: %d notes -> %s\n", n, finding.KnowledgeIndexRelPath)
+		}
+		for _, p := range problems {
+			fmt.Fprintln(stdout, "problem:", p)
 		}
 	default:
 		fmt.Fprintln(stderr, "usage: compound finding <list --knowledge|history|recall|served|reindex> ...\n"+FindingKnowledgeUsage)
@@ -104,14 +108,17 @@ func FindingKnowledgeCLI(homePath string, args []string, stdout, stderr io.Write
 	return code
 }
 
-func knowledgeListCLI(homePath string, args []string, stdout io.Writer, now time.Time) (int, error) {
+func knowledgeListCLI(homePath string, args []string, stdout, stderr io.Writer, now time.Time) (int, error) {
 	a, err := parseKnowledgeArgs(args, []string{"--facet", "--kind"}, []string{"--knowledge", "--all", "--json"})
 	if err != nil || len(a.positional) > 0 {
 		return 2, fmt.Errorf("usage: compound finding list --knowledge [--facet d=v]... [--kind K] [--all] [--json]")
 	}
-	items, err := finding.ListKnowledge(homePath, finding.KnowledgeFilter{Facets: a.values["--facet"], Kind: a.last("--kind"), All: a.flags["--all"]}, now)
+	items, problems, err := finding.ListKnowledge(homePath, finding.KnowledgeFilter{Facets: a.values["--facet"], Kind: a.last("--kind"), All: a.flags["--all"]}, now)
 	if err != nil {
 		return 1, err
+	}
+	for _, p := range problems {
+		fmt.Fprintln(stderr, "problem:", p)
 	}
 	if a.flags["--json"] {
 		if items == nil {
@@ -135,30 +142,151 @@ func knowledgeHistoryCLI(homePath string, args []string, stdout io.Writer) (int,
 	if err != nil || len(a.positional) != 1 {
 		return 2, fmt.Errorf("usage: compound finding history <finding-id> [--json]")
 	}
-	entries, err := finding.LoadKnowledgeIndex(homePath)
+	cat, err := finding.LoadFacetCatalog(homePath)
 	if err != nil {
 		return 1, err
 	}
-	chain, err := finding.KnowledgeHistory(entries, a.positional[0])
+	entries, _ := finding.LoadKnowledgeIndex(homePath, cat)
+	chain, err := finding.KnowledgeHistory(entries, a.positional[0], func(id string) (finding.KnowledgeEntry, bool) {
+		f, err := finding.Show(homePath, id)
+		if err != nil {
+			return finding.KnowledgeEntry{}, false
+		}
+		return finding.KnowledgeEntryOf(f), true
+	})
 	if err != nil {
 		return 1, err
 	}
 	if a.flags["--json"] {
 		return 0, writeJSON(stdout, chain)
 	}
-	for i, e := range chain {
-		fmt.Fprintf(stdout, "%d. %s  saved %s  %s\n", i+1, e.ID, e.CreatedAt, knowledgeLine(KnowledgeHit{ID: e.ID, Entry: e}))
-		if c := strings.TrimSpace(e.Knowledge.Correction); c != "" {
-			fmt.Fprintf(stdout, "   correction of %s: %s\n", e.Supersedes, sanitizeBriefText(c))
+	n := 0
+	for _, step := range chain {
+		e := step.Entry
+		line := clipBytes(finding.DisplayText(e.Topic+": "+e.Body), knowledgeLineMax)
+		if step.Typed {
+			line = knowledgeLine(KnowledgeHit{ID: e.ID, Entry: e})
+		}
+		if step.Branch {
+			fmt.Fprintf(stdout, "   branch: %s also replaces %s, saved %s  %s\n", e.ID, e.Supersedes, e.CreatedAt, line)
+		} else {
+			n++
+			fmt.Fprintf(stdout, "%d. %s  saved %s  %s\n", n, e.ID, e.CreatedAt, line)
+		}
+		if c := finding.DisplayText(e.Knowledge.Correction); c != "" {
+			fmt.Fprintf(stdout, "   correction of %s: %s\n", e.Supersedes, c)
 		}
 	}
 	return 0, nil
 }
 
+type KnowledgeShown struct {
+	Note  finding.KnowledgeEntry `json:"note"`
+	State finding.KnowledgeState `json:"state"`
+	Feed  bool                   `json:"feed"`
+}
+
+func KnowledgeShow(homePath string, f *finding.Finding, id string, now time.Time) (KnowledgeShown, string, bool) {
+	cat, _ := finding.LoadFacetCatalog(homePath)
+	entries, _ := finding.LoadKnowledge(homePath, cat)
+	var shown KnowledgeShown
+	found := false
+	if f != nil && f.Knowledge != nil {
+		shown.Note, found, id = finding.KnowledgeEntryOf(*f), true, f.ID
+	}
+	listed := false
+	for _, e := range entries {
+		if !e.Edge && e.ID == id {
+			listed = true
+			if !found {
+				shown.Note, found = e, true
+			}
+		}
+	}
+	if !found {
+		return shown, "", false
+	}
+	if !listed {
+		entries = append(entries, shown.Note)
+	}
+	shown.Feed = shown.Note.Feed
+	shown.State = finding.KnowledgeStates(entries, cat, now)[id]
+	return shown, knowledgeShowText(shown), true
+}
+
+func knowledgeShowText(s KnowledgeShown) string {
+	e, k, st := s.Note, s.Note.Knowledge, s.State
+	var b strings.Builder
+	if s.Feed {
+		fmt.Fprintf(&b, "# %s\nid=%s (outside feed line) saved=%s\n", finding.DisplayText(e.Topic), e.ID, e.CreatedAt)
+	}
+	fmt.Fprintf(&b, "knowledge: %s by %s, certainty %s\n", k.Kind, k.By, knowledgeCertaintyWords(k.Certainty))
+	review := k.ReviewBy
+	if review == "" {
+		review = "none"
+	}
+	fmt.Fprintf(&b, "when: %s; review by: %s\n", knowledgeDate(e), review)
+	rows := []struct{ label, value string }{
+		{"scope", k.Scope}, {"outcome", k.Outcome}, {"his words", k.Quote}, {"source", k.Source},
+		{"evidence", strings.Join(e.EvidenceRefs, ", ")}, {"facets", knowledgeFacetText(k.Facets)},
+		{"disputes", strings.Join(k.Contradicts, ", ")}, {"supports", strings.Join(k.Supports, ", ")},
+	}
+	if e.Supersedes != "" {
+		rows = append(rows, struct{ label, value string }{"corrects", e.Supersedes + " because " + k.Correction})
+	}
+	if k.Kind == finding.KindCommitment {
+		open := "no (closed)"
+		if e.Open {
+			open = "yes"
+		}
+		if e.Due != "" {
+			open += ", due " + e.Due
+		}
+		rows = append(rows, struct{ label, value string }{"open", open})
+	}
+	for _, r := range rows {
+		if v := finding.DisplayText(r.value); v != "" && v != "because" {
+			fmt.Fprintf(&b, "%s: %s\n", r.label, v)
+		}
+	}
+	status := st.Status
+	switch {
+	case st.SupersededBy != "":
+		status += " (superseded by " + st.SupersededBy + ")"
+	case st.Status == "":
+		status = "unknown"
+	}
+	if flags := knowledgeFlags(e, st, nil); len(flags) > 0 {
+		status += "; " + strings.Join(flags, "; ")
+	}
+	fmt.Fprintf(&b, "status: %s\n", status)
+	if s.Feed {
+		fmt.Fprintf(&b, "\n%s\n", finding.DisplayText(e.Body))
+	}
+	return b.String()
+}
+
+func knowledgeFacetText(facets map[string][]string) string {
+	dims := make([]string, 0, len(facets))
+	for dim := range facets {
+		dims = append(dims, dim)
+	}
+	sort.Strings(dims)
+	parts := make([]string, 0, len(dims))
+	for _, dim := range dims {
+		parts = append(parts, dim+"="+strings.Join(facets[dim], ","))
+	}
+	return strings.Join(parts, "; ")
+}
+
 func knowledgeRecallCLI(homePath string, args []string, stdout io.Writer, now time.Time) (int, error) {
-	a, err := parseKnowledgeArgs(args, []string{"--task", "--cwd", "--facet", "--limit"}, []string{"--json"})
+	a, err := parseKnowledgeArgs(args, []string{"--task", "--cwd", "--facet", "--product", "--limit"}, []string{"--json"})
 	if err != nil || len(a.positional) > 0 || (a.last("--task") == "" && len(a.values["--facet"]) == 0) {
-		return 2, fmt.Errorf("usage: compound finding recall --task T [--cwd D] [--facet d=v]... [--limit N] [--json]")
+		return 2, fmt.Errorf("usage: compound finding recall --task T [--cwd D] [--facet d=v]... [--product NAME] [--limit N] [--json]")
+	}
+	facets := a.values["--facet"]
+	if product := strings.TrimPrefix(strings.TrimSpace(a.last("--product")), "product:"); product != "" {
+		facets = append(facets, "product="+product)
 	}
 	limit := orientBriefKnowledgeLimit
 	if raw := a.last("--limit"); raw != "" {
@@ -168,15 +296,15 @@ func knowledgeRecallCLI(homePath string, args []string, stdout io.Writer, now ti
 	}
 	in := Input{Task: a.last("--task"), Cwd: a.last("--cwd")}
 	sem := resolveBriefSemantic(homePath, StartOrientBriefMeaning(homePath, in))
-	recall := recallKnowledge(homePath, KnowledgeQuery{Task: in.Task, Cwd: in.Cwd, Facets: a.values["--facet"], Now: now, Limit: limit, Mix: true}, sem)
+	recall := recallKnowledge(homePath, KnowledgeQuery{Task: in.Task, Cwd: in.Cwd, Facets: facets, Now: now, Limit: limit, Mix: true, Floors: true}, sem)
 	if a.flags["--json"] {
 		return 0, writeJSON(stdout, recall)
 	}
-	facets := "none"
+	shownFacets := "none"
 	if len(recall.TaskFacets) > 0 {
-		facets = strings.Join(recall.TaskFacets, ", ")
+		shownFacets = strings.Join(recall.TaskFacets, ", ")
 	}
-	fmt.Fprintf(stdout, "task facets: %s\n", facets)
+	fmt.Fprintf(stdout, "task facets: %s\n", shownFacets)
 	fmt.Fprintf(stdout, "candidates: %d, shown: %d, recall %.2f ms\n", recall.Candidates, len(recall.Hits), recall.Millis)
 	if recall.MeaningOff != "" {
 		fmt.Fprintln(stdout, recall.MeaningOff)
