@@ -1,6 +1,7 @@
 package tooltopology
 
 import (
+	"compound/internal/machine"
 	"errors"
 	"fmt"
 	"os"
@@ -40,6 +41,7 @@ func LoadSessionDoorMap(home string, now time.Time, ttl time.Duration) SessionDo
 		return SessionDoorMap{notice: fitBlock(fmt.Sprintf("## Door map STALE: %s old (door TTL %s). Statuses withheld because they may have flipped since (logins expire, devices unplug). Refresh: `%s --doctor-json <door-report>`; last full snapshot: `compound doors show`.",
 			humanAge(age), humanAge(ttl), servedRefreshHint))}
 	}
+	m.fleet = machine.FleetLine(home, now)
 	return SessionDoorMap{fresh: true, m: m, now: now, observed: basis}
 }
 
@@ -137,6 +139,9 @@ func RenderDoorMap(m DoorMap, now, observed time.Time) string {
 func renderDoorMapWith(m DoorMap, now, observed time.Time, slack, badExtra int) string {
 	var lines []string
 	lines = append(lines, doorMapHeaderLine(now, observed))
+	if m.fleet != "" {
+		lines = append(lines, m.fleet)
+	}
 	lines = append(lines, WiringHint)
 	lines = append(lines, renderDoorLines(m.Doors, budgetDoors+slack/2, badExtra)...)
 	if l := renderMCPLine(m.MCP, budgetMCP); l != "" {

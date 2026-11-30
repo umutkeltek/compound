@@ -38,7 +38,7 @@ func (d SessionDoorMap) Floor() int {
 	if !d.fresh {
 		return len(d.notice)
 	}
-	n := len(doorMapHeaderLine(d.now, d.observed)) + 1 + len(DoorMapShortenedLine)
+	n := len(fleetHeader(d.m, d.now, d.observed)) + 1 + len(DoorMapShortenedLine)
 	for _, door := range d.m.Doors {
 		if door.Status != StatusPass {
 			n += len(truncBytes(nonPassLine(door), badLineBytes)) + 1
@@ -57,7 +57,7 @@ func (d SessionDoorMap) Least() int {
 	if !d.fresh {
 		return len(d.notice)
 	}
-	n := len(doorMapHeaderLine(d.now, d.observed)) + 1 + len(DoorMapShortenedLine)
+	n := len(fleetHeader(d.m, d.now, d.observed)) + 1 + len(DoorMapShortenedLine)
 	bad := 0
 	for _, door := range d.m.Doors {
 		if door.Status != StatusPass {
@@ -93,6 +93,14 @@ func (d SessionDoorMap) Within(budget int) (text string, complete bool) {
 	return renderDoorMapShort(d.m, d.now, d.observed, budget)
 }
 
+func fleetHeader(m DoorMap, now, observed time.Time) string {
+	header := doorMapHeaderLine(now, observed)
+	if m.fleet != "" {
+		return header + "\n" + m.fleet
+	}
+	return header
+}
+
 func doorMapHeaderLine(now, observed time.Time) string {
 	return truncBytes(fmt.Sprintf("## Door map (cached, not live; doors checked %s ago at %s). Full: compound doors show",
 		humanAge(now.Sub(observed)), observed.UTC().Format("2006-01-02T15:04Z")), budgetHeader)
@@ -103,7 +111,7 @@ func doorMapHeaderLine(now, observed time.Time) string {
 var shortBadCaps = []int{maxFieldBytes + 60, 200, 160, 128, badLineBytes}
 
 func renderDoorMapShort(m DoorMap, now, observed time.Time, budget int) (string, bool) {
-	header := doorMapHeaderLine(now, observed)
+	header := fleetHeader(m, now, observed)
 	room := budget - len(header) - 1 - len(DoorMapShortenedLine)
 	if room < 0 {
 		return truncBytes(header, budget), false

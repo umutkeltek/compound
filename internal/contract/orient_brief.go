@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"compound/internal/envelope"
+	"compound/internal/machine"
 	"compound/internal/mem"
 )
 
@@ -99,6 +100,9 @@ func RenderOrientBrief(in OrientBriefInput) string {
 func RenderOrientBriefServed(in OrientBriefInput) (string, OrientBriefServed) {
 	var body []string
 	body = append(body, orientBriefFacts(in)...)
+	if line := machine.FleetLine(in.HomePath, in.Now); line != "" {
+		body = append(body, line)
+	}
 	body = append(body, "")
 	recall := in.Recall
 	if recall == nil {

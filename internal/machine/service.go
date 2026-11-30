@@ -165,6 +165,9 @@ func (svc Service) Admit(ctx context.Context, kind, holder, device string, wait 
 			now := svc.now()
 			st.Observe(r, s, svc.Limits, now)
 			d = Decide(kind, holder, device, s, r, *st, svc.Limits, now)
+			if kind == "go-test" {
+				d = placeGoTest(d, readFleet(svc.Home, now), st.LastAdmit)
+			}
 			return recordDecision(svc.Home, st, d)
 		})
 		if err != nil || d.Admit {
@@ -198,13 +201,14 @@ func (p Probe) withNow(now func() time.Time) Probe {
 }
 
 type ContainReport struct {
-	State    State     `json:"state"`
-	Reading  Reading   `json:"reading"`
-	Sample   Sample    `json:"sample"`
-	Steps    []Step    `json:"steps"`
-	Applied  bool      `json:"applied"`
-	Outcomes []Outcome `json:"outcomes,omitempty"`
-	Closed   *Incident `json:"closed_incident,omitempty"`
+	FleetError string    `json:"fleet_error,omitempty"`
+	State      State     `json:"state"`
+	Reading    Reading   `json:"reading"`
+	Sample     Sample    `json:"sample"`
+	Steps      []Step    `json:"steps"`
+	Applied    bool      `json:"applied"`
+	Outcomes   []Outcome `json:"outcomes,omitempty"`
+	Closed     *Incident `json:"closed_incident,omitempty"`
 }
 
 func (svc Service) Contain(ctx context.Context, apply bool, workID string) (ContainReport, error) {
@@ -216,6 +220,9 @@ func (svc Service) Contain(ctx context.Context, apply bool, workID string) (Cont
 	report.Steps = Plan(ctx, s, r, st, svc.Limits, svc.Models, svc.now())
 	if !apply {
 		return report, nil
+	}
+	if err := refreshFleet(ctx, svc.Home, svc.now()); err != nil {
+		report.FleetError = err.Error()
 	}
 	if len(report.Steps) > 0 {
 		report.Outcomes, err = Apply(ctx, svc.Home, workID, report.Steps, svc.Exec, svc.now)

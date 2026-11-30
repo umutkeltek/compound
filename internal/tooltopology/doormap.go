@@ -93,6 +93,7 @@ type Change struct {
 
 // DoorMap is the whole snapshot.
 type DoorMap struct {
+	fleet           string
 	SchemaVersion   string           `json:"schema_version"`
 	GeneratedAt     string           `json:"generated_at"`
 	DoorsObservedAt string           `json:"doors_observed_at,omitempty"`

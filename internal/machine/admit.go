@@ -10,6 +10,8 @@ import (
 )
 
 type Decision struct {
+	Target            string    `json:"target,omitempty"`
+	Command           string    `json:"command,omitempty"`
 	At                time.Time `json:"at"`
 	Kind              string    `json:"kind"`
 	Holder            string    `json:"holder"`
@@ -31,6 +33,10 @@ func validKind(kind string) bool {
 }
 
 func Decide(kind, holder, device string, s Sample, r Reading, st State, l Limits, now time.Time) Decision {
+	localKind := kind
+	if kind == "go-test" {
+		localKind = "build"
+	}
 	d := Decision{At: now, Kind: kind, Holder: holder, Device: device, Level: st.Level, Reasons: r.Reasons()}
 	refuse := func(retry int, why string, args ...any) Decision {
 		d.Why, d.RetryAfterSeconds = fmt.Sprintf(why, args...), retry
@@ -45,7 +51,7 @@ func Decide(kind, holder, device string, s Sample, r Reading, st State, l Limits
 	strained := st.Level == LevelBusy || st.Level == LevelRecovering
 	memoryTight := r.Busy("memory") || r.Busy("disk") || st.Level == LevelRecovering
 	reuse := kind == "simulator" && device != "" && s.Booted(device)
-	switch kind {
+	switch localKind {
 	case "simulator":
 		count, limit := len(s.Simulators), l.MaxSimulators
 		if reuse {
@@ -75,8 +81,8 @@ func Decide(kind, holder, device string, s Sample, r Reading, st State, l Limits
 		}
 	}
 	if !reuse {
-		if pace := time.Duration(l.pace(kind, strained)) * time.Second; pace > 0 {
-			if last, ok := st.LastAdmit[kind]; ok && now.Sub(last) < pace {
+		if pace := time.Duration(l.pace(localKind, strained)) * time.Second; pace > 0 {
+			if last, ok := st.LastAdmit[localKind]; ok && now.Sub(last) < pace {
 				left := pace - now.Sub(last)
 				return refuse(int(left.Seconds())+1, "another %s started %s ago; starts are spaced %s apart so the machine can show the new load first",
 					kind, now.Sub(last).Round(time.Second), pace)
@@ -102,7 +108,13 @@ func recordDecision(home string, st *State, d Decision) error {
 		}
 		st.LastRefusalLog[key] = d.At
 	} else {
-		st.LastAdmit[d.Kind] = d.At
+		kind := d.Kind
+		if d.Command != "" {
+			kind = "go-test@" + d.Target
+		} else if kind == "go-test" {
+			kind = "build"
+		}
+		st.LastAdmit[kind] = d.At
 		delete(st.LastRefusalLog, key)
 	}
 	return appendJSONL(filepath.Join(Dir(home), "admissions.ndjson"), d)

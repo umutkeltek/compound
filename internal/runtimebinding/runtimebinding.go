@@ -5,6 +5,7 @@ package runtimebinding
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"compound/internal/writeback"
@@ -59,6 +61,9 @@ type ServiceContract struct {
 }
 
 type RuntimeProbe struct {
+	FleetSSH       string `json:"fleet_ssh,omitempty" yaml:"fleet_ssh,omitempty"`
+	GoTest         string `json:"go_test_command,omitempty" yaml:"go_test_command,omitempty"`
+	OnDemand       bool   `json:"on_demand,omitempty" yaml:"on_demand,omitempty"`
 	ID             string `json:"id" yaml:"id"`
 	Kind           string `json:"kind" yaml:"kind"`
 	Target         string `json:"target" yaml:"target"`
@@ -263,6 +268,9 @@ func runTCPProbe(ctx context.Context, probe RuntimeProbe, id string, start time.
 	target := strings.TrimSpace(probe.Target)
 	var d net.Dialer
 	conn, err := d.DialContext(ctx, "tcp", target)
+	if err != nil && probe.OnDemand && ctx.Err() == nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.EHOSTUNREACH) || errors.Is(err, syscall.ENETUNREACH)) {
+		return Check{Name: "live:" + id, Status: "ok", Detail: "no answer; off by design, wakes on request"}
+	}
 	if err != nil {
 		return Check{Name: "live:" + id, Status: "fail", Detail: err.Error()}
 	}

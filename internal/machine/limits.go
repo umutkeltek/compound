@@ -59,7 +59,7 @@ type Limits struct {
 	DataVolume                 string           `json:"data_volume"`
 }
 
-var Kinds = []string{"simulator", "build", "agent", "browser", "model", "maintenance"}
+var Kinds = []string{"simulator", "build", "go-test", "agent", "browser", "model", "maintenance"}
 
 func DefaultLimits() Limits {
 	return Limits{

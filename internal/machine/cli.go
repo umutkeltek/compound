@@ -25,7 +25,7 @@ const (
 const usage = `usage:
   compound machine status [--json] [--home P]
       what the machine is doing, whether it has room, and what Compound did about it
-  compound machine admit --kind simulator|build|agent|browser|model|maintenance --holder NAME [--device UDID] [--wait DUR] [--json] [--home P]
+  compound machine admit --kind simulator|build|go-test|agent|browser|model|maintenance --holder NAME [--device UDID] [--wait DUR] [--json] [--home P]
       ask before starting heavy work; exit 0 = start now, 75 = wait (retry_after_seconds says how long)
   compound machine contain [--apply --work WORK_ID] [--quiet] [--json] [--home P]
       plan reversible containment steps; --apply runs them, each with an ActionIntent, PolicyDecision and Receipt`
@@ -75,11 +75,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "machine:", err)
 			return ExitError
 		}
+		fleet := readFleet(homePath, svc.now())
 		actions := tailJSONL[Outcome](filepath.Join(Dir(homePath), "actions.ndjson"), 8)
 		if *asJSON {
-			return printJSON(stdout, map[string]any{"state": st, "reading": r, "sample": s, "recent_actions": actions})
+			return printJSON(stdout, map[string]any{"state": st, "reading": r, "sample": s, "recent_actions": actions, "fleet": fleet})
 		}
-		fmt.Fprint(stdout, StatusText(s, r, st, svc.Limits, actions, time.Now()))
+		fmt.Fprint(stdout, StatusText(s, r, st, svc.Limits, actions, time.Now()), fleet.Text())
 		return 0
 	case "admit":
 		if strings.TrimSpace(*holder) == "" || strings.TrimSpace(*kind) == "" {
@@ -96,6 +97,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		if *asJSON {
 			printJSON(stdout, d)
+		} else if d.Command != "" {
+			fmt.Fprintf(stdout, "run on %s: %q \"$PWD\"\n", d.Target, d.Command)
 		} else if d.Admit {
 			fmt.Fprintf(stdout, "start: %s\n", d.Why)
 		} else {
@@ -111,6 +114,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return ExitUsage
 		}
 		report, err := svc.Contain(ctx, *apply, *workID)
+		if report.FleetError != "" {
+			fmt.Fprintln(stderr, "fleet:", report.FleetError)
+		}
 		switch {
 		case *quiet && len(report.Steps) == 0 && report.Closed == nil:
 		case *asJSON:
