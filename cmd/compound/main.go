@@ -1619,9 +1619,9 @@ func cmdHarness(args []string) {
 	}
 	switch target {
 	case "skill-adapter":
-		commandFlags{"--skill NAME", "--harness NAME", "--apply", "--json"}.require("harness skill-adapter", args[1:])
+		commandFlags{"--skill NAME", "--harness NAME", "--apply", "--json"}.requireInline("harness skill-adapter", args[1:])
 	case "browser-profiles":
-		commandFlags{"--home PATH", "--json"}.require("harness browser-profiles", args[1:])
+		commandFlags{"--home PATH", "--json"}.requireInline("harness browser-profiles", args[1:])
 	}
 	if harness.RunBrowserOwnerSubcommand(target, args[1:]) {
 		return
@@ -2334,6 +2334,28 @@ func (flags commandFlags) require(command string, args []string) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
+}
+
+func (flags commandFlags) requireInline(command string, args []string) {
+	flags.require(command, flags.splitInline(args))
+}
+
+func (flags commandFlags) splitInline(args []string) []string {
+	values := map[string]bool{}
+	for _, spec := range flags {
+		if name, _, takesValue := strings.Cut(spec, " "); takesValue {
+			values[name] = true
+		}
+	}
+	normalized := make([]string, 0, len(args))
+	for _, arg := range args {
+		if name, value, ok := strings.Cut(arg, "="); ok && values[name] {
+			normalized = append(normalized, name, value)
+			continue
+		}
+		normalized = append(normalized, arg)
+	}
+	return normalized
 }
 
 var transportFlags commandFlags

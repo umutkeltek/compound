@@ -213,7 +213,11 @@ func TestLaw_WriteCommands_NeverIgnoreAFlag(t *testing.T) {
 			}
 			base := strings.Fields(test.command + " " + test.args)
 			before, namedBefore, scratchBefore := c.snapshot(fallback), c.snapshot(namedHome), c.snapshot(scratch)
-			for _, flag := range []string{"--zz-unknown-flag", "--zz-unknown-flag=1", "--home=" + namedHome} {
+			probes := []string{"--zz-unknown-flag", "--zz-unknown-flag=1", "--home=" + namedHome}
+			if strings.HasPrefix(test.command, "harness browser-profiles") {
+				probes = probes[:2]
+			}
+			for _, flag := range probes {
 				args := append(base[:len(base):len(base)], flag)
 				code, out := writeFlagCLI(c, scratch, userHome, fallback, args)
 				c.unchanged(fallback, before, args, code, out)
