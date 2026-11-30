@@ -162,6 +162,28 @@ func relawComparisonFault(c *relawCase, in *RouteComparisonInput) string {
 
 func TestLaw_RouteComparison_RecommendsOnlyFromCleanDistinctMeasuredEvidence(t *testing.T) {
 	c := relawStart(t)
+	for _, shortSide := range []string{"incumbent", "candidate"} {
+		for _, required := range []int{2, 3, 4} {
+			in := relawComparisonInputGen(c)
+			in.MinRepetitions = required
+			for i := range in.Cases {
+				pinned := &in.Cases[i]
+				pinned.Incumbent, pinned.Candidate = nil, nil
+				for j := 0; j < required; j++ {
+					if shortSide != "incumbent" || i != 0 || j < required-1 {
+						pinned.Incumbent = append(pinned.Incumbent, relawComparisonReview(c, fmt.Sprintf("i-%d-%d", i, j), in.IncumbentRoute))
+					}
+					if shortSide != "candidate" || i != 0 || j < required-1 {
+						pinned.Candidate = append(pinned.Candidate, relawComparisonReview(c, fmt.Sprintf("c-%d-%d", i, j), in.CandidateRoute))
+					}
+				}
+			}
+			if got := BuildRouteComparison(relawSealComparison(in)); got.Assessment.RecommendReplacement {
+				c.fatalf("comparison recommended with the %s one run below its minimum of %d", shortSide, required)
+			}
+		}
+	}
+	c = relawStart(t)
 	recommended := 0
 	for i := 0; i < c.iterations(800); i++ {
 		in := relawComparisonInputGen(c)
