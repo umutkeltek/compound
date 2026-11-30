@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"compound/internal/mem"
@@ -16,6 +17,7 @@ func TestLaw_ProductDiscovery_OnlyTrustedCanonicalContractBindsOwner(t *testing.
 	stem := fmt.Sprintf("fixture%d", c.rng.IntN(1000))
 	slug := stem + "-alpha"
 	own, compact := "product:"+stem+"_alpha", "product:"+stem+"alpha"
+	twin, twinUpper, lookalike := "product:"+stem+"_beta", "product:"+strings.ToUpper(stem)+"_BETA", "product:"+stem+"-gamma"
 	store, err := mem.Open(home)
 	if err != nil {
 		c.fail("open memory: %v", err)
@@ -23,18 +25,34 @@ func TestLaw_ProductDiscovery_OnlyTrustedCanonicalContractBindsOwner(t *testing.
 	promoteProductFenceCandidates(t, store, []mem.Candidate{
 		productFenceCandidate(own, "fact", "own fixture", "product", "status", ""),
 		productFenceCandidate(compact, "fact", "compact lookalike", "product", "status", ""),
+		productFenceCandidate(twin, "lower_twin", "lower case twin", "product", "status", ""),
+		productFenceCandidate(twinUpper, "upper_twin", "upper case twin", "product", "status", ""),
+		productFenceCandidate(lookalike, "lookalike", "separator lookalike", "product", "status", ""),
 	})
 	view, err := store.CurrentView()
 	if err != nil {
 		c.fail("read memory snapshot: %v", err)
 	}
 
-	states := []string{"absent", "escaped", "invalid", "direct", "local-link", "nearest", "compact-only"}
-	for trial := 0; trial < c.cases(21); trial++ {
+	states := []string{"absent", "escaped", "invalid", "direct", "local-link", "nearest", "compact-only", "case-twin", "separator-lookalike", "untrusted"}
+	for trial := 0; trial < c.cases(30); trial++ {
 		state := states[trial%len(states)]
 		parent := c.dir()
 		root := filepath.Join(parent, fmt.Sprintf("repo%d", c.rng.IntN(50)))
-		writeProductProjectContract(t, parent, slug)
+		if state == "untrusted" {
+			for dir := parent; ; dir = filepath.Dir(dir) {
+				for _, marker := range []string{".git", repoMarker} {
+					if _, err := os.Lstat(filepath.Join(dir, marker)); err == nil {
+						c.fail("trial %d: temporary folder %s sits under a repository marker", trial, dir)
+					}
+				}
+				if filepath.Dir(dir) == dir {
+					break
+				}
+			}
+		} else {
+			writeProductProjectContract(t, parent, slug)
+		}
 		child := root
 		for depth := range 1 + c.rng.IntN(3) {
 			child = filepath.Join(child, fmt.Sprintf("nested%d", depth))
@@ -42,12 +60,13 @@ func TestLaw_ProductDiscovery_OnlyTrustedCanonicalContractBindsOwner(t *testing.
 		if err := os.MkdirAll(child, 0o755); err != nil {
 			c.fail("make nested workspace: %v", err)
 		}
-		switch trial / len(states) % 3 {
-		case 0:
+		switch marker := trial / len(states) % 3; {
+		case state == "untrusted":
+		case marker == 0:
 			markProductTestRepo(t, root)
-		case 1:
+		case marker == 1:
 			c.write(filepath.Join(root, ".git"), "gitdir: ../fixture-worktrees/product\n")
-		case 2:
+		default:
 			c.write(filepath.Join(root, repoMarker), "schema_version: 1\nkind: product\n")
 		}
 		link := func(target, path string) {
@@ -83,6 +102,15 @@ func TestLaw_ProductDiscovery_OnlyTrustedCanonicalContractBindsOwner(t *testing.
 		case "compact-only":
 			writeProject(project, stem+"-al-pha")
 			wantStatus, wantEntity = "unresolved", ""
+		case "case-twin":
+			writeProject(project, stem+"-beta")
+			wantStatus, wantEntity = "ambiguous", ""
+		case "separator-lookalike":
+			writeProject(project, stem+"-gamma")
+			wantStatus, wantEntity = "unresolved", ""
+		case "untrusted":
+			writeProject(project, slug)
+			wantStatus, wantEntity = "contract-untrusted", ""
 		}
 		cwd := child
 		if trial%2 == 1 {
