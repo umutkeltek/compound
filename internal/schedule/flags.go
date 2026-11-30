@@ -51,17 +51,13 @@ func validateScheduleFlags(sub string, args []string, maxPos int) error {
 			positional++
 			continue
 		}
-		name := a
-		if eq := strings.Index(a, "="); eq >= 0 {
-			name = a[:eq]
-		}
-		if !known[name] {
+		if !known[a] {
 			return fmt.Errorf("unknown flag %q", a)
 		}
 		// Value-requiring flags: consume the next arg if it doesn't look
 		// like another flag. The list of value-requiring flags lives here
 		// too — keeps the validation authoritative.
-		if (name == "--source" || name == "--namespace" || name == "--stale-days") && i+1 < len(args) && !strings.HasPrefix(args[i+1], "--") {
+		if (a == "--source" || a == "--namespace" || a == "--stale-days") && i+1 < len(args) && !strings.HasPrefix(args[i+1], "--") {
 			i++
 		}
 	}

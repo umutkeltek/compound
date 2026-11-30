@@ -186,6 +186,11 @@ func cmdScheduleList(args []string) {
 }
 
 func cmdScheduleShow(args []string) {
+	if err := validateScheduleFlags("show", args, 1); err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		fmt.Fprintln(os.Stderr, scheduleUsage)
+		os.Exit(2)
+	}
 	jsonOut := hasFlag(args, "--json")
 	target := ""
 	for _, a := range args {
