@@ -14,7 +14,7 @@ const pdlaw2Product = "product:harbor"
 
 var pdlaw2SetFacts = []string{"surfaces", "channels"}
 
-var pdlaw2ExactFacts = []string{"positioning", "privacy_posture", "deploys_to", "deploy_method", "deploy_command", "release_bundle_id", "release_app_store_connect_app_id"}
+var pdlaw2ExactFacts = []string{"positioning", "privacy_posture", "taste.standards", "deploys_to", "deploy_method", "deploy_command", "release_bundle_id", "release_app_store_connect_app_id"}
 
 type pdlaw2Slot struct {
 	object  string
@@ -67,10 +67,11 @@ func pdlaw2SplitObject(object string) []string {
 	return pdlaw2Union(strings.Split(object, ","))
 }
 
-func (m *pdlaw2ImportModel) curated(b Bundle) {
+func (m *pdlaw2ImportModel) curated(t *testing.T, b Bundle) {
 	p := b.Product
 	m.facts["positioning"] = p.Positioning
 	m.facts["privacy_posture"] = p.PrivacyPosture
+	m.facts["taste.standards"] = pdlawJSON(t, p.TasteProfile.Standards)
 	m.sets["surfaces"] = pdlaw2Refs(p.Surfaces)
 	m.sets["channels"] = pdlaw2Union(p.Channels)
 	m.aliases = pdlaw2Union([]string{p.Name}, p.Aliases)
@@ -160,7 +161,7 @@ func pdlaw2CompareRecord(c *pdlawCase, history []string, m *pdlaw2ImportModel, g
 			continue
 		}
 		if want, have := strings.TrimSpace(m.facts[predicate]), strings.TrimSpace(got.slots[predicate].object); want != have {
-			fail("%s reads %q; want %q: a contract seeds a curated fact only when nothing records it and never rewrites one", predicate, have, want)
+			fail("%s reads %q; want %q", predicate, have, want)
 		}
 	}
 	for _, predicate := range pdlaw2SetFacts {
@@ -195,6 +196,7 @@ func pdlaw2CuratedBundle(c *pdlawCase) Bundle {
 			Channels:       []string{c.pick("app_store", "landing_page"), c.pick("newsletter", "app_store")},
 			Positioning:    c.pick("Tide planner for anglers.", "Moon and tide calendar; one-time unlock.", " Tide planner for anglers. "),
 			PrivacyPosture: c.pick("local_first", "on_device_only"),
+			TasteProfile:   TasteProfile{Standards: []string{"Keep guidance readable."}},
 		},
 		EvidenceRefs: []string{"fixture:curated"},
 	}
@@ -292,7 +294,7 @@ func pdlaw2RunImportHistory(c *pdlawCase, plan []string) {
 			if _, err := Apply(home, store, b, "harbor.yaml", now); err != nil {
 				c.fatalf("after %s: the curated import failed: %v", strings.Join(history, " -> "), err)
 			}
-			model.curated(b)
+			model.curated(t, b)
 		case op == "contest":
 			predicate := c.pick("positioning", "surfaces", "channels", "privacy_posture")
 			if model.contested[predicate] != "" {
