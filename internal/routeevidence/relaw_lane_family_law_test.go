@@ -86,6 +86,14 @@ func relawExpectedFamily(name relawLaneName, aliases map[string]string, aliasRea
 
 func TestLaw_LaneCapacityKey_ResolvesByNameAliasThenStructure(t *testing.T) {
 	c := relawStart(t)
+	for _, prefix := range []string{"custom", "codex", "claude", "anthropic", "qwen"} {
+		base := prefix + "-fixture"
+		full := base + ":fast"
+		aliases := map[string]string{base: "claude", full: "zai"}
+		if got, _ := resolveLaneCapacityKeyFrom(" "+strings.ToUpper(full)+"\t", aliases, nil); got != "zai" {
+			c.fatalf("full alias %q resolved to %q, want zai ahead of the base alias", full, got)
+		}
+	}
 	now := relawNow()
 	home := relawHome(t)
 	paths := relawCapacityPaths(home)
