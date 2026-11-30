@@ -36,6 +36,7 @@ func applyGrowthAds(rows []AdRow, imports []AdsImport, resolve func(string) *gro
 		if _, ok := parseGrowthDay(r.Date); !ok {
 			continue
 		}
+		g.lensAds = append(g.lensAds, r)
 		g.rows[strings.ToLower(r.ProductID)]++
 		g.adsRows++
 		if r.HasRevenue && r.Revenue > 0 {

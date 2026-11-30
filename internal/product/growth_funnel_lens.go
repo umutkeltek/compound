@@ -62,6 +62,9 @@ type GrowthFunnelLens struct {
 	Alerts      []GrowthLensAlert    `json:"alerts"`
 	Checks      []GrowthLensCheck    `json:"checks"`
 	Daily       []GrowthLensDay      `json:"daily"`
+	Runs        []GrowthLensRun      `json:"runs"`
+	Ads         *GrowthLensAds       `json:"ads"`
+	Ratings     *GrowthLensRatings   `json:"ratings"`
 }
 
 type GrowthLensSources struct {
@@ -158,8 +161,9 @@ type growthLensChangeIn struct {
 }
 
 type growthLensInputs struct {
-	cells map[string]map[string]growthLensCells
-	log   map[*growthGroup][]growthLensChangeIn
+	cells   map[string]map[string]growthLensCells
+	log     map[*growthGroup][]growthLensChangeIn
+	ratings map[string]map[string]growthLensRatingFile
 }
 
 type growthLensFunnelRow struct {
@@ -199,7 +203,11 @@ func loadGrowthLensInputs(homePath string, ids map[string]map[*growthGroup]bool,
 	if err != nil {
 		return growthLensInputs{}, err
 	}
-	return growthLensInputs{cells: cells, log: log}, nil
+	ratings, err := loadGrowthLensRatings(homePath)
+	if err != nil {
+		return growthLensInputs{}, err
+	}
+	return growthLensInputs{cells: cells, log: log, ratings: ratings}, nil
 }
 
 func growthLensCellContract(cell string, row *growthLensFunnelRow) (ascFunnelMetricContract, bool) {
@@ -344,6 +352,9 @@ func (c growthCtx) funnelLens(g *growthGroup, app GrowthApp) *GrowthFunnelLens {
 	lens.Changes = growthLensChanges(app.ProductID, found, s, c.day(c.opts.SeriesDays-1))
 	lens.Alerts, lens.Checks = growthLensAlerts(app.ProductID, s)
 	lens.Daily = growthLensDaily(s, c.opts.AsOf, c.opts.SeriesDays)
+	lens.Runs = growthLensRuns(app.ProductID, found, s, c.day(c.opts.SeriesDays-1))
+	lens.Ads = growthLensAdsFrom(app.ProductID, g.lensAds, lens.Countries, from, to)
+	lens.Ratings = growthLensRatingsFor(c.world.lens.ratings, growthSortedKeys(linked), asOf)
 	return lens
 }
 
@@ -639,32 +650,36 @@ func growthLensEvaluate(productID string, ch growthLensChangeIn, all []growthLen
 			out.Overlaps = append(out.Overlaps, o.label)
 		}
 	}
-	before, after := out.Before.Events, out.After.Events
-	enoughDays := out.After.Days >= growthLensMinAfterDays
-	p := 1.0
-	if enoughDays && before+after >= growthLensMinEvents {
-		if out.Before.Days > 0 {
-			p = growthBinomTwoSided(int(math.Round(after)), int(math.Round(before+after)), float64(out.After.Days)/float64(out.Before.Days+out.After.Days))
-		}
-		out.PValue = growthLensP(p)
-	}
+	out.PValue, out.Verdict = growthLensJudge(out.Before, out.After)
 	switch {
-	case !enoughDays:
-		out.Verdict, out.ReadyOn = growthLensTooEarly, growthLensShift(afterStart, growthLensMinAfterDays-1)
+	case out.Verdict == growthLensTooEarly:
+		out.ReadyOn = growthLensShift(afterStart, growthLensMinAfterDays-1)
 	case len(out.Overlaps) > 0:
 		out.Verdict = growthLensConfounded
-	case before+after < growthLensMinEvents:
-		out.Verdict = growthLensTooFew
-	case p < growthLensAlpha:
-		out.Verdict = growthLensDown
-		if out.Before.Days == 0 || after/float64(out.After.Days) > before/float64(out.Before.Days) {
-			out.Verdict = growthLensUp
-		}
-	default:
-		out.Verdict = growthLensNoChange
 	}
 	out.Sentence = growthLensChangeSentence(out)
 	return out
+}
+
+func growthLensJudge(beforeSpan, afterSpan GrowthLensSpan) (*float64, string) {
+	before, after := beforeSpan.Events, afterSpan.Events
+	if afterSpan.Days < growthLensMinAfterDays {
+		return nil, growthLensTooEarly
+	}
+	if before+after < growthLensMinEvents {
+		return nil, growthLensTooFew
+	}
+	p := 1.0
+	if beforeSpan.Days > 0 {
+		p = growthBinomTwoSided(int(math.Round(after)), int(math.Round(before+after)), float64(afterSpan.Days)/float64(beforeSpan.Days+afterSpan.Days))
+	}
+	if p >= growthLensAlpha {
+		return growthLensP(p), growthLensNoChange
+	}
+	if beforeSpan.Days == 0 || after/float64(afterSpan.Days) > before/float64(beforeSpan.Days) {
+		return growthLensP(p), growthLensUp
+	}
+	return growthLensP(p), growthLensDown
 }
 
 func growthLensHead(ch GrowthLensChange) string {
@@ -944,7 +959,8 @@ func growthLensPortfolio(apps []GrowthApp, from, to string) *GrowthFunnelLens {
 	if len(lenses) == 0 {
 		return nil
 	}
-	out := &GrowthFunnelLens{WindowStart: from, WindowEnd: to, Changes: []GrowthLensChange{}, Alerts: []GrowthLensAlert{}, Checks: []GrowthLensCheck{}, Daily: []GrowthLensDay{}}
+	out := &GrowthFunnelLens{WindowStart: from, WindowEnd: to, Changes: []GrowthLensChange{}, Alerts: []GrowthLensAlert{}, Checks: []GrowthLensCheck{}, Daily: []GrowthLensDay{}, Runs: []GrowthLensRun{}}
+	var adRows []GrowthLensAdsRow
 	rows := map[string]*GrowthLensSourceRow{}
 	days := map[string]bool{}
 	countries := map[string]*GrowthLensCountry{}
@@ -986,6 +1002,10 @@ func growthLensPortfolio(apps []GrowthApp, from, to string) *GrowthFunnelLens {
 		}
 		out.Changes = append(out.Changes, l.Changes...)
 		out.Alerts = append(out.Alerts, l.Alerts...)
+		out.Runs = append(out.Runs, l.Runs...)
+		if l.Ads != nil {
+			adRows = append(adRows, l.Ads.Rows...)
+		}
 		for _, d := range l.Daily {
 			if daily[d.Date] == nil {
 				daily[d.Date] = &GrowthLensDay{Date: d.Date}
@@ -1031,6 +1051,8 @@ func growthLensPortfolio(apps []GrowthApp, from, to string) *GrowthFunnelLens {
 		return a.Label < b.Label
 	})
 	growthLensSortAlerts(out.Alerts)
+	growthLensSortRuns(out.Runs)
+	out.Ads = growthLensAdsOf(adRows, from, to)
 	for _, id := range growthLensCheckIDs {
 		c := GrowthLensCheck{ID: id}
 		for _, l := range lenses {

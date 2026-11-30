@@ -379,6 +379,7 @@ type growthGroup struct {
 	ranges  map[string]map[string]growthPV // metric -> end date -> value (range snapshots)
 	daily   map[string]map[string]float64  // synthesized + final daily maps by metric
 	adRows  map[string]growthPV
+	lensAds []AdRow
 
 	adsRevenueRows, adsRows int
 	// reported maps a metric to the newest day its feed is known to have
