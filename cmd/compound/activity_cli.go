@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -39,9 +40,12 @@ func cmdActivity(args []string) {
 //
 // A "flag" here is any arg starting with "--". Positional args (no leading
 // "--") are NOT checked — sub-verb dispatch handles those.
-func enforceKnownFlags(args []string, known map[string]bool) (string, error) {
+func enforceKnownFlags(args []string, known map[string]bool, inline ...string) (string, error) {
 	for _, a := range args {
 		if !strings.HasPrefix(a, "--") {
+			continue
+		}
+		if name, _, ok := strings.Cut(a, "="); ok && known[name] && slices.Contains(inline, name) {
 			continue
 		}
 		if !known[a] {
@@ -299,7 +303,7 @@ func runActivityAW(args []string, stdout, stderr io.Writer) int {
 // awstream reader + the existing spool writer. The Tier-1 envelope collector
 // (`tier1.Collect`) is a distinct verb.
 func runActivityAWMaterialize(args []string, stdout, stderr io.Writer) int {
-	if bad, err := enforceKnownFlags(args, map[string]bool{"--start": true, "--end": true, "--work": true, "--home": true, "--json": true}); err != nil {
+	if bad, err := enforceKnownFlags(args, map[string]bool{"--start": true, "--end": true, "--work": true, "--home": true, "--json": true}, "--start", "--end"); err != nil {
 		fmt.Fprintf(stderr, "%s\n%s\n", err, activityUsage())
 		_ = bad
 		return 2

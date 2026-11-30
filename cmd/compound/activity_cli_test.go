@@ -307,3 +307,18 @@ func TestActivityCLITier1CollectPartialBucketFailureStaysSuccessfulAndVisible(t 
 		t.Fatalf("human output must expose partial degradation, got %q", stdout.String())
 	}
 }
+
+func TestActivityCLIAWMaterializeReadsInlineWindowAndRefusesOtherInlineFlags(t *testing.T) {
+	homePath := initializedTestHome(t)
+	t.Setenv("COMPOUND_HOME", homePath)
+	var stdout, stderr bytes.Buffer
+	code := runActivity([]string{"aw", "materialize", "--start=not-a-time", "--home", homePath}, &stdout, &stderr)
+	if code != 2 || !strings.Contains(stderr.String(), "invalid --start") {
+		t.Fatalf("--start=VALUE must reach the window parser: exit=%d stderr=%q", code, stderr.String())
+	}
+	stderr.Reset()
+	code = runActivity([]string{"aw", "materialize", "--work=work_fixture", "--home", homePath}, &stdout, &stderr)
+	if code != 2 || !strings.Contains(stderr.String(), "unknown flag --work=work_fixture") {
+		t.Fatalf("--work=VALUE is not read and must be refused: exit=%d stderr=%q", code, stderr.String())
+	}
+}
