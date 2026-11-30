@@ -129,6 +129,16 @@ func TestLaw_RouteEvidenceLedger_ClaimRecordSequencesMatchModel(t *testing.T) {
 					model.rows++
 				}
 			case "record-claimed":
+				if entry.claimed && entry.claimModel == claimModel && evModel == claimModel {
+					wrongWork := ev
+					wrongWork.WorkID = "work_fixture_other"
+					if _, err := RecordClaimedJoined(home, wrongWork, relawLedgerClaim(t, request, claimModel)); err == nil {
+						c.fatalf("seq %d step %d: another work ID consumed claim for %s", seq, step, request)
+					}
+					if diff := relawTreeDiff(before, relawTreeDigest(t, home)); !relawOnlyLockChanged(diff) {
+						c.fatalf("seq %d step %d: another work ID changed the ledger or claim: %v", seq, step, diff)
+					}
+				}
 				_, err = RecordClaimedJoined(home, ev, relawLedgerClaim(t, request, claimModel))
 				wantOK = entry.claimed && entry.claimModel == claimModel && evModel == claimModel
 				if wantOK {
