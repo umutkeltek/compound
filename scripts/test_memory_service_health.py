@@ -98,7 +98,13 @@ class RecoveryTests(unittest.TestCase):
                 when = datetime.datetime.fromtimestamp(now - seconds, datetime.timezone.utc).isoformat()
                 (directory / (rid + ".json")).write_text(json.dumps({"created_at": when, "origin": "harness_execution", "status": "failed"}))
                 (directory / (rid + ".transcript")).write_text("stdout: " + service.RECOVERY_MARKER + str(now - seconds) + "\n")
-            with patch.object(service, "run", side_effect=lambda *a, **k: {"run_attempt_ids": ids}):
+            base = service.work_id(home)
+            successor = service.work_id(home, 2)
+            records = {
+                base: {"id": base, "owner": service.ACTOR, "state": "failed", "run_attempt_ids": ids},
+                successor: {"id": successor, "owner": service.ACTOR, "state": "running"},
+            }
+            with patch.object(service, "show_work", side_effect=lambda _, wid: records.get(wid)):
                 service.recovery_budget(Path("/fixture/bin/compound"), home, now)
                 add(60)
                 with self.assertRaisesRegex(RuntimeError, "cooldown"):
@@ -131,7 +137,7 @@ class RecoveryTests(unittest.TestCase):
             attempt = {"work_id": record["id"], "origin": "harness_execution", "status": "running",
                        "action_intent_id": "act_fixture", "created_at": now}
             path.write_text(json.dumps(attempt))
-            with patch.dict(service.os.environ, {"COMPOUND_RUN_ATTEMPT_ID": rid}), patch.object(service, "run", return_value=record):
+            with patch.dict(service.os.environ, {"COMPOUND_RUN_ATTEMPT_ID": rid}), patch.object(service, "show_work", side_effect=lambda _, wid: record if wid == record["id"] else None):
                 service.require_admitted_refresh(Path("/fixture/bin/compound"), home)
                 record["run_ids"] = ["act_changed"]
                 with self.assertRaisesRegex(RuntimeError, "reservation changed"):
@@ -151,87 +157,119 @@ class HelperAdmissionTests(unittest.TestCase):
 
     workspace = Path("/fixture/workspace")
 
-    def record(self, state="ready"):
-        return {"id": service.work_id(self.home), "owner": service.ACTOR, "state": state}
+    def record(self, state="ready", revision=1):
+        base = service.work_id(self.home)
+        wid = base if revision == 1 else f"{base}_r{revision}"
+        return {"id": wid, "owner": service.ACTOR, "state": state}
+
+    def show_base(self, record):
+        return patch.object(service, "show_work", side_effect=lambda _, wid: record if wid == service.work_id(self.home) else None)
 
     def test_explicit_start_claims_only_existing_ready_work_then_executes(self):
         record = self.record()
         commands = []
-        def command(binary, args, capture=False, timeout=None, lock_fd=None):
+        def command(binary, args, **kwargs):
             commands.append(args)
-            if args[:2] == ["work", "show"]:
-                return dict(record)
             if args[:2] == ["work", "claim"]:
                 self.assertEqual(args, ["work", "claim", record["id"], "--by", service.ACTOR])
                 record["state"] = "claimed"
-        with patch.object(service, "run", side_effect=command):
+        with self.show_base(record), patch.object(service, "run", side_effect=command):
             service.tick(self.binary, self.home, self.workspace, start=True)
-        writes = [args for args in commands if args[:2] != ["work", "show"]]
-        self.assertEqual([args[1] for args in writes], ["claim", "advance"])
-        self.assertNotIn("--resume-verifying", writes[-1])
-        self.assertIn("refresh", writes[-1])
-        self.assertNotIn("create", [args[1] for args in commands])
+        self.assertEqual([args[1] for args in commands], ["claim", "advance"])
+        self.assertNotIn("--resume-verifying", commands[-1])
+        self.assertIn("refresh", commands[-1])
 
     def test_terminal_handoff_rechecks_generation_when_launch_lock_is_acquired(self):
         for generation, state, expected_advances in [
                 ("pol_prior", "verifying", 0), ("pol_seen", "held", 0), ("pol_seen", "verifying", 1)]:
             record = dict(self.record(state), policy_decision_id=generation)
-            calls = []
-            def command(binary, args, **kwargs):
-                calls.append(args)
-                if args[:2] == ["work", "show"]:
-                    return record
-            with self.subTest(generation=generation, state=state), patch.object(service, "run", side_effect=command):
+            with self.subTest(generation=generation, state=state), self.show_base(record), patch.object(service, "run") as run:
                 service.tick(self.binary, self.home, self.workspace, after_generation="pol_seen")
-                self.assertEqual(len([a for a in calls if a[:2] == ["work", "advance"]]), expected_advances)
+                self.assertEqual(run.call_count, expected_advances)
+                if expected_advances:
+                    self.assertEqual(run.call_args.args[1][:2], ["work", "advance"])
 
     def test_ready_without_explicit_start_and_held_with_start_refuse(self):
         for state, start in [("ready", False), ("held", True)]:
-            with self.subTest(state=state), patch.object(service, "run", return_value=self.record(state)) as run:
+            with self.subTest(state=state), self.show_base(self.record(state)), patch.object(service, "run") as run:
                 with self.assertRaises(RuntimeError):
                     service.tick(self.binary, self.home, self.workspace, start=start)
-                self.assertEqual(run.call_count, 1)
+                run.assert_not_called()
 
     def test_tick_refuses_wrong_owner_or_work_id_before_mutation(self):
         for state in ("ready", "claimed", "verifying"):
             for field, value in [("owner", "unrelated-actor"), ("id", "work_unrelated")]:
                 record = self.record(state)
                 record[field] = value
-                with self.subTest(state=state, field=field), patch.object(service, "run", return_value=record) as run:
+                with self.subTest(state=state, field=field), self.show_base(record), patch.object(service, "run") as run:
                     with self.assertRaises(RuntimeError):
                         service.tick(self.binary, self.home, self.workspace, start=True)
-                    self.assertEqual(run.call_count, 1)
+                    run.assert_not_called()
 
     def test_setup_admits_existing_ready_owner_without_replacement_or_refresh(self):
         record = self.record()
         commands = []
-        def command(binary, args, capture=False, timeout=None, lock_fd=None):
+        def command(binary, args, **kwargs):
             commands.append(args)
             if args[:2] == ["work", "claim"]:
                 record["state"] = "claimed"
-            if args[:2] == ["work", "show"]:
-                return dict(record)
-        probe = subprocess.CompletedProcess([], 0, json.dumps(record))
-        with patch.object(service.subprocess, "run", return_value=probe), patch.object(service, "run", side_effect=command):
+        with self.show_base(record), patch.object(service, "run", side_effect=command):
             service.setup(self.binary, self.home, self.workspace, Path("/fixture/config.yaml"))
-        self.assertEqual([args[1] for args in commands if args[0] == "work" and args[1] != "show"], ["claim"])
+        self.assertEqual([args[1] for args in commands if args[0] == "work"], ["claim"])
         self.assertNotIn("refresh", [item for args in commands for item in args])
+
+    def test_setup_creates_successor_once_and_tick_resumes_it(self):
+        base = self.record("failed")
+        successor = self.record("ready", revision=2)
+        records = {base["id"]: base}
+        commands = []
+
+        def probe(args, **kwargs):
+            self.assertEqual(args[1:3], ["work", "show"])
+            wid = args[3]
+            if wid not in records:
+                return subprocess.CompletedProcess(args, 1, "", f"error: not found: {wid}.json: missing")
+            return subprocess.CompletedProcess(args, 0, json.dumps(records[wid]), "")
+
+        def command(binary, args, **kwargs):
+            commands.append(args)
+            if args[:2] == ["work", "create"]:
+                records[args[3]] = successor
+            if args[:2] == ["work", "advance"]:
+                records[args[2]]["state"] = "verifying"
+
+        config = Path("/fixture/config.yaml")
+        with patch.object(service.subprocess, "run", side_effect=probe), patch.object(service, "run", side_effect=command):
+            service.setup(self.binary, self.home, self.workspace, config)
+            service.setup(self.binary, self.home, self.workspace, config)
+            service.tick(self.binary, self.home, self.workspace)
+        creates = [args for args in commands if args[:2] == ["work", "create"]]
+        self.assertEqual(len(creates), 1)
+        self.assertEqual(creates[0][2:4], ["--work-id", successor["id"]])
+        self.assertEqual(creates[0][-2:], ["--rework-of", base["id"]])
+        self.assertEqual(base["state"], "failed")
+        self.assertIn(["work", "claim", successor["id"], "--by", service.ACTOR], commands)
+        advances = [args for args in commands if args[:2] == ["work", "advance"]]
+        self.assertEqual(len(advances), 2)
+        self.assertEqual([args[2] for args in advances], [successor["id"], successor["id"]])
+        self.assertEqual(advances[0][-2:], ["--", "/usr/bin/true"])
+        self.assertIn("--resume-verifying", advances[1])
+        self.assertIn("refresh", advances[1])
 
     def test_setup_held_or_wrong_identity_does_not_reconfigure_or_claim(self):
         for patch_record in [{"state": "held"}, {"owner": "unrelated-actor"}, {"id": "work_unrelated"}]:
             record = self.record()
             record.update(patch_record)
-            probe = subprocess.CompletedProcess([], 0, json.dumps(record))
-            with self.subTest(record=patch_record), patch.object(service.subprocess, "run", return_value=probe), patch.object(service, "run") as run:
+            with self.subTest(record=patch_record), self.show_base(record), patch.object(service, "run") as run:
                 with self.assertRaises(RuntimeError):
                     service.setup(self.binary, self.home, self.workspace, Path("/fixture/config.yaml"))
                 run.assert_not_called()
 
     def test_explicit_start_cannot_bypass_native_claim_refusal(self):
-        with patch.object(service, "run", side_effect=[self.record(), RuntimeError("native claim refused")]) as run:
+        with self.show_base(self.record()), patch.object(service, "run", side_effect=RuntimeError("native claim refused")) as run:
             with self.assertRaisesRegex(RuntimeError, "native claim refused"):
                 service.tick(self.binary, self.home, self.workspace, start=True)
-        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_count, 1)
         self.assertEqual(run.call_args_list[-1].args[1][:2], ["work", "claim"])
 
     def test_recovery_refuses_attempt_for_a_different_home_work(self):
@@ -244,13 +282,13 @@ class HelperAdmissionTests(unittest.TestCase):
             attempt = {"work_id": record["id"], "origin": "harness_execution",
                        "status": "running", "action_intent_id": "act_fixture"}
             (home / "run_attempts" / (rid + ".json")).write_text(json.dumps(attempt))
-            with patch.dict(service.os.environ, {"COMPOUND_RUN_ATTEMPT_ID": rid}), patch.object(service, "run", return_value=record), patch.object(service, "recover_backend") as recover:
+            with patch.dict(service.os.environ, {"COMPOUND_RUN_ATTEMPT_ID": rid}), patch.object(service, "show_work", return_value=record), patch.object(service, "recover_backend") as recover:
                 with self.assertRaisesRegex(RuntimeError, "identity or owner"):
                     service.recover(self.binary, home)
                 recover.assert_not_called()
 
     def test_recovery_tick_uses_current_native_attempt_and_never_full_refresh(self):
-        with patch.object(service, "run", side_effect=[self.record("verifying"), None]) as run:
+        with self.show_base(self.record("verifying")), patch.object(service, "run") as run:
             service.tick(self.binary, self.home, self.workspace, recovery_only=True)
         args = run.call_args_list[-1].args[1]
         self.assertIn("--execute", args)
@@ -321,7 +359,10 @@ class LaunchCoordinationTests(unittest.TestCase):
 import hashlib,json,os,pathlib,sys,time
 home=pathlib.Path(os.environ["COMPOUND_HOME"])
 if sys.argv[1:3]==["work","show"]:
- print(json.dumps({"id":"work_memory_refresh_"+hashlib.sha256(str(home).encode()).hexdigest()[:16],"owner":"automation:memory-refresh","state":"verifying"}))
+ base="work_memory_refresh_"+hashlib.sha256(str(home).encode()).hexdigest()[:16]
+ if sys.argv[3]!=base:
+  sys.exit("error: not found: "+sys.argv[3]+".json: missing")
+ print(json.dumps({"id":base,"owner":"automation:memory-refresh","state":"verifying"}))
 else:
  (home/"entered").write_text(str(os.getpid()))
  end=time.monotonic()+8

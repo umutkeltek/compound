@@ -157,6 +157,43 @@ func countMemoryRefreshStarts(t *testing.T) *atomic.Int64 {
 	return &starts
 }
 
+func TestMemoryRefreshFollowsTerminalWorkSuccessor(t *testing.T) {
+	for _, successor := range []bool{false, true} {
+		t.Run(fmt.Sprintf("successor=%t", successor), func(t *testing.T) {
+			now := time.Now()
+			hp, cwd, base := memoryRefreshHome(t, now.Add(-10*time.Minute))
+			writeWork := func(id, state string) {
+				t.Helper()
+				body, err := json.Marshal(envelope.WorkEnvelope{
+					Header: envelope.Header{ID: id}, Owner: memoryRefreshActor, State: state,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(hp, "work", "work", id+".json"), body, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writeWork(base, "failed")
+			want, wantStarts := "work_failed", int64(0)
+			if successor {
+				writeWork(base+"_r2", "verifying")
+				writeWork(base+"_r4", "held")
+				want, wantStarts = "requested:"+base+"_r2", 1
+			}
+			installTestMemoryService(t)
+			starts := countMemoryRefreshStarts(t)
+			fx := Fixture{Live: true, Hook: "PostToolUse", Cwd: cwd}
+			if got := refreshApprovedMemoryAt(hp, fx, now); got != want {
+				t.Fatalf("refresh result = %q, want %q", got, want)
+			}
+			if got := starts.Load(); got != wantStarts {
+				t.Fatalf("starts = %d, want %d", got, wantStarts)
+			}
+		})
+	}
+}
+
 func TestMemoryRefreshStartsOnceForTwoHundredSimultaneousCalls(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
 	hp, cwd, id := memoryRefreshHome(t, now.Add(-time.Hour))

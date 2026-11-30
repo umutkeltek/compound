@@ -26,6 +26,7 @@ const (
 	memoryRefreshMinGap        = time.Minute
 	memoryRefreshMaxGap        = 30 * time.Minute
 	memoryRefreshRequestSchema = "compound.memory_refresh_request.v0.1"
+	memoryRefreshMaxRevision   = 64
 )
 
 var startMemoryRefresh = func(binary, homePath, cwd string, args []string) error {
@@ -108,8 +109,23 @@ func refreshApprovedMemory(hp string, fx Fixture, clock func() time.Time) string
 		return "work_unavailable"
 	}
 	w, err := store.Get(id)
-	if err != nil {
+	if errors.Is(err, os.ErrNotExist) {
 		return "setup_required"
+	}
+	if err != nil {
+		return "work_unavailable"
+	}
+	base := id
+	for revision := 2; revision <= memoryRefreshMaxRevision; revision++ {
+		nextID := fmt.Sprintf("%s_r%d", base, revision)
+		next, err := store.Get(nextID)
+		if errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		if err != nil {
+			return "work_unavailable"
+		}
+		id, w = nextID, next
 	}
 	if w.Owner != memoryRefreshActor || w.State != "verifying" {
 		return "work_" + w.State

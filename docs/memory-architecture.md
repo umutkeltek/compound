@@ -589,7 +589,11 @@ owns each action, policy decision, attempt and failure; a held or foreign-owned
 work item is not taken over. Normal child failures return to verifying and can
 retry. Abrupt host/process death during a running reservation remains a visible
 stop requiring governed recovery; an audit sweep is not treated as proof that
-execution is quiescent. Persisted snapshots and indexes remain readable. No new OS scheduler is installed. Ordinary hooks
+execution is quiescent. After the work is terminal, rerun authorized setup with
+the current approved corpus configuration to create a successor linked by
+`--rework-of`. Setup and hooks follow the latest contiguous member of the family,
+from the base ID through `_r2` to `_r64`. Persisted snapshots and indexes remain
+readable. No new OS scheduler is installed. Ordinary hooks
 throttle refresh to five minutes; session end can refresh a newly changed
 transcript inside an approved root. File changes while no harness is active are
 picked up at the next eligible hook. Source indexing never runs on the prompt

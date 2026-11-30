@@ -18,6 +18,8 @@ import subprocess
 import sys
 
 ACTOR = "automation:memory-refresh"
+MAX_WORK_REVISION = 64
+TERMINAL_WORK_STATES = ("failed", "cancelled", "completed")
 
 import datetime
 import re
@@ -42,8 +44,10 @@ def recovery_budget(binary, home, now):
     # Reuse the native attempt transcript: no parallel retry ledger or new
     # COMPOUND_HOME family. The marker is flushed BEFORE kickstart, so a crash
     # consumes a retry rather than creating an endless restart loop.
-    record = run(binary, ["work", "show", work_id(home), "--json"], capture=True)
-    ids = record.get("run_attempt_ids", [])
+    records = maintenance_family(binary, home)
+    if not records:
+        raise RuntimeError("maintenance setup required")
+    ids = [rid for record in records for rid in record.get("run_attempt_ids", [])]
     recent = []
     for rid in ids[-512:]:
         if not re.fullmatch(r"ratt_[A-Za-z0-9_]+", rid):
@@ -171,18 +175,16 @@ def refresh(binary, home):
 
 
 
-def run(binary, args, capture=False, timeout=None, lock_fd=None):
+def run(binary, args, timeout=None, lock_fd=None):
     if timeout is None:
-        result = subprocess.run([str(binary), *args], text=True,
-                                stdout=subprocess.PIPE if capture else None, check=False)
+        result = subprocess.run([str(binary), *args], text=True, check=False)
     else:
         # SIGTERM lets the native execution owner finalize its attempt and stop
         # its own children. subprocess.run(timeout=...) would send SIGKILL.
         with subprocess.Popen([str(binary), *args], text=True,
-                              stdout=subprocess.PIPE if capture else None,
                               pass_fds=() if lock_fd is None else (lock_fd,)) as process:
             try:
-                stdout, _ = process.communicate(timeout=timeout)
+                process.communicate(timeout=timeout)
             except subprocess.TimeoutExpired:
                 process.terminate()
                 try:
@@ -191,25 +193,54 @@ def run(binary, args, capture=False, timeout=None, lock_fd=None):
                     process.kill()
                     process.communicate()
                 raise RuntimeError("memory launch deadline exceeded; inspect native work before retry")
-            result = subprocess.CompletedProcess(process.args, process.returncode, stdout)
+            result = subprocess.CompletedProcess(process.args, process.returncode)
     if result.returncode:
         raise RuntimeError("Compound refused or failed: " + " ".join(args[:2]))
-    return json.loads(result.stdout) if capture else None
 
 
-def work_id(home):
-    return "work_memory_refresh_" + hashlib.sha256(str(home).encode()).hexdigest()[:16]
+def work_id(home, revision=1):
+    base = "work_memory_refresh_" + hashlib.sha256(str(home).encode()).hexdigest()[:16]
+    return base if revision == 1 else f"{base}_r{revision}"
 
 
 def validate_maintenance_work(record, home):
-    if record.get("id") != work_id(home) or record.get("owner") != ACTOR:
+    base = work_id(home)
+    wid = record.get("id")
+    if record.get("owner") != ACTOR or (wid != base and
+            wid not in (f"{base}_r{revision}" for revision in range(2, MAX_WORK_REVISION + 1))):
         raise RuntimeError("maintenance work identity or owner mismatch")
 
 
+def show_work(binary, wid):
+    result = subprocess.run([str(binary), "work", "show", wid, "--json"],
+                            capture_output=True, text=True, check=False)
+    if result.returncode == 1 and result.stderr.startswith(f"error: not found: {wid}.json: "):
+        return None
+    if result.returncode:
+        raise RuntimeError("Compound refused or failed: work show " + wid)
+    return json.loads(result.stdout)
+
+
+def maintenance_family(binary, home):
+    records = []
+    for revision in range(1, MAX_WORK_REVISION + 1):
+        wid = work_id(home, revision)
+        record = show_work(binary, wid)
+        if record is None:
+            break
+        if record.get("id") != wid:
+            raise RuntimeError("maintenance work identity or owner mismatch")
+        records.append(record)
+    if records:
+        validate_maintenance_work(records[-1], home)
+    return records
+
+
 def maintenance_work(binary, home):
-    record = run(binary, ["work", "show", work_id(home), "--json"], capture=True)
-    validate_maintenance_work(record, home)
-    return record
+    records = maintenance_family(binary, home)
+    if not records:
+        raise RuntimeError("maintenance setup required")
+    return records[-1]
 
 
 def claim_ready(binary, home, record):
@@ -217,16 +248,17 @@ def claim_ready(binary, home, record):
     if record.get("state") != "ready":
         raise RuntimeError("only ready maintenance work may be claimed")
     # The service claims as itself through native policy; no takeover or new work.
-    run(binary, ["work", "claim", work_id(home), "--by", ACTOR])
+    wid = record["id"]
+    run(binary, ["work", "claim", wid, "--by", ACTOR])
     claimed = maintenance_work(binary, home)
-    if claimed.get("state") != "claimed":
+    if claimed["id"] != wid or claimed.get("state") != "claimed":
         raise RuntimeError("maintenance claim reservation changed")
     return claimed
 
 
 def _tick_locked(binary, home, workspace, start=False, recovery_only=False, lock_fd=None, after_generation=None):
-    wid = work_id(home)
     record = maintenance_work(binary, home)
+    wid = record["id"]
     if after_generation and (record.get("state") != "verifying" or
                              record.get("policy_decision_id") != after_generation):
         print(json.dumps({"status": "generation_changed", "work_id": wid}))
@@ -262,7 +294,8 @@ def tick(binary, home, workspace, start=False, recovery_only=False, after_genera
                 break
             except BlockingIOError:
                 if not after_generation or time.monotonic() >= deadline:
-                    print(json.dumps({"status": "already_running", "work_id": work_id(home)}))
+                    record = maintenance_work(binary, home)
+                    print(json.dumps({"status": "already_running", "work_id": record["id"]}))
                     return
                 time.sleep(0.1)
         _tick_locked(binary, home, workspace, start=start, recovery_only=recovery_only,
@@ -271,21 +304,26 @@ def tick(binary, home, workspace, start=False, recovery_only=False, after_genera
 
 def setup(binary, home, workspace, config):
     # This operation is called inside the setup work's admitted subprocess.
-    wid = work_id(home)
-    probe = subprocess.run([str(binary), "work", "show", wid, "--json"],
-                           capture_output=True, text=True)
-    record = None
-    if not probe.returncode:
-        record = json.loads(probe.stdout)
-        validate_maintenance_work(record, home)
-        if record.get("state") not in ("ready", "claimed", "verifying"):
+    records = maintenance_family(binary, home)
+    record = records[-1] if records else None
+    create = record is None or record["state"] in TERMINAL_WORK_STATES
+    if create:
+        if len(records) == MAX_WORK_REVISION:
+            raise RuntimeError("maintenance work revision limit reached")
+        wid = work_id(home, len(records) + 1)
+    else:
+        if record["state"] not in ("ready", "claimed", "verifying"):
             raise RuntimeError("existing maintenance work is not available")
+        wid = record["id"]
     # Refuse held or foreign work before changing configuration.
     run(binary, ["corpus", "configure", "--file", str(config)])
-    if probe.returncode:
-        run(binary, ["work", "create", "--work-id", wid, "--owner", ACTOR,
-                     "--by", ACTOR, "--state", "ready",
-                     "--predicate", "Continuously capture approved memory sources and report indexed coverage without promoting source evidence"])
+    if create:
+        args = ["work", "create", "--work-id", wid, "--owner", ACTOR,
+                "--by", ACTOR, "--state", "ready",
+                "--predicate", "Continuously capture approved memory sources and report indexed coverage without promoting source evidence"]
+        if record is not None:
+            args += ["--rework-of", record["id"]]
+        run(binary, args)
         run(binary, ["work", "claim", wid, "--by", ACTOR])
         # Establish a resumable lifecycle before the first potentially failing
         # capture. This no-op is not capture/index success evidence.
