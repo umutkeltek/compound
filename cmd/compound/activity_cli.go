@@ -44,15 +44,8 @@ func enforceKnownFlags(args []string, known map[string]bool) (string, error) {
 		if !strings.HasPrefix(a, "--") {
 			continue
 		}
-		// Strip "=value" suffix — both "--foo=bar" and "--foo bar" appear; the
-		// former is a single arg, the latter is two. Either way the flag name
-		// is everything up to the first '='.
-		name := a
-		if eq := strings.Index(a, "="); eq >= 0 {
-			name = a[:eq]
-		}
-		if !known[name] {
-			return name, fmt.Errorf("unknown flag %q", name)
+		if !known[a] {
+			return a, fmt.Errorf("unknown flag %s", a)
 		}
 	}
 	return "", nil
