@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -17,6 +18,7 @@ import (
 	"compound/internal/reviewartifact"
 	autonomyproof "compound/internal/routeevidence/autonomy"
 	"compound/internal/writeback"
+	"golang.org/x/sys/unix"
 	"gopkg.in/yaml.v3"
 )
 
@@ -50,9 +52,10 @@ func planCapabilityRouteCacheBuckets(now time.Time) int64 {
 }
 
 type planCapabilityRouteCacheEntry struct {
-	plan  CapabilityRoutePlan
-	err   error
-	stamp time.Time
+	plan             CapabilityRoutePlan
+	err              error
+	stamp            time.Time
+	refusalSignature string
 }
 
 var (
@@ -83,41 +86,98 @@ func PlanCapabilityRouteCacheStats() (hits, misses int64) {
 	return planCapabilityRouteStats.hits, planCapabilityRouteStats.misses
 }
 
-// planCapabilityRouteInputSignature folds the identity (mtime + size) of every
+// planCapabilityRouteInputSignature folds the identity and contents of every
 // on-disk input PlanCapabilityRoute reads into the cache key, so a manifest
 // import, a recorded route observation, a lane-speed probe, or a capacity
 // usage write inside one TTL bucket recomputes the plan instead of serving
-// the previous one (TestRouteImportModelCapabilitiesFeedsCapabilityPlan
-// records a cost-doctor observation between two plan calls and expects the
-// second plan to carry the debt). A stat costs microseconds; the ~8s the
-// cache saves is the codexbar probe, not these reads.
-func planCapabilityRouteInputSignature(homePath, usageHistoryPath string) string {
+// the previous one. A plan that recorded a refusal also binds the files read
+// by that write before it can be reused.
+func planCapabilityRouteInputSignature(homePath string, capacity LaneCapacityPaths, opts CapabilityRoutePlanOptions) string {
 	paths := []string{
 		ModelCapabilitiesPath(homePath),
 		ModelCapabilitiesSourceAuthorityPath(homePath),
 		LaneSpeedLedgerPath(homePath),
-		filepath.Join(homePath, candidates.InboxDir(candidates.RouteObservation)),
+		AccountProjectionPath(homePath),
+		capacity.UsageHistoryPath,
+		capacity.QuotaCachePath,
+		capacity.SupplementUsagePath,
+		capacity.AliasesPath,
 	}
-	if strings.TrimSpace(usageHistoryPath) != "" {
-		paths = append(paths, usageHistoryPath)
+	if capacity.AccountProjectionPath != AccountProjectionPath(homePath) {
+		paths = append(paths, capacity.AccountProjectionPath)
 	}
-	var b strings.Builder
-	for _, path := range paths {
-		info, err := os.Stat(path)
-		if err != nil {
-			b.WriteString("absent;")
-			continue
-		}
-		fmt.Fprintf(&b, "%d:%d;", info.ModTime().UnixNano(), info.Size())
+	if opts.LatencyBudget == nil {
+		paths = append(paths, LatencyBudgetPath(homePath))
 	}
-	return b.String()
+	if !opts.SuppressPendingObservations {
+		paths = append(paths, filepath.Join(homePath, "ledger", "no-promote-decisions.jsonl"))
+		paths = appendPlanInputJSONFiles(paths, filepath.Join(homePath, candidates.InboxDir(candidates.RouteObservation)))
+	}
+	return planInputFilesSignature(paths)
 }
 
-func planCapabilityRouteCacheKey(homePath, capabilityClass string, opts CapabilityRoutePlanOptions, bucket int64) string {
-	var capPtr, latencyBudgetFingerprint string
-	if opts.CapacityConfig != nil {
-		capPtr = opts.CapacityConfig.Paths.UsageHistoryPath
+func planRefusalInputSignature(homePath string) string {
+	paths := []string{filepath.Join(homePath, "ledger", executionRouteEvidenceLedger)}
+	return planInputFilesSignature(appendPlanInputJSONFiles(paths, filepath.Join(homePath, "ledger", requestClaimsDirectory)))
+}
+
+func planInputFilesSignature(paths []string) string {
+	signature := sha256.New()
+	for _, path := range paths {
+		fmt.Fprintf(signature, "%q:", path)
+		var info unix.Stat_t
+		err := unix.Lstat(path, &info)
+		if err == nil && info.Mode&unix.S_IFMT == unix.S_IFLNK {
+			fmt.Fprintf(signature, "link:%d:%d:%v:", info.Dev, info.Ino, info.Ctim)
+			err = unix.Stat(path, &info)
+		}
+		if err != nil {
+			fmt.Fprintf(signature, "%v;", err)
+			continue
+		}
+		fmt.Fprintf(signature, "%d:%d:%d:%d:%v:%v;", info.Dev, info.Ino, info.Mode, info.Size, info.Mtim, info.Ctim)
+		if info.Mode&unix.S_IFMT != unix.S_IFREG {
+			continue
+		}
+		file, err := os.Open(path)
+		if err != nil {
+			fmt.Fprintf(signature, "%v;", err)
+			continue
+		}
+		content := sha256.New()
+		_, err = io.Copy(content, file)
+		_ = file.Close()
+		fmt.Fprintf(signature, "%x:%v;", content.Sum(nil), err)
 	}
+	return hex.EncodeToString(signature.Sum(nil))
+}
+
+func appendPlanInputJSONFiles(paths []string, dir string) []string {
+	paths = append(paths, dir)
+	entries, _ := os.ReadDir(dir)
+	for _, entry := range entries {
+		if entry.Type().IsRegular() && strings.HasSuffix(entry.Name(), ".json") {
+			paths = append(paths, filepath.Join(dir, entry.Name()))
+		}
+	}
+	return paths
+}
+
+func planCapacityConfig(homePath string, opts CapabilityRoutePlanOptions) LaneCapacityConfig {
+	var cfg LaneCapacityConfig
+	if opts.CapacityConfig != nil {
+		cfg = *opts.CapacityConfig
+	}
+	cfg = normalizeLaneCapacityConfig(cfg, homePath)
+	cfg.SuppressRefusalEvidence = opts.SuppressRefusalEvidence
+	if opts.ExpectedMinutes > 0 {
+		cfg.ExpectedMinutes = opts.ExpectedMinutes
+	}
+	return cfg
+}
+
+func planCapabilityRouteCacheKey(homePath, capabilityClass string, opts CapabilityRoutePlanOptions, capacity LaneCapacityConfig, bucket int64) string {
+	var latencyBudgetFingerprint string
 	if opts.LatencyBudget != nil {
 		latencyBudgetFingerprint = fmt.Sprintf("%g/%d/%g/%d",
 			opts.LatencyBudget.Interactive.MinTokensPerSec,
@@ -130,40 +190,39 @@ func planCapabilityRouteCacheKey(homePath, capabilityClass string, opts Capabili
 	// must invalidate the cache even when no LatencyBudget override is passed;
 	// otherwise the second call with a different LatencyClass returns the
 	// previously filtered chain instead of recomputing.
-	return fmt.Sprintf("%s\x00%s\x00%t\x00%t\x00%t\x00%d\x06%t\x06%s\x00%s\x00%s\x00%d\x00%s",
+	return fmt.Sprintf("%s\x00%s\x00%t\x00%t\x00%t\x00%d\x00%t\x00%s\x00%s\x00%d\x00%s",
 		homePath,
 		capabilityClass,
 		opts.PrivacySensitive,
 		opts.SuppressPendingObservations,
 		opts.SuppressRefusalEvidence,
-		opts.ExpectedMinutes,
+		capacity.ExpectedMinutes,
 		opts.Confirm,
-		capPtr,
 		opts.LatencyClass,
 		latencyBudgetFingerprint,
 		bucket,
-		planCapabilityRouteInputSignature(homePath, capPtr),
+		planCapabilityRouteInputSignature(homePath, capacity.Paths, opts),
 	)
 }
 
-func planCapabilityRouteCacheLookup(key string) (CapabilityRoutePlan, error, bool) {
+func planCapabilityRouteCacheLookup(key string) (planCapabilityRouteCacheEntry, bool) {
 	planCapabilityRouteCacheMu.Lock()
 	defer planCapabilityRouteCacheMu.Unlock()
 	entry, ok := planCapabilityRouteCache[key]
 	if !ok {
-		return CapabilityRoutePlan{}, nil, false
+		return planCapabilityRouteCacheEntry{}, false
 	}
 	if time.Since(entry.stamp) > planCapabilityRouteCacheTTL {
 		delete(planCapabilityRouteCache, key)
-		return CapabilityRoutePlan{}, nil, false
+		return planCapabilityRouteCacheEntry{}, false
 	}
-	return entry.plan, entry.err, true
+	return entry, true
 }
 
-func planCapabilityRouteCacheStore(key string, plan CapabilityRoutePlan, err error) {
+func planCapabilityRouteCacheStore(key string, plan CapabilityRoutePlan, err error, refusalSignature string) {
 	planCapabilityRouteCacheMu.Lock()
 	defer planCapabilityRouteCacheMu.Unlock()
-	planCapabilityRouteCache[key] = planCapabilityRouteCacheEntry{plan: plan, err: err, stamp: time.Now()}
+	planCapabilityRouteCache[key] = planCapabilityRouteCacheEntry{plan: plan, err: err, stamp: time.Now(), refusalSignature: refusalSignature}
 }
 
 func planCapabilityRouteCacheRecordHit() {
@@ -746,10 +805,12 @@ func PlanCapabilityRoute(homePath, capabilityClass string, opts CapabilityRouteP
 	if capabilityClass == "" {
 		return CapabilityRoutePlan{}, fmt.Errorf("capability class required")
 	}
-	cacheKey := planCapabilityRouteCacheKey(homePath, capabilityClass, opts, planCapabilityRouteCacheBuckets(now))
-	if cachedPlan, cachedErr, ok := planCapabilityRouteCacheLookup(cacheKey); ok {
+	capacityConfig := planCapacityConfig(homePath, opts)
+	cacheKey := planCapabilityRouteCacheKey(homePath, capabilityClass, opts, capacityConfig, planCapabilityRouteCacheBuckets(now))
+	if cached, ok := planCapabilityRouteCacheLookup(cacheKey); ok &&
+		(cached.refusalSignature == "" || cached.refusalSignature == planRefusalInputSignature(homePath)) {
 		planCapabilityRouteCacheRecordHit()
-		return cachedPlan, cachedErr
+		return cached.plan, cached.err
 	}
 	planCapabilityRouteCacheRecordMiss()
 	manifest, authorityPath, authorityRevision, err := loadModelCapabilitiesSnapshot(homePath)
@@ -762,7 +823,7 @@ func PlanCapabilityRoute(homePath, capabilityClass string, opts CapabilityRouteP
 		// reported in constant time on every retry; otherwise the second scan
 		// re-parses YAML and re-validates the manifest for nothing.
 		missingErr := fmt.Errorf("capability class %q has no routing_defaults entry", capabilityClass)
-		planCapabilityRouteCacheStore(cacheKey, CapabilityRoutePlan{}, missingErr)
+		planCapabilityRouteCacheStore(cacheKey, CapabilityRoutePlan{}, missingErr, "")
 		return CapabilityRoutePlan{}, missingErr
 	}
 	sourceAuthorityID, sourceRevision, err := latestModelCapabilitiesSource(homePath, authorityRevision)
@@ -789,15 +850,6 @@ func PlanCapabilityRoute(homePath, capabilityClass string, opts CapabilityRouteP
 	// (byte-identical fail-open, F4); present-but-stale (>6h by its own imported_at) -> no gate,
 	// warned (F7). See account_projection.go.
 	accountGate := resolveAccountAdmissionGate(homePath, now)
-	capacityConfig := DefaultLaneCapacityConfig(homePath)
-	if opts.CapacityConfig != nil {
-		capacityConfig = *opts.CapacityConfig
-	}
-	capacityConfig = normalizeLaneCapacityConfig(capacityConfig, homePath)
-	capacityConfig.SuppressRefusalEvidence = opts.SuppressRefusalEvidence
-	if opts.ExpectedMinutes > 0 {
-		capacityConfig.ExpectedMinutes = opts.ExpectedMinutes
-	}
 	// Worth-the-wait inputs: measured-speed receipts + operator SLA budget. Both are clean
 	// no-ops on a fresh home (no probes -> no demotion; empty LatencyClass -> no veto), so
 	// existing plans stay byte-identical.
@@ -827,6 +879,7 @@ func PlanCapabilityRoute(homePath, capabilityClass string, opts CapabilityRouteP
 	if err != nil {
 		return CapabilityRoutePlan{}, err
 	}
+	refused := false
 	for i, modelID := range defaults {
 		model := manifest.Models[modelID]
 		lane := capabilityRouteLane(capabilityClass, modelID, model, i)
@@ -892,6 +945,7 @@ func PlanCapabilityRoute(homePath, capabilityClass string, opts CapabilityRouteP
 			lane.Capacity = &capacity
 			switch {
 			case capacityDecision.Refused:
+				refused = true
 				lane.OmitReason = capacityDecision.Message
 				plan.Omitted = append(plan.Omitted, lane)
 				plan.Warnings = append(plan.Warnings, capacityDecision.Message)
@@ -952,7 +1006,11 @@ func PlanCapabilityRoute(homePath, capabilityClass string, opts CapabilityRouteP
 			plan.Warnings = append(plan.Warnings, "no lane remains after policy filters")
 		}
 	}
-	planCapabilityRouteCacheStore(cacheKey, plan, nil)
+	refusalSignature := ""
+	if refused && !opts.SuppressRefusalEvidence {
+		refusalSignature = planRefusalInputSignature(homePath)
+	}
+	planCapabilityRouteCacheStore(cacheKey, plan, nil, refusalSignature)
 	return plan, nil
 }
 

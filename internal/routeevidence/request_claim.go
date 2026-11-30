@@ -15,7 +15,10 @@ import (
 	homepkg "compound/internal/home"
 )
 
-const RequestClaimSchemaVersion = "compound.execution_route_request_claim.v0.1"
+const (
+	RequestClaimSchemaVersion = "compound.execution_route_request_claim.v0.1"
+	requestClaimsDirectory    = "execution-route-request-claims"
+)
 
 var requestClaimBeforeReleaseRemove = func() {}
 
@@ -186,7 +189,7 @@ func decodeRequestClaim(data []byte, path, requestID string) (RequestClaim, erro
 
 func requestClaimPath(homePath, requestID string) string {
 	sum := sha256.Sum256([]byte(requestID))
-	return filepath.Join(homePath, "ledger", "execution-route-request-claims", hex.EncodeToString(sum[:])+".json")
+	return filepath.Join(homePath, "ledger", requestClaimsDirectory, hex.EncodeToString(sum[:])+".json")
 }
 
 func requestClaimID(claim RequestClaim) string {
