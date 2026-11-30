@@ -99,10 +99,13 @@ func TestLaw_PermissionRules_ReconcileMatchesReferenceAndIsAFixpoint(t *testing.
 	for iter := 0; iter < c.iterations(6); iter++ {
 		homePath := t.TempDir()
 		targetPath := filepath.Join(t.TempDir(), "settings.json")
+		if iter == 0 {
+			hnlawWriteFile(c, targetPath, `{"permissions":{"allow":["MultiEdit(/srv/ci/legacy)"]}}`)
+		}
 		var previousManaged []string
 		var history []string
 		for step := 0; step < 4; step++ {
-			if step == 0 || c.coin() {
+			if step == 0 && iter > 0 || step > 0 && c.coin() {
 				hnlawManualAllowEdit(c, targetPath)
 			}
 			chosen := c.subset(hnlawDesiredRulePool)
