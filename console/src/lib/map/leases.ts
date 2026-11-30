@@ -1,3 +1,4 @@
+import { consoleReadArgv } from "@/lib/console-read-argv";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -15,7 +16,7 @@ export type Lease = {
 };
 
 export async function readLeases(): Promise<Lease[]> {
-  const projected = await runJson(["work", "leases", "--json"]);
+  const projected = await runJson(consoleReadArgv.workLeases());
   if (projected) {
     return arr(projected.leases).map((lease) => ({
       work_id: str(lease.work_id),

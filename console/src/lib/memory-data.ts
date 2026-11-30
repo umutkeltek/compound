@@ -1,3 +1,4 @@
+import { consoleReadArgv } from "@/lib/console-read-argv";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -136,8 +137,7 @@ async function consoleSourceFor(candidate: Json): Promise<Json | null> {
 export type MemoryCandidateRead = { candidates: MemoryCandidate[]; read: ProjectionRead };
 
 async function loadFromProjection(filterState?: string): Promise<MemoryCandidateRead> {
-  const args = ["memory", "candidates", "--json"];
-  if (filterState) args.push("--state", filterState);
+  const args = consoleReadArgv.memoryCandidates(filterState);
 
   const read = await runProjection(args, { timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS });
 
@@ -231,7 +231,7 @@ export async function loadProposedMemorySplit(): Promise<{
  * CLI counts the full snapshot whatever the filter), so the page no longer
  * loads all ~22k records just to count them.
  */
-export const PROPOSED_MEMORY_ARGS = ["memory", "candidates", "--json", "--state", "proposed", "--include-evidence"];
+export const PROPOSED_MEMORY_ARGS = consoleReadArgv.proposedMemory();
 
 export async function readProposedMemory() {
   const read = await readProjection(PROPOSED_MEMORY_ARGS, { timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS });
@@ -258,7 +258,7 @@ export async function readProposedMemory() {
  * here (it also admits the entity:decision: prefix branch). On the real home the
  * prefilter returns exactly the decision-typed parked rows, so 18 in ⇒ 18 out.
  */
-const STANDING_CANDIDATES_ARGS = ["memory", "candidates", "--json", "--state", "parked", "--kind", "decision"];
+const STANDING_CANDIDATES_ARGS = consoleReadArgv.standingLawCandidates();
 
 export async function loadStandingLawCandidatesRead(): Promise<MemoryCandidateRead> {
   return standingCandidates(await runProjection(STANDING_CANDIDATES_ARGS, { timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS }));
@@ -290,7 +290,7 @@ export async function loadStandingLawCandidates(): Promise<MemoryCandidate[]> {
  * statement can be recorded directly, without a proposal), so the page
  * never derives "accepted" from candidate states.
  */
-export const MEMORY_CANON_ARGS = ["memory", "canon", "--json"];
+export const MEMORY_CANON_ARGS = consoleReadArgv.memoryCanon();
 
 export async function readMemoryCanon() {
   return readProjection(MEMORY_CANON_ARGS);

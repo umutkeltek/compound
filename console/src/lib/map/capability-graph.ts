@@ -1,3 +1,4 @@
+import { consoleReadArgv } from "@/lib/console-read-argv";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 
@@ -74,7 +75,7 @@ export async function readCapabilityGraph(): Promise<{
   decisions: DecisionAuthority[];
   mtime: string | null;
 }> {
-  const projected = await runJson(["capability", "graph", "--json"]);
+  const projected = await runJson(consoleReadArgv.capabilityGraph());
   if (projected) {
     return {
       nodes: arr(projected.nodes) as CapNode[],

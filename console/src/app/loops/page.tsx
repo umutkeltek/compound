@@ -1,3 +1,4 @@
+import { consoleReadArgv } from "@/lib/console-read-argv";
 import { PendingRefresh } from "@/components/PendingRefresh";
 import { ProductLoopCard, loopState } from "@/components/products/ProductLoopCard";
 import { EmptyState, FreshnessChip, LoopIcon, PageHeader, SectionHeader } from "@/components/kit";
@@ -45,7 +46,7 @@ export default async function LoopsPage() {
   const [report, growth, { report: attention }] = await Promise.all([
     getProductLoopsReport(),
     // The app catalog folds every spelling of an app into one card; same argv as every growth page, so one cached read.
-    readProjection(["product", "growth", "--json"], { timeoutMs: 60_000 }),
+    readProjection(consoleReadArgv.productGrowth(), { timeoutMs: 60_000 }),
     // Whether a verdict is due is the waiting list's answer (one definition with Today, Decide and the app page).
     readAttention(),
   ]);

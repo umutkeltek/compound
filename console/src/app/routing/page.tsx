@@ -1,3 +1,4 @@
+import { consoleReadArgv } from "@/lib/console-read-argv";
 import { ForAgents } from "@/components/settings/primitives";
 import { BenchPanel } from "@/components/routing/BenchPanel";
 import { LanesTable } from "@/components/routing/LanesTable";
@@ -27,7 +28,7 @@ export const dynamic = "force-dynamic";
 export default async function RoutingPage() {
   const [attentionLive, reviews, lanes, traffic] = await Promise.all([
     readAttention(),
-    readProjection(["reviews", "--json"], { timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS }),
+    readProjection(consoleReadArgv.reviews(), { timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS }),
     getModelLanes(),
     getRouteTraffic(),
   ]);

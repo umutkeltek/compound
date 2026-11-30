@@ -1,4 +1,5 @@
 import { arr, type Json, str } from "@/lib/compound";
+import { sourceIntakeArgv, workContinueArgv } from "@/lib/console-action-argv";
 import { TERMINAL_WORK_STATES, isTerminalWorkState, nextWorkStates } from "@/lib/work-state";
 import { memoryReviewHref } from "@/lib/links";
 import { MOVE_TYPES } from "@/lib/move-types";
@@ -681,16 +682,7 @@ export const REGISTRY: Record<string, DecisionAreaSpec> = {
       };
     },
     fields: [],
-    buildArgv: (ctx) => [
-      "work",
-      "continue",
-      "--actor",
-      str(ctx.fields.actor) || "codex",
-      "--expect-work",
-      ctx.itemId,
-      "--until-wait",
-      "--json",
-    ],
+    buildArgv: (ctx) => workContinueArgv(ctx.itemId, str(ctx.fields.actor) || "codex"),
   },
   "work-selected-continue": {
     area: "work-selected-continue",
@@ -1163,7 +1155,7 @@ export const REGISTRY: Record<string, DecisionAreaSpec> = {
         label: "Plan intake work",
         tone: "green",
         description: "Build a governed intake work plan for this source card.",
-        argv: ["source", "intake-work-plan", "--card", "…", "--json"],
+        argv: sourceIntakeArgv("…"),
       },
     ],
     defaultOption: "intake_plan",
@@ -1181,7 +1173,7 @@ export const REGISTRY: Record<string, DecisionAreaSpec> = {
     fields: [
       { name: "actor", type: "text", label: "Actor", placeholder: "codex", defaultValue: "codex" },
     ],
-    buildArgv: (ctx) => ["source", "intake-work-plan", "--card", ctx.itemId, "--json"],
+    buildArgv: (ctx) => sourceIntakeArgv(ctx.itemId),
   },
 };
 

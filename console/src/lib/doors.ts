@@ -1,3 +1,4 @@
+import { consoleReadArgv } from "@/lib/console-read-argv";
 export type Door = {
   id: string;
   label: string;
@@ -10,56 +11,56 @@ export const DOORS: Door[] = [
   {
     id: "attention",
     label: "Attention",
-    argv: ["attention", "--json"],
+    argv: consoleReadArgv.attention(),
     budgetMs: 1_000,
     readOnly: true,
   },
   {
     id: "executors",
     label: "Executors",
-    argv: ["executors", "--json"],
+    argv: consoleReadArgv.executors(),
     budgetMs: 500,
     readOnly: true,
   },
   {
     id: "workbench",
     label: "Workbench",
-    argv: ["workbench", "--json", "--recent", "500"],
+    argv: consoleReadArgv.workbench(500),
     budgetMs: 1_000,
     readOnly: true,
   },
   {
     id: "workbench-ask",
     label: "Workbench (ask drawer)",
-    argv: ["workbench", "--json", "--recent", "100"],
+    argv: consoleReadArgv.workbench(100),
     budgetMs: 1_000,
     readOnly: true,
   },
   {
     id: "memory-candidates",
     label: "Memory candidates",
-    argv: ["memory", "candidates", "--json"],
+    argv: consoleReadArgv.memoryCandidates(),
     budgetMs: 500,
     readOnly: true,
   },
   {
     id: "operator-authority",
     label: "Operator authority",
-    argv: ["policy", "operator-authority", "--json"],
+    argv: consoleReadArgv.operatorAuthority(),
     budgetMs: 500,
     readOnly: true,
   },
   {
     id: "home-doctor",
     label: "Home doctor",
-    argv: ["home", "doctor", "--json"],
+    argv: consoleReadArgv.homeDoctor(),
     budgetMs: 500,
     readOnly: true,
   },
   {
     id: "stream-snapshot",
     label: "Live stream snapshot",
-    argv: ["stream", "--once", "--json"],
+    argv: consoleReadArgv.streamSnapshot(),
     budgetMs: 500,
     readOnly: true,
   },

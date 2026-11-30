@@ -1,3 +1,4 @@
+import { consoleReadArgv } from "@/lib/console-read-argv";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -46,7 +47,7 @@ async function loadTopologyFile(): Promise<TopologyFile> {
 
 /** Hydrate the topology with live numbers from real projections. */
 export async function loadTopology(): Promise<TopologySnapshot> {
-  const projected = await runJson(["system", "map", "--json"]);
+  const projected = await runJson(consoleReadArgv.systemMap());
   if (projected && Array.isArray(projected.nodes) && Array.isArray(projected.edges)) {
     return {
       nodes: projected.nodes as SystemNode[],

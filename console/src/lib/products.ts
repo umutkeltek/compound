@@ -1,3 +1,4 @@
+import { consoleReadArgv } from "@/lib/console-read-argv";
 import { HEAVY_PROJECTION_TIMEOUT_MS, arr, num, readProjection, runJson, str, type ReadState } from "@/lib/compound";
 import { humanizeProductId } from "@/lib/app-identity";
 import type { Accent } from "@/components/ui";
@@ -160,7 +161,7 @@ export type ProductLoopsReport = {
  *  as "No loops yet". The read is non-blocking: the page paints from the
  *  cached copy and says it is checking when there is none. */
 export async function getProductLoopsReport(): Promise<ProductLoopsReport> {
-  const read = await readProjection(["product", "loops", "--json"], { timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS });
+  const read = await readProjection(consoleReadArgv.productLoops(), { timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS });
   const j = read.value;
   return {
     generatedAt: str(j?.generated_at),
@@ -178,7 +179,7 @@ export async function getProductLoops(): Promise<ProductLoop[]> {
 }
 
 export async function getProductPortfolio(): Promise<ProductPortfolioRow[]> {
-  const j = await runJson(["product", "authority", "--json"]);
+  const j = await runJson(consoleReadArgv.productAuthority());
   return arr(j?.products).map((p) => {
     const o = p as Record<string, unknown>;
     return {

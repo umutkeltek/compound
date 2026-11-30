@@ -1,3 +1,4 @@
+import { consoleReadArgv } from "@/lib/console-read-argv";
 import { num, runJson } from "@/lib/compound";
 import type { LensGraph, LensNode, LensEdge } from "@/lib/map/lens";
 import { edgeKindAccent, nodeKindAccent } from "@/lib/map/lens";
@@ -20,7 +21,7 @@ const kindOf = (id: string, byId: Map<string, CapNode>): string =>
   byId.get(id)?.kind || (id.includes(":") ? id.split(":")[0] : "unknown");
 
 async function authorityCounts(): Promise<{ n: number; e: number } | null> {
-  const j = await runJson(["capability", "authority", "--json"]);
+  const j = await runJson(consoleReadArgv.capabilityAuthority());
   if (!j) return null;
   return { n: num(j.node_count), e: num(j.edge_count) };
 }

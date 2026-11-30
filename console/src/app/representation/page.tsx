@@ -1,3 +1,4 @@
+import { consoleReadArgv } from "@/lib/console-read-argv";
 import { hasCopy, PageHeader, ReadChip, ReadNotice, readsPending } from "@/components/kit";
 import { PendingRefresh } from "@/components/PendingRefresh";
 import { arr, HEAVY_PROJECTION_TIMEOUT_MS, readProjection, str } from "@/lib/compound";
@@ -22,7 +23,7 @@ export const dynamic = "force-dynamic";
  */
 export default async function RepresentationPage() {
   // Non-blocking: the same cached copy the Work page reads, or "reading".
-  const read = await readProjection(["workbench", "--json"], { timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS });
+  const read = await readProjection(consoleReadArgv.workbench(), { timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS });
   const workbench = read.value;
   const open = arr(workbench?.open);
 

@@ -1,3 +1,4 @@
+import { consoleReadArgv } from "@/lib/console-read-argv";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -81,7 +82,7 @@ export async function traceLineage(queryId: string): Promise<Lineage> {
   const steps: LineageStep[] = [];
   let resolvedAs = id;
 
-  const projected = await runJson(["system", "lineage", id, "--json"]);
+  const projected = await runJson(consoleReadArgv.systemLineage(id));
   if (projected) return projected as unknown as Lineage;
 
   if (!privateFallbacksEnabled()) {

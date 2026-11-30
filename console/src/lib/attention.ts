@@ -1,3 +1,4 @@
+import { consoleReadArgv } from "@/lib/console-read-argv";
 import { arr, HEAVY_PROJECTION_TIMEOUT_MS, type LiveRead, num, readProjection, runProjection, str, type Json, type ProjectionRead } from "@/lib/compound";
 import {
   normalizeOperatorCoordination,
@@ -360,7 +361,7 @@ export function toAttentionReport(raw: Json | null): AttentionReport | null {
  * (see its doc comment), so no command needs registering there.
  */
 export async function getAttention(): Promise<AttentionReport | null> {
-  return toAttentionReport(await runProjection(["attention", "--json"], { timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS }).then((r) => r.value));
+  return toAttentionReport(await runProjection(consoleReadArgv.attention(), { timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS }).then((r) => r.value));
 }
 
 /**
@@ -375,7 +376,7 @@ export async function getAttentionProjection(opts?: { timeoutMs?: number }): Pro
   read: ProjectionRead;
   report: AttentionReport | null;
 }> {
-  const read = await runProjection(["attention", "--json"], { timeoutMs: opts?.timeoutMs ?? HEAVY_PROJECTION_TIMEOUT_MS });
+  const read = await runProjection(consoleReadArgv.attention(), { timeoutMs: opts?.timeoutMs ?? HEAVY_PROJECTION_TIMEOUT_MS });
   return { read, report: toAttentionReport(read.value) };
 }
 
@@ -385,7 +386,7 @@ export async function getAttentionProjection(opts?: { timeoutMs?: number }): Pro
  * pages that must never wait for compound (Today, Decide, the sidebar) use it.
  */
 export async function readAttention(): Promise<{ read: LiveRead; report: AttentionReport | null }> {
-  const read = await readProjection(["attention", "--json"], { timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS });
+  const read = await readProjection(consoleReadArgv.attention(), { timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS });
   return { read, report: toAttentionReport(read.value) };
 }
 

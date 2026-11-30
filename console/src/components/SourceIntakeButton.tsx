@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { Button, ConfirmDialog } from "@/components/kit";
+import { sourceIntakeArgv } from "@/lib/console-action-argv";
 
 /**
  * Fixes /sources copy-only for real source cards (Phase 3b). A governed
@@ -64,7 +65,7 @@ export function SourceIntakeButton({
         title="Plan intake work"
         body="Builds a governed intake work plan for this source card. Nothing is collected, authed, or scheduled from this card."
         policyNote="Creates a work plan with its own PolicyDecision — reversible (the planned work can be cancelled)."
-        argv={["source", "intake-work-plan", "--card", cardId, "--json"]}
+        argv={sourceIntakeArgv(cardId)}
         pending={pending}
         confirmLabel="Plan work"
         onConfirm={run}

@@ -1,3 +1,4 @@
+import { consoleReadArgv } from "@/lib/console-read-argv";
 import { arr, num, runJson, str, type Json, type ProjectionStatus } from "@/lib/compound";
 import type { AttentionReport } from "@/lib/attention";
 import { buildDecideGroups, type DecideGroup } from "@/lib/decide-model";
@@ -68,7 +69,7 @@ function toLane(raw: Json): ModelLane {
 }
 
 export async function getModelLanes(): Promise<ModelLanesReport | null> {
-  const raw = await runJson(["route", "model-capabilities", "--json"]);
+  const raw = await runJson(consoleReadArgv.routeModels());
   if (!raw) return null;
   return {
     generatedAt: str(raw.generated_at),
@@ -121,7 +122,7 @@ function toCountRows(raw: unknown): CountRow[] {
 }
 
 export async function getRouteTraffic(): Promise<RouteTrafficReport | null> {
-  const raw = await runJson(["route", "evidence-authority", "--json"]);
+  const raw = await runJson(consoleReadArgv.routeEvidence());
   if (!raw) return null;
   const recent = arr(raw.recent);
   return {

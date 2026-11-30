@@ -1,3 +1,4 @@
+import { consoleReadArgv } from "@/lib/console-read-argv";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -71,7 +72,7 @@ export async function loadMemoryEgoGraph(
   opts: { maxNodes?: number } = {},
 ): Promise<EgoGraph> {
   const maxNodes = opts.maxNodes ?? 60;
-  const projected = await runJson(["system", "memory-graph", seed, "--max-nodes", String(maxNodes), "--json"]);
+  const projected = await runJson(consoleReadArgv.memoryGraph(seed, maxNodes));
   if (projected) return projected as unknown as EgoGraph;
 
   if (!privateFallbacksEnabled()) {

@@ -1,3 +1,4 @@
+import { consoleReadArgv } from "@/lib/console-read-argv";
 import { ProductVisuals } from "@/components/products/VisualCampaigns";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
@@ -63,7 +64,7 @@ export default async function AppPage({ params }: { params: Promise<{ slug: stri
     readWorkProjectIndex({ nowMs }),
     readProjection([...WORK_PROJECT_INDEX_READS.work.args], { timeoutMs: WORK_PROJECT_INDEX_READS.work.timeoutMs }),
     getProductLoopsReport(),
-    readProjection(["system", "graph", "--kind", "product", "--json"], { timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS }),
+    readProjection(consoleReadArgv.productGraph(), { timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS }),
     readAttention(),
   ]);
   // The graph spells some apps differently: look the app up by its id, every alias and its group id when sent.

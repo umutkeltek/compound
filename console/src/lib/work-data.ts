@@ -1,3 +1,4 @@
+import { consoleReadArgv } from "@/lib/console-read-argv";
 import { arr, getWorkbench, HEAVY_PROJECTION_TIMEOUT_MS, Json, readProjection, runJson, str } from "@/lib/compound";
 
 export type PacketSummary = {
@@ -41,7 +42,7 @@ function packetSummaryFromItem(item: Json): PacketSummary {
 
 /** `compound packets list --json` fetched once and indexed by canonical_surface. */
 async function packetsBySurface(): Promise<Map<string, PacketSummary>> {
-  const data = await runJson(["packets", "list", "--json"]);
+  const data = await runJson(consoleReadArgv.packets());
   const index = new Map<string, PacketSummary>();
   for (const item of arr(data?.items)) {
     const surface = str(item.canonical_surface);
@@ -85,7 +86,7 @@ export async function findWorkbenchItem(id: string): Promise<Json | null> {
 /** Detail enrichment uses the shared background reader, never waits for the
  * broad collector, and keeps its loading/failure state separate from absence. */
 export async function readWorkbenchItem(id: string) {
-  const read = await readProjection(["workbench", "--json"], { timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS });
+  const read = await readProjection(consoleReadArgv.workbench(), { timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS });
   const items = [...arr(read.value?.open), ...arr(read.value?.recent)];
   return { read, item: items.find((item) => workId(item) === id) ?? null };
 }

@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 
 import { consoleChildEnv } from "./console-child-env.ts";
 import { resolveConsoleHome } from "./console-home.ts";
+import { consoleReadArgv } from "./console-read-argv.ts";
 import { buildWorkProjectIndex, catalogFromGrowth, inventoryFromJson } from "./work-project.ts";
 import type { WorkProjectIndex } from "./work-project.ts";
 
@@ -1014,7 +1015,7 @@ export async function getWorktreeInventory(repo = process.env.COMPOUND_WORKTREE_
   if (!repo || !isAbsolute(repo)) return { repo: null, read: null };
   return {
     repo,
-    read: await runProjection(["executors", "worktrees", "--repo", repo, "--json"], { timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS }),
+    read: await runProjection(consoleReadArgv.executorsWorktrees(repo), { timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS }),
   };
 }
 
@@ -1088,7 +1089,7 @@ async function checkInstalledBinaryFreshness(): Promise<InstalledBinaryFreshness
 
   try {
     const [{ stdout: versionOut }, { stdout: headOut }] = await Promise.all([
-      exec(binary, ["version"], { env: consoleChildEnv(), timeout: 1_500 }),
+      exec(binary, consoleReadArgv.version(), { env: consoleChildEnv(), timeout: 1_500 }),
       exec("git", ["-C", repoRootFromConsole(), "rev-parse", "--short", "HEAD"], {
         env: consoleChildEnv(),
         timeout: 1_500,
@@ -1140,22 +1141,22 @@ export const str = (value: any): string =>
 /* ---------- fetchers ---------- */
 
 export async function getWorkbench(): Promise<Json | null> {
-  return (await runProjection(["workbench", "--json"], { timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS })).value;
+  return (await runProjection(consoleReadArgv.workbench(), { timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS })).value;
 }
 
 export async function getReviews(opts?: { timeoutMs?: number }): Promise<Json | null> {
   const entry = await readRunJsonEntry(
-    ["reviews", "--json"],
+    consoleReadArgv.reviews(),
     opts?.timeoutMs ?? HEAVY_PROJECTION_TIMEOUT_MS,
   );
   return entry.value;
 }
 
 export async function getSourceConnections(): Promise<Json | null> {
-  return runJson(["source", "connections", "--json"]);
+  return runJson(consoleReadArgv.sourceConnections());
 }
 
-export const EXECUTORS_ARGS = ["executors", "--json"];
+export const EXECUTORS_ARGS = consoleReadArgv.executors();
 export const DIRECTOR_PROPOSE_ARGS = ["director", "propose", "--dry-run", "--json"];
 
 /** `executors --json` takes about a minute on a real home: it needs the heavy
@@ -1179,9 +1180,9 @@ export async function readExecutors(opts?: { enabled?: boolean }): Promise<LiveR
  */
 
 export const WORK_PROJECT_INDEX_READS = {
-  work: { args: ["workbench", "--json"], timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS },
-  apps: { args: ["product", "growth", "--json"], timeoutMs: 60_000 },
-  inventory: { args: ["system", "inventory", "--kind", "product", "--json"], timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS },
+  work: { args: consoleReadArgv.workbench(), timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS },
+  apps: { args: consoleReadArgv.productGrowth(), timeoutMs: 60_000 },
+  inventory: { args: consoleReadArgv.productInventory(), timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS },
 } as const;
 
 /** A read's state without its (large) value: safe for the read-state kit and for client components. */
@@ -1246,11 +1247,11 @@ export async function readWorkProjectIndex(opts?: { enabled?: boolean; nowMs?: n
 }
 
 export async function getWorkList(): Promise<Json | null> {
-  return runJson(["work", "list", "--json"]);
+  return runJson(consoleReadArgv.workList());
 }
 
 export async function getWorkLeases(): Promise<Json | null> {
-  return runJson(["work", "leases", "--json"]);
+  return runJson(consoleReadArgv.workLeases());
 }
 
 export async function getWork(id: string): Promise<Json | null> {
@@ -1258,7 +1259,7 @@ export async function getWork(id: string): Promise<Json | null> {
   // Keep one safe argv/path element and let the owned read resolve its identity.
   if (!id.startsWith("work_") || id.length === 5 || id.trim() !== id || /[/\\\p{Cc}]/u.test(id)) return null;
   // Structured output includes lifecycle notes; human output prints them after JSON.
-  return runJson(["work", "show", id, "--json"]);
+  return runJson(consoleReadArgv.workShow(id));
 }
 
 /** Pull review rows out reviews report, whatever field is named. */

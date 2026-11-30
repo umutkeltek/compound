@@ -1,3 +1,4 @@
+import { consoleReadArgv } from "@/lib/console-read-argv";
 import Link from "next/link";
 
 import { DecideQueue } from "@/components/decide/DecideQueue";
@@ -82,7 +83,7 @@ async function scopedEvidence(
   listLastGoodAt: string | null,
 ): Promise<{ evidence: ScopedDecisionEvidence; read: LiveRead } | null> {
   if (!group || group.source !== "reviews" || !group.area || ATTENTION_SOURCED_GENERIC_AREAS.has(group.area)) return null;
-  const read = await readProjection(["reviews", "--json", "--area", group.area]);
+  const read = await readProjection(consoleReadArgv.reviews(group.area));
   const hasCopyNow = read.status === "live" || read.status === "stale";
   const checking = hasCopyNow ? read.status !== "live" && read.updating : read.status === "loading" || read.updating;
   const fresher = hasCopyNow && Boolean(read.value) && (!listLastGoodAt || (read.lastGoodAt ?? "") > listLastGoodAt);
@@ -152,7 +153,7 @@ export default async function Decide({
   // Non-blocking reads: the page renders at once from the cached copies (or
   // says they are being read) and never waits for compound.
   const [reviewsRead, attentionProjection, params] = await Promise.all([
-    readProjection(["reviews", "--json"], { timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS }),
+    readProjection(consoleReadArgv.reviews(), { timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS }),
     readAttention(),
     searchParams,
   ]);
@@ -200,7 +201,7 @@ export default async function Decide({
   const otherIds = waiting?.waitingOnOthers?.itemIds ?? [];
   const showIds = [...new Set([...heldIds, ...otherIds])].slice(0, 25);
   const [showReads, projectIndex] = await Promise.all([
-    Promise.all(showIds.map((id) => readProjection(["work", "show", id, "--json"]))),
+    Promise.all(showIds.map((id) => readProjection(consoleReadArgv.workShow(id)))),
     heldIds.length ? readWorkProjectIndex() : Promise.resolve(null),
   ]);
   const shows = new Map(showIds.map((id, index) => [id, showReads[index]?.value ?? null] as const));

@@ -1,3 +1,4 @@
+import { consoleReadArgv } from "@/lib/console-read-argv";
 import Link from "next/link";
 import { PendingRefresh } from "@/components/PendingRefresh";
 
@@ -28,7 +29,7 @@ export const dynamic = "force-dynamic";
 async function loadStandingLaw() {
   // About 9 s on a loaded home; a 15 s budget killed it whenever the
   // machine was busy, so the copy never refreshed. It runs in the background.
-  const read = await readProjection(["decisions", "standing-law", "--json"], { timeoutMs: 45_000 });
+  const read = await readProjection(consoleReadArgv.standingLaw(), { timeoutMs: 45_000 });
   return { model: buildStandingLaw(read.value as Json | null), read };
 }
 

@@ -1,3 +1,4 @@
+import { consoleReadArgv } from "@/lib/console-read-argv";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
@@ -64,7 +65,7 @@ export async function getRunAttempts(): Promise<RunAttempt[] | null> {
   // the operator opts in via privateFallbacksEnabled().
   if (!privateFallbacksEnabled()) return null;
   try {
-    const { stdout } = await exec(COMPOUND_BIN, ["run-attempt", "list", "--json"], {
+    const { stdout } = await exec(COMPOUND_BIN, consoleReadArgv.runAttempts(), {
       env: consoleChildEnv({ COMPOUND_HOME }),
       timeout: 15_000,
       maxBuffer: 64 * 1024 * 1024,

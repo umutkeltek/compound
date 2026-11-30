@@ -1,3 +1,4 @@
+import { consoleReadArgv } from "@/lib/console-read-argv";
 import {
   argvFromActions,
   argvMatchesAllowlist,
@@ -18,10 +19,6 @@ import {
   runJsonFresh,
   str,
 } from "@/lib/compound";
-
-/** Resolution reads never answer from the page cache: owner truth is read
- * now, for this click. */
-const runJson = runJsonFresh;
 import {
   type GenericActionGate,
   type GenericActionRejection,
@@ -34,6 +31,14 @@ import {
   resolveGenericAction,
 } from "@/lib/generic-actions";
 import { selectedWorkLease } from "@/lib/work-selected-continue";
+
+/** Resolution reads never answer from the page cache: owner truth is read
+ * now, for this click. */
+const runJson = runJsonFresh;
+
+export function decisionPreviewArgv(argv: string[]): string[] {
+  return [...argv, "--preview"];
+}
 
 export type ActionAuthorityRequest = {
   expectedRevision: string;
@@ -480,14 +485,14 @@ function jobHealthReviewEffect(payload: Json, preview: boolean): DecisionExecuti
 async function resolveItem(spec: DecisionAreaSpec, itemId: string): Promise<Json | null> {
   if (spec.area === "work-selected-continue") {
     const [work, leases] = await Promise.all([
-      runJson(["work", "show", itemId, "--json"]),
-      runJson(["work", "leases", "--json"]),
+      runJson(consoleReadArgv.workShow(itemId)),
+      runJson(consoleReadArgv.workLeases()),
     ]);
     if (!work || str(work.id) !== itemId || !leases) return null;
     return { ...work, selected_lease: selectedWorkLease(leases, itemId) };
   }
   if (spec.source === "reviews") {
-    const data = await runJson(["reviews", "--json", "--area", spec.area]);
+    const data = await runJson(consoleReadArgv.reviews(spec.area));
     return reviewItems(data).find((it) => str(it.id) === itemId) ?? null;
   }
   if (spec.source === "workbench") {
@@ -504,7 +509,7 @@ async function resolveItem(spec: DecisionAreaSpec, itemId: string): Promise<Json
         }
       }
     }
-    const data = await runJson(["memory", "candidates", "--json", "--include-evidence"]);
+    const data = await runJson(consoleReadArgv.memoryCandidatesWithEvidence());
     return (arr(data?.items).find((it) => str(it.id) === itemId) ?? null) as Json | null;
   }
   return null;
@@ -513,8 +518,8 @@ async function resolveItem(spec: DecisionAreaSpec, itemId: string): Promise<Json
 /** The page's cached workbench copies (never runs compound). */
 async function cachedWorkbenches(): Promise<Json[]> {
   const reads = await Promise.all([
-    readProjection(["workbench", "--json"], { enabled: false }),
-    readProjection(["workbench", "--json", "--recent", "500"], { enabled: false }),
+    readProjection(consoleReadArgv.workbench(), { enabled: false }),
+    readProjection(consoleReadArgv.workbench(500), { enabled: false }),
   ]);
   return reads.map((read) => read.value).filter((value): value is Json => value !== null);
 }
@@ -560,7 +565,7 @@ function latestClaimant(work: Json): string {
  *   the click runs (`work advance` / `work continue`) re-validates state.
  */
 export async function resolveWorkItem(itemId: string): Promise<Json | null> {
-  const [work, cached] = await Promise.all([runJson(["work", "show", itemId, "--json"]), cachedWorkbenchItem(itemId)]);
+  const [work, cached] = await Promise.all([runJson(consoleReadArgv.workShow(itemId)), cachedWorkbenchItem(itemId)]);
   if (work && str(work.id) === itemId) {
     if (isTerminalWorkState(str(work.state))) return null;
     return {
@@ -580,7 +585,7 @@ export async function resolveWorkItem(itemId: string): Promise<Json | null> {
  * heavy budget (about two minutes): the old 15 s limit always failed.
  */
 async function currentDispatchTarget(): Promise<Json | null> {
-  const data = await runJson(["workbench", "--json"], { timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS });
+  const data = await runJson(consoleReadArgv.workbench(), { timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS });
   const next = (data?.dispatch_next ?? {}) as Json;
   if (!next.can_run) return null;
   return next;
@@ -731,7 +736,7 @@ export async function executeDecision(body: Record<string, unknown>): Promise<Re
     if (!spec.supportsPreview) {
       return Response.json({ ok: false, stderr: `preview is not available for ${area}` }, { status: 400 });
     }
-    argv = [...argv, "--preview"];
+    argv = decisionPreviewArgv(argv);
   } else if (missingBespokeConfirmation(Boolean(spec.requiresConfirmation), preview, confirmed)) {
     return Response.json({ ok: false, stderr: "confirmation required before this decision runs" }, { status: 428 });
   }

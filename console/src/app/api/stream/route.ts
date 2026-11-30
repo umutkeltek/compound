@@ -1,3 +1,4 @@
+import { consoleReadArgv } from "@/lib/console-read-argv";
 import { spawn } from "node:child_process";
 
 import { COMPOUND_BIN, COMPOUND_HOME, runJson } from "@/lib/compound";
@@ -102,7 +103,7 @@ export async function GET(request: Request) {
       // seam is lossless without double-showing a chip.
       let cursor = 0;
       try {
-        const snap = await runJson(["stream", "--once", "--json"]);
+        const snap = await runJson(consoleReadArgv.streamSnapshot());
         if (snap && typeof snap.cursor === "number") cursor = snap.cursor;
         const events = Array.isArray(snap?.events) ? snap.events : [];
         for (const raw of events) {
@@ -115,7 +116,7 @@ export async function GET(request: Request) {
 
       if (closed) return;
 
-      child = spawn(COMPOUND_BIN, ["stream", "--follow", "--cursor", String(cursor), "--json"], {
+      child = spawn(COMPOUND_BIN, consoleReadArgv.streamFollow(cursor), {
         env: consoleChildEnv({ COMPOUND_HOME }),
         stdio: ["ignore", "pipe", "ignore"],
       });

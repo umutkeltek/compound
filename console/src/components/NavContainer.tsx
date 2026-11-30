@@ -1,3 +1,4 @@
+import { consoleReadArgv } from "@/lib/console-read-argv";
 import { Nav } from "@/components/Nav";
 import { NavAppLinks, type NavApp } from "@/components/NavAppLinks";
 import { InstanceBadge } from "@/components/InstanceBadge";
@@ -25,7 +26,7 @@ import { appHue, appSlug, mapGrowthModel } from "@/lib/growth";
  * The Apps list reads `compound product growth --json` through the same
  * cache key `getGrowth` uses, and maps it with growth's own mapper.
  */
-const GROWTH_ARGS = ["product", "growth", "--json"];
+const GROWTH_ARGS = consoleReadArgv.productGrowth();
 
 async function NavApps() {
   const read = await readProjection(GROWTH_ARGS, { timeoutMs: 60_000 });
@@ -75,7 +76,7 @@ async function NavApps() {
 async function NavStatus() {
   const [{ read: attentionRead }, policyRead] = await Promise.all([
     readAttention(),
-    readProjection(["policy", "operator-authority", "--json"]),
+    readProjection(consoleReadArgv.operatorAuthority()),
   ]);
   const autonomy = policyRead.value ? autonomyPosture(policyRead.value) : null;
   const plain = autonomy ? plainAutonomy(autonomy.level) : "";
@@ -106,7 +107,7 @@ export async function NavContainer({ variant = "desktop" }: { variant?: "desktop
   const [{ read, report }, growthRead, policyRead] = await Promise.all([
     readAttention(),
     readProjection(GROWTH_ARGS, { timeoutMs: 60_000, enabled: false }),
-    readProjection(["policy", "operator-authority", "--json"], { enabled: false }),
+    readProjection(consoleReadArgv.operatorAuthority(), { enabled: false }),
   ]);
   const waiting = waitingOnYou(report);
   return (

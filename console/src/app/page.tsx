@@ -1,3 +1,4 @@
+import { consoleReadArgv } from "@/lib/console-read-argv";
 import { ActivityFeed } from "@/components/briefing/ActivityFeed";
 import { AgentsNow } from "@/components/briefing/AgentsNow";
 import { AttentionAgeMatrix } from "@/components/briefing/AttentionAgeMatrix";
@@ -83,13 +84,13 @@ export default async function Briefing() {
   const [{ read: attentionRead, report: attention }, executorsRead, workbenchRead, memoryRead, policyRead, homeDoctorRead] = await Promise.all([
     readAttention(),
     readExecutors(),
-    readProjection(["workbench", "--json", "--recent", "500"], { timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS }),
+    readProjection(consoleReadArgv.workbench(500), { timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS }),
     readProjection(
-      ["memory", "candidates", "--json", "--state", "promoted", "--created-after", memoryWindowStart, "--limit", "4000"],
+      consoleReadArgv.promotedMemorySince(memoryWindowStart),
       { timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS },
     ),
-    readProjection(["policy", "operator-authority", "--json"]),
-    readProjection(["home", "doctor", "--json"], { timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS, enabled: showHealth }),
+    readProjection(consoleReadArgv.operatorAuthority()),
+    readProjection(consoleReadArgv.homeDoctor(), { timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS, enabled: showHealth }),
   ]);
   const workbench = workbenchRead.value;
 

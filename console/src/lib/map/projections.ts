@@ -1,3 +1,4 @@
+import { consoleReadArgv } from "@/lib/console-read-argv";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 
@@ -21,15 +22,15 @@ async function countLines(file: string): Promise<number> {
 }
 
 export async function getCapabilityAuthority(): Promise<Json | null> {
-  return runJson(["capability", "authority", "--json"]);
+  return runJson(consoleReadArgv.capabilityAuthority());
 }
 
 export async function getProductAuthority(): Promise<Json | null> {
-  return runJson(["product", "authority", "--json"]);
+  return runJson(consoleReadArgv.productAuthority());
 }
 
 export async function getRouteAuthority(): Promise<Json | null> {
-  return runJson(["route", "evidence-authority", "--json"]);
+  return runJson(consoleReadArgv.routeEvidence());
 }
 
 export type LedgerStats = {
@@ -49,7 +50,7 @@ export type LedgerStats = {
  * in, rather than let each reader call this independently.
  */
 export async function getSystemStatsProjection(): Promise<Json | null> {
-  return runJson(["system", "stats", "--json"]);
+  return runJson(consoleReadArgv.systemStats());
 }
 
 export async function getLedgerStats(stats?: Json | null): Promise<LedgerStats> {

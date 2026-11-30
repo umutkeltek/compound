@@ -27,7 +27,7 @@ import { parseActionAuthorityBundle } from "./action-authority";
  */
 export type SelfTestResult = { ok: boolean; details: string[] };
 
-function authorityAction(overrides: Record<string, unknown> = {}) {
+export function authorityAction(overrides: Record<string, unknown> = {}) {
   const scope = { entity_id: "review_fixture", project_id: "compound", surface: "reviews" };
   const target = { kind: "review_artifact", id: "review_fixture" };
   const actionIntent = {

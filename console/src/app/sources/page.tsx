@@ -1,3 +1,4 @@
+import { consoleReadArgv } from "@/lib/console-read-argv";
 import Link from "next/link";
 
 import { PageHeader, EmptyState, hasCopy, ReadChip, ReadFailedBanner, ReadNotice, readsPending, StatusChip } from "@/components/kit";
@@ -35,7 +36,7 @@ export const dynamic = "force-dynamic";
  * when console readiness lets the browser act.
  */
 
-const SOURCES_ARGS = ["source", "connections", "--json"];
+const SOURCES_ARGS = consoleReadArgv.sourceConnections();
 
 function sourcesHref(status: string): string {
   return status ? `/sources?status=${encodeURIComponent(status)}#source-connections` : "/sources#source-connections";

@@ -11,6 +11,7 @@
  */
 
 import { TERMINAL_WORK_STATES } from "@/lib/work-state";
+import { workContinueArgv } from "@/lib/console-action-argv";
 import type { AttentionGroup } from "@/lib/attention";
 import { arr, num, str, type Json, type ProjectionStatus, type ProjectionRead } from "@/lib/compound";
 import { parseActionAuthorityBundle } from "@/lib/action-authority";
@@ -345,7 +346,7 @@ function continueRequest(workId: string, actor: string, note: string): ContinueR
     itemId: workId,
     option: "continue",
     fields: { actor },
-    command: ["compound", "work", "continue", "--actor", actor, "--expect-work", workId, "--until-wait", "--json"],
+    command: ["compound", ...workContinueArgv(workId, actor)],
     note,
   };
 }

@@ -1,3 +1,4 @@
+import { consoleReadArgv } from "@/lib/console-read-argv";
 import { arr, readProjection, runJson, str, type Json, type LiveRead } from "@/lib/compound";
 
 export type VisualAsset = {
@@ -31,7 +32,7 @@ export function campaignAssetURL(workId: string, campaign: number, asset: number
 export async function getProductCampaigns(productIds: string[], deps: {
   inventory: () => Promise<Pick<LiveRead, "value" | "status" | "updating" | "error">>;
   campaigns: (workId: string) => Promise<VisualCampaign[] | null>;
-} = { inventory: () => readProjection(["workbench", "--json"]), campaigns: getWorkCampaigns }) {
+} = { inventory: () => readProjection(consoleReadArgv.workbench()), campaigns: getWorkCampaigns }) {
   const read = await deps.inventory();
   if (!read.value) return { campaigns: [] as VisualCampaign[], pending: read.status === "loading", issue: read.error || "Work is still being read.", limited: false };
   const ids = campaignWorkIds(read.value);

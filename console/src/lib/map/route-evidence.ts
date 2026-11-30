@@ -1,3 +1,4 @@
+import { consoleReadArgv } from "@/lib/console-read-argv";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 
@@ -27,7 +28,7 @@ export async function readRouteEvidence(
   limit = 200,
   opts?: { nonBlocking?: boolean },
 ): Promise<{ records: RouteRecord[]; mtime: string | null }> {
-  const argv = ["route", "evidence-authority", "--json", "--recent", String(limit)];
+  const argv = consoleReadArgv.routeEvidence(limit);
   // nonBlocking: the cached copy (or nothing yet) at once; never waits for compound.
   const projected = opts?.nonBlocking ? (await readProjection(argv)).value : await runJson(argv);
   if (projected) {

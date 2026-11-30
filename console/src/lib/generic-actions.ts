@@ -1,3 +1,4 @@
+import { consoleReadArgv } from "@/lib/console-read-argv";
 import { arr, HEAVY_PROJECTION_TIMEOUT_MS, type Json, type ProjectionStatus, runProjectionFresh, str } from "@/lib/compound";
 import { parseActionAuthorityBundle } from "@/lib/action-authority";
 import { argvMatchesAllowlist } from "@/lib/decision-registry";
@@ -579,7 +580,7 @@ export function reviewResolutionGuardFromRead(
 }
 
 export async function readReviewResolutionProjection(area: string): Promise<GenericResolutionRead> {
-  return runProjectionFresh(["reviews", "--json", "--area", area], { timeoutMs: GENERIC_RESOLUTION_TIMEOUT_MS });
+  return runProjectionFresh(consoleReadArgv.reviews(area), { timeoutMs: GENERIC_RESOLUTION_TIMEOUT_MS });
 }
 
 /**
@@ -686,7 +687,7 @@ export async function resolveGenericAction(
   rationale?: string,
 ): Promise<GenericActionResolution> {
   const attentionSourced = ATTENTION_SOURCED_GENERIC_AREAS.has(area);
-  const argv = attentionSourced ? ["attention", "--json"] : ["reviews", "--json", "--area", area];
+  const argv = attentionSourced ? consoleReadArgv.attention() : consoleReadArgv.reviews(area);
   // `attention --json` has no single-item form and takes about two minutes on
   // a real home: it needs the heavy budget, or the click always times out.
   const read = await runProjectionFresh(argv, {

@@ -1,3 +1,4 @@
+import { consoleReadArgv } from "@/lib/console-read-argv";
 import { arr, HEAVY_PROJECTION_TIMEOUT_MS, type LiveRead, num, readProjection, runProjection, str, type Json, type ProjectionStatus } from "@/lib/compound";
 import {
   normalizeOperatorCoordination,
@@ -156,17 +157,13 @@ export function buildCoordinationView(value: Json | null): CoordinationView {
  * read runs in the background. Never waits for compound.
  */
 export async function readCoordination(actor?: string): Promise<{ view: CoordinationView; read: LiveRead }> {
-  const args = ["coordination", "--json"];
-  const trimmed = (actor ?? "").trim();
-  if (trimmed) args.push("--actor", trimmed);
+  const args = consoleReadArgv.coordination(actor);
   const read = await readProjection(args, { timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS });
   return { view: buildCoordinationView(read.value), read };
 }
 
 export async function getCoordination(actor?: string): Promise<CoordinationRead> {
-  const args = ["coordination", "--json"];
-  const trimmed = (actor ?? "").trim();
-  if (trimmed) args.push("--actor", trimmed);
+  const args = consoleReadArgv.coordination(actor);
   const read = await runProjection(args, { timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS });
   return {
     view: buildCoordinationView(read.value),

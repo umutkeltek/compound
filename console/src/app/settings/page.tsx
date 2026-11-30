@@ -1,3 +1,4 @@
+import { consoleReadArgv } from "@/lib/console-read-argv";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { PageHeader, plainAge, ReadChip, ReadNotice, readsPending } from "@/components/kit";
@@ -82,12 +83,12 @@ function SettingsGroup({ title, description, reads, children, selected, partial 
 export default async function Settings({ searchParams }: { searchParams?: Promise<{ section?: string }> }) {
   const selected = (await searchParams)?.section ?? "";
   const commands = [
-    ["policy", "autonomy-halt", "--json"], ["policy", "operator-authority", "--json"],
-    ["policy", "standing-grants-authority", "--json"], ["policy", "editable-surfaces", "--json"],
-    ["policy", "placement-authority", "--json"], ["policy", "operator-approval-frontier-authority", "--json"],
-    ["policy", "operator-prompts-authority", "--json"], ["policy", "release-goal-holds-authority", "--json"],
-    ["decisions", "authority", "--json"], ["route", "evidence-authority", "--json"],
-    ["memory", "engine-config", "--json"], ["contract", "hooks-authority"], ["home", "doctor", "--json"],
+    consoleReadArgv.autonomyHalt(), consoleReadArgv.operatorAuthority(),
+    consoleReadArgv.standingGrants(), consoleReadArgv.editableSurfaces(),
+    consoleReadArgv.placementAuthority(), consoleReadArgv.operatorApprovalFrontier(),
+    consoleReadArgv.operatorPrompts(), consoleReadArgv.releaseGoalHolds(),
+    consoleReadArgv.decisionsAuthority(), consoleReadArgv.routeEvidence(),
+    consoleReadArgv.memoryEngineConfig(), consoleReadArgv.hooksAuthority(), consoleReadArgv.homeDoctor(),
   ];
   const [reads, attentionProjection] = await Promise.all([
     Promise.all(commands.map((args) => readProjection(args, { timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS }))),

@@ -1,3 +1,4 @@
+import { consoleReadArgv } from "@/lib/console-read-argv";
 import { runProjection, type ProjectionStatus } from "@/lib/compound";
 import { mapFunnelBoard, type FunnelBoard } from "@/lib/funnel";
 
@@ -462,7 +463,7 @@ export function mapGrowthModel(j: unknown): GrowthModel | null {
 
 /** One shared read; every growth surface (sidebar, portfolio, audit, app page) uses the same argv so the TTL cache serves them all. */
 export async function getGrowth(): Promise<GrowthRead> {
-  const read = await runProjection(["product", "growth", "--json"], { timeoutMs: 60_000 });
+  const read = await runProjection(consoleReadArgv.productGrowth(), { timeoutMs: 60_000 });
   const model = mapGrowthModel(read.value);
   const error =
     read.error ??

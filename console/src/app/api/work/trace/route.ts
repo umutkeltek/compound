@@ -1,3 +1,4 @@
+import { consoleReadArgv } from "@/lib/console-read-argv";
 import { NextResponse } from "next/server";
 
 import { runCompound, str } from "@/lib/compound";
@@ -29,7 +30,7 @@ export async function GET(request: Request) {
 
   let raw: string;
   try {
-    const result = await runCompound(["work", "show", id, "--json"]);
+    const result = await runCompound(consoleReadArgv.workShow(id));
     raw = result.stdout;
   } catch {
     // The tool's own error text can carry folder paths; the drawer gets a sentence.
