@@ -44,6 +44,12 @@ type growthSalesRow struct {
 	Renewals             *float64           `json:"subscription_renewals"`
 	Final                *bool              `json:"final"`
 	ProductTypes         map[string]float64 `json:"product_types"`
+	PaidUnits            *float64           `json:"paid_units"`
+	Versions             map[string]float64 `json:"versions"`
+	USPrices             map[string]float64 `json:"us_prices"`
+	CountryDownloads     map[string]float64 `json:"country_first_downloads"`
+	CountryPaid          map[string]float64 `json:"country_paid"`
+	CountryProceedsUSD   map[string]float64 `json:"country_proceeds_usd"`
 }
 
 // ascSalesDayIndexRow is one day Apple answered for the whole account.

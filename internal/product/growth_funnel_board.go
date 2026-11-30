@@ -14,6 +14,7 @@ type GrowthFunnelBoard struct {
 	All          *GrowthFunnelBoardApp  `json:"all"`
 	TooFew       []string               `json:"too_few"`
 	FreeByDesign []string               `json:"free_by_design"`
+	Lens         *GrowthFunnelLens      `json:"lens"`
 }
 
 type GrowthFunnelBoardApp struct {

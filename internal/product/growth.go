@@ -217,7 +217,8 @@ type GrowthApp struct {
 	NextMoves   []GrowthNextMove         `json:"next_moves"`
 	// Reports is the store report coverage for the app's linked store app
 	// ids, from the fast path only (file names and the two series).
-	Reports GrowthAppReports `json:"reports"`
+	Reports    GrowthAppReports  `json:"reports"`
+	FunnelLens *GrowthFunnelLens `json:"funnel_lens"`
 }
 
 type GrowthAllocation struct {
@@ -466,6 +467,7 @@ type growthWorld struct {
 	salesDays []ascSalesDayIndexRow
 	stores    *storeReportScan
 	fast      []StoreReportCheck // fast checks, run once
+	lens      growthLensInputs
 }
 
 // loadGrowthWorld reads the home once. opts must be normalized.
@@ -609,6 +611,10 @@ func loadGrowthWorld(homePath string, opts GrowthOptions) (*growthWorld, error) 
 		return nil, err
 	}
 	applyStoreAppsMapEvents(appsMap, ascAppIDs)
+	lens, err := loadGrowthLensInputs(homePath, ascAppIDs, lookup)
+	if err != nil {
+		return nil, err
+	}
 
 	adImports, err := LoadAdsImports(homePath)
 	if err != nil {
@@ -684,7 +690,7 @@ func loadGrowthWorld(homePath string, opts GrowthOptions) (*growthWorld, error) 
 	if err != nil {
 		return nil, err
 	}
-	return &growthWorld{cat: cat, all: all, groups: groups, identity: identity, ascSales: ascSales, salesDays: salesDays, stores: stores}, nil
+	return &growthWorld{cat: cat, all: all, groups: groups, identity: identity, ascSales: ascSales, salesDays: salesDays, stores: stores, lens: lens}, nil
 }
 
 // build turns what the home holds into the growth projection.
@@ -721,6 +727,7 @@ func (w *growthWorld) build(opts GrowthOptions) Growth {
 	}
 	for _, g := range groups {
 		app, facts := ctx.buildApp(g)
+		app.FunnelLens = ctx.funnelLens(g, app)
 		alloc := ctx.allocate(app, facts)
 		apps = append(apps, ranked{app, alloc, facts.proceeds90, facts.clicks90})
 		for _, metric := range portfolioMetrics {
@@ -767,6 +774,7 @@ func (w *growthWorld) build(opts GrowthOptions) Growth {
 	out.Portfolio.Series = ctx.series(portfolioDaily)
 	_, boardFrom, boardTo := ctx.funnelWindow()
 	out.FunnelBoard = buildGrowthFunnelBoard(out.Apps, boardFrom, boardTo, opts.WindowDays)
+	out.FunnelBoard.Lens = growthLensPortfolio(out.Apps, boardFrom, boardTo)
 	return out
 }
 
