@@ -32,6 +32,7 @@ func tryRouteEvCommand(args []string, homePath string) bool {
 }
 
 func runRouteEv(args []string, homePath string) {
+	commandFlags{"--capability-class CLASS", "--deviation-lane LANE", "--risk-grade GRADE", "--class-bucket BUCKET", "--json"}.require("route ev", args)
 	capabilityClass := strings.TrimSpace(valueFlag(args, "--capability-class"))
 	deviationLane := strings.TrimSpace(valueFlag(args, "--deviation-lane"))
 	riskGrade := strings.TrimSpace(valueFlag(args, "--risk-grade"))

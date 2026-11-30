@@ -950,6 +950,7 @@ func cmdRoute(args []string) {
 		return
 	}
 	if args[0] == "plan" {
+		commandFlags{"--candidate ID", "--capability-class CLASS", "--target PATH", "--latency-class CLASS", "--read-only", "--privacy-sensitive", "--json"}.require("route plan", args[1:])
 		candidateID := valueFlag(args[1:], "--candidate")
 		capabilityClass := valueFlag(args[1:], "--capability-class")
 		if hasFlag(args[1:], "--read-only") && (capabilityClass == "" || candidateID != "") {
@@ -1104,6 +1105,7 @@ func cmdRoute(args []string) {
 		return
 	}
 	if args[0] == "outcome-review" {
+		commandFlags{"--route-id ID", "--route-evidence PATH", "--receipt PATH", "--receipt-id ID", "--work-id ID", "--target PATH", "--record"}.require("route outcome-review", args[1:])
 		routeID := valueFlag(args[1:], "--route-id")
 		routePath := valueFlag(args[1:], "--route-evidence")
 		receiptPath := valueFlag(args[1:], "--receipt")
@@ -1169,6 +1171,7 @@ func cmdRoute(args []string) {
 		return
 	}
 	if args[0] == "import-provider-ledger" {
+		commandFlags{"--limit N", "--tail N"}.require("route import-provider-ledger", args[1:])
 		if len(args) < 2 {
 			fmt.Fprintln(os.Stderr, "usage: compound route import-provider-ledger <provider-calls.ndjson> [--limit N|--tail N]")
 			os.Exit(2)
@@ -1230,6 +1233,7 @@ func cmdRoute(args []string) {
 		return
 	}
 	if args[0] == "cost-doctor" {
+		commandFlags{"--limit N", "--tail N", "--record"}.require("route cost-doctor", args[1:])
 		if len(args) < 2 {
 			fmt.Fprintln(os.Stderr, "usage: compound route cost-doctor <provider-calls.ndjson> [--limit N|--tail N] [--record]")
 			os.Exit(2)

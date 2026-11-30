@@ -39,6 +39,7 @@ func tryRouteSpeedCommand(args []string, homePath string) bool {
 const routeSpeedUsage = "usage: compound route speed (observe [--from <probe.json>] [--json] | list [--json])"
 
 func runRouteSpeedObserve(args []string, homePath string) {
+	commandFlags{"--from PATH", "--json"}.require("route speed observe", args)
 	from := flagValue(args, "--from")
 	var (
 		data []byte
@@ -85,6 +86,7 @@ func runRouteSpeedObserve(args []string, homePath string) {
 }
 
 func runRouteSpeedList(args []string, homePath string) {
+	commandFlags{"--json"}.require("route speed list", args)
 	latest, err := routeevidence.LatestLaneSpeedByTuple(homePath)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "route speed list:", err)
