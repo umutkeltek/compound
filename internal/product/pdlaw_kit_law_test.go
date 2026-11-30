@@ -70,6 +70,10 @@ func (c *pdlawCase) pickFloat(options ...float64) float64 {
 	return options[c.rng.IntN(len(options))]
 }
 
+func pdlawPickOf[V any](c *pdlawCase, options ...V) V {
+	return options[c.rng.IntN(len(options))]
+}
+
 func (c *pdlawCase) token(minLen, maxLen int) string {
 	const alphabet = "abcdefghijklmnopqrstuvwxyz" + "01234" + "56789_"
 	n := minLen + c.rng.IntN(maxLen-minLen+1)
