@@ -209,8 +209,8 @@ func pdlaw2RunAdsHistory(c *pdlawCase, steps int, script []pdlaw2AdImport) {
 		if !strings.HasPrefix(string(after), string(before)) {
 			c.fatalf("after %s: the ledger was rewritten, not appended to (%d bytes before, %d after)", strings.Join(history, " -> "), len(before), len(after))
 		}
-		if fresh+updated == 0 && len(after) != len(before) {
-			c.fatalf("after %s: every row was already stored, yet the ledger grew by %d bytes", strings.Join(history, " -> "), len(after)-len(before))
+		if appended := strings.Count(string(after[len(before):]), "\n"); appended != fresh+updated {
+			c.fatalf("after %s: the ledger appended %d rows; want one per new or changed identity (%d)", strings.Join(history, " -> "), appended, fresh+updated)
 		}
 		if got.Import.RowsNew != fresh || got.Import.RowsUpdated != updated || got.Import.RowsUnchanged != unchanged {
 			c.fatalf("after %s: the receipt reads new=%d updated=%d unchanged=%d; want %d %d %d", strings.Join(history, " -> "), got.Import.RowsNew, got.Import.RowsUpdated, got.Import.RowsUnchanged, fresh, updated, unchanged)
@@ -248,6 +248,9 @@ func TestLaw_AdsLedger_ImportFoldsByIdentityAndOnlyGrows(t *testing.T) {
 	}
 	pdlaw2RunAdsHistory(c, 6, []pdlaw2AdImport{one(row(1.5, "0", "USD")), one(row(0, "1.5", "USD")), one(row(0, "1.5", "USD")), one(row(0, "7.5", "USD")), one(row(0, "", "USD")), one(row(1.5, "0", "USD"))})
 	pdlaw2RunAdsHistory(c, 4, []pdlaw2AdImport{one(row(12, "", "")), one(row(12, "", "USD")), one(row(12, "", ""), pdlaw2AdObs{campaign: "camp-1", name: "Spring", date: pdlawDay(0)}), one(row(12, "", ""))})
+	renamed := row(12, "", "USD")
+	renamed.name = "Summer"
+	pdlaw2RunAdsHistory(c, 3, []pdlaw2AdImport{one(row(12, "", "USD")), one(renamed), one(renamed)})
 	for i := 0; i < c.iterations(25); i++ {
 		pdlaw2RunAdsHistory(c, 6, nil)
 	}
