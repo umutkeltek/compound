@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"compound/internal/act"
 	"compound/internal/authority/gitrepository"
+	"compound/internal/candidates"
 	"compound/internal/home"
 	"compound/internal/landlease"
 	"compound/internal/policy"
@@ -69,6 +71,12 @@ func cmdProofCheck(args []string) {
 		fmt.Println("  --recover-legacy-retained release exact pre-v0.3 journal without verification;")
 		fmt.Println("                never runs gates and exits 2 because fresh source-bound v0.3 battery is required")
 		return
+	}
+	if !hasFlag(args, "--dry-run") && !hasFlag(args, "--timings") {
+		if err := proofCheckTempFolderRefusal(); err != nil {
+			fmt.Fprintln(os.Stderr, "proof-check:", err)
+			os.Exit(2)
+		}
 	}
 	if work.IsGovernedPresubmitArgs(args) {
 		cmdProofCheckNativePresubmit(args)
@@ -424,6 +432,21 @@ func proofCheckLegacyRecoveryModeError(args []string) error {
 		hasFlag(args, "--ci") ||
 		hasFlag(args, "--ci-console") {
 		return fmt.Errorf("--recover-legacy-retained cannot be combined with any proof runner mode")
+	}
+	return nil
+}
+
+func proofCheckTempFolderRefusal() error {
+	temp := os.TempDir()
+	if err := candidates.ValidateHomePath(temp); err != nil {
+		return fmt.Errorf("temp folder %s is refused before any gate: %v; leave the session's default TMPDIR or point TMPDIR at a folder you own whose path has no symlink", temp, err)
+	}
+	resolved, err := filepath.EvalSymlinks(temp)
+	if err != nil {
+		return fmt.Errorf("temp folder %s is refused before any gate: %v; point TMPDIR at an existing folder you own", temp, err)
+	}
+	if refused := act.BackupCredentialStageRefusedAncestor(resolved); refused != "" {
+		return fmt.Errorf("temp folder %s is refused before any gate: %s is owned by another user or writable by group or others without the sticky bit; leave the session's default TMPDIR or point TMPDIR at a folder you own whose parents only their owner can write", temp, refused)
 	}
 	return nil
 }

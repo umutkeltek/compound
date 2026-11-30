@@ -71,6 +71,14 @@ func (inbox *candidateInbox) close() error {
 	return errors.Join(inbox.directory.close(), inbox.home.close())
 }
 
+func ValidateHomePath(homePath string) error {
+	home, err := openCandidateHome(homePath)
+	if err != nil {
+		return err
+	}
+	return home.close()
+}
+
 func openCandidateHome(homePath string) (*candidateHome, error) {
 	if strings.TrimSpace(homePath) == "" {
 		return nil, fmt.Errorf("candidate home path required")

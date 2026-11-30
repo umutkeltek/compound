@@ -55,18 +55,8 @@ func backupCredentialStageSourceMetadata(r policy.BackupCredentialStageRequest) 
 	if e != nil || !root.IsDir() || root.Mode()&(os.ModeSymlink|os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 || !backupCredentialStageMatch(root, r.SourceDirectoryStat) || r.SourceDirectoryStat.UID != uint32(os.Geteuid()) {
 		return backupCredentialStageError("source_directory")
 	}
-	for parent := filepath.Dir(r.SourceDirectory); ; parent = filepath.Dir(parent) {
-		info, e := os.Lstat(parent)
-		if e != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return backupCredentialStageError("source_ancestor")
-		}
-		st, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || (st.Uid != 0 && st.Uid != uint32(os.Geteuid())) || (info.Mode().Perm()&0022 != 0 && info.Mode()&os.ModeSticky == 0) {
-			return backupCredentialStageError("source_ancestor")
-		}
-		if parent == string(filepath.Separator) {
-			break
-		}
+	if BackupCredentialStageRefusedAncestor(filepath.Dir(r.SourceDirectory)) != "" {
+		return backupCredentialStageError("source_ancestor")
 	}
 	for _, f := range r.Files {
 		info, e := os.Lstat(f.SourcePath)
@@ -75,6 +65,21 @@ func backupCredentialStageSourceMetadata(r policy.BackupCredentialStageRequest) 
 		}
 	}
 	return nil
+}
+func BackupCredentialStageRefusedAncestor(dir string) string {
+	for parent := dir; ; parent = filepath.Dir(parent) {
+		info, e := os.Lstat(parent)
+		if e != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return parent
+		}
+		st, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || (st.Uid != 0 && st.Uid != uint32(os.Geteuid())) || (info.Mode().Perm()&0022 != 0 && info.Mode()&os.ModeSticky == 0) {
+			return parent
+		}
+		if parent == string(filepath.Separator) {
+			return ""
+		}
+	}
 }
 func backupCredentialStageReadSources(r policy.BackupCredentialStageRequest) ([4][]byte, error) {
 	var out [4][]byte
