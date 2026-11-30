@@ -339,7 +339,7 @@ func TestMCPorterCallerPassesArgvWithoutShellAndNeverStartsOAuth(t *testing.T) {
 	argv, _ := os.ReadFile(filepath.Join(dir, "argv"))
 	lines := strings.Split(strings.TrimSpace(string(argv)), "\n")
 	joined := strings.Join(lines, "|")
-	for _, want := range []string{"call|analytics.get_report|--server|analytics|--tool|get_report|--args|{\"site\":\"a; rm -rf /\"}|--output|json|--no-oauth|--timeout|"} {
+	for _, want := range []string{"call|--server|analytics|--tool|get_report|--args|{\"site\":\"a; rm -rf /\"}|--output|json|--no-oauth|--timeout|"} {
 		if !strings.HasPrefix(joined, want) {
 			t.Fatalf("argv = %s", joined)
 		}

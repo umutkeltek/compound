@@ -50,7 +50,7 @@ func (c MCPorterCaller) Call(ctx context.Context, server, tool string, args json
 	if deadline, ok := ctx.Deadline(); ok {
 		timeout = time.Until(deadline)
 	}
-	cmd := exec.CommandContext(ctx, c.Binary, "call", server+"."+tool,
+	cmd := exec.CommandContext(ctx, c.Binary, "call",
 		"--server", server, "--tool", tool,
 		"--args", string(args), "--output", "json", "--no-oauth",
 		"--timeout", strconv.FormatInt(timeout.Milliseconds(), 10))
