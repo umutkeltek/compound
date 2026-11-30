@@ -4846,10 +4846,12 @@ func cmdEnvelope(args []string) {
 	}
 	switch args[0] {
 	case "kinds":
+		commandFlags{}.require("envelope kinds", args[1:])
 		for _, k := range envelope.Kinds() {
 			fmt.Println(k)
 		}
 	case "validate":
+		commandFlags{}.require("envelope validate", args[1:])
 		files := args[1:]
 		if len(files) == 0 {
 			fmt.Fprintln(os.Stderr, "usage: compound envelope validate <file>...")
