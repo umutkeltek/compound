@@ -178,3 +178,20 @@ func TestKnowledgeQuestionsReachFindingRecall(t *testing.T) {
 		t.Fatalf("argv = %v ok=%v", argv, ok)
 	}
 }
+
+func TestKnowledgeEntryNeedsAProductOrPrintsTheTaskOnlyLine(t *testing.T) {
+	c, m := testMatcher(t)
+	for _, q := range []string{"evidence", "what happened", "learned"} {
+		if got := m.Match(q); got.Hit() && got.Best.ID == "finding.knowledge" {
+			t.Errorf("%q must not reach finding.knowledge without a product", q)
+		}
+	}
+	ans := Ask(c, m, "what do we know about our buyers", Options{})
+	if ans.Entry != "finding.knowledge" || ans.Command != `compound finding recall --task "<question>"` {
+		t.Fatalf("no product named: entry %q command %q", ans.Entry, ans.Command)
+	}
+	ans = Ask(c, m, "what do we know about Lantern Ledger buyers", Options{})
+	if ans.Command != `compound finding recall --task "<question>" --product product:lantern-ledger` {
+		t.Fatalf("product named: command %q", ans.Command)
+	}
+}

@@ -804,3 +804,17 @@ func TestFindingKnowledgeNoteReachesTheBriefThroughTheRealCommands(t *testing.T)
 		t.Fatalf("finding show must print the knowledge block and status:\n%s", shown)
 	}
 }
+
+func TestFindingShowNeverEchoesARejectedFeedID(t *testing.T) {
+	if os.Getenv("COMPOUND_FINDING_SHOW_ECHO_CHILD") == "1" {
+		initBodyPackTestHome(t)
+		cmdFindingShow([]string{"try:x\nerror: forged second line"})
+		return
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestFindingShowNeverEchoesARejectedFeedID$")
+	cmd.Env = append(os.Environ(), "COMPOUND_FINDING_SHOW_ECHO_CHILD=1")
+	out, err := cmd.CombinedOutput()
+	if err == nil || strings.Contains(string(out), "forged") || !strings.Contains(string(out), "error: no finding or outside feed line has that id") {
+		t.Fatalf("a rejected id must not be echoed: err=%v\n%s", err, out)
+	}
+}

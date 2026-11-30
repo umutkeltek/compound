@@ -340,3 +340,142 @@ func TestKnowledgeHistoryShowsBranchesAndUntypedPredecessors(t *testing.T) {
 		t.Fatalf("two corrections of the asked note must show as branches: %+v", steps)
 	}
 }
+
+func TestInterruptedCorrectionIsRepairedWhateverIsWrittenAfter(t *testing.T) {
+	home := t.TempDir()
+	a := mustRecordKnowledge(t, home, knowledgeNote("a", "first reading", Knowledge{Kind: KindSuggestion}))
+	if pending := KnowledgeMarkersOlderThan(home, 0, time.Now().Add(time.Hour)); len(pending) != 0 {
+		t.Fatalf("a finished write must leave no marker: %v", pending)
+	}
+	b := Finding{Topic: "b", Body: "corrected reading", Supersedes: a.ID, Knowledge: &Knowledge{Kind: KindSuggestion, By: "agent:x", Certainty: CertaintyUnknown, Correction: "count was off"}}
+	b.ID, b.CID, b.SourceClass, b.CreatedAt = "find_"+digest12(b.Topic+"|"+b.Body), CID(b.Body), "evidence", fixedNow.Format(time.RFC3339)
+	applyClassificationDefaults(&b)
+	if err := writeKnowledgeMarker(home, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(b)
+	writeKnowledgeFile(t, home, Subdir+"/"+b.ID+".json", string(data))
+	mustRecordKnowledge(t, home, knowledgeNote("c", "an unrelated later note", Knowledge{Kind: KindSuggestion}))
+	old := time.Now().Add(-3 * time.Minute)
+	if err := os.Chtimes(knowledgeMarkerPath(home, b.ID), old, old); err != nil {
+		t.Fatal(err)
+	}
+	if got := KnowledgeMarkersOlderThan(home, KnowledgePendingMaxAge, time.Now()); strings.Join(got, ",") != b.ID {
+		t.Fatalf("old markers = %v", got)
+	}
+	state, _, err := RefreshKnowledgeIndex(home)
+	if err != nil || !strings.HasPrefix(state, "rebuilt") {
+		t.Fatalf("an old marker must trigger a rebuild even after a later append: %q %v", state, err)
+	}
+	cat := mustCatalog(t, home)
+	entries, _ := LoadKnowledgeIndex(home, cat)
+	if st := KnowledgeStates(entries, cat, fixedNow)[a.ID]; st.Status != StatusSuperseded || st.SupersededBy != b.ID {
+		t.Fatalf("the interrupted correction must be repaired: %+v", st)
+	}
+	if left := KnowledgeMarkersOlderThan(home, 0, time.Now().Add(time.Hour)); len(left) != 0 {
+		t.Fatalf("the rebuild must clear the markers it covered: %v", left)
+	}
+}
+
+func TestTornRowDoesNotCountAsIndexedAndDoctorSeesUnfinishedWrites(t *testing.T) {
+	home := t.TempDir()
+	mustRecordKnowledge(t, home, knowledgeNote("a", "first", Knowledge{Kind: KindSuggestion}))
+	b := knowledgeNote("b", "second", Knowledge{Kind: KindSuggestion})
+	id := "find_" + digest12(b.Topic+"|"+b.Body)
+	data, _ := os.ReadFile(knowledgeIndexPath(home))
+	writeKnowledgeFile(t, home, KnowledgeIndexRelPath, string(data)+`{"id":"`+id+`","topic":"torn`)
+	mustRecordKnowledge(t, home, b)
+	entries, _ := LoadKnowledgeIndex(home, mustCatalog(t, home))
+	if len(entries) != 2 || entries[1].ID != id {
+		t.Fatalf("a torn row holding the id must not count as indexed: %+v", entries)
+	}
+	if err := writeKnowledgeMarker(home, "find_0000000000aa"); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-3 * time.Minute)
+	if err := os.Chtimes(knowledgeMarkerPath(home, "find_0000000000aa"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	rep, _ := Doctor(home, time.Now(), 0)
+	if rep.Knowledge == nil || strings.Join(rep.Knowledge.Unfinished, ",") != "find_0000000000aa" || !strings.Contains(rep.Knowledge.Text(), "unfinished writes older than 2 minutes: 1") {
+		t.Fatalf("doctor must report the old marker: %+v", rep.Knowledge)
+	}
+	if _, _, err := RebuildKnowledgeIndex(home); err != nil {
+		t.Fatal(err)
+	}
+	if left := KnowledgeMarkersOlderThan(home, 0, time.Now().Add(time.Hour)); len(left) != 0 {
+		t.Fatalf("reindex must clear old markers: %v", left)
+	}
+}
+
+func TestFeedLeftoversAndInvisibleWordsAreRefused(t *testing.T) {
+	home := t.TempDir()
+	rows := []string{
+		`{"id":"try:fix","topic":"t","body":"b","knowledge":{"kind":"suggestion","correction":"the old count was wrong"}}`,
+		`{"id":"` + strings.Repeat(" ", 130) + `try:x","topic":"t","body":"b","knowledge":{"kind":"observation"}}`,
+		`{"id":"his:zw","topic":"t","body":"b","knowledge":{"kind":"instruction","by":"operator","quote":"​","source":"​⁠"}}`,
+	}
+	writeKnowledgeFile(t, home, KnowledgeFeedRelPath, strings.Join(rows, "\n")+"\n")
+	entries, problems := LoadKnowledgeFeed(home, mustCatalog(t, home))
+	if len(entries) != 1 || entries[0].ID != "try:fix" || entries[0].Knowledge.Correction != "" {
+		t.Fatalf("a feed correction is cleared with its ignored supersedes: %+v", entries)
+	}
+	text := strings.Join(problems, "\n")
+	if !strings.Contains(text, "line 2: id is longer than 128 bytes") || !strings.Contains(text, "his:zw: a note by operator needs") {
+		t.Fatalf("problems:\n%s", text)
+	}
+	if _, err := RecordWithStatus(home, knowledgeNote("zw", "b", Knowledge{Kind: KindInstruction, By: ByOperator, Quote: "​‍", Source: "chat:x"}), fixedNow); err == nil {
+		t.Fatal("a zero-width quote must be refused")
+	}
+}
+
+func TestIndexNearItsReadLimitIsReported(t *testing.T) {
+	home := t.TempDir()
+	note := mustRecordKnowledge(t, home, knowledgeNote("a", "first", Knowledge{Kind: KindSuggestion}))
+	var b strings.Builder
+	data, _ := os.ReadFile(knowledgeIndexPath(home))
+	b.Write(data)
+	for i := 0; b.Len() < 3<<20+64<<10; i++ {
+		e := KnowledgeEntry{ID: fmt.Sprintf("find_%012x", i+1), Topic: "t", CreatedAt: "2026-01-01T00:00:00Z", Body: strings.Repeat("b", 500), Knowledge: Knowledge{Kind: KindSuggestion, By: "agent:x", Certainty: CertaintyUnknown}}
+		line, _ := json.Marshal(e)
+		b.Write(append(line, '\n'))
+	}
+	writeKnowledgeFile(t, home, KnowledgeIndexRelPath, b.String())
+	_, problems := LoadKnowledgeIndex(home, mustCatalog(t, home))
+	if !strings.Contains(strings.Join(problems, ";"), KnowledgeIndexNearCap) {
+		t.Fatalf("a near-limit index must be reported: %v", problems)
+	}
+	rep, _ := Doctor(home, fixedNow, 0)
+	if rep.Knowledge == nil || !strings.Contains(strings.Join(rep.Knowledge.Problems, ";"), KnowledgeIndexNearCap) {
+		t.Fatalf("doctor must warn too (note %s): %+v", note.ID, rep.Knowledge)
+	}
+}
+
+func TestWriterMarksARecallChangingFindingBeforePublishing(t *testing.T) {
+	home := t.TempDir()
+	a := mustRecordKnowledge(t, home, knowledgeNote("a", "typed", Knowledge{Kind: KindSuggestion}))
+	seen := map[string]bool{}
+	link := linkFindingFile
+	linkFindingFile = func(src, dst string) error {
+		id := strings.TrimSuffix(filepath.Base(dst), ".json")
+		_, err := os.Stat(knowledgeMarkerPath(home, id))
+		seen[id] = err == nil
+		return link(src, dst)
+	}
+	defer func() { linkFindingFile = link }()
+	typed := mustRecordKnowledge(t, home, knowledgeNote("b", "typed two", Knowledge{Kind: KindSuggestion}))
+	plain, err := Record(home, Finding{Topic: "c", Body: "plain correction", Supersedes: a.ID}, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := Record(home, Finding{Topic: "d", Body: "plain note"}, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !seen[typed.ID] || !seen[plain.ID] || seen[other.ID] {
+		t.Fatalf("markers at publish time: %v", seen)
+	}
+	if left := KnowledgeMarkersOlderThan(home, 0, time.Now().Add(time.Hour)); len(left) != 0 {
+		t.Fatalf("finished writes must remove their markers: %v", left)
+	}
+}

@@ -392,3 +392,114 @@ func TestFindingRecallTakesTheAskProductSlot(t *testing.T) {
 		t.Fatalf("--product must become a product facet:\n%s", out.String())
 	}
 }
+
+func TestKnowledgeBatchFollowsNoRedirectAndDialsOnlyThisMachine(t *testing.T) {
+	var hits int
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits++ }))
+	defer target.Close()
+	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	defer local.Close()
+	home := t.TempDir()
+	cfg := MeaningConfig{BaseURL: local.URL + "/v1", Model: "example-embed"}
+	_, err := RefreshMeaningIndex(context.Background(), home, cfg, []MeaningItem{{Key: meaningKeyKnowledge + "find_0123456789ab", Text: "private note text"}})
+	if err == nil || hits != 0 || !strings.Contains(err.Error(), "redirect") {
+		t.Fatalf("a batch with note text must not follow a redirect: err=%v hits=%d", err, hits)
+	}
+	if _, err := loopbackOnlyClient(2 * time.Second).Get("http://203.0.113.5:9/"); err == nil || !strings.Contains(err.Error(), "embedder on this machine") {
+		t.Fatalf("the dialled address must be checked: %v", err)
+	}
+}
+
+func TestScopeInferenceKeepsWordOrder(t *testing.T) {
+	home := t.TempDir()
+	eu := recordNote(t, home, "eu", "Post at nine.", finding.Knowledge{Kind: finding.KindDecision, Scope: "campaign:eu:spring"})
+	recordNote(t, home, "spring", "Post at noon.", finding.Knowledge{Kind: finding.KindDecision, Scope: "campaign:spring:eu"})
+	out := recallFor(t, home, KnowledgeQuery{Task: "run campaign eu:spring"})
+	if len(out.Hits) != 1 || out.Hits[0].ID != eu.ID {
+		t.Fatalf("only the campaign named in order may be inferred: %+v (facets %v)", out.Hits, out.TaskFacets)
+	}
+}
+
+func TestHisWordsLineKeepsHisQuoteBeforeTheSource(t *testing.T) {
+	quote := strings.Repeat("keep the one-time price for every buyer ", 6)
+	e := finding.KnowledgeEntry{ID: "his:price", Feed: true, Knowledge: finding.Knowledge{Kind: finding.KindDecision, By: finding.ByOperator, Quote: quote, Source: "https://chat.example/" + strings.Repeat("s", 80)}}
+	h := KnowledgeHit{ID: e.ID, Entry: e, Why: []string{"offer", "product"}, Flags: []string{"disputed by find_aaaaaaaaaaaa, find_bbbbbbbbbbbb, find_cccccccccccc (+9 more)", "from another product (example-quill, example-lantern)"}}
+	line := knowledgeLine(h)
+	if !strings.HasPrefix(line, `His words, date not known, decision: "`+quote[:40]) || strings.Contains(line, "chat.example") {
+		t.Fatalf("his words keep at least 40 bytes and the source gives way first:\n%s", line)
+	}
+	h.Flags = []string{strings.Repeat("disputed by find_aaaaaaaaaaaa ", 3), strings.Repeat("conflicts with find_bbbbbbbbbbbb ", 3), strings.Repeat("may be out of date ", 4), strings.Repeat("from another product ", 4)}
+	h.Why = []string{"offer", "product", "words", "meaning"}
+	line = knowledgeLine(h)
+	if strings.Contains(line, "His words") || !strings.Contains(line, "quote too long for this line") || len("- "+line) > 240 {
+		t.Fatalf("without room for 40 bytes of his quote the label must change:\n%s", line)
+	}
+}
+
+func TestServedCountsCutoffsAndProblemsAndPromptCheckSaysSo(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, filepath.FromSlash(BriefServedRelDir))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	at := knowledgeTestNow.Add(-time.Hour).Format(time.RFC3339)
+	rows := []string{
+		`{"schema":"compound.brief-served.v1","at":"` + at + `","pack_id":"ctx_a","knowledge":[],"knowledge_ms":301,"knowledge_timed_out":true,"knowledge_problems":["index slow","feed bad line"]}`,
+		`{"schema":"compound.brief-served.v1","at":"` + at + `","pack_id":"ctx_b","knowledge":[],"knowledge_ms":2,"knowledge_problems":["index slow"]}`,
+		`{"schema":"compound.brief-served.v1","at":"` + at + `","pack_id":"ctx_c","knowledge":[],"knowledge_ms":2}`,
+	}
+	if err := os.WriteFile(filepath.Join(dir, knowledgeTestNow.Format("2006-01-02")+".ndjson"), []byte(strings.Join(rows, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sum, err := SummarizeKnowledgeServed(home, knowledgeTestNow.Add(-24*time.Hour), "")
+	if err != nil || sum.Briefs != 3 || sum.TimedOut != 1 || sum.WithProblems != 2 || len(sum.TopProblems) != 2 || sum.TopProblems[0] != (ProblemCount{Problem: "index slow", Briefs: 2}) {
+		t.Fatalf("served summary = %+v (%v)", sum, err)
+	}
+	var out, errOut strings.Builder
+	FindingKnowledgeCLI(home, []string{"served", "--since", "2d"}, &out, &errOut, knowledgeTestNow)
+	if !strings.Contains(out.String(), "recall cut off by its deadline: 1 briefs; briefs with a problem: 2") || !strings.Contains(out.String(), "- 2 briefs: index slow") {
+		t.Fatalf("served text:\n%s", out.String())
+	}
+	recordNote(t, home, "subject", "Short subject lines raised newsletter opens.", finding.Knowledge{Kind: finding.KindObservation, Facets: map[string][]string{"channel": {"email"}}})
+	r := PromptRecallWith(home, "please write the next newsletter email for the readers", PromptRecallOptions{Now: knowledgeTestNow, Deadline: time.Nanosecond})
+	data, _ := json.Marshal(r)
+	if !r.KnowledgeTimedOut || !strings.Contains(string(data), `"knowledge_timed_out":true`) {
+		t.Fatalf("prompt-check JSON must say recall was cut off: %s", data)
+	}
+}
+
+func TestNearLimitIndexWarningReachesRecallProblems(t *testing.T) {
+	home := t.TempDir()
+	recordNote(t, home, "a", "first", finding.Knowledge{Kind: finding.KindSuggestion, Facets: map[string][]string{"channel": {"email"}}})
+	path := filepath.Join(home, filepath.FromSlash(finding.KnowledgeIndexRelPath))
+	data, _ := os.ReadFile(path)
+	var b strings.Builder
+	b.Write(data)
+	for i := 0; b.Len() < 3<<20+64<<10; i++ {
+		e := finding.KnowledgeEntry{ID: fmt.Sprintf("find_%012x", i+1), Topic: "t", CreatedAt: "2026-01-01T00:00:00Z", Body: strings.Repeat("b", 500), Knowledge: finding.Knowledge{Kind: finding.KindSuggestion, By: "agent:x", Certainty: finding.CertaintyUnknown}}
+		line, _ := json.Marshal(e)
+		b.Write(append(line, '\n'))
+	}
+	if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := recallFor(t, home, KnowledgeQuery{Facets: []string{"channel=email"}})
+	if !strings.Contains(strings.Join(out.Problems, ";"), finding.KnowledgeIndexNearCap) {
+		t.Fatalf("recall problems must carry the near-limit warning: %v", out.Problems)
+	}
+}
+
+func TestFindingShowRefusesABadFeedIDBeforeReading(t *testing.T) {
+	home := t.TempDir()
+	writeFeed(t, home, []string{`{"id":"try:page","topic":"t","body":"Ship the page.","open":true,"knowledge":{"kind":"commitment"}}`})
+	for _, bad := range []string{"try:page\nerror: forged", " try:page", "find_0123456789ab:x", "try:" + strings.Repeat("x", 130)} {
+		if _, _, ok := KnowledgeShow(home, nil, bad, knowledgeTestNow); ok {
+			t.Fatalf("%q must be refused before any read", bad)
+		}
+	}
+	if _, _, ok := KnowledgeShow(home, nil, "try:page", knowledgeTestNow); !ok {
+		t.Fatal("a valid feed id must still be found")
+	}
+}
