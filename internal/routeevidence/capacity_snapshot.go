@@ -1226,7 +1226,8 @@ func recordCapacityRefusal(homePath, lane string, capacity LaneCapacity, now tim
 		key = strings.TrimSpace(lane)
 	}
 	rowTimestamp := formatCapacityTime(capacity.LastProven)
-	requestID := idFor("capacity_refusal_", key, string(capacity.State), rowTimestamp, now.UTC().Format(time.RFC3339))
+	source := orCapacityUnknown(capacity.Source)
+	requestID := idFor("capacity_refusal_", key, string(capacity.State), rowTimestamp, now.UTC().Format(time.RFC3339), source)
 	evidence, err := Build(BuildInput{
 		CreatedAt:     now,
 		RequestID:     requestID,
@@ -1238,7 +1239,7 @@ func recordCapacityRefusal(homePath, lane string, capacity LaneCapacity, now tim
 		EvidenceRefs: []string{
 			"capacity-state:" + string(capacity.State),
 			"capacity-row:" + orCapacityUnknown(rowTimestamp),
-			"capacity-source:" + orCapacityUnknown(capacity.Source),
+			"capacity-source:" + source,
 		},
 	})
 	if err != nil {
