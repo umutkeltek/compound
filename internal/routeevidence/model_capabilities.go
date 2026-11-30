@@ -121,6 +121,12 @@ func planRefusalInputSignature(homePath string) string {
 	return planInputFilesSignature(appendPlanInputJSONFiles(paths, filepath.Join(homePath, "ledger", requestClaimsDirectory)))
 }
 
+const planInputContentHashLimit = 256 << 10
+
+func planInputReadsContent(info unix.Stat_t) bool {
+	return info.Mode&unix.S_IFMT == unix.S_IFREG && info.Size <= planInputContentHashLimit
+}
+
 func planInputFilesSignature(paths []string) string {
 	signature := sha256.New()
 	for _, path := range paths {
@@ -136,7 +142,7 @@ func planInputFilesSignature(paths []string) string {
 			continue
 		}
 		fmt.Fprintf(signature, "%d:%d:%d:%d:%v:%v;", info.Dev, info.Ino, info.Mode, info.Size, info.Mtim, info.Ctim)
-		if info.Mode&unix.S_IFMT != unix.S_IFREG {
+		if !planInputReadsContent(info) {
 			continue
 		}
 		file, err := os.Open(path)
