@@ -3733,6 +3733,8 @@ func emptyDash(s string) string {
 	return s
 }
 
+var orientInputFlags = commandFlags{"--harness NAME", "--cwd DIR", "--task TEXT", "--repo-kind KIND", "--topic SLUG", "--mode MODE"}
+
 func parseOrientArgsWithHome(args []string, homePath string) (contract.Input, error) {
 	var harnessName, cwd, task, repoKind, mode, topic string
 	for i := 0; i < len(args); i++ {
@@ -3899,6 +3901,7 @@ func cmdContract(args []string) {
 	}
 	switch args[0] {
 	case "compile":
+		append(orientInputFlags, "--instructions", "--check-instructions", "--materialize-instructions", "--bootstrap-replace", "--preset NAME").require("contract compile", args[1:])
 		renderInstructions := hasFlag(args[1:], "--instructions")
 		checkInstructions := hasFlag(args[1:], "--check-instructions")
 		materializeInstructions := hasFlag(args[1:], "--materialize-instructions")
@@ -3952,6 +3955,7 @@ func cmdContract(args []string) {
 		}
 		printJSON(ec)
 	case "import-hooks":
+		commandFlags{"--codex-hooks-json PATH", "--hook-registration-ts PATH"}.require("contract import-hooks", args[1:])
 		sourcePath := valueFlag(args[1:], "--codex-hooks-json")
 		registrationPath := valueFlag(args[1:], "--hook-registration-ts")
 		if sourcePath == "" && registrationPath == "" && len(args) == 2 {
