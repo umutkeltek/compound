@@ -503,3 +503,53 @@ func TestFindingShowRefusesABadFeedIDBeforeReading(t *testing.T) {
 		t.Fatal("a valid feed id must still be found")
 	}
 }
+
+func TestWordsAloneNeverShowALineButStillRankTaggedOnes(t *testing.T) {
+	home := t.TempDir()
+	worded := recordNote(t, home, "exporter", "The grafana dashboard exporter drops samples under load.", finding.Knowledge{Kind: finding.KindObservation, Facets: map[string][]string{"channel": {"email"}}})
+	plain := recordNote(t, home, "digest", "Weekly digest kept trial users.", finding.Knowledge{Kind: finding.KindObservation, Facets: map[string][]string{"channel": {"email"}}})
+	if out := recallFor(t, home, KnowledgeQuery{Task: "tune the grafana dashboard exporter", Cwd: "/work/other"}); len(out.Hits) != 0 {
+		t.Fatalf("three shared rare words must not show a line: %+v", out.Hits)
+	}
+	brief, served := briefWithKnowledge(t, home, "tune the grafana dashboard exporter", "/work/other")
+	if strings.Contains(brief, orientBriefKnowledgeHeader) || served.KnowledgeBytes != 0 {
+		t.Fatalf("a task with no shared tag gets no knowledge section:\n%s", brief)
+	}
+	out := recallFor(t, home, KnowledgeQuery{Task: "tune the grafana dashboard exporter email", Cwd: "/work/other"})
+	if len(out.Hits) != 2 || out.Hits[0].ID != worded.ID || out.Hits[1].ID != plain.ID {
+		t.Fatalf("a shared channel shows both, and words rank the worded one first: %+v", out.Hits)
+	}
+}
+
+func TestHopNeverStartsFromAWordOnlyMatch(t *testing.T) {
+	home := t.TempDir()
+	recordNote(t, home, "exporter", "The grafana exporter drops samples.", finding.Knowledge{Kind: finding.KindObservation, Facets: map[string][]string{"channel": {"search"}, "audience": {"night-readers"}}})
+	hop := recordNote(t, home, "gifts", "This group buys gift copies in December.", finding.Knowledge{Kind: finding.KindObservation, Facets: map[string][]string{"channel": {"push"}, "audience": {"night-readers"}}})
+	out := recallFor(t, home, KnowledgeQuery{Task: "tune the grafana exporter sampling", Cwd: "/work/other"})
+	if _, ok := hitByID(out, hop.ID); ok || len(out.Hits) != 0 {
+		t.Fatalf("a hop must start only from a tag match: %+v", out.Hits)
+	}
+}
+
+func TestInferredPipelineAloneShowsNothing(t *testing.T) {
+	home := t.TempDir()
+	note := recordNote(t, home, "search idea", "Docs pages could rank for setup questions.", finding.Knowledge{Kind: finding.KindSuggestion, Facets: map[string][]string{"pipeline": {"search"}}})
+	if out := recallFor(t, home, KnowledgeQuery{Task: "improve search in the settings screen", Cwd: "/work/other"}); len(out.Hits) != 0 {
+		t.Fatalf("an inferred pipeline value alone must not show a line: %+v (facets %v)", out.Hits, out.TaskFacets)
+	}
+	out := recallFor(t, home, KnowledgeQuery{Task: "plan the next docs pages", Cwd: "/work/other", Facets: []string{"pipeline=search"}})
+	if _, ok := hitByID(out, note.ID); !ok {
+		t.Fatalf("an explicit pipeline facet must show its suggestions: %+v", out.Hits)
+	}
+}
+
+func TestOpenCommitmentOfAnotherProductNeedsTheProduct(t *testing.T) {
+	home := t.TempDir()
+	writeFeed(t, home, []string{`{"id":"row:A-other-1","topic":"pricing page","body":"Refresh the pricing page copy and screenshots.","open":true,"knowledge":{"kind":"commitment","facets":{"product":["example-quill"]}}}`})
+	if out := recallFor(t, home, KnowledgeQuery{Task: "refresh the pricing page copy", Cwd: "/work/other"}); len(out.Hits) != 0 {
+		t.Fatalf("another product's open row must not show for a task that names no product: %+v", out.Hits)
+	}
+	if out := recallFor(t, home, KnowledgeQuery{Task: "refresh the pricing page copy", Cwd: "/work/example-quill"}); len(out.Hits) != 1 {
+		t.Fatalf("the same row shows when the product matches: %+v", out.Hits)
+	}
+}
