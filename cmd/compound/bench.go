@@ -82,6 +82,14 @@ func runBenchConvert(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	mode := args[0]
+	flags := commandFlags{"--in PATH", "--out PATH", "--name NAME"}
+	if mode == "acceptance" {
+		flags = append(flags, "--id-map PATH")
+	}
+	if err := flags.validate("bench convert "+mode, args[1:]); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
 	inPath := flagValue(args[1:], "--in")
 	outPath := flagValue(args[1:], "--out")
 	if strings.TrimSpace(inPath) == "" || strings.TrimSpace(outPath) == "" {
@@ -163,6 +171,10 @@ func printConvertSummary(w io.Writer, mode, outPath string, suite bench.Suite, i
 }
 
 func runBenchRun(args []string, stdout, stderr io.Writer) int {
+	if err := (commandFlags{"--suite PATH", "--home DIR", "--suite-kind KIND", "--allow-absent", "--no-actionable", "--json"}).validate("bench run", args); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
 	suitePath := flagValue(args, "--suite")
 	if strings.TrimSpace(suitePath) == "" {
 		fmt.Fprintln(stderr, "usage: compound bench run --suite <file> [--home <dir>] [--json] [--allow-absent] [--suite-kind <kind>] [--no-actionable]")
@@ -228,6 +240,10 @@ func runBenchRun(args []string, stdout, stderr io.Writer) int {
 }
 
 func runBenchCompare(args []string, stdout, stderr io.Writer) int {
+	if err := (commandFlags{"--before PATH", "--after PATH", "--work ID", "--home DIR", "--allow-suite-mismatch", "--json"}).validate("bench compare", args); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
 	beforePath := flagValue(args, "--before")
 	afterPath := flagValue(args, "--after")
 	if strings.TrimSpace(beforePath) == "" || strings.TrimSpace(afterPath) == "" {
