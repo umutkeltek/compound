@@ -143,7 +143,10 @@ func TestLaw_PermissionApply_RefusalChangesNoStoredByte(t *testing.T) {
 			refusals[iter].apply(c, homePath, targetPath, &call)
 			applied = append(applied, refusals[iter].name)
 		}
-		if iter >= len(refusals) || c.coin() {
+		if iter >= len(refusals) {
+			first := refusals[c.rng.IntN(len(refusals))]
+			first.apply(c, homePath, targetPath, &call)
+			applied = append(applied, first.name)
 			extra := refusals[c.rng.IntN(len(refusals))]
 			extra.apply(c, homePath, targetPath, &call)
 			applied = append(applied, extra.name)
