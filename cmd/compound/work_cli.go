@@ -426,14 +426,17 @@ func cmdWork(args []string) {
 		os.Exit(1)
 	}
 	sub, rest := args[0], args[1:]
-	openStore := work.OpenReadOnly
-	if workCommandNeedsWritableStore(sub, rest) {
-		openStore = work.Open
-	}
-	store, err := openStore(homePath)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
-		os.Exit(1)
+	openWorkStore := func() *work.Store {
+		open := work.OpenReadOnly
+		if workCommandNeedsWritableStore(sub, rest) {
+			open = work.Open
+		}
+		store, err := open(homePath)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
+		return store
 	}
 	flag := func(name string) string {
 		for i := 0; i < len(rest); i++ {
@@ -668,12 +671,15 @@ func cmdWork(args []string) {
 			fmt.Fprintln(os.Stderr, workBindAppUsage)
 			os.Exit(2)
 		}
+		store := openWorkStore()
 		os.Exit(runWorkBindApp(store, homePath, has("--apply"), flag("--by"), has("--json"), time.Now(), os.Stdout, os.Stderr))
 	case "proof-manifest", "proof-adopt", "proof-review":
+		store := openWorkStore()
 		if code := work.RunProofAdoptionCLI(store, sub, rest, os.Stdout, os.Stderr); code != 0 {
 			os.Exit(code)
 		}
 	case "private-source-publish":
+		store := openWorkStore()
 		if code := work.RunPrivateSourcePublishCLI(store, rest, os.Stdout, os.Stderr); code != 0 {
 			os.Exit(code)
 		}
@@ -682,6 +688,7 @@ func cmdWork(args []string) {
 		// with its tmux pane, which is how a 55-session burst on
 		// 2026-07-26 left zero artifacts and zero diagnosable cause.
 		runner := work.NewTmuxRunnerWithLogDir(filepath.Join(homePath, "observed", "delegate-logs"))
+		store := openWorkStore()
 		code := runWorkDelegateCLI(sub, rest, store, runner, productionDelegateAttach, time.Now(), os.Stdout, os.Stderr)
 		if code != 0 {
 			os.Exit(code)
@@ -699,6 +706,7 @@ func cmdWork(args []string) {
 		prediction := parsePrediction(usage)
 		routeDeviation := parseRouteDeviation(usage)
 		selActor := firstNonEmpty(flag("--by"), flag("--actor"))
+		store := openWorkStore()
 		executionSelection := selectionFlagsFromCLI(store, usage, selActor, flag("--launch-profile"), flag("--effort"))
 		plan, err := store.CreatePlan(createInputFromFlags(work.CreateInput{Actor: selActor, GitDelivery: gitDelivery, State: flag("--state"), Prediction: prediction, RouteDeviation: routeDeviation, ExecutionSelection: executionSelection}), time.Now(), work.CreatePlanOptions{
 			Actor:         firstNonEmpty(flag("--by"), flag("--actor")),
@@ -742,6 +750,7 @@ func cmdWork(args []string) {
 			fmt.Fprintln(os.Stderr, workUsage("admit-plan"))
 			os.Exit(2)
 		}
+		store := openWorkStore()
 		report, err := store.AdmitCreatePlanPath(planPath, time.Now(), work.AdmitCreatePlanOptions{
 			Actor: firstNonEmpty(flag("--by"), flag("--actor")),
 		})
@@ -769,6 +778,7 @@ func cmdWork(args []string) {
 			fmt.Fprintln(os.Stderr, workUsage("review-card-plan"))
 			os.Exit(2)
 		}
+		store := openWorkStore()
 		report, err := store.BuildReviewCardWorkPlan(cardID, time.Now(), work.ReviewCardWorkPlanOptions{
 			Actor: firstNonEmpty(flag("--actor"), flag("--by")),
 		})
@@ -809,6 +819,7 @@ func cmdWork(args []string) {
 			createState = "ready"
 			actor = firstNonEmpty(actor, "test-fixture")
 		}
+		store := openWorkStore()
 		executionSelection := selectionFlagsFromCLI(store, usage, actor, flag("--launch-profile"), flag("--effort"))
 		now := time.Now()
 		w, err := store.Create(createInputFromFlags(work.CreateInput{Actor: actor, GitDelivery: gitDelivery, State: createState, Prediction: prediction, RouteDeviation: routeDeviation, ExecutionSelection: executionSelection}), now)
@@ -838,6 +849,7 @@ func cmdWork(args []string) {
 			fmt.Fprintln(os.Stderr, importPacketUsage)
 			os.Exit(2)
 		}
+		store := openWorkStore()
 		report, err := store.ImportPacket(packetPath, work.PacketImportOptions{
 			Owner:         flag("--owner"),
 			Actor:         firstNonEmpty(flag("--by"), flag("--actor")),
@@ -850,6 +862,7 @@ func cmdWork(args []string) {
 		fmt.Printf("imported packet %q -> %s created=%v state=%s\n", report.PacketTitle, report.Work.ID, report.Created, report.Work.State)
 		printJSON(report)
 	case "execution-authority":
+		store := openWorkStore()
 		die(checkWorkExecutionAuthority(store, rest, time.Now()))
 		printJSON(map[string]bool{"allow": true})
 	case "show":
@@ -858,6 +871,7 @@ func cmdWork(args []string) {
 			fmt.Fprintln(os.Stderr, workUsage("show"))
 			os.Exit(2)
 		}
+		store := openWorkStore()
 		w, evs, err := store.Show(pos(nil))
 		die(err)
 		packetPath, packetErr := packetPathForWork(w)
@@ -885,6 +899,7 @@ func cmdWork(args []string) {
 			fmt.Fprintln(os.Stderr, work.WorkListUsage)
 			os.Exit(2)
 		}
+		store := openWorkStore()
 		ws, err := store.List()
 		die(err)
 		if has("--json") {
@@ -910,6 +925,7 @@ func cmdWork(args []string) {
 				os.Exit(2)
 			}
 		}
+		store := openWorkStore()
 		leases, err := store.ListLeases()
 		die(err)
 		if has("--json") {
@@ -960,6 +976,7 @@ func cmdWork(args []string) {
 				activePacketSurface = proof.CanonicalSurface
 			}
 		}
+		store := openWorkStore()
 		report, err := store.ActivePacketProof(time.Now(), activePacketSurface, activePacketExpectedRef)
 		die(err)
 		if has("--json") {
@@ -1001,6 +1018,7 @@ func cmdWork(args []string) {
 				os.Exit(2)
 			}
 		}
+		store := openWorkStore()
 		report, err := store.ProofChainDoctor(time.Now(), work.ProofChainDoctorOptions{IncludeArchived: has("--include-archived")})
 		if err != nil {
 			// Exit-code contract: a store failure means the doctor itself
@@ -1051,6 +1069,7 @@ func cmdWork(args []string) {
 			os.Exit(2)
 		}
 		workID := pos(nil)
+		store := openWorkStore()
 		report, err := store.ReconcileRunAttemptsForTerminalWork(workID, time.Now())
 		die(err)
 		if has("--json") {
@@ -1138,6 +1157,7 @@ func cmdWork(args []string) {
 			}
 			continueOpts.MaxExecuteSteps = n
 		}
+		store := openWorkStore()
 		if has("--until-wait") {
 			result, err := store.ContinueRun(time.Now(), work.ContinueRunOptions{ContinueOptions: continueOpts, MaxSteps: maxSteps})
 			die(err)
@@ -1185,6 +1205,7 @@ func cmdWork(args []string) {
 				os.Exit(2)
 			}
 		}
+		store := openWorkStore()
 		plan, err := store.DispatchPlan(time.Now(), work.DispatchPlanOptions{
 			Actor:                 flag("--actor"),
 			CapabilityClass:       flag("--capability-class"),
@@ -1237,6 +1258,7 @@ func cmdWork(args []string) {
 			SourcePacketPrivacy:   flag("--source-privacy"),
 			SourcePacketContextID: flag("--source-context-pack"),
 		}
+		store := openWorkStore()
 		if !confirmed {
 			preview, err := previewDispatchClaim(store, time.Now(), dispatchOpts)
 			die(err)
@@ -1290,6 +1312,7 @@ func cmdWork(args []string) {
 			PermissionMode:   flag("--permission-mode"),
 		}
 		now := time.Now()
+		store := openWorkStore()
 		plan, err := buildWorkDispatchExecutionPlan(homePath, store, workID, executeOpts, now)
 		die(err)
 		if has("--confirm") {
@@ -1319,6 +1342,7 @@ func cmdWork(args []string) {
 			map[string]bool{"--actor": true},
 			map[string]bool{"--json": true},
 		)
+		store := openWorkStore()
 		result, err := store.DispatchAdvance(time.Now(), work.DispatchPlanOptions{Actor: flag("--actor"), WorkID: targetWorkID})
 		die(err)
 		if has("--json") {
@@ -1340,6 +1364,7 @@ func cmdWork(args []string) {
 			map[string]bool{"--actor": true, "--outcome": true, "--move-type": true, "--capability": true, "--action": true, "--mutation-class": true, "--reversibility": true, "--blast-radius": true, "--target-kind": true, "--target-id": true, "--target-path": true},
 			map[string]bool{"--json": true},
 		)
+		store := openWorkStore()
 		result, err := store.DispatchClosePlan(time.Now(), work.DispatchClosePlanOptions{
 			Actor:         flag("--actor"),
 			WorkID:        targetWorkID,
@@ -1377,6 +1402,7 @@ func cmdWork(args []string) {
 			map[string]bool{"--actor": true, "--outcome": true, "--move-type": true, "--summary": true},
 			map[string]bool{"--json": true},
 		)
+		store := openWorkStore()
 		result, err := store.DispatchClose(time.Now(), work.DispatchCloseOptions{
 			Actor:    flag("--actor"),
 			WorkID:   targetWorkID,
@@ -1441,6 +1467,7 @@ func cmdWork(args []string) {
 			fmt.Fprintln(os.Stderr, usage)
 			os.Exit(2)
 		}
+		store := openWorkStore()
 		if has("--until-wait") {
 			result, err := store.DispatchStepRun(time.Now(), work.DispatchStepRunOptions{DispatchStepOptions: stepOpts, MaxSteps: maxSteps})
 			die(err)
@@ -1498,6 +1525,7 @@ func cmdWork(args []string) {
 			fmt.Fprintln(os.Stderr, usage)
 			os.Exit(2)
 		}
+		store := openWorkStore()
 		plan, err := store.ClaimPlan(pos(claimPlanValueFlags), time.Now(), work.ClaimPlanOptions{
 			Actor:         flag("--actor"),
 			Capability:    flag("--capability"),
@@ -1541,6 +1569,7 @@ func cmdWork(args []string) {
 		// --lane optionally declares the lane: the ref must resolve to a canonical agent-lane
 		// node id (fail-closed) or the claim errors. Absent --lane is byte-identical to before.
 		claimID := pos(claimFlags)
+		store := openWorkStore()
 		w, err := store.ClaimWithLane(claimID, flag("--by"), flag("--lane"), time.Now())
 		if err != nil {
 			// A live lease held by another actor is the ONE outcome here that is a gate
@@ -1554,6 +1583,8 @@ func cmdWork(args []string) {
 		die(err)
 		fmt.Printf("%s claimed by %s (%s) policy=%s\n", w.ID, w.Authority.Owner, w.State, w.PolicyDecisionID)
 	case "delivery-capture":
+		commandFlags{"--request PATH", "--by ACTOR", "--json"}.require("work delivery-capture", rest)
+		store := openWorkStore()
 		if code := work.RunWorkDeliveryCaptureCLI(rest, store, time.Now(), os.Stdout, os.Stderr); code != 0 {
 			os.Exit(code)
 		}
@@ -1589,6 +1620,7 @@ func cmdWork(args []string) {
 			os.Exit(2)
 		}
 		gitDelivery := parseGitDelivery(usage)
+		store := openWorkStore()
 		plan, err := store.AdvancePlan(pos(advancePlanValueFlags), time.Now(), work.AdvancePlanOptions{
 			NonSourceDelivery: delivery,
 			Actor:             flag("--actor"),
@@ -1685,6 +1717,7 @@ func cmdWork(args []string) {
 		}
 		gitDelivery := parseGitDelivery(usage)
 		// work_r7a_execution_selection_20260911: explicit save; --expected-selection-revision is the CAS guard.
+		store := openWorkStore()
 		saveSelection := selectionFlagsFromCLI(store, usage, firstNonEmpty(flag("--by"), flag("--actor")), flag("--launch-profile"), flag("--effort"))
 		// Slice D: --execute runs a registered harness adapter inline as
 		// part of the advance. The work advances running -> verifying
@@ -1768,6 +1801,7 @@ func cmdWork(args []string) {
 			}
 			tokensOut = n
 		}
+		store := openWorkStore()
 		result, err := store.ObserveRun(workID, work.ObserveRunInput{
 			Actor:         firstNonEmpty(flag("--by"), flag("--actor")),
 			TraceID:       flag("--trace"),
@@ -1795,7 +1829,7 @@ func cmdWork(args []string) {
 			fmt.Printf("result: %s\n", result.ResultPath)
 		}
 	case "collaborate":
-		runWorkCollaborate(store, rest, time.Now())
+		runWorkCollaborate(openWorkStore, rest, time.Now())
 	case "land-check":
 		usage := workUsage("land-check")
 		landCheckValueFlags := workMutationArgSpecs["land-check"].value
@@ -1821,6 +1855,7 @@ func cmdWork(args []string) {
 			fmt.Fprintln(os.Stderr, usage)
 			os.Exit(2)
 		}
+		store := openWorkStore()
 		report, err := store.LandCheck(pos(landCheckValueFlags), work.LandCheckOptions{
 			RepoPath:        flag("--repo"),
 			CandidateTipSHA: flag("--tip"),
@@ -1843,6 +1878,8 @@ func cmdWork(args []string) {
 			fmt.Printf("next_action: %s\n", report.NextAction)
 		}
 	case "verifier-verdict":
+		commandFlags{"--tip SHA", "--verdicts DIR", "--actor ACTOR", "--attach", "--json"}.require("work verifier-verdict", rest)
+		store := openWorkStore()
 		os.Exit(work.RunVerifierVerdictCLI(store, rest, os.Stdout, os.Stderr))
 	case "salvage-plan":
 		usage := workUsage("salvage-plan")
@@ -1856,6 +1893,7 @@ func cmdWork(args []string) {
 			fmt.Fprintln(os.Stderr, usage)
 			os.Exit(2)
 		}
+		store := openWorkStore()
 		plan, err := store.SalvagePlan(pos(salvagePlanValueFlags), work.SalvagePlanOptions{
 			Branch: flag("--branch"),
 		}, time.Now())
@@ -1899,6 +1937,7 @@ func cmdWork(args []string) {
 			fmt.Fprintln(os.Stderr, usage)
 			os.Exit(2)
 		}
+		store := openWorkStore()
 		plan, err := store.ActionExecutionPlan(pos(actionPlanValueFlags), time.Now(), work.ActionExecutionPlanOptions{
 			Actor:          flag("--actor"),
 			Capability:     flag("--capability"),
@@ -1981,6 +2020,7 @@ func cmdWork(args []string) {
 				ai.IDs.WorkID = workID
 			}
 		}
+		store := openWorkStore()
 		result, err := store.EvaluateAndRecordAction(workID, ai, time.Now())
 		die(err)
 		printJSON(result.Decision)
@@ -2018,6 +2058,7 @@ func cmdWork(args []string) {
 			fmt.Fprintln(os.Stderr, usage)
 			os.Exit(2)
 		}
+		store := openWorkStore()
 		plan, err := store.ClosePlan(pos(closePlanValueFlags), time.Now(), work.ClosePlanOptions{
 			Actor:          flag("--actor"),
 			Outcome:        flag("--outcome"),
@@ -2098,6 +2139,7 @@ func cmdWork(args []string) {
 		// A readable transcript yields reference evidence only. Missing input leaves
 		// application and non-use unknown; neither path blocks close.
 		closeTranscript := firstNonEmpty(flag("--transcript"), os.Getenv("COMPOUND_TRANSCRIPT_PATH"))
+		store := openWorkStore()
 		closeConsumedRefs, closeTranscriptDeclared := hook.ConsumptionForClose(store, homePath, closeID, closeTranscript)
 		if has("--non-use") && strings.TrimSpace(flag("--non-use-evidence")) == "" {
 			fmt.Fprintln(os.Stderr, "error: --non-use requires --non-use-evidence")
@@ -2165,12 +2207,15 @@ func cmdWork(args []string) {
 		// work state machine), sweep-stale advances stuck WorkEnvelopes to
 		// failed/cancelled and explicitly does NOT touch RunAttempts. The
 		// two never run on the same byte; each owns its organ.
+		store := openWorkStore()
 		os.Exit(work.RunWorkSweepStaleCLI(rest, store, homePath, time.Now(), os.Stdout, os.Stderr))
 	case "reseal":
 		// reseal is the governed repair door for terminal envelopes whose
 		// recorded custody seal no longer matches their bytes (the 71
 		// envelopes the 2026-08-28 sweep reclaimed before it learned to
 		// re-seal). Dry-run by default; the repair is append-only.
+		commandFlags{"--by ACTOR", "--dry-run", "--yes", "--json"}.require("work reseal", rest)
+		store := openWorkStore()
 		os.Exit(work.RunWorkResealCLI(rest, store, time.Now(), os.Stdout, os.Stderr))
 	case "set-aside":
 		usage := workUsage("set-aside")
@@ -2208,6 +2253,7 @@ func cmdWork(args []string) {
 				fmt.Fprintln(os.Stderr, usage)
 				os.Exit(2)
 			}
+			store := openWorkStore()
 			record, err := store.SetAsideBegin(work.SetAsideBeginOptions{
 				WorkID:       workID,
 				CandidateSHA: flag("--candidate"),
@@ -2238,6 +2284,7 @@ func cmdWork(args []string) {
 				fmt.Fprintln(os.Stderr, usage)
 				os.Exit(2)
 			}
+			store := openWorkStore()
 			result, err := store.SetAsideEnd(work.SetAsideEndOptions{WorkID: workID, Actor: flag("--by")}, time.Now())
 			die(err)
 			if has("--json") {

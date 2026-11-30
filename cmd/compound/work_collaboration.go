@@ -9,9 +9,9 @@ import (
 	"compound/internal/work"
 )
 
-func runWorkCollaborate(store *work.Store, args []string, now time.Time) {
+func runWorkCollaborate(openStore func() *work.Store, args []string, now time.Time) {
 	if len(args) > 0 && args[0] == "body" {
-		runWorkCollaborationBody(store, args[1:])
+		runWorkCollaborationBody(openStore, args[1:])
 		return
 	}
 	usage := workUsage("collaborate")
@@ -96,7 +96,7 @@ func runWorkCollaborate(store *work.Store, args []string, now time.Time) {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
-	result, err := store.RecordCollaboration(workID, work.CollaborationInput{
+	result, err := openStore().RecordCollaboration(workID, work.CollaborationInput{
 		Actor:           actor,
 		IdempotencyKey:  idempotencyKey,
 		SessionID:       sessionID,
@@ -117,7 +117,7 @@ func runWorkCollaborate(store *work.Store, args []string, now time.Time) {
 	fmt.Printf("%s collaboration=%s actor=%s created=%v body_ref=%s\n", result.Work.ID, result.Event.ID, result.Event.Actor, result.Created, result.Event.BodyRef)
 }
 
-func runWorkCollaborationBody(store *work.Store, args []string) {
+func runWorkCollaborationBody(openStore func() *work.Store, args []string) {
 	usage := workUsage("collaborate")
 	var workID, eventID, actor, runAttemptID, sessionID string
 	jsonOutput := false
@@ -153,7 +153,7 @@ func runWorkCollaborationBody(store *work.Store, args []string) {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
-	result, err := store.RetrieveCollaborationBody(work.CollaborationBodyRequest{
+	result, err := openStore().RetrieveCollaborationBody(work.CollaborationBodyRequest{
 		WorkID: workID, EventID: eventID, Actor: actor,
 		RunAttemptID: runAttemptID, SessionID: sessionID,
 	})
