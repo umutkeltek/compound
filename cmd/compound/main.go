@@ -745,6 +745,9 @@ func cmdKnowledge(args []string) {
 		fmt.Fprintln(os.Stderr, "usage: compound knowledge <import|extract> ...")
 		os.Exit(2)
 	}
+	if args[0] == "extract" {
+		commandFlags{"--pending", "--item ID", "--limit N", "--source-kind KIND", "--fixtures DIR", "--openai-compatible-url URL", "--model NAME", "--api-key-env NAME", "--eval-corpus DIR", "--eval-root DIR", "--json"}.require("knowledge extract", args[1:])
+	}
 	homePath, err := home.Resolve("")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err, "(run `compound home init`)")
