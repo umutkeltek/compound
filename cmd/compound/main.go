@@ -4149,6 +4149,11 @@ func cmdMemoryMeaningIndex(args []string) {
 
 // cmdOrient assembles ContextPack an agent orients from. The excluded list records what was not loaded and why.
 func cmdOrient(args []string) {
+	if hasFlag(args, "--operator") {
+		commandFlags{"--operator", "--json", "--recent N", "--stranger-exclude-topic SLUG"}.require("orient --operator", args)
+	} else {
+		append(orientInputFlags, "--body-budget N", "--brief").require("orient", args)
+	}
 	homePath, err := home.Resolve("")
 	die(err)
 	if hasFlag(args, "--operator") {
