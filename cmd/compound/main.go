@@ -3777,7 +3777,7 @@ func emptyDash(s string) string {
 	return s
 }
 
-var orientInputFlags = commandFlags{"--harness NAME", "--cwd DIR", "--task TEXT", "--repo-kind KIND", "--topic SLUG", "--mode MODE"}
+var orientInputFlags = commandFlags{"--harness NAME", "--cwd DIR", "--task TEXT", "--repo-kind KIND", "--topic SLUG", "--mode MODE", "--json"}
 
 func parseOrientArgsWithHome(args []string, homePath string) (contract.Input, error) {
 	var harnessName, cwd, task, repoKind, mode, topic string
