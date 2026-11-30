@@ -563,10 +563,7 @@ func dispatchModernJSONRPC(req jsonRPCRequest) interface{} {
 		}
 		return mcpModernToolsListResult{
 			ResultType: "complete",
-			Tools: []mcpToolDescriptor{
-				mcpFindingRecordDescriptor(),
-				mcpOrientRecallDescriptor(),
-			},
+			Tools:      mcpToolDescriptors(),
 			TTLMillis:  mcpModernCacheTTLMillis,
 			CacheScope: "public",
 			Meta:       mcpModernServerMeta(),
@@ -650,7 +647,7 @@ func validJSONObject(raw json.RawMessage) bool {
 	return json.Unmarshal(raw, &obj) == nil && obj != nil
 }
 
-func mcpHandleToolsList() interface{} {
+func mcpToolDescriptors() []mcpToolDescriptor {
 	tools := []mcpToolDescriptor{
 		mcpFindingRecordDescriptor(),
 		mcpOrientRecallDescriptor(),
@@ -658,7 +655,11 @@ func mcpHandleToolsList() interface{} {
 	for _, door := range tooldoor.MCPDescriptors() {
 		tools = append(tools, mcpToolDescriptor{Name: door.Name, Description: door.Description, InputSchema: door.InputSchema})
 	}
-	return map[string]interface{}{"tools": tools}
+	return tools
+}
+
+func mcpHandleToolsList() interface{} {
+	return map[string]interface{}{"tools": mcpToolDescriptors()}
 }
 
 func mcpCallToolDoor(name string, rawArgs json.RawMessage) interface{} {

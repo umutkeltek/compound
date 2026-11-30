@@ -407,14 +407,14 @@ func TestMCPTransportModern_ToolsListStatelessWithCachingHints(t *testing.T) {
 		t.Fatalf("resultType = %v, want complete", result["resultType"])
 	}
 	tools, ok := result["tools"].([]interface{})
-	if !ok || len(tools) != 2 {
-		t.Fatalf("tools = %v, want exactly two descriptors", result["tools"])
+	want := []string{mcpFindingToolName, mcpOrientToolName, tooldoor.MCPFindToolName, tooldoor.MCPRunToolName}
+	if !ok || len(tools) != len(want) {
+		t.Fatalf("tools = %v, want exactly %d descriptors", result["tools"], len(want))
 	}
-	if got := tools[0].(map[string]interface{})["name"]; got != mcpFindingToolName {
-		t.Fatalf("first tool = %v, want %q", got, mcpFindingToolName)
-	}
-	if got := tools[1].(map[string]interface{})["name"]; got != mcpOrientToolName {
-		t.Fatalf("second tool = %v, want %q", got, mcpOrientToolName)
+	for i, name := range want {
+		if got := tools[i].(map[string]interface{})["name"]; got != name {
+			t.Fatalf("tool %d = %v, want %q", i, got, name)
+		}
 	}
 	if result["ttlMs"] != float64(3600000) || result["cacheScope"] != "public" {
 		t.Fatalf("caching hints = ttlMs:%v cacheScope:%v", result["ttlMs"], result["cacheScope"])
