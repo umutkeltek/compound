@@ -438,6 +438,9 @@ func proofCheckLegacyRecoveryModeError(args []string) error {
 
 func proofCheckTempFolderRefusal() error {
 	temp := os.TempDir()
+	if !filepath.IsAbs(temp) {
+		return fmt.Errorf("temp folder %s is refused before any gate: it is not an absolute path; leave the session's default TMPDIR or point TMPDIR at an absolute folder you own", temp)
+	}
 	if err := candidates.ValidateHomePath(temp); err != nil {
 		return fmt.Errorf("temp folder %s is refused before any gate: %v; leave the session's default TMPDIR or point TMPDIR at a folder you own whose path has no symlink", temp, err)
 	}

@@ -67,6 +67,9 @@ func backupCredentialStageSourceMetadata(r policy.BackupCredentialStageRequest) 
 	return nil
 }
 func BackupCredentialStageRefusedAncestor(dir string) string {
+	if !filepath.IsAbs(dir) {
+		return dir
+	}
 	for parent := dir; ; parent = filepath.Dir(parent) {
 		info, e := os.Lstat(parent)
 		if e != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {

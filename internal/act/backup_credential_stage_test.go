@@ -405,3 +405,27 @@ func TestBackupCredentialStageFIFODescriptorRefusal(t *testing.T) {
 func TestBackupCredentialStageKnownHostsFIFODescriptorRefusal(t *testing.T) {
 	backupDescriptorFIFOTest(t, "known_hosts")
 }
+
+func TestBackupCredentialStageRefusedAncestorRefusesARelativePath(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Mkdir(filepath.Join(root, "relative-source"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	verdict := make(chan string, 1)
+	go func() { verdict <- BackupCredentialStageRefusedAncestor("relative-source") }()
+	select {
+	case refused := <-verdict:
+		if refused != "relative-source" {
+			t.Fatalf("relative path refused as %q, want the path itself", refused)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a relative path was not refused within 5s")
+	}
+	if refused := BackupCredentialStageRefusedAncestor(root); refused != "" {
+		t.Fatalf("an owner-only temp folder was refused at %s", refused)
+	}
+}

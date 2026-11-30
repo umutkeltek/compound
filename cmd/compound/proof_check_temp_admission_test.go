@@ -184,6 +184,28 @@ func TestProofCheckTempAdmissionRefusesUnsetTMPDIROnDarwin(t *testing.T) {
 	proofCheckTempAdmissionRequireRefusal(t, nil, "symlinked root component /tmp")
 }
 
+func TestProofCheckTempAdmissionRefusesRelativeTMPDIR(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Mkdir(filepath.Join(root, "relative-temp"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	t.Setenv("TMPDIR", "relative-temp")
+	verdict := make(chan error, 1)
+	go func() { verdict <- proofCheckTempFolderRefusal() }()
+	select {
+	case err = <-verdict:
+		if err == nil || !strings.Contains(err.Error(), "temp folder relative-temp is refused before any gate") || !strings.Contains(err.Error(), "not an absolute path") {
+			t.Fatalf("relative temp folder not refused: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a relative temp folder was not refused within 5s")
+	}
+}
+
 func TestProofCheckTempAdmissionRefusesWritableParent(t *testing.T) {
 	for name, mode := range map[string]fs.FileMode{"group-writable": 0o775, "world-writable-without-sticky": 0o777} {
 		t.Run(name, func(t *testing.T) {
