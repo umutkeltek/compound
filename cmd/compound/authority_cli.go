@@ -51,6 +51,7 @@ import (
 	"time"
 
 	"compound/internal/authority"
+	"compound/internal/home"
 	"compound/internal/mem"
 
 	"gopkg.in/yaml.v3"
@@ -139,7 +140,21 @@ func cmdAuthority(args []string) {
 		fmt.Fprintln(os.Stderr, "usage: compound authority import [registry.yaml] | path <path-authority.yaml> | path-registry <os-path-authority.yaml> | git <repo-path> | dirty-plan <repo-path> [--work-id id] [--action-intent id ...] | worktree-retire <plan|review|apply> | git-index-lock <recover|plan|review|apply> | import-os-absorption <matrix.json> | os-absorption [--json] | os-absorption-doctor [--json] | import-infra-database <database.yaml> | import-infra-services <services.yaml> | import-model-catalog <provider-registry.json> | model-catalog [--family F] [--model M] [--json] | model-catalog-doctor [--source P] [--json] | import-job-roster <cron-jobs.json> | import-job-token-governance <cron-token-usage.json> | job-roster-authority [--json] | job-health-plan | job-health-review <review.yaml> [--decision <enum>] [--rationale <text>] [--confidence <0..1>] [--next-action <text>] [--json] | harness-edit-review <card.json> --decision whitelist|reject --rationale <text> [--actor <id>] [--json] | resolve <token> | <entity>")
 		os.Exit(2)
 	}
-	store, homePath := openMemStore()
+	switch args[0] {
+	case "job-health-review":
+		commandFlags{"--decision DECISION", "--rationale TEXT", "--confidence N", "--next-action TEXT", "--json"}.require("authority job-health-review", args[1:])
+	case "harness-edit-review":
+		commandFlags{"--decision DECISION", "--rationale TEXT", "--actor ID", "--json"}.require("authority harness-edit-review", args[1:])
+	case "import":
+		commandFlags{}.require("authority import", args[1:])
+	}
+	homePath, err := home.Resolve("")
+	die(err)
+	openStore := func() *mem.Store {
+		store, err := mem.Open(homePath)
+		die(err)
+		return store
+	}
 	if args[0] == "git-index-lock" {
 		if code := runAuthorityGitIndexLock(homePath, args[1:], os.Stdout, os.Stderr); code != 0 {
 			os.Exit(code)
@@ -184,6 +199,7 @@ func cmdAuthority(args []string) {
 			fmt.Fprintln(os.Stderr, "usage: compound authority import-infra-services <services.yaml>")
 			os.Exit(2)
 		}
+		store := openStore()
 		now := time.Now()
 		report, err := authority.ImportInfraServicesRegistry(homePath, args[1], now)
 		if err != nil {
@@ -222,6 +238,7 @@ func cmdAuthority(args []string) {
 			fmt.Fprintln(os.Stderr, "usage: compound authority import-model-catalog <provider-registry.json>")
 			os.Exit(2)
 		}
+		store := openStore()
 		now := time.Now()
 		report, err := authority.ImportModelCatalog(homePath, args[1], now)
 		if err != nil {
@@ -616,7 +633,7 @@ func cmdAuthority(args []string) {
 			fmt.Fprintln(os.Stderr, "usage: compound authority resolve <token>")
 			os.Exit(2)
 		}
-		res, err := store.ResolveEntity(args[1])
+		res, err := openStore().ResolveEntity(args[1])
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "authority resolve:", err)
 			os.Exit(1)
@@ -680,6 +697,7 @@ func cmdAuthority(args []string) {
 			fmt.Fprintln(os.Stderr, "usage: compound authority path <path-authority.yaml>")
 			os.Exit(2)
 		}
+		store := openStore()
 		existing, err := store.Entities()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "authority path:", err)
@@ -718,6 +736,7 @@ func cmdAuthority(args []string) {
 			fmt.Fprintln(os.Stderr, "usage: compound authority path-registry <os-path-authority.yaml>")
 			os.Exit(2)
 		}
+		store := openStore()
 		existing, err := store.Entities()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "authority path-registry:", err)
@@ -765,6 +784,7 @@ func cmdAuthority(args []string) {
 				os.Exit(2)
 			}
 		}
+		store := openStore()
 		existing, err := store.Entities()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "authority git:", err)
@@ -1075,6 +1095,7 @@ func cmdAuthority(args []string) {
 			fmt.Fprintln(os.Stderr, "authority import needs registry path or COMPOUND_AUTHORITY_REGISTRY")
 			os.Exit(2)
 		}
+		store := openStore()
 		entities, facts, err := authority.Import(path)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "authority import:", err)
@@ -1102,8 +1123,9 @@ func cmdAuthority(args []string) {
 		fmt.Printf("imported %d entities, %d authority claims through spine memory\n", len(entities), promoted)
 		return
 	}
+	commandFlags{}.require("authority", args)
 	entity := args[0]
-	rr, err := store.Recall(entity, mem.RecallOpts{})
+	rr, err := openStore().Recall(entity, mem.RecallOpts{})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "authority recall:", err)
 		os.Exit(1)
