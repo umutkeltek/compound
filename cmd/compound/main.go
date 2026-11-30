@@ -2785,6 +2785,7 @@ func cmdCapture(args []string) {
 		cmdCaptureShow(args[1:])
 		return
 	}
+	commandFlags{"--source LABEL", "--text BODY", "--work ID"}.require("capture", args)
 	if hasUsageFlag(args) {
 		fmt.Println(captureUsage)
 		return
