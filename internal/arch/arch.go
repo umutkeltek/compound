@@ -122,6 +122,7 @@ var Classification = map[string]Class{
 	"eventstore":   Leaf, // sole physical-layout owner for COMPOUND_HOME/events; enforcement leaf, not meaning authority or envelope spine
 	"knowledge":    Importer,
 	"sourceobs":    Importer,
+	"tooldoor":     Leaf,
 	"tooltopology": Importer,
 }
 

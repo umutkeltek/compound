@@ -13,6 +13,7 @@ import (
 	noticecli "compound/internal/operatornotice"
 	"compound/internal/policy"
 	schedulecli "compound/internal/schedule"
+	"compound/internal/tooldoor"
 	"compound/internal/tooltopology"
 )
 
@@ -219,6 +220,7 @@ func compoundCommandRegistry() map[string]compoundCommand {
 			withSubcommandAdmission("route", policy.FirstPartyCommandRead).withSubcommandAdmission("goal", policy.FirstPartyCommandGoverned).withSubcommandAdmission("settings", policy.FirstPartyCommandRead).
 			withSubcommandAdmission("provider-pricing", policy.FirstPartyCommandGoverned).withSubcommandAdmission("credential-set", policy.FirstPartyCommandGoverned).withSubcommandAdmission("credential-rotate", policy.FirstPartyCommandGoverned).
 			withSubcommandFlagAdmission("settings", "--enable", policy.FirstPartyCommandGoverned).withSubcommandFlagAdmission("settings", "--disable", policy.FirstPartyCommandGoverned).withSubcommandFlagAdmission("doctor", "--fix", policy.FirstPartyCommandGoverned),
+		"tools": readCommand(tooldoor.RunCLI).withSubcommandAdmission("refresh", policy.FirstPartyCommandGoverned).withSubcommandAdmission("policy-import", policy.FirstPartyCommandGoverned),
 		"machine": heldCommand(machinecli.Run).
 			withSubcommandAdmission("status", policy.FirstPartyCommandRead).
 			withSubcommandAdmission("admit", policy.FirstPartyCommandGoverned).

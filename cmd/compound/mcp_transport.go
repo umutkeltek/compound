@@ -1,6 +1,6 @@
 // mcp_transport.go owns the local stdio JSON-RPC MCP transport for compound.
 // It is a THIN framing layer: it routes JSON-RPC 2.0 envelopes over stdio and
-// dispatches at most two prefixed tools back onto the same governed libraries
+// dispatches four prefixed tools back onto the same governed libraries
 // the CLI already uses.
 //
 // Boundary:
@@ -9,7 +9,7 @@
 //     orient runtime materializer (the existing `compound orient` path), so a
 //     single memory owner stays the rule.
 //   - No shell injection: arguments are decoded into typed Go structs with
-//     `DisallowUnknownFields`; values never cross an exec boundary.
+//     `DisallowUnknownFields`; only the tool door execs, by argv, never a shell.
 //   - No auto-promotion / auto-adjudication: orient_recall returns ambient
 //     recall refs the materializer already adjudicated; it never promotes.
 //   - orient_recall is NOT read-only/idempotent by design: it persists sealed
@@ -37,6 +37,7 @@ import (
 	"compound/internal/envelope"
 	"compound/internal/finding"
 	"compound/internal/home"
+	"compound/internal/tooldoor"
 )
 
 const (
@@ -109,8 +110,10 @@ var (
 // exposes. Unknown names return -32001 (toolUnavailable) so a misconfigured
 // host fails closed rather than racing against a wildcard.
 var toolSet = map[string]struct{}{
-	mcpFindingToolName: {},
-	mcpOrientToolName:  {},
+	mcpFindingToolName:       {},
+	mcpOrientToolName:        {},
+	tooldoor.MCPFindToolName: {},
+	tooldoor.MCPRunToolName:  {},
 }
 
 // ioIn/ioOut are test seams for newline-delimited framing. Production wires
@@ -648,12 +651,19 @@ func validJSONObject(raw json.RawMessage) bool {
 }
 
 func mcpHandleToolsList() interface{} {
-	return map[string]interface{}{
-		"tools": []mcpToolDescriptor{
-			mcpFindingRecordDescriptor(),
-			mcpOrientRecallDescriptor(),
-		},
+	tools := []mcpToolDescriptor{
+		mcpFindingRecordDescriptor(),
+		mcpOrientRecallDescriptor(),
 	}
+	for _, door := range tooldoor.MCPDescriptors() {
+		tools = append(tools, mcpToolDescriptor{Name: door.Name, Description: door.Description, InputSchema: door.InputSchema})
+	}
+	return map[string]interface{}{"tools": tools}
+}
+
+func mcpCallToolDoor(name string, rawArgs json.RawMessage) interface{} {
+	text, isError := tooldoor.MCPCall(name, rawArgs)
+	return mcpToolCallResult{Content: []mcpToolContent{{Type: "text", Text: text}}, IsError: isError}
 }
 
 func mcpHandleToolsCall(rawParams json.RawMessage) interface{} {
@@ -672,6 +682,8 @@ func mcpHandleToolsCall(rawParams json.RawMessage) interface{} {
 		return mcpCallFindingRecord(params.Arguments)
 	case mcpOrientToolName:
 		return mcpCallOrientRecall(params.Arguments)
+	case tooldoor.MCPFindToolName, tooldoor.MCPRunToolName:
+		return mcpCallToolDoor(params.Name, params.Arguments)
 	default:
 		return &jsonRPCError{Code: rpcToolUnavailable, Message: "tool dispatch unreachable"}
 	}
@@ -694,6 +706,8 @@ func mcpHandleModernToolsCall(rawParams json.RawMessage) interface{} {
 		rawResult = mcpCallFindingRecord(params.Arguments)
 	case mcpOrientToolName:
 		rawResult = mcpCallOrientRecall(params.Arguments)
+	case tooldoor.MCPFindToolName, tooldoor.MCPRunToolName:
+		rawResult = mcpCallToolDoor(params.Name, params.Arguments)
 	default:
 		return &jsonRPCError{Code: rpcInternalError, Message: "internal error"}
 	}

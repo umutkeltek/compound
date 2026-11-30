@@ -181,6 +181,44 @@ The exact credential-slot lock spans read, replacement, and proof publication. B
 
 `compound browser provider-pricing` pins `jev-1.13.0` and its per-request ceiling in governed browser settings; harness environment cannot override the registered credential or priced model. TypeSafe's published Jev 1.13 price is $0.042 per million input tokens with a 64k-token maximum request, or at most $0.002688 per request; the configured $0.003 ceiling leaves margin. This price admission still requires a separate per-task budget and bounded `browser.goal.jev` financial standing grant. See [TypeSafe models](https://docs.typesafe.ai/models) for the external pricing evidence, which must be revisited if the pinned model or terms change.
 
+## Tool door: one sandboxed way to call every tool server
+
+Harnesses each keep their own MCP server list, so the same agent sees a different
+set of tools in each harness. The tool door gives every harness one way in that it
+already has: the `compound` MCP server (`compound mcp-transport`) now also serves
+`compound_tools_find` and `compound_tools_run`, and the CLI serves `compound tools`.
+
+The idea follows Cloudflare's Code Mode: instead of loading hundreds of tool
+definitions into context, the agent asks for the few it needs as TypeScript
+signatures, writes a short script that chains the calls, and prints only the
+result. The split is the same as for model traffic: Compound owns the meaning
+(which tools a script may call, the record of what it called); mcporter and
+the tool servers stay rented and keep their own credentials.
+
+- **Catalog.** `compound tools refresh` reads `mcporter list` and each server's
+  schema into `observed/tool-door/catalog.json`. `find` ranks tools by plain
+  words and renders each input schema as a TypeScript signature.
+- **Default deny.** `registries/tool-door-policy.json` lists the read-only tools
+  per server (name patterns, exceptions, a reason). It is replaced only through
+  `compound tools policy-import`, which appends the previous revision to a
+  source-authority line. Without it every call is refused. Tools that change
+  things are refused in this slice; letting them through needs a WorkEnvelope
+  and a PolicyDecision per call, not a wider list.
+- **Sandbox.** The script runs in Deno inside macOS `sandbox-exec`: no file reads
+  or writes outside its run folder, no environment, no child processes, and no
+  network except the per-run loopback gateway. Deno's own permission flags are
+  not enough on their own: a static `import ... with { type: "json" }` reads a
+  file with `--allow-read` off. The OS profile is the wall; refusing `import`
+  in the script is only the fast failure. Without an OS sandbox the door refuses
+  to run rather than run weaker.
+- **Gateway.** A per-run token guards the loopback gateway. It refuses any
+  server or tool absent from the catalog (so no ad hoc URLs reach mcporter),
+  refuses anything the policy does not allow, caps the calls per run, and calls
+  mcporter by argv with `--no-oauth`, so no sign-in window opens.
+- **Record.** Each run appends one line under `observed/tool-door/runs/`:
+  script digest, per-call decision, argument digest and size, duration and
+  result size. Arguments and results are never stored.
+
 ## Door map: one cached snapshot served at session start
 
 Every harness used to rediscover its doors (which tools work, which MCP servers exist, which harness

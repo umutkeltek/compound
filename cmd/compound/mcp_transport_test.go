@@ -18,6 +18,7 @@ import (
 	"compound/internal/envelope"
 	"compound/internal/finding"
 	"compound/internal/home"
+	"compound/internal/tooldoor"
 )
 
 const mcpTestModernProtocolVersion = "2026-07-28"
@@ -319,7 +320,7 @@ func TestMCPTransportPingReturnsEmptyResult(t *testing.T) {
 
 // ---------- tools/list ----------
 
-func TestMCPTransportToolsListReturnsExactlyTwoTools(t *testing.T) {
+func TestMCPTransportToolsListReturnsExactlyFourTools(t *testing.T) {
 	homePath := initMCPTestHome(t)
 	req := `{"jsonrpc":"2.0","id":7,"method":"tools/list"}` + "\n"
 	lines := runReadyMCPTransport(t, nil, []string{req}, homePath)
@@ -329,8 +330,8 @@ func TestMCPTransportToolsListReturnsExactlyTwoTools(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing tools array: %+v", res)
 	}
-	if len(tools) != 2 {
-		t.Fatalf("tools/list returned %d tools, want exactly 2", len(tools))
+	if len(tools) != 4 {
+		t.Fatalf("tools/list returned %d tools, want exactly 4", len(tools))
 	}
 	names := map[string]bool{}
 	for _, raw := range tools {
@@ -347,8 +348,42 @@ func TestMCPTransportToolsListReturnsExactlyTwoTools(t *testing.T) {
 	if !names[mcpFindingToolName] {
 		t.Fatalf("missing tool %q in %v", mcpFindingToolName, names)
 	}
-	if !names[mcpOrientToolName] {
-		t.Fatalf("missing tool %q in %v", mcpOrientToolName, names)
+	for _, name := range []string{mcpOrientToolName, tooldoor.MCPFindToolName, tooldoor.MCPRunToolName} {
+		if !names[name] {
+			t.Fatalf("missing tool %q in %v", name, names)
+		}
+	}
+}
+
+func TestMCPTransportToolDoorAnswersAndRefusesWithoutCatalogOrPolicy(t *testing.T) {
+	homePath := initMCPTestHome(t)
+	find := `{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"compound_tools_find","arguments":{"query":"search the web"}}}` + "\n"
+	badArgs := `{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"compound_tools_run","arguments":{"code":"console.log(1)","shell":"rm"}}}` + "\n"
+	lines := runReadyMCPTransport(t, nil, []string{find, badArgs}, homePath)
+	for id, want := range map[int]string{11: "tool catalog missing", 12: "invalid arguments"} {
+		res := rawResp(t, lines, id)["result"].(map[string]interface{})
+		if isError, _ := res["isError"].(bool); !isError {
+			t.Fatalf("id %d: want isError, got %+v", id, res)
+		}
+		text := res["content"].([]interface{})[0].(map[string]interface{})["text"].(string)
+		if !strings.Contains(text, want) {
+			t.Fatalf("id %d: text %q lacks %q", id, text, want)
+		}
+	}
+	catalog := tooldoor.Catalog{Schema: tooldoor.CatalogSchema, ObservedAt: time.Now().UTC().Format(time.RFC3339), Servers: []tooldoor.Server{{Name: "web", Tools: []tooldoor.Tool{{Name: "search", Description: "Search the web"}}}}}
+	if err := tooldoor.SaveCatalog(homePath, catalog); err != nil {
+		t.Fatal(err)
+	}
+	run := `{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"compound_tools_run","arguments":{"code":"console.log(await tools.web.search({q:1}))"}}}` + "\n"
+	lines = runReadyMCPTransport(t, nil, []string{find, run}, homePath)
+	findText := rawResp(t, lines, 11)["result"].(map[string]interface{})["content"].([]interface{})[0].(map[string]interface{})["text"].(string)
+	if !strings.Contains(findText, "tools.web.search(args?: {})") || !strings.Contains(findText, "refused") {
+		t.Fatalf("find text = %q", findText)
+	}
+	runRes := rawResp(t, lines, 13)["result"].(map[string]interface{})
+	runText := runRes["content"].([]interface{})[0].(map[string]interface{})["text"].(string)
+	if isError, _ := runRes["isError"].(bool); !isError || !strings.Contains(runText, "no read-only tool list imported") {
+		t.Fatalf("run without policy = %+v", runRes)
 	}
 }
 
