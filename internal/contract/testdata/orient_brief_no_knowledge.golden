@@ -1,0 +1,94 @@
+=== capped (5434 bytes)
+example-lantern (product repo): no sessions recorded for this checkout yet
+
+Memory for this task (his decisions and words, then lessons):
+- His decision [dec-example-0]: decision 0 keeps the lantern release notes short and plain; decision 0 keeps the lantern release notes short and plain; decision 0 keeps the lantern release notes short and plain; decision 0 keeps the lantern release notes short and plain; decision 0 keeps the lantern release notes short and plain; decision 0 keeps the lantern release notes short and plain; decision 0 keeps the lanter...
+- His decision [dec-example-1]: decision 1 keeps the lantern release notes short and plain; decision 1 keeps the lantern release notes short and plain; decision 1 keeps the lantern release notes short and plain; decision 1 keeps the lantern release notes short and plain; decision 1 keeps the lantern release notes short and plain; decision 1 keeps the lantern release notes short and plain; decision 1 keeps the lanter...
+- His decision [dec-example-2]: decision 2 keeps the lantern release notes short and plain; decision 2 keeps the lantern release notes short and plain; decision 2 keeps the lantern release notes short and plain; decision 2 keeps the lantern release notes short and plain; decision 2 keeps the lantern release notes short and plain; decision 2 keeps the lantern release notes short and plain; decision 2 keeps the lanter...
+- His standing rule: rule 0 says no spending without a budget; rule 0 says no spending without a budget; rule 0 says no spending without a budget; rule 0 says no spending without a budget; rule 0 says no spending without a budget; rule 0 says no spending without a budget; rule 0 says no spending without a budget; rule 0 says no spending without a budget; rule 0 says no spending without a budget;
+- His standing rule: rule 1 says no spending without a budget; rule 1 says no spending without a budget; rule 1 says no spending without a budget; rule 1 says no spending without a budget; rule 1 says no spending without a budget; rule 1 says no spending without a budget; rule 1 says no spending without a budget; rule 1 says no spending without a budget; rule 1 says no spending without a budget;
+- His standing rule: rule 2 says no spending without a budget; rule 2 says no spending without a budget; rule 2 says no spending without a budget; rule 2 says no spending without a budget; rule 2 says no spending without a budget; rule 2 says no spending without a budget; rule 2 says no spending without a budget; rule 2 says no spending without a budget; rule 2 says no spending without a budget;
+- Lesson: lesson 0 check the shelf first; lesson 0 check the shelf first; lesson 0 check the shelf first; lesson 0 check the shelf first; lesson 0 check the shelf first; lesson 0 check the shelf first; lesson 0 check the shelf first; lesson 0 check the shelf first; lesson 0 check the shelf first; [...
+- Lesson: lesson 1 check the shelf first; lesson 1 check the shelf first; lesson 1 check the shelf first; lesson 1 check the shelf first; lesson 1 check the shelf first; lesson 1 check the shelf first; lesson 1 check the shelf first; lesson 1 check the shelf first; lesson 1 check the shelf first; [...
+- Agent-judged lesson: lesson 2 check the shelf first; lesson 2 check the shelf first; lesson 2 check the shelf first; lesson 2 check the shelf first; lesson 2 check the shelf first; lesson 2 check the shelf first; lesson 2 check the shelf first; lesson 2 check the shelf first; lesson 2 check the s...
+- Notes folder unreadable: example problem
+- Meaning match off (no meaning index yet; `compound memory meaning-index` builds it); word match only.
+(+4 more matching memory items; `compound memory recall` or the full pack has them)
+
+Notes for this task (open the file in /notes/shelf-0 before acting):
+- note-0.md: note 0 on lantern release note 0 on lantern release note 0 on lantern release note 0 on lantern release note 0 on lantern release note 0 on lantern release note 0 on lantern re...
+- note-2.md: note 2 on lantern release note 2 on lantern release note 2 on lantern release note 2 on lantern release note 2 on lantern release note 2 on lantern release note 2 on lantern re...
+- note-4.md: note 4 on lantern release note 4 on lantern release note 4 on lantern release note 4 on lantern release note 4 on lantern release note 4 on lantern release note 4 on lantern re...
+Notes for this task (open the file in /notes/shelf-1 before acting):
+- note-1.md: note 1 on lantern release note 1 on lantern release note 1 on lantern release note 1 on lantern release note 1 on lantern release note 1 on lantern release note 1 on lantern re...
+- note-3.md: note 3 on lantern release note 3 on lantern release note 3 on lantern release note 3 on lantern release note 3 on lantern release note 3 on lantern release note 3 on lantern re...
+- note-5.md: note 5 on lantern release note 5 on lantern release note 5 on lantern release note 5 on lantern release note 5 on lantern release note 5 on lantern release note 5 on lantern re...
+
+Capabilities (offers, not execution):
+- Recipe: example release: read procedures/example-release.md
+- Example CLI: tool example-cli
+- example-skill-02: skill example-skill-02
+- example-skill-03: skill example-skill-03
+- example-skill-04: skill example-skill-04
+
+Full pack: compound orient --harness codex --task 'prepare the lantern release notes'   (this brief's pack: ctx_examplebrief0001)
+=== over (5941 bytes)
+example-lantern (product repo): no sessions recorded for this checkout yet
+
+Memory for this task (his decisions and words, then lessons):
+- His decision [dec-example-0]: decision 0 keeps the lantern release notes short and plain; decision 0 keeps the lantern release notes short and plain; decision 0 keeps the lantern release notes short and plain; decision 0 keeps the lantern release notes short and plain; decision 0 keeps the lantern release notes short and plain; decision 0 keeps the lantern release notes short and plain; decision 0 keeps the lanter...
+- His decision [dec-example-1]: decision 1 keeps the lantern release notes short and plain; decision 1 keeps the lantern release notes short and plain; decision 1 keeps the lantern release notes short and plain; decision 1 keeps the lantern release notes short and plain; decision 1 keeps the lantern release notes short and plain; decision 1 keeps the lantern release notes short and plain; decision 1 keeps the lanter...
+- His decision [dec-example-2]: decision 2 keeps the lantern release notes short and plain; decision 2 keeps the lantern release notes short and plain; decision 2 keeps the lantern release notes short and plain; decision 2 keeps the lantern release notes short and plain; decision 2 keeps the lantern release notes short and plain; decision 2 keeps the lantern release notes short and plain; decision 2 keeps the lanter...
+- His decision [dec-example-3]: decision 3 keeps the shelf labels in two locales; decision 3 keeps the shelf labels in two locales; decision 3 keeps the shelf labels in two locales; decision 3 keeps the shelf labels in two locales; decision 3 keeps the shelf labels in two locales; decision 3 keeps the shelf labels in two locales; decision 3 keeps the shelf labels in two locales; decision 3 keeps the shelf labels in ...
+- His decision [dec-example-4]: decision 4 keeps the shelf labels in two locales; decision 4 keeps the shelf labels in two locales; decision 4 keeps the shelf labels in two locales; decision 4 keeps the shelf labels in two locales; decision 4 keeps the shelf labels in two locales; decision 4 keeps the shelf labels in two locales; decision 4 keeps the shelf labels in two locales; decision 4 keeps the shelf labels in ...
+- His decision [dec-example-5]: decision 5 keeps the shelf labels in two locales; decision 5 keeps the shelf labels in two locales; decision 5 keeps the shelf labels in two locales; decision 5 keeps the shelf labels in two locales; decision 5 keeps the shelf labels in two locales; decision 5 keeps the shelf labels in two locales; decision 5 keeps the shelf labels in two locales; decision 5 keeps the shelf labels in ...
+- His decision [dec-example-6]: decision 6 keeps the shelf labels in two locales; decision 6 keeps the shelf labels in two locales; decision 6 keeps the shelf labels in two locales; decision 6 keeps the shelf labels in two locales; decision 6 keeps the shelf labels in two locales; decision 6 keeps the shelf labels in two locales; decision 6 keeps the shelf labels in two locales; decision 6 keeps the shelf labels in ...
+- His standing rule: rule 0 says no spending without a budget; rule 0 says no spending without a budget; rule 0 says no spending without a budget; rule 0 says no spending without a budget; rule 0 says no spending without a budget; rule 0 says no spending without a budget; rule 0 says no spending without a budget; rule 0 says no spending without a budget; rule 0 says no spending without a budget;
+- His standing rule: rule 1 says no spending without a budget; rule 1 says no spending without a budget; rule 1 says no spending without a budget; rule 1 says no spending without a budget; rule 1 says no spending without a budget; rule 1 says no spending without a budget; rule 1 says no spending without a budget; rule 1 says no spending without a budget; rule 1 says no spending without a budget;
+- His standing rule: rule 2 says no spending without a budget; rule 2 says no spending without a budget; rule 2 says no spending without a budget; rule 2 says no spending without a budget; rule 2 says no spending without a budget; rule 2 says no spending without a budget; rule 2 says no spending without a budget; rule 2 says no spending without a budget; rule 2 says no spending without a budget;
+- Lesson: lesson 0 check the shelf first; lesson 0 check the shelf first; lesson 0 check the shelf first; lesson 0 check the shelf first; lesson 0 check the shelf first; lesson 0 check the shelf first; lesson 0 check the shelf first; lesson 0 check the shelf first; lesson 0 check the shelf first; [...
+- Notes folder unreadable: example problem
+- Meaning match off (no meaning index yet; `compound memory meaning-index` builds it); word match only.
+(+4 more matching memory items; `compound memory recall` or the full pack has them)
+
+Notes for this task (open the file in /notes/shelf-0 before acting):
+- note-0.md: note 0 on lantern release note 0 on lantern release note 0 on lantern release note 0 on lantern release note 0 on lantern release note 0 on lantern release note 0 on lantern re...
+- note-2.md: note 2 on lantern release note 2 on lantern release note 2 on lantern release note 2 on lantern release note 2 on lantern release note 2 on lantern release note 2 on lantern re...
+Notes for this task (open the file in /notes/shelf-1 before acting):
+- note-1.md: note 1 on lantern release note 1 on lantern release note 1 on lantern release note 1 on lantern release note 1 on lantern release note 1 on lantern release note 1 on lantern re...
+
+Capabilities (offers, not execution):
+- Recipe: example release: read procedures/example-release.md
+- Example CLI: tool example-cli
+- example-skill-02: skill example-skill-02
+- example-skill-03: skill example-skill-03
+- example-skill-04: skill example-skill-04
+
+Full pack: compound orient --harness codex --task 'prepare the lantern release notes'   (this brief's pack: ctx_examplebrief0001)
+=== small (569 bytes)
+example-lantern (product repo): no sessions recorded for this checkout yet
+
+Memory for this task (his decisions and words, then lessons):
+- Lesson: label each copy [claim_one]
+
+Capabilities (offers, not execution):
+- Recipe: example release: read procedures/example-release.md
+- Example CLI: tool example-cli
+- example-skill-02: skill example-skill-02
+- example-skill-03: skill example-skill-03
+- example-skill-04: skill example-skill-04
+
+Full pack: compound orient --harness codex --task 'prepare the lantern release notes'   (this brief's pack: ctx_examplebrief0001)
+=== home (522 bytes)
+example-lantern (product repo): no sessions recorded for this checkout yet
+
+Memory: nothing task-matched for this task and repo.
+
+Capabilities (offers, not execution):
+- Recipe: example release: read procedures/example-release.md
+- Example CLI: tool example-cli
+- example-skill-02: skill example-skill-02
+- example-skill-03: skill example-skill-03
+- example-skill-04: skill example-skill-04
+
+Full pack: compound orient --harness codex --task 'prepare the lantern release notes'   (this brief's pack: ctx_examplebrief0001)
