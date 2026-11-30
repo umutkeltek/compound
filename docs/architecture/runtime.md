@@ -1568,7 +1568,7 @@ compound home verify [archive.tar.gz]
 compound home restore archive.tar.gz --target <new-absent-home-path>
 compound home archive-history --kind work|lease|review|comparison [--dry-run]   # --kind required to archive
 compound home restore-history (--all|--id ID...)
-compound home export --public-fixture [--target fixture.tar.gz]
+compound home export [--target fixture.tar.gz]
 compound home compact [--dry-run] [--rebuildable]
 ```
 

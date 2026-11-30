@@ -145,7 +145,7 @@ home, never in tracked public files.
 
 ```bash
 compound home backup [--target archive.tar.gz]
-compound home export --public-fixture [--target fixture.tar.gz]
+compound home export [--target fixture.tar.gz]
 compound home verify [archive.tar.gz]
 compound home restore archive.tar.gz --target <new-absent-home-path>
 compound home compact [--dry-run] [--rebuildable]
