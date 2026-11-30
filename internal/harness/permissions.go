@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -711,7 +712,7 @@ func newPermissionApplyPending(outcome PermissionApplyOutcome) permissionApplyPe
 		TargetChanged:      outcome.TargetChanged,
 		ManifestChanged:    outcome.ManifestChanged,
 		Changed:            outcome.Changed,
-		FilesChanged:       append([]string(nil), outcome.FilesChanged...),
+		FilesChanged:       append([]string{}, outcome.FilesChanged...),
 	}
 	if render.PreExisted {
 		pending.BeforeSHA256 = "sha256:" + digest(render.Preimage)
@@ -781,7 +782,7 @@ func validatePermissionApplyPending(homePath, harness string, pending permission
 	if pending.ManifestChanged {
 		wantFiles = append(wantFiles, HarnessArtifactManifestPath(homePath))
 	}
-	if pending.Changed != (pending.TargetChanged || pending.ManifestChanged) || !reflect.DeepEqual(pending.FilesChanged, wantFiles) {
+	if pending.Changed != (pending.TargetChanged || pending.ManifestChanged) || !slices.Equal(pending.FilesChanged, wantFiles) {
 		return zero, fmt.Errorf("pending permission apply outcome delta is invalid")
 	}
 	return PermissionApplyOutcome{
@@ -792,7 +793,7 @@ func validatePermissionApplyPending(homePath, harness string, pending permission
 		TargetChanged:   pending.TargetChanged,
 		ManifestChanged: pending.ManifestChanged,
 		Changed:         pending.Changed,
-		FilesChanged:    append([]string(nil), pending.FilesChanged...),
+		FilesChanged:    wantFiles,
 	}, nil
 }
 
