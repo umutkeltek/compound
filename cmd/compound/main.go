@@ -2422,6 +2422,7 @@ func cmdFinding(args []string) {
 // --stale-days), so the "junk drawer" risk of a convenient direct-write home stays visible. It never
 // promotes, archives, or deletes.
 func cmdFindingDoctor(args []string) {
+	commandFlags{"--json", "--stale-days DAYS"}.require("finding doctor", args)
 	jsonOut := hasFlag(args, "--json")
 	staleDays := 0
 	if v := strings.TrimSpace(valueFlag(args, "--stale-days")); v != "" {
