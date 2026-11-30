@@ -156,22 +156,38 @@ func pdlaw2CheckPart(c *pdlawCase, rows []AdRow, what string, part AdsTotals, pa
 	if daily == nil {
 		return
 	}
-	var days pdlaw2Counts
-	spend, printed := 0.0, false
-	for _, p := range daily {
-		days = days.plus(pdlaw2Counts{p.Impressions, p.Clicks, p.Conversions, 0})
-		if p.Spend != nil {
-			spend += *p.Spend
-			printed = true
+	if len(daily) != pdlaw2WindowDays {
+		c.fatalf("%s has %d daily points; want %d", what, len(daily), pdlaw2WindowDays)
+	}
+	byDate := make(map[string][]AdRow)
+	currencies := make(map[string]bool)
+	for _, r := range partRows {
+		byDate[r.Date] = append(byDate[r.Date], r)
+		if r.Currency != "" || r.Spend != 0 || r.Revenue != 0 {
+			currencies[r.Currency] = true
 		}
 	}
-	whole := pdlaw2CountsOf(part)
-	whole.rows = 0
-	if days != whole {
-		c.fatalf("rows %s: the daily points of %s add to %+v; the total is %+v", pdlawJSON(c.t, rows), what, days, whole)
-	}
-	if printed && spend != part.Spend {
-		c.fatalf("rows %s: the daily spend of %s adds to %v; the total is %v", pdlawJSON(c.t, rows), what, spend, part.Spend)
+	showSpend := len(currencies) == 1 && !currencies[""]
+	for i, p := range daily {
+		date := pdlawDay(pdlaw2WindowDays - 1 - i)
+		if p.Date != date {
+			c.fatalf("%s daily point %d has date %s; want %s", what, i, p.Date, date)
+		}
+		want := pdlaw2RowCounts(byDate[date])
+		if p.Impressions != want.impressions || p.Clicks != want.clicks || p.Conversions != want.conversions {
+			c.fatalf("%s on %s has counts (%v, %v, %v); rows %s add to (%v, %v, %v)", what, date, p.Impressions, p.Clicks, p.Conversions, pdlawJSON(c.t, byDate[date]), want.impressions, want.clicks, want.conversions)
+		}
+		if showSpend {
+			spend := 0.0
+			for _, r := range byDate[date] {
+				spend += r.Spend
+			}
+			if p.Spend == nil || *p.Spend != spend {
+				c.fatalf("%s on %s has spend %s; want %v from that day's rows", what, date, pdlawJSON(c.t, p.Spend), spend)
+			}
+		} else if p.Spend != nil {
+			c.fatalf("%s on %s has spend %v with no single resolved currency in the window", what, date, *p.Spend)
+		}
 	}
 }
 
