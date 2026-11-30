@@ -33,6 +33,9 @@ func TestLaw_InstructionScope_OnlySelectedRequestMovesBinding(t *testing.T) {
 		{"mode", func(in *Input) { in.Mode = "plan" }},
 		{"explicit kind", func(in *Input) { in.RepoKindVia = "flag" }},
 		{"success predicate", func(in *Input) { in.TaskContract.SuccessPredicate += " accurately" }},
+		{"desired outcome", func(in *Input) { in.TaskContract.DesiredOutcome = "a fixture summary" }},
+		{"proof medium", func(in *Input) { in.TaskContract.ProofMedium = "cli" }},
+		{"non-goal", func(in *Input) { in.TaskContract.NonGoals = []string{"rename fixtures"} }},
 	}
 
 	for trial := 0; trial < c.cases(48); trial++ {
