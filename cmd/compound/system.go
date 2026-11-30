@@ -114,7 +114,7 @@ func cmdSystem(args []string) {
 		fmt.Printf("- knowledge_sources: %d\n", report.KnowledgeSources)
 		fmt.Printf("- intake_repos: %d\n", report.IntakeRepos)
 	case "memory-graph":
-		if len(args) < 2 || len(args) > 5 {
+		if len(args) < 2 || len(args) > 5 || strings.HasPrefix(args[1], "-") {
 			fmt.Fprintln(os.Stderr, "usage: compound system memory-graph <seed> [--max-nodes N] [--json]")
 			os.Exit(2)
 		}
