@@ -200,6 +200,33 @@ func cmdProduct(args []string) {
 		cmdProductReports(args[1:])
 		return
 	}
+	switch args[0] {
+	case "content-draft", "content-queue":
+		homePath, err := home.Resolve("")
+		die(err)
+		if args[0] == "content-draft" {
+			cmdProductContentDraft(homePath, args[1:])
+		} else {
+			cmdProductContentQueue(homePath, args[1:])
+		}
+		return
+	case "hypothesis-plan":
+		commandFlags{"--candidate ID", "--target PATH"}.require("product hypothesis-plan", args[1:])
+	case "hypothesis-approve":
+		commandFlags{"--expected-effect TEXT", "--resume-approval ID", "--metrics LIST", "--window SPAN", "--reviewed-by ACTOR"}.require("product hypothesis-approve", args[1:])
+	case "observation-verdict-plan":
+		commandFlags{"--verdict PATH", "--target PATH"}.require("product observation-verdict-plan", args[1:])
+	case "review-plan":
+		commandFlags{"--hypothesis ID", "--signal ID", "--target PATH"}.require("product review-plan", args[1:])
+	case "action-plan":
+		commandFlags{"--product ID", "--card ID", "--target PATH"}.require("product action-plan", args[1:])
+	case "action-work-plan":
+		commandFlags{"--reviewed PATH", "--actor ACTOR", "--json"}.require("product action-work-plan", args[1:])
+	case "source-issue-plan":
+		commandFlags{"--product ID", "--issue ID", "--target PATH"}.require("product source-issue-plan", args[1:])
+	case "outbound-dry-run-plan":
+		commandFlags{"--reviewed-receipt PATH", "--target PATH"}.require("product outbound-dry-run-plan", args[1:])
+	}
 	store, homePath := openMemStore()
 	switch args[0] {
 	case "authority":
@@ -421,10 +448,6 @@ func cmdProduct(args []string) {
 		for _, issueID := range report.IssueIDs {
 			fmt.Printf("- issue: %s\n", issueID)
 		}
-	case "content-draft":
-		cmdProductContentDraft(homePath, args[1:])
-	case "content-queue":
-		cmdProductContentQueue(homePath, args[1:])
 	case "hypothesis-plan":
 		candidateID := valueFlag(args[1:], "--candidate")
 		targetPath := valueFlag(args[1:], "--target")
@@ -983,6 +1006,7 @@ func cmdProductContentDraft(homePath string, args []string) {
 	switch args[0] {
 	case "record":
 		rest := args[1:]
+		commandFlags{"--product ID", "--platform NAME", "--text BODY", "--voice-pack REF", "--evidence REFS", "--ttl DURATION", "--expires TIME", "--generate ADAPTER", "--generate-prompt TEXT", "--generate-param KEY=VALUE", "--generate-alt TEXT"}.require("product content-draft record", rest)
 		productID := valueFlag(rest, "--product")
 		platform := valueFlag(rest, "--platform")
 		if strings.TrimSpace(productID) == "" || strings.TrimSpace(platform) == "" {
@@ -1025,6 +1049,7 @@ func cmdProductContentDraft(homePath string, args []string) {
 		printContentDraft("recorded", draft)
 	case "list":
 		rest := args[1:]
+		commandFlags{"--product ID", "--json"}.require("product content-draft list", rest)
 		drafts, err := product.ListContentDrafts(homePath, valueFlag(rest, "--product"))
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "product content-draft list:", err)
@@ -1142,6 +1167,7 @@ func cmdProductContentQueue(homePath string, args []string) {
 	switch args[0] {
 	case "plan":
 		rest := args[1:]
+		commandFlags{"--json"}.require("product content-queue plan", rest)
 		plan, err := product.BuildContentQueuePlan(homePath, time.Now())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "product content-queue plan:", err)
@@ -1169,6 +1195,7 @@ func cmdProductContentQueue(homePath string, args []string) {
 		fmt.Printf("- review_yaml: %s\n", paths.ReviewYAMLPath)
 	case "apply":
 		rest := args[1:]
+		commandFlags{"--review PATH", "--json"}.require("product content-queue apply", rest)
 		reviewPath := strings.TrimSpace(valueFlag(rest, "--review"))
 		if reviewPath == "" {
 			fmt.Fprintln(os.Stderr, "usage: compound product content-queue apply --review <review.yaml> [--json]")
