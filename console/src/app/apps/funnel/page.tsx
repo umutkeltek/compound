@@ -1,6 +1,7 @@
 import { FreshnessChip, HeaderStat, PageHeader } from "@/components/kit";
 import { DegradedGrowth, Panel } from "@/components/growth/GrowthKit";
 import { FoldedApps, FULL_FUNNEL_NEEDS_NEWER_DATA, FunnelCounts, FunnelLegend, LeakBoard, PortfolioFunnel, boardWindow, funnelAnswer } from "@/components/growth/Funnel";
+import { ChangeList, CountryBoard, DayTimeline, HealthStrip, SourceSplit } from "@/components/growth/FunnelLens";
 import { GROWTH_COMMAND, formatKpi, getGrowth, kpiPeriod } from "@/lib/growth";
 
 export const dynamic = "force-dynamic";
@@ -47,6 +48,12 @@ export default async function FunnelPage() {
         }
       />
 
+      {board.lens ? (
+        <Panel title="Did anything break this week?" subtitle="Each app's last 7 days against its 4 weeks before. A drop shows here the day Apple's numbers arrive.">
+          <HealthStrip lens={board.lens} apps={model.apps} />
+        </Panel>
+      ) : null}
+
       <Panel
         title="All apps, one funnel"
         subtitle={`Every app with data${window ? `, ${window}` : ""}. Hover a share to see the people behind it.`}
@@ -64,6 +71,27 @@ export default async function FunnelPage() {
           <FoldedApps board={board} apps={model.apps} />
         </div>
       </Panel>
+
+      {board.lens ? (
+        <>
+          <Panel title="Every day, every step" subtitle="All apps together: how many saw an app, downloaded it and paid, day by day, with every change marked where it happened.">
+            <DayTimeline daily={board.lens.daily} changes={board.lens.changes} apps={model.apps} showApp />
+          </Panel>
+
+          <Panel title="What each change did" subtitle="New versions and prices come from Apple's sales report; store-page, ads and in-app changes come from the change log agents keep. Newest first.">
+            <ChangeList changes={board.lens.changes} apps={model.apps} showApp />
+          </Panel>
+
+          <div className="grid grid-cols-1 gap-8 2xl:grid-cols-2">
+            <Panel title="Where do people come from?" subtitle={`Apple's own split of views and downloads${window ? `, ${window}` : ""}.`}>
+              {board.lens.sources ? <SourceSplit sources={board.lens.sources} /> : <p className="text-sm text-muted">Apple has not split views by where they came from yet.</p>}
+            </Panel>
+            <Panel title="Which countries download and pay?" subtitle={`New downloads and payments by country${window ? `, ${window}` : ""}.`}>
+              {board.lens.countries ? <CountryBoard countries={board.lens.countries} /> : <p className="text-sm text-muted">No country numbers yet.</p>}
+            </Panel>
+          </div>
+        </>
+      ) : null}
 
       <p className="text-xs text-faint">
         &quot;Your apps&apos; middle&quot; is the middle value across your apps with enough store views. &quot;Worth fixing&quot; assumes the leaking step reaches that middle, or its own rate from the 30 days before, and every later step stays the same. Proceeds are estimates in US dollars.

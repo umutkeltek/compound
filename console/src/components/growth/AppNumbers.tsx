@@ -2,6 +2,7 @@ import Link from "next/link";
 
 import { DivergingBars, Legend, LineChart } from "@/components/charts/Charts";
 import { KpiTile, Panel } from "@/components/growth/GrowthKit";
+import { AppLens, HealthStrip } from "@/components/growth/FunnelLens";
 import { AdsSalesCard, AppFunnelNote, BiggestDropCard, NeedsNewerData, StepByStep, VolumeCard, appFunnelState, appFunnelSubtitle, boardWindow } from "@/components/growth/Funnel";
 import { entryFor, type FunnelBoard } from "@/lib/funnel";
 import { adsHref } from "@/lib/links";
@@ -86,11 +87,13 @@ export function AppFunnel({ app, board }: { app: GrowthApp; board: FunnelBoard |
         <h3 id="app-funnel-title" className="text-md font-semibold tracking-tight text-ink">{app.name}, step by step</h3>
         <p className="mt-0.5 max-w-3xl text-sm text-muted">{appFunnelSubtitle(app, board)}</p>
       </div>
+      {app.funnelLens ? <HealthStrip lens={app.funnelLens} apps={[app]} appScope /> : null}
       <div className="flex min-w-0 flex-col gap-3 rounded-2xl border border-hair bg-panel p-5">
         {entry ? null : <AppFunnelNote app={app} board={board} />}
         <StepByStep steps={app.funnel} entry={entry} name={app.name} />
       </div>
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-3">{side}</div>
+      {app.funnelLens ? <AppLens app={app} lens={app.funnelLens} /> : null}
     </section>
   );
 }

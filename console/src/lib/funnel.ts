@@ -1,4 +1,5 @@
 import type { FunnelStep } from "@/lib/growth";
+import { mapFunnelLens, type FunnelLens } from "@/lib/funnel-lens";
 
 export type FunnelTone = "good" | "bad" | "neutral";
 
@@ -37,6 +38,7 @@ export type FunnelBoard = {
   all: FunnelBoardEntry | null;
   tooFew: string[];
   freeByDesign: string[];
+  lens: FunnelLens | null;
 };
 
 type Raw = Record<string, unknown>;
@@ -94,6 +96,7 @@ export function mapFunnelBoard(v: unknown): FunnelBoard | null {
     all: o.all && typeof o.all === "object" ? mapEntry(o.all) : null,
     tooFew: list(o.too_few).map(str).filter(Boolean),
     freeByDesign: list(o.free_by_design).map(str).filter(Boolean),
+    lens: mapFunnelLens(o.lens),
   };
 }
 

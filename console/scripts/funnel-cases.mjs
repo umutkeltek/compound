@@ -17,6 +17,8 @@ import {
   weekly,
 } from "../src/components/growth/Funnel.tsx";
 import { AppNumbers } from "../src/components/growth/AppNumbers.tsx";
+import { ChangeList, CountryBoard, DayTimeline, HealthStrip, SourceSplit } from "../src/components/growth/FunnelLens.tsx";
+import { mapFunnelLens } from "../src/lib/funnel-lens.ts";
 import { FunnelFlow, appFlowColumns } from "../src/components/growth/FunnelFlow.tsx";
 
 const text = (html) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;|&apos;/g, "'").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/\s+/g, " ").trim();
@@ -272,6 +274,79 @@ console.log("funnel cases ok: without funnel_board the page keeps today's funnel
 }
 
 console.log("funnel cases ok: a monthly plan's first payments share the Paid column; trials and renewals sit under it");
+
+{
+  const days = [];
+  for (let i = 0; i < 120; i++) {
+    const d = new Date(Date.UTC(2029, 10, 14) + i * 86_400_000).toISOString().slice(0, 10);
+    days.push({ date: d, impressions: 300 + (i % 7) * 20, page_views: 25, downloads: i > 112 ? 1 : 14 + (i % 5), paid: i % 3 === 0 ? 2 : 1 });
+  }
+  const span = (start, end, d, events) => ({ start, end, days: d, events, per_day: events / d });
+  const raw = {
+    window_start: "2030-02-12", window_end: "2030-03-13",
+    sources: { days_reported: 30, rows: [{ id: "search", impressions: 9000, gets: 300, downloads: 270 }, { id: "other", impressions: 3000, gets: 200, downloads: 180 }] },
+    countries: {
+      rows: ["US", "DE", "GB", "CA", "FR", "JP", "BR", "IT", "ES", "NL"].map((c, i) => ({ country: c, downloads: 200 - i * 18, paid: Math.max(0, 20 - i * 2), proceeds_usd: Math.max(0, 400 - i * 40) })),
+      total: { downloads: 1190, paid: 110, proceeds_usd: 2200 },
+    },
+    changes: [
+      { product_id: "product:pocket-log", date: "2030-03-08", kind: "store_page", label: "New screenshots", detail: "", source: "change_log", metric: "downloads", settle_days: 2, window_days: 14, before: span("2030-02-22", "2030-03-07", 14, 200), after: span("2030-03-10", "2030-03-13", 4, 30), paid_per_100_before: null, paid_per_100_after: null, p_value: null, verdict: "too_early", ready_on: "2030-03-16", overlaps: [], sentence: "New screenshots (Mar 8): only 4 days after so far." },
+      { product_id: "product:pocket-log", date: "2030-03-01", kind: "version", label: "2.4.0", detail: "", source: "sales_report", metric: "paid", settle_days: 2, window_days: 14, before: span("2030-02-15", "2030-02-28", 14, 30), after: span("2030-03-03", "2030-03-13", 11, 35), paid_per_100_before: 8.1, paid_per_100_after: 10.2, p_value: 0.03, verdict: "up", ready_on: "", overlaps: [], sentence: "Version 2.4.0 (Mar 1): 3.2 paid a day in the 11 days after, 2.1 in the 14 days before." },
+      { product_id: "product:quiet-lamp", date: "2030-02-20", kind: "price", label: "$24.99", detail: "from $19.99", source: "sales_report", metric: "paid", settle_days: 0, window_days: 14, before: span("2030-02-06", "2030-02-19", 14, 6), after: span("2030-02-20", "2030-03-05", 14, 5), paid_per_100_before: 9, paid_per_100_after: 7, p_value: 1, verdict: "confounded", ready_on: "", overlaps: ["1.2.0"], sentence: "Price $24.99 (Feb 20): mixed with version 1.2.0." },
+      { product_id: "product:quiet-lamp", date: "2030-02-18", kind: "weird", label: "x", verdict: "nonsense" },
+      { product_id: "product:quiet-lamp", date: "2029-09-01", kind: "store_card", label: "Old icon", verdict: "no_detectable_change", sentence: "Old icon (Sep 1): no clear change." },
+    ],
+    alerts: [{ product_id: "product:pocket-log", kind: "downloads_fell", severity: "high", date: "2030-03-13", observed: 9, expected: 42.5, p_value: 0.0001, sentence: "Downloads fell: 9 in the 7 days to Mar 13, against about 43 expected from the 4 weeks before." }],
+    checks: [{ id: "downloads", ran: true }, { id: "paid", ran: true }, { id: "refunds", ran: true }, { id: "views", ran: false, why_not: "fewer than 21 days of history" }, { id: "stopped", ran: true }],
+    daily: days,
+  };
+  const lens = mapFunnelLens(raw);
+  assert.equal(mapFunnelLens(null), null, "no lens stays null");
+  assert.equal(lens.changes.length, 5);
+  assert.equal(lens.changes[3].verdict, "too_few_events", "an unknown verdict never reads as a result");
+  assert.equal(lens.sources.rows[1].downloads, 180);
+  assert.equal(mapFunnelLens({ countries: { rows: [{ country: "US" }] } }).countries.rows[0].paid, null, "a missing count stays unknown, never zero");
+
+  const alerts = seeAll(renderToStaticMarkup(createElement(HealthStrip, { lens, apps: withBoard.apps })));
+  for (const want of ["Pocket Log", "Downloads fell", "needs a look today", "9 in the 7 days to Mar 13", "about 43"]) assert.ok(alerts.includes(want), `the alert shows ${want}: ${alerts}`);
+  const clear = seeAll(renderToStaticMarkup(createElement(HealthStrip, { lens: { ...lens, alerts: [] }, apps: withBoard.apps })));
+  assert.ok(clear.includes("Nothing broke in the 7 days to Mar 13."), clear);
+  assert.ok(clear.includes("Checked downloads, payments, refunds and downloads stopping against the 4 weeks before"), clear);
+  assert.ok(clear.includes("Not checked yet: store views (fewer than 21 days of history)."), "a check that did not run says so; nothing claims a clean bill it did not check");
+  const unchecked = seeAll(renderToStaticMarkup(createElement(HealthStrip, { lens: { ...lens, alerts: [], checks: lens.checks.map((c) => ({ ...c, ran: false })) }, apps: withBoard.apps, appScope: true })));
+  assert.ok(unchecked.includes("Too little history to check this app") && !unchecked.includes("Nothing broke"), unchecked);
+
+  const timelineHtml = renderToStaticMarkup(createElement(DayTimeline, { daily: lens.daily, changes: lens.changes, apps: withBoard.apps, showApp: true }));
+  const timeline = seeAll(timelineHtml);
+  for (const want of ["Saw it", "Downloaded", "Paid", "New versions", "1 in these days", "New screenshots", "Dec", "Jan", "Feb", "Mar"]) assert.ok(timeline.includes(want), `the timeline shows ${want}`);
+  assert.ok(timelineHtml.includes("data-version-ticks") && timelineHtml.includes("Pocket Log version 2.4.0, Mar 1: Up"), "a release is a tick that names itself");
+  assert.equal((timelineHtml.match(/border-l border-dashed/g) ?? []).length, 9, "each of the three non-release changes draws a dashed line through all three steps; the release does not");
+  assert.ok(timeline.includes("$24.99") && !timeline.includes("Old icon"), "a change inside the days is drawn; one dated before them is not");
+
+  const changes = seeAll(renderToStaticMarkup(createElement(ChangeList, { changes: lens.changes, apps: withBoard.apps, showApp: true })));
+  for (const want of ["Mar 1", "New version", "2.4.0", "Up", "14 days before", "11 days after", "paid a day", "paid per 100 downloads 8.1 → 10", "Too early, readable Mar 16", "Mixed with 1.2.0", "Price", "from $19.99", "Too few to tell"]) {
+    assert.ok(changes.includes(want), `the change list shows ${want}: ${changes}`);
+  }
+  assert.ok(changes.startsWith("5 changes in these days: 1 went up, 1 made no clear change, 1 overlapped another change, 1 is too recent and 1 had too few people to tell."), changes);
+  const v = (date, label, verdict) => ({ ...raw.changes[1], date, label, verdict, overlaps: [] });
+  const bunch = mapFunnelLens({ changes: [v("2030-03-09", "2.4.3", "too_early"), v("2030-03-06", "2.4.2", "confounded"), raw.changes[0], v("2030-03-03", "2.4.1", "confounded"), v("2030-03-01", "2.4.0", "confounded")] }).changes;
+  const bunchHtml = renderToStaticMarkup(createElement(ChangeList, { changes: bunch, apps: withBoard.apps, showApp: true }));
+  const bunchWords = seeAll(bunchHtml);
+  assert.equal((bunchHtml.match(/data-version-run/g) ?? []).length, 1, "close releases of one app fold into one row");
+  for (const want of ["Mar 1 – Mar 9", "4 versions", "2.4.0 to 2.4.3", "Too close together", "1 is also too recent", "leave 2 weeks before the next one", "New screenshots"]) assert.ok(bunchWords.includes(want), `the folded row shows ${want}: ${bunchWords}`);
+  assert.ok(bunchWords.indexOf("4 versions") < bunchWords.indexOf("New screenshots"), "the folded row sits where its newest release was");
+  const noChanges = seeAll(renderToStaticMarkup(createElement(ChangeList, { changes: [], apps: withBoard.apps })));
+  assert.ok(noChanges.includes("No changes in these days."), noChanges);
+
+  const split = seeAll(renderToStaticMarkup(createElement(SourceSplit, { sources: lens.sources, adsInstalls: 126 })));
+  for (const want of ["App Store search", "Everywhere else", "9,000 · 75%", "3.0% downloaded", "6.0% downloaded", "60% of downloads", "Apple Ads reported 126 installs"]) assert.ok(split.includes(want), `the source split shows ${want}: ${split}`);
+
+  const countries = seeAll(renderToStaticMarkup(createElement(CountryBoard, { countries: lens.countries })));
+  for (const want of ["United States", "Germany", "Japan", "2 other countries", "All countries: 1,190 new downloads, 110 paid, $2,200 proceeds", "per 100"]) assert.ok(countries.includes(want), `the country board shows ${want}: ${countries}`);
+  assert.ok(!countries.includes("Netherlands"), "countries past the limit fold into one row");
+}
+
+console.log("funnel cases ok: alerts, the daily timeline, what each change did, where people come from and countries");
 
 {
   const all = visible.join(" \n ");

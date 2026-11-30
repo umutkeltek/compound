@@ -1,6 +1,7 @@
 import { consoleReadArgv } from "@/lib/console-read-argv";
 import { runProjection, type ProjectionStatus } from "@/lib/compound";
 import { mapFunnelBoard, type FunnelBoard } from "@/lib/funnel";
+import { mapFunnelLens, type FunnelLens } from "@/lib/funnel-lens";
 
 /*
  * App growth intelligence — read model for `compound product growth --json`
@@ -165,6 +166,7 @@ export type GrowthApp = {
   kpis: Partial<Record<KpiKey, Kpi>>;
   series: Partial<Record<SeriesKey, SeriesPoint[]>>;
   funnel: FunnelStep[];
+  funnelLens: FunnelLens | null;
   profile: GrowthProfile;
   audit: AuditRow[];
   coverage: Coverage;
@@ -363,6 +365,7 @@ function mapApp(v: unknown): GrowthApp {
         daysReported: n(r.days_reported),
       };
     }),
+    funnelLens: mapFunnelLens(o.funnel_lens),
     profile: mapProfile(o.profile),
     audit: list(o.audit).map(mapAudit),
     coverage: {
