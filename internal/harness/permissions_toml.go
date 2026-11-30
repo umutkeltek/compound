@@ -575,6 +575,9 @@ func applyOwnedTOMLKeys(before []byte, owned []ownedTOMLKey) ([]byte, error) {
 			continue
 		}
 		if headerIdx, ok := structure.firstHeaderLine[k.Table]; ok {
+			if headerIdx == len(lines)-1 {
+				lines = ensureTrailingTOMLNewline(lines, terminator)
+			}
 			lines = insertTOMLLine(lines, headerIdx+1, k.Key+" = "+value+terminator)
 			continue
 		}
