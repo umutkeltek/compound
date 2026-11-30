@@ -12,6 +12,10 @@ import (
 
 // `compound harness readiness --harness <h> [--workspace DIR] [--work ID] [--json]` — read-only readiness face. Rendering lives in internal/readiness.Render.
 func runHarnessReadiness(args []string, stdout, stderr io.Writer) int {
+	if err := (commandFlags{"--harness NAME", "--workspace DIR", "--work ID", "--json"}).validate("harness readiness", args); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
 	harnessName := strings.TrimSpace(valueFlag(args, "--harness"))
 	if harnessName == "" {
 		fmt.Fprintln(stderr, "usage: compound harness readiness --harness <name> [--workspace DIR] [--work ID] [--json]")

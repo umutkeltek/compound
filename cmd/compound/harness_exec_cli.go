@@ -21,6 +21,7 @@ import (
 // the operator can see BOTH "what can this harness do" and "how do I
 // drive it" without consulting two different surfaces.
 func cmdHarnessExecutors(args []string) {
+	commandFlags{"--json"}.require("harness executors", args)
 	homePath, err := home.Resolve("")
 	die(err)
 	store := runattempt.Open(homePath)
@@ -60,6 +61,11 @@ func cmdHarnessExecutors(args []string) {
 // on subprocess exit, and returns the RunAttempt id. Exit code 0 on
 // succeeded, non-zero on failed/timeout.
 func cmdHarnessRun(args []string) {
+	var restArgs []string
+	if idx := indexOf(args, "--"); idx >= 0 {
+		args, restArgs = args[:idx], args[idx+1:]
+	}
+	commandFlags{"--work ID", "--harness NAME", "--prompt TEXT", "--workspace DIR", "--permission-mode MODE", "--by ACTOR", "--actor ACTOR", "--json"}.require("harness run", args)
 	homePath, err := home.Resolve("")
 	die(err)
 	workID := valueFlag(args, "--work")
@@ -97,10 +103,6 @@ func cmdHarnessRun(args []string) {
 	// Parse the rest-arg. Everything after `--` is the command + args.
 	// If no `--`, the command is empty and the harness adapter must take
 	// a prompt via --prompt.
-	var restArgs []string
-	if idx := indexOf(args, "--"); idx >= 0 {
-		restArgs = args[idx+1:]
-	}
 	var command string
 	var commandArgs []string
 	if len(restArgs) > 0 {

@@ -1347,6 +1347,7 @@ func cmdHarness(args []string) {
 	}
 	reg := harness.DefaultRegistry()
 	if target == "permission-mode" {
+		commandFlags{"--harness NAME", "--json"}.require("harness permission-mode", args[1:])
 		harnessName := valueFlag(args[1:], "--harness")
 		if harnessName == "" {
 			fmt.Fprintln(os.Stderr, "usage: compound harness permission-mode --harness <name> [--json]")
@@ -1382,6 +1383,11 @@ func cmdHarness(args []string) {
 			}
 			return
 		}
+		flags := commandFlags{"--harness NAME", "--json"}
+		if target == "drift" {
+			flags = append(flags, "--emit-divergence")
+		}
+		flags.require("harness "+target, args[1:])
 		harnessName := valueFlag(args[1:], "--harness")
 		if harnessName == "" {
 			fmt.Fprintf(os.Stderr, "usage: compound harness %s --harness <name> [--json] [--apply --work <work_id>]\n", target)
@@ -1454,6 +1460,7 @@ func cmdHarness(args []string) {
 		return
 	}
 	if target == "instruction-pack" {
+		commandFlags{"--harness NAME", "--preset NAME", "--context-pack ID", "--drift", "--emit-divergence", "--json"}.require("harness instruction-pack", args[1:])
 		harnessName := valueFlag(args[1:], "--harness")
 		if harnessName == "" {
 			fmt.Fprintln(os.Stderr, "usage: compound harness instruction-pack --harness <name> [--preset <name>] [--context-pack <id>] [--json] [--drift [--emit-divergence]]")
@@ -1552,6 +1559,7 @@ func cmdHarness(args []string) {
 		return
 	}
 	if target == "observe" {
+		commandFlags{"--os-entrypoints PATH"}.require("harness observe", args[1:])
 		if len(args) > 3 {
 			fmt.Fprintln(os.Stderr, "usage: compound harness observe [harness-registry.yaml|--os-entrypoints file]")
 			os.Exit(2)
@@ -1602,15 +1610,23 @@ func cmdHarness(args []string) {
 		}
 	}
 	if target == "list" {
+		commandFlags{}.require("harness list", args[min(1, len(args)):])
 		for _, n := range reg.Names() {
 			h, _ := reg.Get(n)
 			print1(h)
 		}
 		return
 	}
+	switch target {
+	case "skill-adapter":
+		commandFlags{"--skill NAME", "--harness NAME", "--apply", "--json"}.require("harness skill-adapter", args[1:])
+	case "browser-profiles":
+		commandFlags{"--home PATH", "--json"}.require("harness browser-profiles", args[1:])
+	}
 	if harness.RunBrowserOwnerSubcommand(target, args[1:]) {
 		return
 	}
+	commandFlags{}.require("harness", args)
 	h, ok := reg.Get(target)
 	if !ok {
 		fmt.Printf("(unknown harness %q — falling back to generic)\n", target)

@@ -47,6 +47,10 @@ var recordReservedHarnessPermissionOutcome = func(store *work.Store, workID stri
 }
 
 func runHarnessGenerateApply(args []string, stdout, stderr io.Writer, now time.Time) int {
+	if err := (commandFlags{"--harness NAME", "--work ID", "--actor ACTOR", "--apply", "--json"}).validate("harness generate", args); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
 	harnessName := strings.TrimSpace(flagValue(args, "--harness"))
 	workID := strings.TrimSpace(flagValue(args, "--work"))
 	actor := strings.TrimSpace(flagValue(args, "--actor"))
