@@ -147,6 +147,9 @@ func growthLensRunSentence(run GrowthLensRun, also []string) string {
 	nums := fmt.Sprintf("%s: %.1f %s a day in %s, %.1f in the %s before the first one.", head, run.After.PerDay, noun, after, run.Before.PerDay, growthDays(run.Before.Days))
 	switch run.Verdict {
 	case growthLensTooFew:
+		if run.Before.Days < growthLensMinAfterDays {
+			return fmt.Sprintf("%s Only %s with numbers before the first one, too few to compare.%s", nums, growthDays(run.Before.Days), tail)
+		}
 		return fmt.Sprintf("%s Too few %s to tell.%s", nums, many, tail)
 	case growthLensUp:
 		return nums + " Clearly up." + tail

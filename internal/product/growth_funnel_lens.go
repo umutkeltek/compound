@@ -666,7 +666,7 @@ func growthLensJudge(beforeSpan, afterSpan GrowthLensSpan) (*float64, string) {
 	if afterSpan.Days < growthLensMinAfterDays {
 		return nil, growthLensTooEarly
 	}
-	if before+after < growthLensMinEvents {
+	if beforeSpan.Days < growthLensMinAfterDays || before+after < growthLensMinEvents {
 		return nil, growthLensTooFew
 	}
 	p := 1.0
@@ -713,6 +713,9 @@ func growthLensChangeSentence(ch GrowthLensChange) string {
 		}
 		return fmt.Sprintf("%s Other changes came in the same weeks (%s), so this one cannot be read on its own.", nums, strings.Join(ch.Overlaps, ", "))
 	case growthLensTooFew:
+		if ch.Before.Days < growthLensMinAfterDays {
+			return fmt.Sprintf("%s Only %s with numbers before it, too few to compare.", nums, growthDays(ch.Before.Days))
+		}
 		return fmt.Sprintf("%s Too few %s to tell.", nums, many)
 	case growthLensUp:
 		return nums + " Clearly up."

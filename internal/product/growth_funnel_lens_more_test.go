@@ -306,3 +306,23 @@ func TestGrowthFunnelLensAdsAndRatings(t *testing.T) {
 		t.Fatal("lists must be [] and a missing ratings null")
 	}
 }
+
+func TestGrowthLensNeedsSevenDaysBefore(t *testing.T) {
+	short := GrowthLensSpan{Start: "2026-11-03", End: "2026-11-05", Days: 3, Events: 60}
+	after := GrowthLensSpan{Start: "2026-11-08", End: "2026-12-05", Days: 28, Events: 30}
+	if p, v := growthLensJudge(short, after); v != growthLensTooFew || p != nil {
+		t.Fatalf("3 days before a change judged %q (p %v), want too few: a launch spike is not a baseline", v, p)
+	}
+	week := GrowthLensSpan{Start: "2026-10-29", End: "2026-11-04", Days: 7, Events: 60}
+	if _, v := growthLensJudge(week, after); v != growthLensDown {
+		t.Fatalf("7 days before with a clear drop judged %q, want down", v)
+	}
+	ch := GrowthLensChange{Kind: "version", Label: "1.0.2", Date: "2026-11-06", Metric: "paid", WindowDays: 14, Before: short, After: after, Verdict: growthLensTooFew}
+	if s := growthLensChangeSentence(ch); !strings.Contains(s, "Only 3 days with numbers before it, too few to compare.") {
+		t.Fatalf("sentence %q does not say why", s)
+	}
+	run := GrowthLensRun{Versions: 3, FirstDate: "2026-11-06", LastDate: "2026-11-12", Metric: "paid", WindowDays: 28, Before: short, After: after, Verdict: growthLensTooFew}
+	if s := growthLensRunSentence(run, nil); !strings.Contains(s, "Only 3 days with numbers before the first one, too few to compare.") {
+		t.Fatalf("run sentence %q does not say why", s)
+	}
+}
