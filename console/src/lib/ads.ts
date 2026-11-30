@@ -70,7 +70,7 @@ export type AdsPlatformView = {
   nextMove: { text: string; command: string };
 };
 
-export type AdsPlatformShare = { platform: string; label: string; spend: number; share: number };
+export type AdsPlatformShare = { platform: string; label: string; spend: number | null; share: number };
 
 export type AdsProductView = {
   productId: string;
@@ -343,7 +343,12 @@ function mapAdsProjectionRaw(j: Json | null): AdsProjection | null {
         previous: mapTotals(x.previous),
         byPlatform: arr(x.by_platform).map((s) => {
           const y = rec(s);
-          return { platform: str(y.platform), label: str(y.label) || str(y.platform), spend: num(y.spend), share: num(y.share) };
+          return {
+            platform: str(y.platform),
+            label: str(y.label) || str(y.platform),
+            spend: typeof y.spend === "number" && Number.isFinite(y.spend) ? y.spend : null,
+            share: num(y.share),
+          };
         }),
         daily: mapDaily(x.daily),
       };

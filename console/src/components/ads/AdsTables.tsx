@@ -77,10 +77,10 @@ export function AdsProductTable({ products, windowDays }: { products: AdsProduct
                       <span
                         key={s.platform}
                         className="inline-flex items-center gap-1 rounded-pill border border-hair bg-soft px-2 py-0.5 text-2xs font-semibold text-muted"
-                        title={comparableSpend(p.totals) ? `${formatMoney(s.spend, p.totals.currency)} on ${s.label}` : "Spend share unavailable across mixed or unknown currencies"}
+                        title={s.spend === null ? "Mixed currencies" : comparableSpend(p.totals) ? `${formatMoney(s.spend, p.totals.currency)} on ${s.label}` : "Spend share unavailable across mixed or unknown currencies"}
                       >
                         {s.label}
-                        {comparableSpend(p.totals) ? <span className="mono tabular-nums text-faint">{Math.round(s.share * 100)}%</span> : null}
+                        {s.spend !== null && comparableSpend(p.totals) ? <span className="mono tabular-nums text-faint">{Math.round(s.share * 100)}%</span> : null}
                       </span>
                     ))}
                   </div>

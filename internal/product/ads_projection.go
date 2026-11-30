@@ -147,10 +147,10 @@ type AdsPlatformView struct {
 }
 
 type AdsPlatformShare struct {
-	Platform string  `json:"platform"`
-	Label    string  `json:"label"`
-	Spend    float64 `json:"spend"`
-	Share    float64 `json:"share"`
+	Platform string   `json:"platform"`
+	Label    string   `json:"label"`
+	Spend    *float64 `json:"spend,omitempty"`
+	Share    float64  `json:"share"`
 }
 
 type AdsProductView struct {
@@ -407,11 +407,11 @@ func LoadAdsProjection(homePath string, opts AdsProjectionOptions) (AdsProjectio
 	for _, productID := range adsSortedKeys(adsProductSet(productRows)) {
 		prs := productRows[productID]
 		var w, prev []AdRow
-		byPlatform := map[string]float64{}
+		byPlatform := map[string][]AdRow{}
 		for _, r := range prs {
 			if inWindow(r.Date) {
 				w = append(w, r)
-				byPlatform[r.Platform] += r.Spend
+				byPlatform[r.Platform] = append(byPlatform[r.Platform], r)
 			} else if inPrevious(r.Date) {
 				prev = append(prev, r)
 			}
@@ -424,15 +424,19 @@ func LoadAdsProjection(homePath string, opts AdsProjectionOptions) (AdsProjectio
 			ByPlatform: []AdsPlatformShare{},
 		}
 		for _, p := range adPlatforms {
-			spend, ok := byPlatform[p.ID]
+			platformRows, ok := byPlatform[p.ID]
 			if !ok {
 				continue
 			}
-			share := 0.0
-			if view.Totals.Spend > 0 && !view.Totals.MixedCurrency {
-				share = spend / view.Totals.Spend
+			share := AdsPlatformShare{Platform: p.ID, Label: p.Label}
+			totals := adsTotals(platformRows)
+			if !totals.MixedCurrency {
+				share.Spend = &totals.Spend
+				if view.Totals.Spend > 0 && !view.Totals.MixedCurrency {
+					share.Share = totals.Spend / view.Totals.Spend
+				}
 			}
-			view.ByPlatform = append(view.ByPlatform, AdsPlatformShare{Platform: p.ID, Label: p.Label, Spend: spend, Share: share})
+			view.ByPlatform = append(view.ByPlatform, share)
 		}
 		proj.Products = append(proj.Products, view)
 	}

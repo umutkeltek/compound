@@ -258,7 +258,9 @@ func pdlaw2CheckProjection(c *pdlawCase, rows []AdRow) {
 			}
 		}
 		for _, share := range v.ByPlatform {
-			byPlatform += share.Spend
+			if share.Spend != nil {
+				byPlatform += *share.Spend
+			}
 		}
 		if !v.Totals.MixedCurrency && v.Totals.RowsUnknownCurrency == 0 && byPlatform != v.Totals.Spend {
 			c.fatalf("rows %s: product %s platform shares add to %v; its total is %v", pdlawJSON(t, rows), v.ProductID, byPlatform, v.Totals.Spend)
