@@ -42,6 +42,13 @@ func TestLaw_FoldedPosition_PreservesSlotStanceAndDispute(t *testing.T) {
 				ID: slot, Entity: entity, Topic: "retention", Predicate: "posture",
 				ActiveObject: stance, Status: status, ActiveClaimID: claim.ID,
 			}
+			chain := 1
+			if links := (trial + i) % 4; links > 0 {
+				for link := range links {
+					position.ClaimChain = append(position.ClaimChain, fmt.Sprintf("claim_fixture_%d_%d", i, link))
+				}
+				chain = links
+			}
 			active := activePositionFromFold(position, claim)
 			id := slot
 			if slot == "" {
@@ -50,11 +57,11 @@ func TestLaw_FoldedPosition_PreservesSlotStanceAndDispute(t *testing.T) {
 			ref := "position://" + id
 			disputed := i != 0
 			if active.Ref != ref || active.Stance != stance || active.Contested != disputed ||
-				active.ChainLength != 1 || active.SinceSeq != claim.Seq {
+				active.ChainLength != chain || active.SinceSeq != claim.Seq {
 				c.fail("trial %d: folded %s (%d bytes, contested=%t) became %+v", trial, ref, n, disputed, active)
 			}
 			head := id + " [predicate=posture, claim_type=" + claimType + "] → "
-			tail := fmt.Sprintf(" (since-seq %d, chain-length 1)", claim.Seq)
+			tail := fmt.Sprintf(" (since-seq %d, chain-length %d)", claim.Seq, chain)
 			if disputed {
 				tail += " [contested]"
 			}
