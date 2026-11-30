@@ -4463,7 +4463,8 @@ func cmdHome(args []string) {
 			os.Exit(code)
 		}
 	case "route-swap-repair":
-		os.Exit(mem.RouteEvidenceSwapRepairCLI(resolve(), args, os.Stdout, os.Stderr))
+		index := slices.Index(args, sub)
+		os.Exit(mem.RouteEvidenceSwapRepairCLI(resolve(), slices.Delete(args, index, index+1), os.Stdout, os.Stderr))
 	default:
 		fmt.Fprintln(os.Stderr, "usage: compound home <init|doctor|where|backup|export|verify|restore|archive-history|restore-history|compact|private-custody|route-swap-repair> [--home <path>] [--local|--global]; archive-history --kind work|lease|review|comparison|create-plan|memory-candidate [--path rel] [--max-files N] [--dry-run]")
 		os.Exit(2)

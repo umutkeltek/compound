@@ -21,4 +21,8 @@ func TestHomeRouteSwapRepair_TheSubcommandIsNotAFlag(t *testing.T) {
 	if code == 2 || strings.Contains(out, "unknown flag route-swap-repair") {
 		t.Fatalf("a correct dry-run call was refused: exit=%d first=%q", code, rlawFirstLine(out))
 	}
+	code, out = writeFlagCLI(c, scratch, userHome, fallback, []string{"home", "--global", "route-swap-repair", "--dry-run", "--zz-unknown-flag"})
+	if line := rlawFirstLine(out); code != 2 || line != "error: unknown flag --zz-unknown-flag" {
+		t.Fatalf("the repair handler did not refuse the unknown flag: exit=%d first=%q", code, line)
+	}
 }
