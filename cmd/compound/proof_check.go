@@ -72,13 +72,11 @@ func cmdProofCheck(args []string) {
 		fmt.Println("                never runs gates and exits 2 because fresh source-bound v0.3 battery is required")
 		return
 	}
-	if !hasFlag(args, "--dry-run") && !hasFlag(args, "--timings") {
-		if err := proofCheckTempFolderRefusal(); err != nil {
+	if work.IsGovernedPresubmitArgs(args) {
+		if err := proofCheckNativePresubmitTempFolderRefusal(args); err != nil {
 			fmt.Fprintln(os.Stderr, "proof-check:", err)
 			os.Exit(2)
 		}
-	}
-	if work.IsGovernedPresubmitArgs(args) {
 		cmdProofCheckNativePresubmit(args)
 		return
 	}
@@ -259,6 +257,10 @@ func cmdProofCheck(args []string) {
 			fmt.Fprintln(os.Stderr, "proof-check:", err)
 			os.Exit(2)
 		}
+		if err := proofCheckTempFolderRefusalFor(plan.Steps); err != nil {
+			fmt.Fprintln(os.Stderr, "proof-check:", err)
+			os.Exit(2)
+		}
 		homePath, err := home.Resolve("")
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "proof-check:", err)
@@ -432,6 +434,27 @@ func proofCheckLegacyRecoveryModeError(args []string) error {
 		hasFlag(args, "--ci") ||
 		hasFlag(args, "--ci-console") {
 		return fmt.Errorf("--recover-legacy-retained cannot be combined with any proof runner mode")
+	}
+	return nil
+}
+
+func proofCheckNativePresubmitTempFolderRefusal(args []string) error {
+	request, err := work.ParsePresubmitExecutionRequest(args)
+	if err != nil {
+		return nil
+	}
+	steps, _, err := work.ProofCheckPresubmitSteps(context.Background(), request.Repo, request.BaseRef)
+	if err != nil {
+		return nil
+	}
+	return proofCheckTempFolderRefusalFor(steps)
+}
+
+func proofCheckTempFolderRefusalFor(steps []proofCheckStep) error {
+	for _, step := range steps {
+		if strings.HasPrefix(step.Name, "go-test") || step.Name == "credential-password-alignment-native" {
+			return proofCheckTempFolderRefusal()
+		}
 	}
 	return nil
 }
@@ -1069,6 +1092,9 @@ func runProofCheckWithRangeContext(
 		steps = ciPortableSteps(steps)
 	}
 	if !dryRun {
+		if err := proofCheckTempFolderRefusalFor(steps); err != nil {
+			return proofCheckReport{}, err
+		}
 		if err := work.ValidateConsoleProofPrerequisites(repo, steps); err != nil {
 			return proofCheckReport{}, err
 		}

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"compound/internal/authority/gitrepository"
 	"compound/internal/work"
 )
 
@@ -31,13 +32,21 @@ func TestProofCheckTempAdmissionChild(t *testing.T) {
 	cmdProofCheck(strings.Split(os.Getenv(proofCheckTempAdmissionChildEnv+"_ARGS"), "\x1f"))
 }
 
-func proofCheckTempAdmissionModes(repo, out string) map[string][]string {
-	base := strings.Repeat("a", 40)
+func proofCheckTempAdmissionModes(repo, base, out string) map[string][]string {
 	return map[string][]string{
 		"presubmit": {"--presubmit", "--repo", repo, "--base", base, "--work", "work_synthetic_missing", "--actor", "synthetic-owner", "--execution-timeout", "1m", "--out", out},
 		"full":      {"--repo", repo, "--base", base, "--work", "work_synthetic_missing", "--actor", "synthetic-owner", "--out", out},
 		"ci":        {"--ci", "--repo", repo, "--out", out},
+		"dev":       {"--dev", "--repo", repo, "--base", base, "--out", out},
 	}
+}
+
+func proofCheckTempAdmissionGoRepo(t *testing.T) (string, string) {
+	t.Helper()
+	repo, base := newProofCheckPresubmitRepo(t)
+	proofCheckDevelopmentWriteFile(t, filepath.Join(repo, "internal/landlease/lease.go"), "package landlease\n\nconst TTL = 1\n")
+	proofCheckPresubmitCommit(t, repo, "go change")
+	return repo, base
 }
 
 func proofCheckTempAdmissionHome(t *testing.T) string {
@@ -124,8 +133,8 @@ func proofCheckTempAdmissionRunChild(t *testing.T, homePath string, temp *string
 
 func proofCheckTempAdmissionRequireRefusal(t *testing.T, temp *string, component string) {
 	t.Helper()
-	repo := t.TempDir()
-	for mode, args := range proofCheckTempAdmissionModes(repo, filepath.Join(t.TempDir(), "report.json")) {
+	repo, base := proofCheckTempAdmissionGoRepo(t)
+	for mode, args := range proofCheckTempAdmissionModes(repo, base, filepath.Join(t.TempDir(), "report.json")) {
 		t.Run(mode, func(t *testing.T) {
 			homePath := proofCheckTempAdmissionHome(t)
 			out := args[len(args)-1]
@@ -284,11 +293,63 @@ func TestProofCheckTempAdmissionRefusalLeavesHomeUnchanged(t *testing.T) {
 		t.Fatalf("throwaway home has no stored state to compare: %v", before)
 	}
 	out := filepath.Join(t.TempDir(), "report.json")
-	run := proofCheckTempAdmissionRunChild(t, homePath, &temp, proofCheckTempAdmissionModes(t.TempDir(), out)["full"])
+	repo, base := proofCheckTempAdmissionGoRepo(t)
+	run := proofCheckTempAdmissionRunChild(t, homePath, &temp, proofCheckTempAdmissionModes(repo, base, out)["full"])
 	if run.exitCode != 2 || !strings.Contains(run.output, "is refused before any gate") {
 		t.Fatalf("full check not refused at admission: exit=%d output=%s", run.exitCode, run.output)
 	}
 	if after := proofCheckTempAdmissionSnapshot(t, homePath); !reflect.DeepEqual(before, after) {
 		t.Fatalf("refusal changed the home or took a slot:\nbefore=%v\nafter=%v", before, after)
+	}
+}
+
+func TestProofCheckTempAdmissionLetsConsumerProofsUseDarwinTmp(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("only macOS links /tmp to /private/tmp")
+	}
+	if err := proofCheckTempAdmissionRefusalUnder(t, ""); err == nil {
+		t.Fatal("Go's /tmp fallback is no longer refused for proofs that run this repository's Go tests")
+	}
+	for profile, markers := range map[string]map[string]string{
+		"node_npm_consumers_v1": {"package.json": `{"name":"synthetic-consumer","private":true}`, "package-lock.json": `{"name":"synthetic-consumer","lockfileVersion":3}`},
+		"go_consumers_v1":       {"go.mod": "module example.invalid/product\n\ngo 1.26.4\n"},
+	} {
+		t.Run(profile, func(t *testing.T) {
+			contract := consumerContractFixture(profile)
+			if profile == "node_npm_consumers_v1" {
+				consumer := contract["consumers"].([]any)[0].(map[string]any)
+				consumer["command"], consumer["required_tools"], consumer["report_kind"] = []string{"node", "proof.mjs"}, []string{"node"}, "node_test_junit"
+				consumer["required_tests"] = []string{`["checks.test.mjs","product checks","keeps the contract",["product checks"]]`}
+			}
+			files := map[string]string{"compound-proof.json": consumerContractJSON(t, contract)}
+			for name, body := range markers {
+				files[name] = body
+			}
+			repo := initCanonicalProofRepo(t, files)
+			base := proofSourceGitOutput(t, repo, "rev-parse", "HEAD")
+			writeCanonicalProofFile(t, repo, "README.md", "synthetic candidate\n")
+			runCommandGit(t, repo, "add", "README.md")
+			runCommandGit(t, repo, "commit", "-m", "candidate")
+			source, err := gitrepository.CaptureCleanSnapshot(repo, base)
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan, err := work.ResolveCanonicalProofPlan(repo, source, nil)
+			if err != nil || plan.ID != profile {
+				t.Fatalf("consumer plan = %+v, %v", plan, err)
+			}
+			if err = proofCheckTempFolderRefusalFor(plan.Steps); err != nil {
+				t.Fatalf("consumer plan refused by the temp folder guard: %v", err)
+			}
+			homePath := proofCheckTempAdmissionHome(t)
+			out := filepath.Join(t.TempDir(), "report.json")
+			run := proofCheckTempAdmissionRunChild(t, homePath, nil, proofCheckTempAdmissionModes(repo, base, out)["full"])
+			if strings.Contains(run.output, "is refused before any gate") || strings.Contains(run.output, "temp folder") {
+				t.Fatalf("consumer proof with TMPDIR unset refused by the temp folder guard: exit=%d output=%s", run.exitCode, run.output)
+			}
+			if run.exitCode != 2 || !strings.Contains(run.output, "work_synthetic_missing") {
+				t.Fatalf("consumer proof did not reach admission past the guard: exit=%d output=%s", run.exitCode, run.output)
+			}
+		})
 	}
 }
