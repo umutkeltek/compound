@@ -69,6 +69,50 @@ func loadGrowthLensGA4(homePath string) (map[string]*growthLensGA4Property, erro
 	return out, err
 }
 
+var growthLensGSCRel = filepath.Join("private", "metrics", "raw", "gsc", "series.jsonl")
+
+type growthLensGSCDay struct {
+	clicks, impressions float64
+	pulledAt            string
+}
+
+type growthLensGSCLine struct {
+	Site        string   `json:"site"`
+	Date        string   `json:"date"`
+	PulledAt    string   `json:"pulled_at"`
+	Clicks      *float64 `json:"clicks"`
+	Impressions *float64 `json:"impressions"`
+}
+
+func growthLensGoodCount(v *float64) bool {
+	return v != nil && *v >= 0 && !math.IsNaN(*v) && !math.IsInf(*v, 0)
+}
+
+func loadGrowthLensGSC(homePath string) (map[string]map[string]growthLensGSCDay, error) {
+	out := map[string]map[string]growthLensGSCDay{}
+	err := readJSONL(filepath.Join(homePath, growthLensGSCRel), func(line []byte) error {
+		var l growthLensGSCLine
+		if json.Unmarshal(line, &l) != nil || !growthLensGoodCount(l.Clicks) || !growthLensGoodCount(l.Impressions) {
+			return nil
+		}
+		site, date := growthLensSiteName(l.Site), strings.TrimSpace(l.Date)
+		if _, ok := parseGrowthDay(date); !ok || site == "" {
+			return nil
+		}
+		days := out[site]
+		if days == nil {
+			days = map[string]growthLensGSCDay{}
+			out[site] = days
+		}
+		if prev, ok := days[date]; ok && prev.pulledAt > l.PulledAt {
+			return nil
+		}
+		days[date] = growthLensGSCDay{clicks: *l.Clicks, impressions: *l.Impressions, pulledAt: l.PulledAt}
+		return nil
+	})
+	return out, err
+}
+
 func growthLensSiteName(site string) string {
 	site = strings.ToLower(strings.TrimSpace(site))
 	site = strings.TrimPrefix(site, "sc-domain:")
@@ -126,8 +170,18 @@ func growthLensWindowSum(m map[string]float64, from, to string, days map[string]
 
 func (c growthCtx) lensWeb(g *growthGroup, app GrowthApp, cells map[string][]growthLensCells, from, to string) *GrowthLensWeb {
 	w := &GrowthLensWeb{WindowStart: from, WindowEnd: to, Sites: growthSortedKeys(g.webSites), days: map[string]bool{}}
-	w.GoogleImpressions = growthLensWindowSum(g.daily["gsc_impressions"], from, to, w.days)
-	w.GoogleClicks = growthLensWindowSum(g.daily["gsc_clicks"], from, to, w.days)
+	clicks, impressions := map[string]float64{}, map[string]float64{}
+	for _, site := range w.Sites {
+		for d, day := range c.world.lens.gsc[site] {
+			clicks[d] += day.clicks
+			impressions[d] += day.impressions
+		}
+	}
+	if len(clicks) == 0 {
+		clicks, impressions = g.daily["gsc_clicks"], g.daily["gsc_impressions"]
+	}
+	w.GoogleImpressions = growthLensWindowSum(impressions, from, to, w.days)
+	w.GoogleClicks = growthLensWindowSum(clicks, from, to, w.days)
 	properties := c.lensGA4(g, app.ProductID)
 	visits := map[string]float64{}
 	for _, p := range properties {

@@ -174,6 +174,7 @@ type growthLensInputs struct {
 	log     map[*growthGroup][]growthLensChangeIn
 	ratings map[string]map[string]growthLensRatingFile
 	ga4     map[string]*growthLensGA4Property
+	gsc     map[string]map[string]growthLensGSCDay
 	subs    growthLensSubsInputs
 }
 
@@ -224,11 +225,15 @@ func loadGrowthLensInputs(homePath string, ids map[string]map[*growthGroup]bool,
 	if err != nil {
 		return growthLensInputs{}, err
 	}
+	gsc, err := loadGrowthLensGSC(homePath)
+	if err != nil {
+		return growthLensInputs{}, err
+	}
 	subs, err := loadGrowthLensSubs(homePath)
 	if err != nil {
 		return growthLensInputs{}, err
 	}
-	return growthLensInputs{cells: cells, log: log, ratings: ratings, ga4: ga4, subs: subs}, nil
+	return growthLensInputs{cells: cells, log: log, ratings: ratings, ga4: ga4, gsc: gsc, subs: subs}, nil
 }
 
 func growthLensCellContract(cell string, row *growthLensFunnelRow) (ascFunnelMetricContract, bool) {

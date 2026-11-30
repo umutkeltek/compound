@@ -505,3 +505,41 @@ func TestGrowthLensRatingChangesNeedAKnownDayBefore(t *testing.T) {
 		t.Fatalf("changes %v, want US 4.04 to 4.05 only: CA has no average on its first rated day and 3.0 the next day is not a first rating, JP has no day before, 4.149 still shows 4.1", labels)
 	}
 }
+
+func TestGrowthLensGoogleCountsEachDayOnceFromTheRawFile(t *testing.T) {
+	home := t.TempDir()
+	lines := []string{
+		`{"site":"sc-domain:example.org","date":"2026-11-10","pulled_at":"2026-11-12T06:00:00Z","clicks":4,"impressions":100}`,
+		`{"site":"sc-domain:example.org","date":"2026-11-10","pulled_at":"2026-11-14T06:00:00Z","clicks":6,"impressions":140}`,
+		`{"site":"sc-domain:example.org","date":"2026-11-10","pulled_at":"2026-11-13T06:00:00Z","clicks":5,"impressions":120}`,
+		`{"site":"https://Example.org/","date":"2026-11-11","pulled_at":"2026-11-14T06:00:00Z","clicks":2,"impressions":30}`,
+		`{"site":"sc-domain:example.org","date":"2026-11-12","pulled_at":"2026-11-14T06:00:00Z","clicks":-1,"impressions":30}`,
+		`{"site":"sc-domain:other.org","date":"2026-11-10","pulled_at":"2026-11-14T06:00:00Z","clicks":50,"impressions":900}`,
+		`not json`,
+	}
+	writeHomeFile(t, home, growthLensGSCRel, strings.Join(lines, "\n")+"\n")
+	gsc, err := loadGrowthLensGSC(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	days := gsc["example.org"]
+	if len(days) != 2 || days["2026-11-10"].clicks != 6 || days["2026-11-10"].impressions != 140 || days["2026-11-11"].clicks != 2 {
+		t.Fatalf("example.org days = %+v, want the newest pull of each day, sites named plainly, bad rows skipped", days)
+	}
+	c := growthCtx{world: &growthWorld{lens: growthLensInputs{gsc: gsc}}}
+	g := newGrowthGroup(0)
+	g.webSites = map[string]bool{"example.org": true}
+	g.daily["gsc_clicks"] = map[string]float64{"2026-11-10": 1}
+	g.daily["gsc_impressions"] = map[string]float64{"2026-11-10": 1}
+	w := c.lensWeb(g, GrowthApp{ProductID: "product:example-plan"}, nil, "2026-11-01", "2026-11-30")
+	if w == nil || !lensNear(w.GoogleClicks, 8) || !lensNear(w.GoogleImpressions, 170) {
+		t.Fatalf("web = %+v, want the raw file's 6+2 clicks and 140+30 impressions, not the ledger copy", w)
+	}
+	g2 := newGrowthGroup(1)
+	g2.webSites = map[string]bool{"example.net": true}
+	g2.daily["gsc_clicks"] = map[string]float64{"2026-11-10": 3}
+	g2.daily["gsc_impressions"] = map[string]float64{"2026-11-10": 40}
+	if w := c.lensWeb(g2, GrowthApp{ProductID: "product:example-net"}, nil, "2026-11-01", "2026-11-30"); w == nil || !lensNear(w.GoogleClicks, 3) {
+		t.Fatalf("a site the raw file lacks = %+v, want the ledger copy", w)
+	}
+}
