@@ -135,6 +135,7 @@ func cmdDistiller(args []string) {
 		return
 	}
 	if len(args) >= 1 && args[0] == "import-conversation-mining" {
+		commandFlags{"--mined-tags PATH", "--lossiness PATH"}.require("distiller import-conversation-mining", args[1:])
 		if len(args) < 2 {
 			fmt.Fprintln(os.Stderr, "usage: compound distiller import-conversation-mining <mining-report.json> [--mined-tags <mined-tags.jsonl>] [--lossiness <lossiness.json>]")
 			os.Exit(2)
@@ -199,6 +200,7 @@ func cmdDistiller(args []string) {
 		return
 	}
 	if len(args) >= 1 && args[0] == "import-session-lenses" {
+		commandFlags{}.require("distiller import-session-lenses", args[1:])
 		if len(args) < 2 {
 			fmt.Fprintln(os.Stderr, "usage: compound distiller import-session-lenses <multi-lens.json>")
 			os.Exit(2)
@@ -252,6 +254,7 @@ func cmdDistiller(args []string) {
 		return
 	}
 	if len(args) >= 1 && args[0] == "doctor" {
+		commandFlags{"--writeback"}.require("distiller doctor", args[1:])
 		writebackEnabled := hasFlag(args[1:], "--writeback")
 		homePath, err := home.Resolve("")
 		if err != nil {
@@ -297,6 +300,7 @@ func cmdDistiller(args []string) {
 		return
 	}
 	if len(args) >= 1 && args[0] == "eval-plan" {
+		commandFlags{"--candidate ID", "--corpus DIR"}.require("distiller eval-plan", args[1:])
 		candidateID := valueFlag(args[1:], "--candidate")
 		corpusDir := valueFlag(args[1:], "--corpus")
 		if candidateID == "" {
@@ -337,6 +341,7 @@ func cmdDistiller(args []string) {
 		return
 	}
 	if len(args) >= 1 && args[0] == "improvement-plan" {
+		commandFlags{"--candidate ID", "--target PATH"}.require("distiller improvement-plan", args[1:])
 		candidateID := valueFlag(args[1:], "--candidate")
 		targetPath := valueFlag(args[1:], "--target")
 		if candidateID == "" {
@@ -406,6 +411,7 @@ func cmdDistiller(args []string) {
 		return
 	}
 	if len(args) >= 1 && args[0] == "rule-plan" {
+		commandFlags{"--candidate ID", "--target PATH"}.require("distiller rule-plan", args[1:])
 		candidateID := valueFlag(args[1:], "--candidate")
 		targetPath := valueFlag(args[1:], "--target")
 		if candidateID == "" {
@@ -446,6 +452,7 @@ func cmdDistiller(args []string) {
 		return
 	}
 	if len(args) >= 1 && args[0] == "taste-plan" {
+		commandFlags{"--candidate ID", "--target PATH"}.require("distiller taste-plan", args[1:])
 		candidateID := valueFlag(args[1:], "--candidate")
 		targetPath := valueFlag(args[1:], "--target")
 		if candidateID == "" {
@@ -486,6 +493,7 @@ func cmdDistiller(args []string) {
 		return
 	}
 	if len(args) >= 1 && args[0] == "eval" {
+		commandFlags{"--record", "--record-before"}.require("distiller eval", args[1:])
 		record := hasFlag(args[1:], "--record")
 		recordBefore := hasFlag(args[1:], "--record-before")
 		var paths []string
@@ -588,6 +596,7 @@ func cmdDistiller(args []string) {
 		fmt.Fprintln(os.Stderr, "usage: compound distiller eval <case.json|cases-dir> [--record] | eval-plan --candidate C [--corpus dir] | rule-plan --candidate C [--target file] | taste-plan --candidate C [--target file] | request --trace-ref T [--work-id W] [--raw f] [--context-pack f] [--work f] [--receipt f] [--envelope f]... [--event-trace trace_id]... [--finding ID]... [--record] | extract --request <request.json|distiller_request:id> --eval-corpus dir --openai-compatible-url URL --model M [--api-key-env ENV] | import-conversation-mining <report.json> [--mined-tags rows.jsonl] [--lossiness lossiness.json] | import-session-lenses <multi-lens.json> | run [--llm-response response.json [--request <request.json|distiller_request:id>]|trace.json] | doctor [--writeback] | prior-state")
 		os.Exit(2)
 	}
+	commandFlags{"--llm-response PATH", "--request REF"}.require("distiller run", args[1:])
 
 	extractor := distiller.Extractor(distiller.ReferenceExtractor{})
 	tracePath := args[1]
@@ -706,6 +715,7 @@ func printDistillerEvalCorpus(report distiller.EvalCorpusReport) {
 }
 
 func cmdDistillerRequest(args []string) {
+	commandFlags{"--trace-ref REF", "--finding ID", "--raw PATH", "--work-id ID", "--context-pack PATH", "--work PATH", "--receipt PATH", "--envelope PATH", "--event-trace ID", "--record"}.require("distiller request", args)
 	traceRef := valueFlag(args, "--trace-ref")
 	findingIDs := findingIDsFromArgs(args)
 	// Default the trace_ref to `finding:<first-id>` BEFORE the required-trace check so the
@@ -840,6 +850,7 @@ func cmdDistillerRequest(args []string) {
 }
 
 func cmdDistillerExtract(args []string) {
+	commandFlags{"--request REF", "--eval-corpus DIR", "--openai-compatible-url URL", "--base-url URL", "--model NAME", "--api-key-env NAME"}.require("distiller extract", args)
 	requestPath := valueFlag(args, "--request")
 	evalCorpus := valueFlag(args, "--eval-corpus")
 	baseURL := valueFlag(args, "--openai-compatible-url")
