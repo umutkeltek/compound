@@ -4893,6 +4893,7 @@ func cmdSchema(args []string) {
 	}
 	switch args[0] {
 	case "list":
+		commandFlags{}.require("schema list", args[1:])
 		for _, c := range schema.Contracts() {
 			fmt.Printf("%-20s %s\n", c.Name, c.Description)
 		}
@@ -4902,6 +4903,7 @@ func cmdSchema(args []string) {
 			os.Exit(2)
 		}
 		if args[1] == "--all" {
+			commandFlags{"--dir DIR"}.require("schema export --all", args[2:])
 			dir := valueFlag(args[2:], "--dir")
 			if dir == "" {
 				all := map[string]any{}
@@ -4925,6 +4927,7 @@ func cmdSchema(args []string) {
 			}
 			return
 		}
+		commandFlags{}.require("schema export", args[1:])
 		doc, err := schema.Export(args[1])
 		die(err)
 		printJSON(doc)
