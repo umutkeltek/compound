@@ -403,6 +403,7 @@ type growthGroup struct {
 	canonical string
 
 	soldKinds        map[string]bool
+	webSites         map[string]bool
 	funnelApp        *appFunnelApp
 	funnelCohorts    []appFunnelCohort
 	noEventsByDesign bool
@@ -558,6 +559,7 @@ func loadGrowthWorld(homePath string, opts GrowthOptions) (*growthWorld, error) 
 			continue
 		}
 		g.rows[strings.ToLower(s.ProductID)]++
+		g.noteWebSites(metric, s.EvidenceRefs)
 		at, perr := time.Parse(time.RFC3339, s.ObservedAt)
 		if perr != nil {
 			at = time.Time{}

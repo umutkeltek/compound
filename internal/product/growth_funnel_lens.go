@@ -45,7 +45,7 @@ const (
 
 var growthLensSettle = map[string]int{"price": 0, "ads": 0, "app": 0, "version": 2, "store_page": 2, "store_card": 2}
 
-var growthLensKindMetric = map[string]string{"version": "paid", "price": "paid", "app": "paid", "store_page": "downloads", "store_card": "downloads", "ads": "downloads"}
+var growthLensKindMetric = map[string]string{"version": "paid", "price": "paid", "app": "paid", "store_page": "downloads", "store_card": "downloads", "ads": "downloads", "rating": "downloads"}
 
 var growthLensKindWords = map[string]string{"store_page": "Store page", "store_card": "Store card", "ads": "Ads", "app": "App change"}
 
@@ -54,30 +54,37 @@ var growthLensCheckIDs = []string{"downloads", "paid", "refunds", "views", "stop
 var growthLensAppleIDRE = regexp.MustCompile(`^\d+$`)
 
 type GrowthFunnelLens struct {
-	WindowStart string               `json:"window_start"`
-	WindowEnd   string               `json:"window_end"`
-	Sources     *GrowthLensSources   `json:"sources"`
-	Countries   *GrowthLensCountries `json:"countries"`
-	Changes     []GrowthLensChange   `json:"changes"`
-	Alerts      []GrowthLensAlert    `json:"alerts"`
-	Checks      []GrowthLensCheck    `json:"checks"`
-	Daily       []GrowthLensDay      `json:"daily"`
-	Runs        []GrowthLensRun      `json:"runs"`
-	Ads         *GrowthLensAds       `json:"ads"`
-	Ratings     *GrowthLensRatings   `json:"ratings"`
+	WindowStart   string                   `json:"window_start"`
+	WindowEnd     string                   `json:"window_end"`
+	Sources       *GrowthLensSources       `json:"sources"`
+	Countries     *GrowthLensCountries     `json:"countries"`
+	Changes       []GrowthLensChange       `json:"changes"`
+	Alerts        []GrowthLensAlert        `json:"alerts"`
+	Checks        []GrowthLensCheck        `json:"checks"`
+	Daily         []GrowthLensDay          `json:"daily"`
+	Runs          []GrowthLensRun          `json:"runs"`
+	Ads           *GrowthLensAds           `json:"ads"`
+	Ratings       *GrowthLensRatings       `json:"ratings"`
+	Web           *GrowthLensWeb           `json:"web"`
+	Subscriptions *GrowthLensSubscriptions `json:"subscriptions"`
 }
 
 type GrowthLensSources struct {
 	DaysReported int                   `json:"days_reported"`
 	Rows         []GrowthLensSourceRow `json:"rows"`
 	days         map[string]bool
+	split        bool
+	v1Rows       []GrowthLensSourceRow
+	v1Days       map[string]bool
+	searchGets   *float64
 }
 
 type GrowthLensSourceRow struct {
-	ID          string  `json:"id"`
-	Impressions float64 `json:"impressions"`
-	Gets        float64 `json:"gets"`
-	Downloads   float64 `json:"downloads"`
+	ID          string   `json:"id"`
+	Impressions float64  `json:"impressions"`
+	Gets        *float64 `json:"gets"`
+	Downloads   float64  `json:"downloads"`
+	PageViews   *float64 `json:"page_views"`
 }
 
 type GrowthLensCountries struct {
@@ -125,6 +132,7 @@ type GrowthLensChange struct {
 	ReadyOn          string         `json:"ready_on"`
 	Overlaps         []string       `json:"overlaps"`
 	Sentence         string         `json:"sentence"`
+	Country          string         `json:"country"`
 }
 
 type GrowthLensAlert struct {
@@ -154,20 +162,24 @@ type GrowthLensDay struct {
 
 type growthLensCells struct {
 	impressions, searchImpressions, gets, searchGets, downloads, searchDownloads, pageViews *float64
+	split                                                                                   *growthLensSplit
 }
 
 type growthLensChangeIn struct {
-	date, kind, label, detail, source string
+	date, kind, label, detail, source, country string
 }
 
 type growthLensInputs struct {
 	cells   map[string]map[string]growthLensCells
 	log     map[*growthGroup][]growthLensChangeIn
 	ratings map[string]map[string]growthLensRatingFile
+	ga4     map[string]*growthLensGA4Property
+	subs    growthLensSubsInputs
 }
 
 type growthLensFunnelRow struct {
 	ascFunnelSeriesRow
+	growthLensSplitRow
 	Gets                     *float64 `json:"gets"`
 	SearchImpressions        *float64 `json:"search_impressions"`
 	SearchGets               *float64 `json:"search_gets"`
@@ -186,6 +198,7 @@ type growthLensSeries struct {
 	downloads, paid, refunds, impressions, pageViews map[string]float64
 	end, asOf                                        string
 	sellsNothing                                     bool
+	byCountry                                        map[string]growthLensCountrySeries
 }
 
 type growthLensRecent struct {
@@ -207,7 +220,15 @@ func loadGrowthLensInputs(homePath string, ids map[string]map[*growthGroup]bool,
 	if err != nil {
 		return growthLensInputs{}, err
 	}
-	return growthLensInputs{cells: cells, log: log, ratings: ratings}, nil
+	ga4, err := loadGrowthLensGA4(homePath)
+	if err != nil {
+		return growthLensInputs{}, err
+	}
+	subs, err := loadGrowthLensSubs(homePath)
+	if err != nil {
+		return growthLensInputs{}, err
+	}
+	return growthLensInputs{cells: cells, log: log, ratings: ratings, ga4: ga4, subs: subs}, nil
 }
 
 func growthLensCellContract(cell string, row *growthLensFunnelRow) (ascFunnelMetricContract, bool) {
@@ -271,7 +292,7 @@ func loadGrowthLensCells(homePath string) (map[string]map[string]growthLensCells
 			impressions: observed("impressions"), searchImpressions: observed("search_impressions"),
 			gets: observed("gets"), searchGets: observed("search_gets"),
 			downloads: observed("first_time_downloads"), searchDownloads: observed("search_first_time_downloads"),
-			pageViews: observed("product_page_views"),
+			pageViews: observed("product_page_views"), split: growthLensSplitOf(r),
 		}
 	}
 	return out, nil
@@ -349,12 +370,17 @@ func (c growthCtx) funnelLens(g *growthGroup, app GrowthApp) *GrowthFunnelLens {
 			found = append(found, ch)
 		}
 	}
+	rated := growthLensRatingChanges(c.world.lens.ratings, growthSortedKeys(linked), asOf)
+	found = append(found, rated...)
+	s.byCountry = growthLensCountriesOf(rows, s, rated)
 	lens.Changes = growthLensChanges(app.ProductID, found, s, c.day(c.opts.SeriesDays-1))
 	lens.Alerts, lens.Checks = growthLensAlerts(app.ProductID, s)
 	lens.Daily = growthLensDaily(s, c.opts.AsOf, c.opts.SeriesDays)
 	lens.Runs = growthLensRuns(app.ProductID, found, s, c.day(c.opts.SeriesDays-1))
 	lens.Ads = growthLensAdsFrom(app.ProductID, g.lensAds, lens.Countries, from, to)
 	lens.Ratings = growthLensRatingsFor(c.world.lens.ratings, growthSortedKeys(linked), asOf)
+	lens.Web = c.lensWeb(g, app, cells, from, to)
+	lens.Subscriptions = growthLensSubscriptionsFor(c.world.lens.subs, growthSortedKeys(linked), asOf, from, to)
 	return lens
 }
 
@@ -635,12 +661,17 @@ func growthLensEvaluate(productID string, ch growthLensChangeIn, all []growthLen
 	if metric == "downloads" {
 		m = s.downloads
 	}
+	ps := s
+	if ch.country != "" {
+		cs := s.byCountry[ch.country]
+		m, ps.downloads, ps.paid = cs.downloads, cs.downloads, cs.paid
+	}
 	out := GrowthLensChange{ProductID: productID, Date: ch.date, Kind: ch.kind, Label: ch.label, Detail: ch.detail, Source: ch.source,
-		Metric: metric, SettleDays: settle, WindowDays: growthLensWindow, Overlaps: []string{}}
+		Metric: metric, SettleDays: settle, WindowDays: growthLensWindow, Overlaps: []string{}, Country: ch.country}
 	out.Before = growthLensSpanOf(m, growthLensShift(ch.date, -growthLensWindow), growthLensShift(ch.date, -1), s.end)
 	afterStart := growthLensShift(ch.date, settle)
 	out.After = growthLensSpanOf(m, afterStart, growthLensShift(afterStart, growthLensWindow-1), s.end)
-	out.PaidPer100Before, out.PaidPer100After = growthLensPaidPer100(s, out.Before), growthLensPaidPer100(s, out.After)
+	out.PaidPer100Before, out.PaidPer100After = growthLensPaidPer100(ps, out.Before), growthLensPaidPer100(ps, out.After)
 	overlapEnd := out.After.End
 	if overlapEnd < ch.date {
 		overlapEnd = ch.date
@@ -692,6 +723,8 @@ func growthLensHead(ch GrowthLensChange) string {
 			return fmt.Sprintf("Price %s, %s (%s)", ch.Label, ch.Detail, when)
 		}
 		return fmt.Sprintf("Price %s (%s)", ch.Label, when)
+	case "rating":
+		return fmt.Sprintf("Rating %s, %s (%s)", ch.Label, ch.Detail, when)
 	}
 	return fmt.Sprintf("%s: %s (%s)", growthLensKindWords[ch.Kind], ch.Label, when)
 }
@@ -704,6 +737,9 @@ func growthLensChangeSentence(ch GrowthLensChange) string {
 	noun, many := "paid", "sales"
 	if ch.Metric == "downloads" {
 		noun, many = "downloads", "downloads"
+	}
+	if ch.Country != "" {
+		noun, many = noun+" in "+ch.Country, many+" in "+ch.Country
 	}
 	nums := fmt.Sprintf("%s: %.1f %s a day in the %s after, %.1f in the %s before.", head, ch.After.PerDay, noun, growthDays(ch.After.Days), ch.Before.PerDay, growthDays(ch.Before.Days))
 	switch ch.Verdict {
@@ -881,13 +917,17 @@ func growthLensSourcesFrom(cells map[string][]growthLensCells, from, to string) 
 			src.days[d] = true
 		}
 	}
-	if len(src.days) == 0 {
-		return nil
+	if len(src.days) > 0 {
+		src.DaysReported = len(src.days)
+		src.Rows = []GrowthLensSourceRow{
+			{ID: "search", Impressions: growthRound(search[0]), Gets: growthPtr(search[1]), Downloads: growthRound(search[2])},
+			{ID: "other", Impressions: growthRound(total[0] - search[0]), Gets: growthPtr(total[1] - search[1]), Downloads: growthRound(total[2] - search[2])},
+		}
 	}
-	src.DaysReported = len(src.days)
-	src.Rows = []GrowthLensSourceRow{
-		{ID: "search", Impressions: growthRound(search[0]), Gets: growthRound(search[1]), Downloads: growthRound(search[2])},
-		{ID: "other", Impressions: growthRound(total[0] - search[0]), Gets: growthRound(total[1] - search[1]), Downloads: growthRound(total[2] - search[2])},
+	src.v1Rows, src.v1Days = src.Rows, src.days
+	growthLensSplitSources(src, cells, from, to)
+	if !src.split && len(src.days) == 0 {
+		return nil
 	}
 	return src
 }
@@ -964,8 +1004,6 @@ func growthLensPortfolio(apps []GrowthApp, from, to string) *GrowthFunnelLens {
 	}
 	out := &GrowthFunnelLens{WindowStart: from, WindowEnd: to, Changes: []GrowthLensChange{}, Alerts: []GrowthLensAlert{}, Checks: []GrowthLensCheck{}, Daily: []GrowthLensDay{}, Runs: []GrowthLensRun{}}
 	var adRows []GrowthLensAdsRow
-	rows := map[string]*GrowthLensSourceRow{}
-	days := map[string]bool{}
 	countries := map[string]*GrowthLensCountry{}
 	carried := false
 	daily := map[string]*GrowthLensDay{}
@@ -979,19 +1017,6 @@ func growthLensPortfolio(apps []GrowthApp, from, to string) *GrowthFunnelLens {
 		**sum = growthRound(**sum + *v)
 	}
 	for _, l := range lenses {
-		if l.Sources != nil {
-			for d := range l.Sources.days {
-				days[d] = true
-			}
-			for _, r := range l.Sources.Rows {
-				if rows[r.ID] == nil {
-					rows[r.ID] = &GrowthLensSourceRow{ID: r.ID}
-				}
-				rows[r.ID].Impressions += r.Impressions
-				rows[r.ID].Gets += r.Gets
-				rows[r.ID].Downloads += r.Downloads
-			}
-		}
 		if l.Countries != nil {
 			carried = true
 			for _, c := range l.Countries.Rows {
@@ -1021,14 +1046,8 @@ func growthLensPortfolio(apps []GrowthApp, from, to string) *GrowthFunnelLens {
 			add(&sum.Paid, d.Paid)
 		}
 	}
-	if len(days) > 0 || len(rows) > 0 {
-		out.Sources = &GrowthLensSources{DaysReported: len(days), days: days}
-		for _, id := range []string{"search", "other"} {
-			if r := rows[id]; r != nil {
-				out.Sources.Rows = append(out.Sources.Rows, GrowthLensSourceRow{ID: id, Impressions: growthRound(r.Impressions), Gets: growthRound(r.Gets), Downloads: growthRound(r.Downloads)})
-			}
-		}
-	}
+	out.Sources = growthLensSourcesSum(lenses)
+	out.Web = growthLensWebSum(lenses, from, to)
 	if carried {
 		list := make([]GrowthLensCountry, 0, len(countries))
 		for _, c := range countries {

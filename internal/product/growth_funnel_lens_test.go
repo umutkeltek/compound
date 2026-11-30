@@ -394,8 +394,8 @@ func TestGrowthFunnelLensFromTheSeries(t *testing.T) {
 	if src == nil || src.DaysReported != 28 || len(src.Rows) != 2 {
 		t.Fatalf("sources = %+v, want 28 days (day 5 lacks the search cells, day 6 its search impressions)", src)
 	}
-	if s, o := src.Rows[0], src.Rows[1]; s.ID != "search" || s.Impressions != 70*28 || s.Gets != 6*28 || s.Downloads != 3*28 ||
-		o.ID != "other" || o.Impressions != 30*28 || o.Gets != 4*28 || o.Downloads != 28 {
+	if s, o := src.Rows[0], src.Rows[1]; s.ID != "search" || s.Impressions != 70*28 || !lensNear(s.Gets, 6*28) || s.Downloads != 3*28 ||
+		o.ID != "other" || o.Impressions != 30*28 || !lensNear(o.Gets, 4*28) || o.Downloads != 28 {
 		t.Fatalf("source rows = %+v", src.Rows)
 	}
 
@@ -453,7 +453,7 @@ func TestGrowthFunnelLensFromTheSeries(t *testing.T) {
 	if all == nil {
 		t.Fatal("funnel_board has no lens")
 	}
-	if all.Sources == nil || all.Sources.DaysReported != 30 || all.Sources.Rows[0].Impressions != 70*28+40*30 || all.Sources.Rows[1].Gets != 4*28 {
+	if all.Sources == nil || all.Sources.DaysReported != 30 || all.Sources.Rows[0].Impressions != 70*28+40*30 || !lensNear(all.Sources.Rows[1].Gets, 4*28) {
 		t.Fatalf("portfolio sources = %+v", all.Sources)
 	}
 	if all.Countries == nil || all.Countries.Rows[0].Country != "US" || all.Countries.Rows[0].Downloads != 75 || all.Countries.Total.Downloads != 150 {

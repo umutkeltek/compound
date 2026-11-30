@@ -42,6 +42,7 @@ type growthLensRatingFile struct {
 	average   *float64
 	countries []GrowthLensRatingsCountry
 	inDayDir  bool
+	fronts    map[string]growthLensRatingFront
 }
 
 type growthLensRatingsJSON struct {
@@ -51,6 +52,8 @@ type growthLensRatingsJSON struct {
 	RatingCount   *float64        `json:"rating_count"`
 	AverageRating *float64        `json:"average_rating"`
 	ByStorefront  json.RawMessage `json:"by_storefront"`
+	Checked       []string        `json:"storefronts_checked"`
+	Failed        []string        `json:"storefronts_failed"`
 }
 
 type growthLensRatingsStorefront struct {
@@ -114,9 +117,18 @@ func parseGrowthLensRatings(b []byte, appID, day string) (growthLensRatingFile, 
 	if (doc.ASCAppID != "" && doc.ASCAppID != appID) || (doc.Date != "" && doc.Date != day) {
 		return growthLensRatingFile{}, false
 	}
-	out := growthLensRatingFile{count: int(math.Round(*doc.RatingCount)), countries: []GrowthLensRatingsCountry{}}
+	out := growthLensRatingFile{count: int(math.Round(*doc.RatingCount)), countries: []GrowthLensRatingsCountry{}, fronts: map[string]growthLensRatingFront{}}
 	if doc.AverageRating != nil && out.count > 0 {
 		out.average = growthLensRounded(*doc.AverageRating, 2)
+	}
+	failed := map[string]bool{}
+	for _, code := range doc.Failed {
+		failed[code] = true
+	}
+	for _, code := range doc.Checked {
+		if code != "" && !failed[code] {
+			out.fronts[code] = growthLensRatingFront{}
+		}
 	}
 	raw := bytes.TrimSpace(doc.ByStorefront)
 	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
@@ -127,6 +139,14 @@ func parseGrowthLensRatings(b []byte, appID, day string) (growthLensRatingFile, 
 		return growthLensRatingFile{}, false
 	}
 	for _, f := range fronts {
+		if f.Country != "" && f.Count != nil && *f.Count >= 0 && !failed[f.Country] {
+			front := growthLensRatingFront{count: int(math.Round(*f.Count))}
+			if f.Average != nil && front.count > 0 {
+				avg := *f.Average
+				front.average = &avg
+			}
+			out.fronts[f.Country] = front
+		}
 		if f.Country == "" || f.Count == nil || *f.Count <= 0 {
 			continue
 		}
