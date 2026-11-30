@@ -1,8 +1,11 @@
 package machine
 
 import (
+	"compound/internal/runtimebinding"
 	"context"
 	"fmt"
+	"net"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,4 +78,34 @@ func TestGoPlacementRespectsBothMachines(t *testing.T) {
 	if d := placeGoTest(local, Fleet{worker}, nil); !d.Admit || d.Target != "local" || d.Command != "" {
 		t.Fatal(d)
 	}
+}
+
+func TestDiskUnlockRequiresRejectedKeyAndClosedServices(t *testing.T) {
+	server := httptest.NewServer(nil)
+	defer server.Close()
+	addr := server.Listener.Addr().(*net.TCPAddr)
+	probe := runtimebinding.RuntimeProbe{FleetSSH: "test-host", Target: addr.String(), DiskUnlockPorts: []int{addr.Port}}
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	writeSSH := func(message string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte("#!/bin/sh\necho '"+message+"' >&2\nexit 255\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(want string) {
+		t.Helper()
+		c, got := probeFleetHost(context.Background(), probe)
+		if c != nil || got != want {
+			t.Fatalf("got %v/%q, want %q", c, got, want)
+		}
+	}
+	writeSSH("test-host: Permission denied (publickey,password,keyboard-interactive).")
+	check("SSH key refused")
+	server.Close()
+	check("likely waiting at disk unlock")
+	writeSSH("test-host: Permission denied (publickey).")
+	check("SSH key refused")
+	writeSSH("Host key verification failed.")
+	check("")
 }

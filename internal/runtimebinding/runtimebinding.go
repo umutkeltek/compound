@@ -61,15 +61,16 @@ type ServiceContract struct {
 }
 
 type RuntimeProbe struct {
-	FleetSSH       string `json:"fleet_ssh,omitempty" yaml:"fleet_ssh,omitempty"`
-	GoTest         string `json:"go_test_command,omitempty" yaml:"go_test_command,omitempty"`
-	OnDemand       bool   `json:"on_demand,omitempty" yaml:"on_demand,omitempty"`
-	ID             string `json:"id" yaml:"id"`
-	Kind           string `json:"kind" yaml:"kind"`
-	Target         string `json:"target" yaml:"target"`
-	Method         string `json:"method,omitempty" yaml:"method,omitempty"`
-	ExpectedStatus int    `json:"expected_status,omitempty" yaml:"expected_status,omitempty"`
-	TimeoutMS      int    `json:"timeout_ms,omitempty" yaml:"timeout_ms,omitempty"`
+	DiskUnlockPorts []int  `json:"disk_unlock_ports,omitempty" yaml:"disk_unlock_ports,omitempty"`
+	FleetSSH        string `json:"fleet_ssh,omitempty" yaml:"fleet_ssh,omitempty"`
+	GoTest          string `json:"go_test_command,omitempty" yaml:"go_test_command,omitempty"`
+	OnDemand        bool   `json:"on_demand,omitempty" yaml:"on_demand,omitempty"`
+	ID              string `json:"id" yaml:"id"`
+	Kind            string `json:"kind" yaml:"kind"`
+	Target          string `json:"target" yaml:"target"`
+	Method          string `json:"method,omitempty" yaml:"method,omitempty"`
+	ExpectedStatus  int    `json:"expected_status,omitempty" yaml:"expected_status,omitempty"`
+	TimeoutMS       int    `json:"timeout_ms,omitempty" yaml:"timeout_ms,omitempty"`
 }
 
 type Check struct {

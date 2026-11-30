@@ -7,12 +7,15 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"compound/internal/home"
@@ -31,13 +34,15 @@ type Capacity struct {
 }
 
 type FleetHost struct {
-	ID       string    `json:"id"`
-	SSH      string    `json:"ssh"`
-	GoTest   string    `json:"go_test_command,omitempty"`
-	OnDemand bool      `json:"on_demand,omitempty"`
-	Attempt  time.Time `json:"attempted_at"`
-	Since    time.Time `json:"first_attempt_at"`
-	Reading  time.Time `json:"reading_at,omitzero"`
+	probe      runtimebinding.RuntimeProbe
+	SSHFailure string    `json:"ssh_failure,omitempty"`
+	ID         string    `json:"id"`
+	SSH        string    `json:"ssh"`
+	GoTest     string    `json:"go_test_command,omitempty"`
+	OnDemand   bool      `json:"on_demand,omitempty"`
+	Attempt    time.Time `json:"attempted_at"`
+	Since      time.Time `json:"first_attempt_at"`
+	Reading    time.Time `json:"reading_at,omitzero"`
 	*Capacity
 	Status string `json:"status"`
 	Age    int64  `json:"age_seconds"`
@@ -79,6 +84,8 @@ func (h *FleetHost) describe(now time.Time) {
 		h.Status = "stale"
 	case h.Capacity != nil && h.Attempt.Equal(h.Reading):
 		h.Status = "reachable"
+	case h.SSHFailure != "":
+		h.Status = h.SSHFailure
 	case h.OnDemand:
 		h.Status = "no answer (off by design, wakes on request)"
 	default:
@@ -157,6 +164,7 @@ func refreshFleet(ctx context.Context, root string, now time.Time) error {
 		if h.SSH != p.FleetSSH {
 			h = FleetHost{ID: p.ID, SSH: p.FleetSSH, Since: now}
 		}
+		h.probe = p
 		h.Attempt = now
 		h.GoTest = p.GoTest
 		h.OnDemand = p.OnDemand
@@ -169,7 +177,9 @@ func refreshFleet(ctx context.Context, root string, now time.Time) error {
 	for i := range fleet {
 		h := &fleet[i]
 		wg.Go(func() {
-			if capacity, ok := probeFleetHost(ctx, h.SSH); ok {
+			capacity, reason := probeFleetHost(ctx, h.probe)
+			h.SSHFailure = reason
+			if capacity != nil {
 				h.Capacity = capacity
 				h.Reading = now
 			}
@@ -202,23 +212,55 @@ esac
 disk=$(df -Pk . | awk 'END {print $4}')
 printf '%s %s %s %s\n' "$cores" "$load" "$memory" "$disk"`
 
-func probeFleetHost(parent context.Context, alias string) (*Capacity, bool) {
+func probeFleetHost(parent context.Context, probe runtimebinding.RuntimeProbe) (*Capacity, string) {
 	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=2", "--", alias, "/bin/sh -s")
+	cmd := exec.CommandContext(ctx, "ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=2", "--", probe.FleetSSH, "/bin/sh -s")
 	cmd.WaitDelay = 150 * time.Millisecond
 	cmd.Stdin = strings.NewReader(capacityScript)
 	data, err := cmd.Output()
 	if err != nil {
-		return nil, false
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 255 {
+			line := strings.TrimSpace(string(exit.Stderr))
+			if strings.Contains(line, "Permission denied (") {
+				if strings.Contains(line, "password") && postBootPortsClosed(ctx, probe) {
+					return nil, "likely waiting at disk unlock"
+				}
+				return nil, "SSH key refused"
+			}
+		}
+		return nil, ""
 	}
 	var c Capacity
 	if n, err := fmt.Sscan(string(data), &c.Cores, &c.Load, &c.Memory, &c.Disk); n != 4 || err != nil || c.Cores <= 0 || c.Load < 0 || math.IsNaN(c.Load) || math.IsInf(c.Load, 0) || c.Memory < 0 || c.Disk < 0 || c.Disk > math.MaxInt64/1024 || c.Memory > math.MaxInt64/1024 {
-		return nil, false
+		return nil, ""
 	}
 	c.Disk *= 1024
 	c.Memory *= 1024
-	return &c, true
+	return &c, ""
+}
+
+func postBootPortsClosed(ctx context.Context, probe runtimebinding.RuntimeProbe) bool {
+	host, _, err := net.SplitHostPort(probe.Target)
+	if err != nil || len(probe.DiskUnlockPorts) == 0 {
+		return false
+	}
+	var dialer net.Dialer
+	for _, port := range probe.DiskUnlockPorts {
+		if port < 1 || port > 65535 {
+			return false
+		}
+		conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+		if err == nil {
+			conn.Close()
+			return false
+		}
+		if !errors.Is(err, syscall.ECONNREFUSED) {
+			return false
+		}
+	}
+	return true
 }
 
 func placeGoTest(local Decision, fleet Fleet, last map[string]time.Time) Decision {

@@ -72,7 +72,7 @@ cannot answer.
 
 ## Portable Go tests
 
-The containment tick samples hosts with a `fleet_ssh` alias in the existing LAN runtime probe bundle. SSH checks run concurrently with a three-second deadline. Status, the door map, and brief orientation read the cached observations. A lost host keeps its last measurements and their age. After three minutes without a sampling tick, the reading is stale. An `on_demand` TCP host may sleep between requests.
+The containment tick samples hosts with a `fleet_ssh` alias in the existing LAN runtime probe bundle. SSH checks run concurrently with a three-second deadline. Status, the door map, and brief orientation read the cached observations. A lost host keeps its last measurements and their age. After three minutes without a sampling tick, the reading is stale. An `on_demand` TCP host may sleep between requests. A verifier may list normally open service ports in `disk_unlock_ports`. If the trusted SSH server rejects key access, offers password authentication, and every listed service explicitly refuses a connection, the fleet reports a likely disk unlock wait. The checks share the SSH deadline.
 
 For a Linux-portable Go test, ask `compound machine admit --kind go-test --holder NAME --json`. A fresh worker with a configured `go_test_command`, load below its core count, at least 2 GiB of available memory and 6 GiB free disk can accept one start per reading. Exit zero with a `command` asks the caller to invoke that executable with the checkout as its first argument. Otherwise ordinary local build limits and pacing decide whether to start or wait. Mac-specific callers continue to request a build. This advisory route supplies no proof verdict.
 
