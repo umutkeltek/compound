@@ -167,6 +167,10 @@ func runActRemote(spec remoteActSpec, args []string, stdout, stderr io.Writer) i
 			return 2
 		}
 	}
+	if err := (commandFlags{"--service NAME", spec.nameFlag + " NAME", spec.valueFlag + " VALUE", "--remote-host HOST", "--remote-user USER", "--remote-port PORT", "--remote-path PATH", "--reload-cmd CMD", "--work ID", "--capability ID", "--home PATH", "--confirm", "--json"}).validate("act "+spec.verb, args); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
 
 	service := strings.TrimSpace(flagValue(args, "--service"))
 	name := strings.TrimSpace(flagValue(args, spec.nameFlag))
@@ -354,6 +358,10 @@ func printRemoteActPreview(stdout io.Writer, spec remoteActSpec, target envelope
 }
 
 func runActRepoint(args []string, stdout, stderr io.Writer) int {
+	if err := (commandFlags{"--target-path PATH", "--target-id KEY", "--value VALUE", "--work ID", "--capability ID", "--home PATH", "--confirm", "--json"}).validate("act repoint", args); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
 	targetPath := strings.TrimSpace(flagValue(args, "--target-path"))
 	targetID := strings.TrimSpace(flagValue(args, "--target-id"))
 	if targetPath == "" || targetID == "" || !hasFlag(args, "--value") {

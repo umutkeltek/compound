@@ -17,6 +17,10 @@ import (
 )
 
 func runActPost(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if err := (commandFlags{"--from-work ID", "--draft ID", "--content SOURCE", "--transport NAME", "--at TIME", "--work ID", "--home PATH", "--capability ID", "--confirm", "--reconcile", "--json"}).validate("act post", args); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
 	fromWork := strings.TrimSpace(flagValue(args, "--from-work"))
 	draftID := strings.TrimSpace(flagValue(args, "--draft"))
 	hasContent := hasFlag(args, "--content")
