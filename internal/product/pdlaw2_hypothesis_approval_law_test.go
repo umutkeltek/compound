@@ -188,7 +188,12 @@ func pdlaw2CheckApprovalScenario(c *pdlawCase, in HypothesisApproveInput, faultA
 		first := pdlaw2Approve(c, home, id, resume, 0, nil, label+" resumed")
 		once := pdlaw2ReadApprovalState(t, home, id)
 		second := pdlaw2Approve(c, home, id, resume, 0, nil, label+" resumed twice")
-		if twice := pdlaw2ReadApprovalState(t, home, id); !twice.equal(once) || first.result.Status != second.result.Status {
+		for _, recovered := range []pdlaw2ApprovalRun{first, second} {
+			if (recovered.err == nil) != (ref.err == nil) || recovered.result.Status != ref.result.Status {
+				c.fatalf("%s: resume reported status %q, err=%v; the uninterrupted approval reported %q, err=%v", label, recovered.result.Status, recovered.err, ref.result.Status, ref.err)
+			}
+		}
+		if twice := pdlaw2ReadApprovalState(t, home, id); !twice.equal(once) {
 			c.fatalf("%s: a second resume changed the state (%v -> %v, status %q -> %q)", label, once.kinds(), twice.kinds(), first.result.Status, second.result.Status)
 		}
 		if !once.equal(want) {
