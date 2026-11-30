@@ -594,6 +594,15 @@ func recoverPermissionApplyPending(homePath, harness string, abort PermissionApp
 		return zero, false, err
 	}
 	if currentIsIntended && manifestIsIntended {
+		if !outcome.Changed {
+			wasReserved, err := permissionApplyNoOpWasReserved(homePath, outcome)
+			if err != nil {
+				return zero, false, fmt.Errorf("verify pending permission apply reservation: %w", err)
+			}
+			if !wasReserved {
+				return zero, false, removePermissionPending(path)
+			}
+		}
 		if err := finalize(outcome); err != nil {
 			return zero, false, &PermissionApplyFinalizationPendingError{Cause: err}
 		}
@@ -666,6 +675,45 @@ func recoverPermissionApplyPending(homePath, harness string, abort PermissionApp
 		return zero, false, err
 	}
 	return zero, false, nil
+}
+
+var permissionApplyNoOpWasReserved = func(homePath string, outcome PermissionApplyOutcome) (bool, error) {
+	workID, actionID := outcome.Action.IDs.WorkID, outcome.Action.ID
+	if !validPermissionLeaf(workID) || !validPermissionLeaf(actionID) {
+		return false, fmt.Errorf("permission apply reservation identity is invalid")
+	}
+	for _, path := range []string{
+		filepath.Join(homePath, "work", "receipted-action-reservations", workID+".json"),
+		filepath.Join(homePath, "work", "receipted-action-completions", workID, actionID+".json"),
+	} {
+		body, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		var identity struct {
+			WorkID       string `json:"work_id"`
+			ActionID     string `json:"action_intent_id"`
+			DecisionID   string `json:"policy_decision_id"`
+			AuthorizedAt string `json:"authorized_at"`
+		}
+		if err := json.Unmarshal(body, &identity); err != nil {
+			return false, err
+		}
+		if identity.WorkID != workID || identity.ActionID == "" {
+			return false, fmt.Errorf("permission apply reservation identity is invalid")
+		}
+		if identity.ActionID != actionID {
+			continue
+		}
+		if identity.DecisionID != outcome.Decision.ID || identity.AuthorizedAt != outcome.AuthorizedAt {
+			return false, fmt.Errorf("permission apply reservation differs from the pending outcome")
+		}
+		return true, nil
+	}
+	return false, nil
 }
 
 func validPermissionLeaf(name string) bool {
