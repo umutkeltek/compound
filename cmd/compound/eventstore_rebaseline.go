@@ -187,6 +187,10 @@ const eventStoreRebaselineUsage = "usage:\n" +
 // physical write instead lives on eventstore.Store, right next to the
 // migration internals it re-baselines.
 func runEventStoreRebaseline(args []string, stdout, stderr io.Writer) int {
+	if err := (commandFlags{"--home PATH", "--work ID", "--confirm", "--force-serial", "--json"}).validate("event-store rebaseline", args); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
 	if hasUsageFlag(args) {
 		fmt.Fprintln(stdout, eventStoreRebaselineUsage)
 		return 0
