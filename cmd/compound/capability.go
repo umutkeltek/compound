@@ -83,7 +83,7 @@ func cmdCapability(args []string) {
 	case "add":
 		commandFlags{"--triggers LIST"}.require("capability "+sub, rest)
 	case "resolve":
-		commandFlags{"--harness NAME", "--privacy-sensitive", "--json"}.require("capability "+sub, rest)
+		commandFlags{"--harness NAME", "--privacy-sensitive", "--task TEXT", "--json"}.require("capability "+sub, rest)
 	case "surface":
 		commandFlags{"--harness NAME", "--json"}.require("capability "+sub, rest)
 	case "observe":
