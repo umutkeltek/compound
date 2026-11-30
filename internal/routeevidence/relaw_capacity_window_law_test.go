@@ -225,8 +225,8 @@ func TestLaw_LaneCapacity_WindowDecisionMatchesModel(t *testing.T) {
 	c := relawStart(t)
 	now := relawNow()
 	paths := relawCapacityPaths(relawHome(t))
-	for i := 0; i < c.iterations(150); i++ {
-		world := relawCapacityWorldGen(c, now, true)
+	check := func(i int, world relawCapacityWorld) {
+		t.Helper()
 		relawWriteCapacityWorld(t, paths, world)
 		got, err := ReadLaneCapacityWithConfig(c.pick("codex", "Codex", " codex:spark "), now, LaneCapacityConfig{Paths: paths, ExpectedMinutes: world.expected})
 		if err != nil {
@@ -249,5 +249,15 @@ func TestLaw_LaneCapacity_WindowDecisionMatchesModel(t *testing.T) {
 				c.fatalf("iteration %d: an expired window constrains a decided lane: state=%s resets=%s", i, got.State, got.ResetsAt)
 			}
 		}
+	}
+	for i := 0; i < c.iterations(150); i++ {
+		check(i, relawCapacityWorldGen(c, now, true))
+	}
+	for i, age := range []time.Duration{30*time.Minute - time.Second, 30 * time.Minute, 30*time.Minute + time.Second} {
+		reset := now.Add(5 * time.Hour).Format(time.RFC3339)
+		check(-i-1, relawCapacityWorld{wireHistory: true, rows: []relawUsageRow{
+			{provider: "codex", kind: "session", minutes: 300, used: 50, sampled: now, resetsAt: reset},
+			{provider: "codex", kind: "weekly", minutes: 10080, used: 100, sampled: now.Add(-age), resetsAt: reset},
+		}})
 	}
 }
