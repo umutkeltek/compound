@@ -71,6 +71,20 @@ func TestLaw_LaneCapacityGuard_RefusesOnlyWalledOrDeadAndReadOnlyWritesNothing(t
 	paths := relawCapacityPaths(sources)
 	cfg := LaneCapacityConfig{Paths: paths}
 	production := WorkLaneCapacityGuard(cfg)
+	if err := os.WriteFile(paths.QuotaCachePath, []byte(`{"byAccountId":{"acct-a":{"status":429}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	now := relawNow()
+	for _, age := range []time.Duration{6*time.Hour - time.Second, 6 * time.Hour, 6*time.Hour + time.Second} {
+		stamp := now.Add(-age)
+		if err := os.Chtimes(paths.QuotaCachePath, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+		got, err := production(work.LaneCapacityGuardRequest{HomePath: home, Lane: "codex", ReadOnly: true, Now: now, Alternatives: []string{"fixture-alt"}})
+		if want := age <= 6*time.Hour; err != nil || got.Refused != want {
+			c.fatalf("quota wall at age %s: refused=%t err=%v, want refused=%t", age, got.Refused, err, want)
+		}
+	}
 	for i := 0; i < c.iterations(50); i++ {
 		now := relawNow().Add(time.Duration(i) * time.Second)
 		world := relawCapacityWorldGen(c, now, true)
