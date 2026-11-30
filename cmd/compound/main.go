@@ -4212,6 +4212,16 @@ var homeMutationFlags = map[string]struct{ value, boolean map[string]bool }{
 func cmdHome(args []string) {
 	parsed := home.ParseCLIArgs(args)
 	sub, kind, restPos := parsed.Subcommand, parsed.HomeKind, parsed.RemainingPositionals
+	switch sub {
+	case "init":
+		commandFlags{"--home PATH", "--local", "--global"}.require("home init", args)
+	case "backup":
+		commandFlags{"--home PATH", "--local", "--global", "--target PATH", "--format FORMAT"}.require("home backup", args)
+	case "export":
+		commandFlags{"--home PATH", "--local", "--global", "--target PATH"}.require("home export", args)
+	case "restore":
+		commandFlags{"--home PATH", "--local", "--global", "--archive PATH", "--target PATH", "--blob-store DIR", "--resume-stage DIR"}.require("home restore", args)
+	}
 	readSub := sub
 	if readSub == "" {
 		readSub = "doctor"
