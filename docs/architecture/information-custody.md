@@ -362,7 +362,8 @@ A finding is evidence and never ambient recall, with one typed exception (ADR-00
 recall function in `internal/contract` serves both to `orient --brief` and `memory prompt-check` as labelled
 evidence: each line names its kind, date (or "date not known"), source, id and why it was shown. Superseded notes
 and notes scoped to another campaign or experiment are left out; stale, disputed and conflicting notes, and notes
-from another product, carry a warning. A product match alone never shows an agent's note. The brief logs what it
+from another product, carry a warning. A product match alone never shows an agent's note, and shared words alone
+never show any line: they only rank lines that a shared tag, one hop or meaning admitted. The brief logs what it
 showed and why under `observed/brief-served/`. These notes are still never a promoted Claim or a ledger byte.
 
 ## 6. Markdown, Obsidian, dashboard, and settings clients

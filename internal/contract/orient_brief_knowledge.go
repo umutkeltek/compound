@@ -125,6 +125,7 @@ func recallKnowledge(homePath string, q KnowledgeQuery, sem briefSemantic) Knowl
 
 type knowledgeFacet struct {
 	dim, value string
+	explicit   bool
 }
 
 func finite(x float64) float64 {
@@ -212,6 +213,7 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 	type scored struct {
 		hit      KnowledgeHit
 		admitted bool
+		byTag    bool
 		dims     map[string]bool
 	}
 	finish := func(s *scored) {
@@ -237,6 +239,7 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 			return stop()
 		}
 		s := scored{hit: KnowledgeHit{ID: e.ID, Kind: e.Knowledge.Kind, Entry: e, group: knowledgeGroup(e)}, dims: map[string]bool{}}
+		explicit := map[string]bool{}
 		for dim, values := range e.Knowledge.Facets {
 			best, bestValue := 0.0, ""
 			for _, v := range values {
@@ -251,6 +254,9 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 					if m > best {
 						best, bestValue = m, v
 					}
+					if m > 0 && t.explicit {
+						explicit[dim] = true
+					}
 				}
 			}
 			if best > 0 {
@@ -260,10 +266,10 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 		}
 		s.hit.Parts.Word = words[e.ID]
 		s.hit.Parts.Meaning = meaning[e.ID]
-		nonProduct := false
+		tagged := false
 		for dim := range s.dims {
-			if dim != "product" {
-				nonProduct = true
+			if dim != "product" && (dim != "pipeline" || explicit[dim]) {
+				tagged = true
 			}
 		}
 		product := s.dims["product"]
@@ -271,7 +277,8 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 		openCommitment := e.Knowledge.Kind == finding.KindCommitment && e.Open
 		_, wordPass := words[e.ID]
 		meaningPass := meaningZ[e.ID] >= briefKnowledgeMeaningGate
-		s.admitted = nonProduct || wordPass || meaningPass || (operator && product) || (openCommitment && product)
+		s.byTag = tagged || (operator && product) || (openCommitment && product)
+		s.admitted = s.byTag || meaningPass
 		s.hit.Why = sortedDims(s.dims)
 		if wordPass {
 			s.hit.Why = append(s.hit.Why, knowledgeWhyWords)
@@ -288,7 +295,7 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 	if !q.NoHop {
 		var direct []scored
 		for _, s := range all {
-			if s.admitted {
+			if s.byTag {
 				direct = append(direct, s)
 			}
 		}
@@ -303,7 +310,7 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 					continue
 				}
 				for _, v := range values {
-					seeds = append(seeds, knowledgeFacet{dim, v})
+					seeds = append(seeds, knowledgeFacet{dim: dim, value: v})
 				}
 			}
 		}
@@ -570,10 +577,10 @@ func knowledgeTaskFacets(entries []finding.KnowledgeEntry, cat finding.FacetCata
 	var out []knowledgeFacet
 	var problems []string
 	seen := map[string]bool{}
-	add := func(dim, value string) {
+	add := func(dim, value string, explicit bool) {
 		if key := dim + "=" + value; !seen[key] {
 			seen[key] = true
-			out = append(out, knowledgeFacet{dim, value})
+			out = append(out, knowledgeFacet{dim: dim, value: value, explicit: explicit})
 		}
 	}
 	for _, raw := range q.Facets {
@@ -582,7 +589,7 @@ func knowledgeTaskFacets(entries []finding.KnowledgeEntry, cat finding.FacetCata
 			problems = append(problems, err.Error())
 			continue
 		}
-		add(dim, value)
+		add(dim, value, true)
 	}
 	taskWords := map[string]bool{}
 	for _, w := range knowledgeWords(q.Task) {
@@ -605,7 +612,7 @@ func knowledgeTaskFacets(entries []finding.KnowledgeEntry, cat finding.FacetCata
 		}
 		for dim, values := range e.Knowledge.Facets {
 			for _, v := range values {
-				known[knowledgeFacet{dim, v}] = true
+				known[knowledgeFacet{dim: dim, value: v}] = true
 			}
 		}
 	}
@@ -622,7 +629,7 @@ func knowledgeTaskFacets(entries []finding.KnowledgeEntry, cat finding.FacetCata
 	for _, f := range keys {
 		if f.dim == "campaign" || f.dim == "experiment" {
 			if knowledgeTaskNames(q.Task, f.value) {
-				add(f.dim, f.value)
+				add(f.dim, f.value, false)
 			}
 			continue
 		}
@@ -642,14 +649,14 @@ func knowledgeTaskFacets(entries []finding.KnowledgeEntry, cat finding.FacetCata
 			}
 		}
 		if all {
-			add(f.dim, f.value)
+			add(f.dim, f.value, false)
 		}
 	}
 	text := " " + strings.Join(knowledgeWords(q.Task), " ") + " "
 	for _, alias := range cat.Aliases() {
 		phrase := " " + strings.Join(knowledgeWords(alias.Phrase), " ") + " "
 		if strings.TrimSpace(phrase) != "" && strings.Contains(text, phrase) {
-			add(alias.Dim, alias.Value)
+			add(alias.Dim, alias.Value, false)
 		}
 	}
 	return out, problems

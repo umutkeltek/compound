@@ -14,6 +14,8 @@ for tagged releases, subject to the public-alpha compatibility policy in
   `compound memory prompt-check` as labelled evidence with the reason each was shown. New verbs: `finding history`,
   `finding recall`, `finding served`, `finding reindex`, `finding list --knowledge`; `orient --facet`;
   `finding show` prints a note's knowledge block and current status, also for an outside feed line. ADR-0018.
+- A knowledge note is shown only when it shares a tag with the work, is one hop from such a note, or meaning admits
+  it; shared words alone no longer show a note in a brief or prompt-check.
 
 ## [0.1.2] - 2026-11-29
 

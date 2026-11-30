@@ -34,7 +34,10 @@ words, meaning (`knowledge:<id>` in the brief's meaning index) and one hop
 through a shared non-product facet, then time and kind. It keeps a campaign or
 experiment note inside its scope, hides superseded notes, flags stale, disputed
 and conflicting notes, flags notes from another product, and mixes the result
-so his statements cannot crowd out evidence.
+so his statements cannot crowd out evidence. A line is shown only when it shares
+a tag with the work (a `pipeline` value counts only when the caller names it),
+is one hop from such a line, or meaning admits it: shared words alone never show
+a line, they only rank the lines that were admitted.
 
 The brief shows these notes in their own section with a reason per line
 (240 bytes at most; the body gives way first, then the source, never the id,
