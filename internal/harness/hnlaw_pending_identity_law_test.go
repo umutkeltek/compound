@@ -33,8 +33,9 @@ func hnlawPendingMutations() []hnlawPendingMutation {
 			p.FilesChanged = append(p.FilesChanged, c.pick(p.TargetPath, "/srv/ci/other.json"))
 		}},
 		{"pre-image digest wrong", func(c *hnlawCase, p *permissionApplyPending) {
-			p.BeforeSHA256 = c.pick("", "sha256:"+digest([]byte("other")), strings.ToUpper(p.BeforeSHA256))
-			if !p.BeforeExisted {
+			if p.BeforeExisted {
+				p.BeforeSHA256 = c.pick("sha256:"+digest([]byte("other")), strings.ToUpper(p.BeforeSHA256))
+			} else {
 				p.BeforeContent = []byte("{}")
 			}
 		}},
@@ -43,6 +44,7 @@ func hnlawPendingMutations() []hnlawPendingMutation {
 		}},
 		{"harness differs", func(c *hnlawCase, p *permissionApplyPending) { p.Artifact.Harness = c.pick("codex", "Claude_code") }},
 		{"artifact path differs", func(c *hnlawCase, p *permissionApplyPending) { p.Artifact.Path = p.TargetPath + c.pick("/", ".bak") }},
+		{"artifact source revision differs", func(_ *hnlawCase, p *permissionApplyPending) { p.Artifact.SourceRevision += "-other" }},
 		{"authorized at unreadable", func(c *hnlawCase, p *permissionApplyPending) {
 			p.AuthorizedAt = c.pick("", "yesterday", "2026-13-01T00:00:00Z")
 		}},
@@ -65,7 +67,11 @@ func TestLaw_PermissionPending_CorruptRecordRefusedBeforeAnyMutation(t *testing.
 		parent := t.TempDir()
 		targetDir := filepath.Join(parent, "target")
 		targetPath := filepath.Join(targetDir, "settings.json")
-		preExisted := c.rng.IntN(3) != 0
+		mutation := mutations[iter%len(mutations)]
+		if iter >= len(mutations) {
+			mutation = mutations[c.rng.IntN(len(mutations))]
+		}
+		preExisted := c.rng.IntN(3) != 0 || iter < len(mutations) && mutation.name == "pre-image digest wrong"
 		if preExisted {
 			hnlawPermissionFixtureTarget(c, targetPath)
 		} else if err := os.MkdirAll(targetDir, 0o755); err != nil {
@@ -78,13 +84,9 @@ func TestLaw_PermissionPending_CorruptRecordRefusedBeforeAnyMutation(t *testing.
 		if _, err := validatePermissionApplyPending(homePath, "claude_code", pending); err != nil {
 			c.fatalf("iter %d: the unmutated record is refused: %v", iter, err)
 		}
-		mutation := mutations[iter%len(mutations)]
-		if iter >= len(mutations) {
-			mutation = mutations[c.rng.IntN(len(mutations))]
-		}
 		mutation.mutate(c, &pending)
 		applied := []string{mutation.name}
-		if c.rng.IntN(3) == 0 {
+		if iter >= len(mutations) && c.rng.IntN(3) == 0 {
 			extra := mutations[c.rng.IntN(len(mutations))]
 			if extra.name != mutation.name {
 				extra.mutate(c, &pending)
