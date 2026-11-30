@@ -2413,7 +2413,8 @@ func refuseRepeatedValueFlags(args []string, valueFlags map[string]bool, repeata
 // forms and the evidence-only/no-promotion boundary.
 func cmdFinding(args []string) {
 	const help = "" +
-		"usage: compound finding <record|list|show|doctor|history|recall|served|reindex> ...\n" +
+		"usage: compound finding <record|list|show|doctor> ...\n" +
+		"       compound finding <history|recall|served|reindex> ...   (typed knowledge notes, below)\n" +
 		"\n" +
 		"Operational finding: a durable, evidence-class note written under\n" +
 		"  COMPOUND_HOME/observed/findings. It is the positive counterpart to the placement\n" +
@@ -2438,8 +2439,8 @@ func cmdFinding(args []string) {
 		"Boundary:\n" +
 		"  - First writer wins. An exact (topic, body) retry is a no-op duplicate, never an\n" +
 		"    overwrite of the first record's provenance or created_at.\n" +
-		"  - Evidence-only, never a promoted Claim: recording is not adjudication and never\n" +
-		"    appears in ambient recall. Promoting a durable finding happens through the SEPARATE\n" +
+		"  - Evidence-only, never a promoted Claim: recording is not adjudication. Only a typed\n" +
+		"    knowledge note reaches task briefs, labelled as evidence. Promotion is the SEPARATE\n" +
 		"    governed memory door.\n" +
 		"  - Never a ledger byte: the ledger tree and digest stay byte-identical across record.\n" +
 		"\n" +
