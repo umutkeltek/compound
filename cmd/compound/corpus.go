@@ -18,6 +18,7 @@ func cmdCorpus(args []string) {
 	}
 	switch args[0] {
 	case "backend-health":
+		commandFlags{}.require("corpus backend-health", args[1:])
 		hp, err := home.Resolve("")
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -36,6 +37,7 @@ func cmdCorpus(args []string) {
 			os.Exit(1)
 		}
 	case "refresh":
+		commandFlags{}.require("corpus refresh", args[1:])
 		hp, err := home.Resolve("")
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -54,6 +56,7 @@ func cmdCorpus(args []string) {
 			os.Exit(1)
 		}
 	case "configure":
+		commandFlags{"--file PATH"}.require("corpus configure", args[1:])
 		hp, err := home.Resolve("")
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -78,6 +81,7 @@ func corpusUsage() string {
 }
 
 func cmdCorpusIndex(args []string) {
+	commandFlags{"--lane NAME", "--rebuild", "--json"}.require("corpus index", args)
 	laneName := valueFlag(args, "--lane")
 	if laneName == "" {
 		fmt.Fprintln(os.Stderr, "usage: compound corpus index --lane L [--rebuild] [--json]")
@@ -107,6 +111,7 @@ func cmdCorpusIndex(args []string) {
 }
 
 func cmdCorpusDoctor(args []string) {
+	commandFlags{"--lane NAME", "--json"}.require("corpus doctor", args)
 	laneName := valueFlag(args, "--lane")
 	if laneName == "" {
 		fmt.Fprintln(os.Stderr, "usage: compound corpus doctor --lane L [--json]")
