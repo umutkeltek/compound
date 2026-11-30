@@ -1,7 +1,7 @@
 import { FreshnessChip, HeaderStat, PageHeader } from "@/components/kit";
 import { DegradedGrowth, Panel } from "@/components/growth/GrowthKit";
 import { FoldedApps, FULL_FUNNEL_NEEDS_NEWER_DATA, FunnelCounts, FunnelLegend, LeakBoard, PortfolioFunnel, boardWindow, funnelAnswer } from "@/components/growth/Funnel";
-import { AdsPayback, ChangeList, CountryBoard, DayTimeline, HealthStrip, SourceSplit } from "@/components/growth/FunnelLens";
+import { AdsPayback, ChangeList, CountryBoard, DayTimeline, HealthStrip, SourceSplit, WebFunnel } from "@/components/growth/FunnelLens";
 import { GROWTH_COMMAND, formatKpi, getGrowth, kpiPeriod } from "@/lib/growth";
 
 export const dynamic = "force-dynamic";
@@ -96,6 +96,12 @@ export default async function FunnelPage() {
               {board.lens.countries ? <CountryBoard countries={board.lens.countries} /> : <p className="text-sm text-muted">No country numbers yet.</p>}
             </Panel>
           </div>
+
+          {board.lens.web ? (
+            <Panel title="From websites to the App Store" subtitle={`All apps: Google and the apps' own sites, then what the App Store saw arrive from websites${window ? `, ${window}` : ""}.`}>
+              <WebFunnel web={board.lens.web} />
+            </Panel>
+          ) : null}
         </>
       ) : null}
 

@@ -17,7 +17,7 @@ import {
   weekly,
 } from "../src/components/growth/Funnel.tsx";
 import { AppNumbers } from "../src/components/growth/AppNumbers.tsx";
-import { AdsPayback, ChangeList, CountryBoard, DayTimeline, HealthStrip, RatingsCard, SourceSplit } from "../src/components/growth/FunnelLens.tsx";
+import { AdsPayback, ChangeList, CountryBoard, DayTimeline, HealthStrip, RatingsCard, SourceSplit, SubscriptionsCard, WebFunnel } from "../src/components/growth/FunnelLens.tsx";
 import { mapFunnelLens } from "../src/lib/funnel-lens.ts";
 import { FunnelFlow, appFlowColumns } from "../src/components/growth/FunnelFlow.tsx";
 
@@ -374,6 +374,44 @@ console.log("funnel cases ok: a monthly plan's first payments share the Paid col
   for (const want of ["4.6", "from 40 ratings on Mar 13", "+7 this week", "United States", "4.8", "(30)", "Collected every day since Mar 1", "from Mar 29"]) assert.ok(ratingWords.includes(want), `the ratings card shows ${want}: ${ratingWords}`);
   const ratedCountries = seeAll(renderToStaticMarkup(createElement(CountryBoard, { countries: lens.countries, ratings: more.ratings })));
   assert.ok(ratedCountries.includes("United States ★ 4.8 (30)") && ratedCountries.includes("★ is the store rating"), ratedCountries);
+  assert.ok(ratingWords.includes("that change is judged on that country") && !ratingWords.includes("becomes readable once"), "the ratings card points to the rating changes it now judges");
+
+  const v3 = mapFunnelLens({
+    ...raw,
+    sources: { days_reported: 30, rows: [
+      { id: "search", impressions: 9000, page_views: 400, gets: 300, downloads: 270 },
+      { id: "browse", impressions: 2000, page_views: 150, gets: 80, downloads: 90 },
+      { id: "web", impressions: 300, page_views: 120, gets: 50, downloads: 45 },
+      { id: "apps", impressions: 40, page_views: 10, gets: 3, downloads: 2 },
+      { id: "other", impressions: 600, page_views: 30, gets: 20, downloads: 33 },
+    ] },
+    web: { window_start: "2030-02-12", window_end: "2030-03-13", sites: ["example.org"], google_impressions: 20000, google_clicks: 600, site_visits: 900, store_page_views_from_web: 120, downloads_from_web: 45, days_reported: 30, note: "" },
+    subscriptions: { date: "2030-03-12", paying: 12, trials: 3, daily: [{ date: "2030-03-10", paying: 10, trials: 2 }, { date: "2030-03-11", paying: 11, trials: 3 }, { date: "2030-03-12", paying: 12, trials: 3 }], events: null, events_why_not: "Apple's subscription event report has no rows for these days yet." },
+    changes: [{ product_id: "product:pocket-log", date: "2030-03-05", kind: "rating", country: "US", label: "4.7 ★ in US", detail: "from 4.6", source: "ratings", metric: "downloads", settle_days: 0, window_days: 14, before: span("2030-02-19", "2030-03-04", 14, 100), after: span("2030-03-05", "2030-03-13", 9, 80), p_value: 0.2, verdict: "no_detectable_change", ready_on: "", overlaps: [], sentence: "Rating 4.7 ★ in US, from 4.6 (Mar 5): 8.9 downloads a day in the 9 days after in US, 7.1 before. No clear change yet." }],
+  });
+  assert.equal(v3.sources.rows[2].pageViews, 120);
+  assert.equal(v3.changes[0].country, "US");
+  const split5Html = renderToStaticMarkup(createElement(SourceSplit, { sources: v3.sources }));
+  const split5 = seeAll(split5Html);
+  for (const want of ["App Store search", "Browsing the App Store", "Websites", "Other apps", "Not known", "Opened the store page", "App Store search 400 56% 270 61% 68%", "App Store search: 68% downloaded", "Websites: 38% downloaded", "Other apps 10 1.4% 2 0.5% 20%", "The App Store also showed the app 9,000 times in search and 2,000 times in browsing"]) assert.ok(split5.includes(want), `the full split shows ${want}: ${split5}`);
+  assert.ok(!split5.includes("Everywhere else"), "with the full split, the rest is 'not known', not 'everywhere else'");
+  assert.ok(split5Html.includes("var(--viz-4)") && split5Html.includes("var(--viz-3)"), "each source has its own chart colour");
+  assert.ok(!split5.includes("Other apps: 20% downloaded"), "a source too thin for a pill gets no pill; its rate is in the table");
+  assert.ok(split5.includes("Not known 30 4.2% 33 7.5% —"), "more downloads than page visits shows no rate rather than one above 100%");
+  assert.ok(split5Html.includes('data-source-split="full"'), "five sources use the table layout");
+
+  const webWords = seeAll(renderToStaticMarkup(createElement(WebFunnel, { web: v3.web })));
+  for (const want of ["On Google and example.org", "20,000", "Saw it in Google results", "3.0%", "600", "Clicked through to example.org", "900", "Visits to the site", "In the App Store, coming from any website", "120", "38%", "45", "not only yours"]) assert.ok(webWords.includes(want), `the web funnel shows ${want}: ${webWords}`);
+  const noWeb = seeAll(renderToStaticMarkup(createElement(WebFunnel, { web: { ...v3.web, google_impressions: null, googleImpressions: null, googleClicks: null, siteVisits: null, storePageViewsFromWeb: null, downloadsFromWeb: null, note: "No site found for this app." } })));
+  assert.ok(noWeb.includes("No site found for this app."), noWeb);
+
+  const subsWords = seeAll(renderToStaticMarkup(createElement(SubscriptionsCard, { subs: v3.subscriptions })));
+  for (const want of ["12", "paying now", "3", "on a free trial", "Apple's count on Mar 12", "Mar 10", "free trial", "has no rows for these days yet"]) assert.ok(subsWords.includes(want), `the monthly plans card shows ${want}: ${subsWords}`);
+  const withEvents = seeAll(renderToStaticMarkup(createElement(SubscriptionsCard, { subs: { ...v3.subscriptions, events: { windowStart: "2030-02-12", windowEnd: "2030-03-13", trialStarts: 9, trialConverted: 4, paidStarts: 2, renewals: 20, cancels: 3, refunds: 1, cameBack: 0 } } })));
+  for (const want of ["Feb 12 – Mar 13", "Trial turned paid 4", "Cancelled 3", "Came back 0"]) assert.ok(withEvents.includes(want), `the events show ${want}: ${withEvents}`);
+
+  const ratingChange = seeAll(renderToStaticMarkup(createElement(ChangeList, { changes: v3.changes, apps: withBoard.apps })));
+  assert.ok(ratingChange.includes("Rating") && ratingChange.includes("4.7 ★ in US") && ratingChange.includes("from 4.6") && ratingChange.includes("No clear change"), ratingChange);
 }
 
 console.log("funnel cases ok: alerts, the daily timeline, what each change did, where people come from and countries");

@@ -1,4 +1,4 @@
-export type LensSourceRow = { id: string; impressions: number | null; gets: number | null; downloads: number | null };
+export type LensSourceRow = { id: string; impressions: number | null; pageViews: number | null; gets: number | null; downloads: number | null };
 export type LensSources = { daysReported: number | null; rows: LensSourceRow[] };
 export type LensCountry = { country: string; downloads: number | null; paid: number | null; proceedsUsd: number | null };
 export type LensCountries = { rows: LensCountry[]; total: { downloads: number | null; paid: number | null; proceedsUsd: number | null } };
@@ -22,6 +22,7 @@ export type LensChange = {
   verdict: LensVerdict;
   readyOn: string;
   overlaps: string[];
+  country: string;
   sentence: string;
 };
 export type LensAlert = {
@@ -98,6 +99,40 @@ export type FunnelLens = {
   runs: LensRun[];
   ads: LensAds | null;
   ratings: LensRatings | null;
+  web: LensWeb | null;
+  subscriptions: LensSubscriptions | null;
+};
+
+export type LensWeb = {
+  windowStart: string;
+  windowEnd: string;
+  sites: string[];
+  googleImpressions: number | null;
+  googleClicks: number | null;
+  siteVisits: number | null;
+  storePageViewsFromWeb: number | null;
+  downloadsFromWeb: number | null;
+  daysReported: number | null;
+  note: string;
+};
+
+export type LensSubscriptions = {
+  date: string;
+  paying: number | null;
+  trials: number | null;
+  daily: { date: string; paying: number | null; trials: number | null }[];
+  events: {
+    windowStart: string;
+    windowEnd: string;
+    trialStarts: number | null;
+    trialConverted: number | null;
+    paidStarts: number | null;
+    renewals: number | null;
+    cancels: number | null;
+    refunds: number | null;
+    cameBack: number | null;
+  } | null;
+  eventsWhyNot: string;
 };
 
 type Raw = Record<string, unknown>;
@@ -136,6 +171,7 @@ function mapChange(v: unknown): LensChange {
     verdict: VERDICTS.has(verdict) ? verdict : "too_few_events",
     readyOn: str(o.ready_on),
     overlaps: list(o.overlaps).map(str).filter(Boolean),
+    country: str(o.country),
     sentence: str(o.sentence),
   };
 }
@@ -228,6 +264,52 @@ function mapRatings(v: unknown): LensRatings | null {
   };
 }
 
+function mapWeb(v: unknown): LensWeb | null {
+  if (!isObj(v)) return null;
+  const o = rec(v);
+  return {
+    windowStart: str(o.window_start),
+    windowEnd: str(o.window_end),
+    sites: list(o.sites).map(str).filter(Boolean),
+    googleImpressions: num(o.google_impressions),
+    googleClicks: num(o.google_clicks),
+    siteVisits: num(o.site_visits),
+    storePageViewsFromWeb: num(o.store_page_views_from_web),
+    downloadsFromWeb: num(o.downloads_from_web),
+    daysReported: num(o.days_reported),
+    note: str(o.note),
+  };
+}
+
+function mapSubscriptions(v: unknown): LensSubscriptions | null {
+  if (!isObj(v)) return null;
+  const o = rec(v);
+  const e = isObj(o.events) ? rec(o.events) : null;
+  return {
+    date: str(o.date),
+    paying: num(o.paying),
+    trials: num(o.trials),
+    daily: list(o.daily).map((x) => {
+      const r = rec(x);
+      return { date: str(r.date), paying: num(r.paying), trials: num(r.trials) };
+    }).filter((d) => d.date),
+    events: e
+      ? {
+          windowStart: str(e.window_start),
+          windowEnd: str(e.window_end),
+          trialStarts: num(e.trial_starts),
+          trialConverted: num(e.trial_converted),
+          paidStarts: num(e.paid_starts),
+          renewals: num(e.renewals),
+          cancels: num(e.cancels),
+          refunds: num(e.refunds),
+          cameBack: num(e.came_back),
+        }
+      : null,
+    eventsWhyNot: str(o.events_why_not),
+  };
+}
+
 export function mapFunnelLens(v: unknown): FunnelLens | null {
   if (!isObj(v)) return null;
   const o = rec(v);
@@ -242,7 +324,7 @@ export function mapFunnelLens(v: unknown): FunnelLens | null {
           daysReported: num(src.days_reported),
           rows: list(src.rows).map((x) => {
             const r = rec(x);
-            return { id: str(r.id), impressions: num(r.impressions), gets: num(r.gets), downloads: num(r.downloads) };
+            return { id: str(r.id), impressions: num(r.impressions), pageViews: num(r.page_views), gets: num(r.gets), downloads: num(r.downloads) };
           }).filter((r) => r.id),
         }
       : null,
@@ -268,6 +350,8 @@ export function mapFunnelLens(v: unknown): FunnelLens | null {
     runs: list(o.runs).map(mapRun).filter((r) => r.firstDate && r.lastDate),
     ads: mapAds(o.ads),
     ratings: mapRatings(o.ratings),
+    web: mapWeb(o.web),
+    subscriptions: mapSubscriptions(o.subscriptions),
   };
 }
 
@@ -278,6 +362,7 @@ const KIND_WORDS: Record<string, string> = {
   store_card: "Search card",
   ads: "Ads",
   app: "In the app",
+  rating: "Rating",
 };
 
 export function changeKindWords(kind: string): string {
@@ -325,7 +410,13 @@ export function checkWords(id: string): string {
   return CHECK_WORDS[id] ?? id.replace(/_/g, " ");
 }
 
-const SOURCE_WORDS: Record<string, string> = { search: "App Store search", other: "Everywhere else" };
+const SOURCE_WORDS: Record<string, string> = {
+  search: "App Store search",
+  browse: "Browsing the App Store",
+  web: "Websites",
+  apps: "Other apps",
+  other: "Everywhere else",
+};
 
 export function sourceWords(id: string): string {
   return SOURCE_WORDS[id] ?? id.replace(/_/g, " ");

@@ -21,7 +21,10 @@ import {
   type LensRatings,
   type LensDay,
   type LensRun,
+  type LensSourceRow,
   type LensSources,
+  type LensSubscriptions,
+  type LensWeb,
 } from "@/lib/funnel-lens";
 import type { GrowthApp } from "@/lib/growth";
 import { appHref } from "@/lib/links";
@@ -575,27 +578,119 @@ function stack(values: number[]): { y0: number; y1: number }[] {
   });
 }
 
+const SOURCE_FILL: Record<string, string> = { search: "var(--viz-2)", browse: "var(--viz-3)", web: "var(--viz-4)", apps: "var(--viz-5)" };
+
+function spread(centers: number[], gap: number, height: number): number[] {
+  const out = [...centers];
+  for (let i = 1; i < out.length; i++) out[i] = Math.max(out[i], out[i - 1] + gap);
+  out[out.length - 1] = Math.min(out[out.length - 1], height - gap / 2);
+  for (let i = out.length - 2; i >= 0; i--) out[i] = Math.min(out[i], out[i + 1] - gap);
+  return out;
+}
+
+function impressionWords(rows: readonly LensSourceRow[]): string {
+  const parts = rows.filter((r) => (r.id === "search" || r.id === "browse") && r.impressions).map((r) => `${count(r.impressions)} times in ${r.id === "search" ? "search" : "browsing"}`);
+  return parts.length ? `. The App Store also showed the app ${listWords(parts)}` : "";
+}
+
 export function SourceSplit({ sources, adsInstalls = null }: { sources: LensSources; adsInstalls?: number | null }) {
-  const rows = sources.rows.filter((r) => r.impressions != null && r.downloads != null);
-  const views = rows.reduce((a, r) => a + (r.impressions ?? 0), 0);
+  const full = sources.rows.some((r) => r.id === "browse" || r.id === "web" || r.id === "apps");
+  const arrived = (r: LensSourceRow) => (full ? r.pageViews : r.impressions);
+  const rateOf = (r: LensSourceRow) => {
+    const x = share(r.downloads, arrived(r));
+    return x != null && x > 1 ? null : x;
+  };
+  const rows = sources.rows.filter((r) => arrived(r) != null && r.downloads != null);
+  const views = rows.reduce((a, r) => a + (arrived(r) ?? 0), 0);
   const downloads = rows.reduce((a, r) => a + (r.downloads ?? 0), 0);
   if (rows.length < 2 || !views || !downloads) return <p className="text-sm text-muted">Apple has not split this app&apos;s views by where they came from yet.</p>;
-  const left = stack(rows.map((r) => r.impressions ?? 0));
+  const left = stack(rows.map((r) => arrived(r) ?? 0));
   const right = stack(rows.map((r) => r.downloads ?? 0));
-  const fill = (i: number) => (i === 0 ? PEOPLE : PEOPLE_SOFT);
+  const fill = (i: number) => SOURCE_FILL[rows[i].id] ?? (full ? "var(--faint)" : PEOPLE_SOFT);
+  const name = (id: string) => (full && id === "other" ? "Not known" : sourceWords(id));
   const mid = W / 2;
+  const leftAt = spread(left.map((a) => (a.y0 + a.y1) / 2), 32, H);
+  const rightAt = spread(right.map((b) => (b.y0 + b.y1) / 2), 32, H);
+  const thick = rows.map((_, i) => (left[i].y1 - left[i].y0 + right[i].y1 - right[i].y0) / 2 >= 20);
+  if (full) {
+    return (
+      <div className="flex flex-col gap-3" data-source-split="full">
+        <div className="flex justify-between text-2xs font-medium uppercase tracking-wide text-faint">
+          <span>Opened the store page</span>
+          <span>Downloaded</span>
+        </div>
+        <div className="relative" style={{ height: H }}>
+          <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="absolute inset-0 h-full w-full" aria-hidden>
+            {rows.map((r, i) => {
+              const a = left[i];
+              const b = right[i];
+              const d = `M ${BAR} ${a.y0} C ${mid} ${a.y0} ${mid} ${b.y0} ${W - BAR} ${b.y0} L ${W - BAR} ${b.y1} C ${mid} ${b.y1} ${mid} ${a.y1} ${BAR} ${a.y1} Z`;
+              return (
+                <g key={r.id}>
+                  <path d={d} fill={fill(i)} opacity={0.22} />
+                  {a.y1 - a.y0 > 0.5 ? <rect x={0} y={a.y0} width={BAR} height={a.y1 - a.y0} rx={3} fill={fill(i)} /> : null}
+                  {b.y1 - b.y0 > 0.5 ? <rect x={W - BAR} y={b.y0} width={BAR} height={b.y1 - b.y0} rx={3} fill={fill(i)} /> : null}
+                </g>
+              );
+            })}
+          </svg>
+          {rows.map((r, i) => {
+            const rate = rateOf(r);
+            if (!thick[i] || rate == null) return null;
+            const y = ((left[i].y0 + left[i].y1) / 2 + (right[i].y0 + right[i].y1) / 2) / 2;
+            return (
+              <span
+                key={r.id}
+                className="absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-pill bg-panel px-2 py-0.5 text-xs font-semibold tabular-nums text-ink shadow-sm ring-1 ring-hair"
+                style={{ left: "50%", top: `${(y / H) * 100}%` }}
+              >
+                {name(r.id)}: {pct(rate)} downloaded
+              </span>
+            );
+          })}
+        </div>
+        <ol className="flex flex-col">
+          <li className="grid grid-cols-[minmax(0,1fr)_5.5rem_5.5rem_4.5rem] items-end gap-2 border-b border-hair pb-1 text-2xs text-faint">
+            <span>Came from</span>
+            <span className="text-right">Opened the page</span>
+            <span className="text-right">Downloaded</span>
+            <span className="text-right">per page visit</span>
+          </li>
+          {rows.map((r, i) => (
+            <li key={r.id} className="grid grid-cols-[minmax(0,1fr)_5.5rem_5.5rem_4.5rem] items-center gap-2 border-b border-hair-2 py-1.5 text-sm last:border-0">
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: fill(i) }} aria-hidden />
+                <span className="truncate text-ink">{name(r.id)}</span>
+              </span>
+              <span className="text-right tabular-nums text-ink">
+                {count(arrived(r))} <span className="text-2xs text-faint">{pct(share(arrived(r), views))}</span>
+              </span>
+              <span className="text-right tabular-nums text-ink">
+                {count(r.downloads)} <span className="text-2xs text-faint">{pct(share(r.downloads, downloads))}</span>
+              </span>
+              <span className="text-right tabular-nums text-muted">{pct(rateOf(r))}</span>
+            </li>
+          ))}
+        </ol>
+        <p className="text-2xs text-faint">
+          {`Where the people who opened the store page came from, and where downloads came from. Search downloads also include taps straight from the results, without opening the page${impressionWords(sources.rows)}.`}
+          {adsInstalls != null ? ` Apple Ads reported ${count(adsInstalls)} installs in the same days, re-downloads included.` : ""}
+        </p>
+      </div>
+    );
+  }
   return (
     <div className="flex flex-col gap-3" data-source-split>
       <div className="hidden sm:grid sm:gap-x-4" style={{ gridTemplateColumns: "minmax(6rem,9rem) minmax(0,1fr) minmax(6rem,9rem)" }}>
-        <span className="pb-1 text-2xs font-medium uppercase tracking-wide text-faint">Saw it</span>
+        <span className="pb-1 text-2xs font-medium uppercase tracking-wide text-faint">{full ? "Opened the store page" : "Saw it"}</span>
         <span />
         <span className="pb-1 text-right text-2xs font-medium uppercase tracking-wide text-faint">Downloaded</span>
         <div className="relative" style={{ height: H }}>
           {rows.map((r, i) => (
-            <span key={r.id} className="absolute right-0 flex w-full -translate-y-1/2 flex-col items-end text-right" style={{ top: `${(((left[i].y0 + left[i].y1) / 2) / H) * 100}%` }}>
-              <span className="text-xs font-medium text-ink">{sourceWords(r.id)}</span>
+            <span key={r.id} className="absolute right-0 flex w-full -translate-y-1/2 flex-col items-end text-right" style={{ top: `${(leftAt[i] / H) * 100}%` }}>
+              <span className="text-xs font-medium text-ink">{name(r.id)}</span>
               <span className="text-2xs tabular-nums text-muted">
-                {count(r.impressions)} · {pct(share(r.impressions, views))}
+                {count(arrived(r))} · {pct(share(arrived(r), views))}
               </span>
             </span>
           ))}
@@ -616,18 +711,20 @@ export function SourceSplit({ sources, adsInstalls = null }: { sources: LensSour
             })}
           </svg>
           {rows.map((r, i) => {
+            if (!thick[i]) return null;
             const y = ((left[i].y0 + left[i].y1) / 2 + (right[i].y0 + right[i].y1) / 2) / 2;
-            const rate = share(r.downloads, r.impressions);
+            const rate = rateOf(r);
             return (
               <TooltipCard
                 key={r.id}
-                title={sourceWords(r.id)}
+                title={name(r.id)}
                 rows={[
                   { label: "Saw it", value: count(r.impressions) },
+                  ...(r.pageViews != null ? [{ label: "Opened the page", value: count(r.pageViews) }] : []),
                   ...(r.gets != null ? [{ label: "Tapped Get", value: count(r.gets) }] : []),
                   { label: "Downloaded", value: count(r.downloads) },
                 ]}
-                derived={{ label: "Downloaded", value: `${pct(rate)} of viewers` }}
+                derived={{ label: "Downloaded", value: `${pct(rate)} of ${full ? "page visitors" : "viewers"}` }}
                 trigger={
                   <span
                     tabIndex={0}
@@ -643,9 +740,11 @@ export function SourceSplit({ sources, adsInstalls = null }: { sources: LensSour
         </div>
         <div className="relative" style={{ height: H }}>
           {rows.map((r, i) => (
-            <span key={r.id} className="absolute left-0 flex w-full -translate-y-1/2 flex-col text-left" style={{ top: `${(((right[i].y0 + right[i].y1) / 2) / H) * 100}%` }}>
+            <span key={r.id} className="absolute left-0 flex w-full -translate-y-1/2 flex-col text-left" style={{ top: `${(rightAt[i] / H) * 100}%` }}>
               <span className="text-xs font-medium tabular-nums text-ink">{count(r.downloads)}</span>
-              <span className="text-2xs tabular-nums text-muted">{pct(share(r.downloads, downloads))} of downloads</span>
+              <span className="text-2xs tabular-nums text-muted">
+                {pct(share(r.downloads, downloads))} of downloads{thick[i] ? "" : ` · ${pct(rateOf(r))} of ${full ? "page visitors" : "viewers"}`}
+              </span>
             </span>
           ))}
         </div>
@@ -655,16 +754,18 @@ export function SourceSplit({ sources, adsInstalls = null }: { sources: LensSour
           <li key={r.id} className="flex flex-col gap-1 rounded-xl border border-hair p-3">
             <span className="flex items-center gap-1.5 text-sm font-medium text-ink">
               <span className="h-2 w-2 rounded-sm" style={{ background: fill(i) }} aria-hidden />
-              {sourceWords(r.id)}
+              {name(r.id)}
             </span>
             <span className="text-xs tabular-nums text-muted">
-              {count(r.impressions)} saw it ({pct(share(r.impressions, views))}) → {count(r.downloads)} downloaded ({pct(share(r.downloads, downloads))}) · {pct(share(r.downloads, r.impressions))}
+              {count(arrived(r))} {full ? "opened the page" : "saw it"} ({pct(share(arrived(r), views))}) → {count(r.downloads)} downloaded ({pct(share(r.downloads, downloads))}) · {pct(rateOf(r))}
             </span>
           </li>
         ))}
       </ul>
       <p className="text-2xs text-faint">
-        Left: where the people who saw the app came from. Right: where its downloads came from. A band that grows from left to right turns viewers into downloads better.
+        {full
+          ? `Left: where the people who opened the store page came from. Right: where downloads came from. Search downloads also include taps straight from the results, without opening the page${impressionWords(sources.rows)}.`
+          : "Left: where the people who saw the app came from. Right: where its downloads came from. A band that grows from left to right turns viewers into downloads better."}
         {adsInstalls != null ? ` Apple Ads reported ${count(adsInstalls)} installs in the same days, re-downloads included.` : ""}
       </p>
     </div>
@@ -852,8 +953,132 @@ export function RatingsCard({ ratings, limit = 6 }: { ratings: LensRatings; limi
         </ol>
       ) : null}
       <p className="text-2xs text-faint">
-        Collected every day since {shortDay(ratings.since)}. Whether ratings move downloads becomes readable once 4 weeks are in, from {shortDay(readable)}.
+        Collected every day since {shortDay(ratings.since)}. When a country&apos;s rating changes, that change is judged on that country&apos;s downloads like any other change (see &quot;What each change did&quot;); the first readings come 7 days after a change, and a fair picture from {shortDay(readable)}.
       </p>
+    </div>
+  );
+}
+
+function Step({ value, label, sub, tone = "ink" }: { value: number | null; label: string; sub?: string; tone?: "ink" | "people" }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-0.5 rounded-xl border border-hair bg-panel px-3 py-2.5">
+      <span className={`text-xl font-semibold tracking-tight tabular-nums ${tone === "people" ? "text-work" : "text-ink"}`}>{count(value)}</span>
+      <span className="text-xs leading-snug text-muted">{label}</span>
+      {sub ? <span className="text-2xs leading-snug text-faint">{sub}</span> : null}
+    </div>
+  );
+}
+
+function Arrow({ rate }: { rate: number | null }) {
+  return (
+    <span className="flex items-center justify-center gap-1 text-faint" aria-hidden={rate == null}>
+      <span className="hidden text-lg md:inline">→</span>
+      {rate != null ? <span className="rounded-pill bg-soft-2 px-2 py-0.5 text-2xs font-semibold tabular-nums text-ink">{pct(rate)}</span> : null}
+    </span>
+  );
+}
+
+export function WebFunnel({ web }: { web: LensWeb }) {
+  const hasGoogle = web.googleImpressions != null || web.googleClicks != null || web.siteVisits != null;
+  const hasStore = web.storePageViewsFromWeb != null || web.downloadsFromWeb != null;
+  if (!hasGoogle && !hasStore) return <p className="text-sm text-muted">{web.note || "No website numbers for this app yet."}</p>;
+  const site = web.sites.length ? web.sites.join(", ") : "your site";
+  return (
+    <div className="flex flex-col gap-4" data-web-funnel>
+      {hasGoogle ? (
+        <div className="flex flex-col gap-2">
+          <span className="text-2xs font-medium uppercase tracking-wide text-faint">On Google and {site}</span>
+          <div className="grid grid-cols-1 items-center gap-2 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto_minmax(0,1fr)]">
+            <Step value={web.googleImpressions} label="Saw it in Google results" />
+            <Arrow rate={share(web.googleClicks, web.googleImpressions)} />
+            <Step value={web.googleClicks} label={`Clicked through to ${site}`} />
+            <span className="hidden text-center text-faint md:block" aria-hidden>·</span>
+            <Step value={web.siteVisits} label="Visits to the site" sub="from every source, not only Google" />
+          </div>
+        </div>
+      ) : null}
+      {hasStore ? (
+        <div className="flex flex-col gap-2">
+          <span className="text-2xs font-medium uppercase tracking-wide text-faint">In the App Store, coming from any website</span>
+          <div className="grid grid-cols-1 items-center gap-2 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+            <Step value={web.storePageViewsFromWeb} label="Opened the App Store page from a website" tone="people" />
+            <Arrow rate={share(web.downloadsFromWeb, web.storePageViewsFromWeb)} />
+            <Step value={web.downloadsFromWeb} label="Downloaded after coming from a website" tone="people" />
+          </div>
+        </div>
+      ) : null}
+      <p className="text-2xs text-faint">
+        Google and site numbers are for {site}. The App Store counts people who arrived from any website, not only yours, and only those who share data with developers.
+        {web.note ? ` ${web.note}` : ""}
+      </p>
+    </div>
+  );
+}
+
+export function SubscriptionsCard({ subs }: { subs: LensSubscriptions }) {
+  const days = subs.daily.filter((d) => d.paying != null || d.trials != null);
+  const max = Math.max(...days.map((d) => (d.paying ?? 0) + (d.trials ?? 0)), 1);
+  const first = days[0];
+  const e = subs.events;
+  const rows: { label: string; v: number | null }[] = e
+    ? [
+        { label: "Started a free trial", v: e.trialStarts },
+        { label: "Trial turned paid", v: e.trialConverted },
+        { label: "Started paying right away", v: e.paidStarts },
+        { label: "Renewed", v: e.renewals },
+        { label: "Cancelled", v: e.cancels },
+        { label: "Refunded", v: e.refunds },
+        { label: "Came back", v: e.cameBack },
+      ]
+    : [];
+  return (
+    <div className="flex flex-col gap-3" data-subscriptions-card>
+      <div className="flex flex-wrap items-end gap-x-8 gap-y-2">
+        <span className="flex flex-col">
+          <span className="text-3xl font-semibold tracking-tight tabular-nums text-ink">{count(subs.paying)}</span>
+          <span className="text-xs text-muted">paying now</span>
+        </span>
+        <span className="flex flex-col">
+          <span className="text-lg font-semibold tabular-nums text-ink">{count(subs.trials)}</span>
+          <span className="text-xs text-muted">on a free trial</span>
+        </span>
+        <span className="text-xs text-faint">Apple&apos;s count on {shortDay(subs.date)}</span>
+      </div>
+      {days.length >= 2 ? (
+        <div className="flex flex-col gap-1">
+          <div className="flex h-16 items-end gap-px border-b border-hair-2" role="img" aria-label={`Paying subscribers from ${shortDay(days[0].date)} to ${shortDay(days[days.length - 1].date)}`}>
+            {days.map((d) => (
+              <span key={d.date} className="flex h-full flex-1 flex-col justify-end" title={`${shortDay(d.date)}: ${count(d.paying)} paying, ${count(d.trials)} on a trial`}>
+                {d.trials ? <span className="block w-full rounded-t-sm" style={{ height: `${(d.trials / max) * 100}%`, background: MONEY, opacity: 0.35 }} /> : null}
+                {d.paying ? <span className="block w-full" style={{ height: `${(d.paying / max) * 100}%`, background: MONEY }} /> : null}
+              </span>
+            ))}
+          </div>
+          <span className="flex justify-between text-2xs text-faint">
+            <span>{first ? shortDay(first.date) : ""}</span>
+            <span className="flex items-center gap-3">
+              <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-sm" style={{ background: MONEY }} aria-hidden />paying</span>
+              <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-sm" style={{ background: MONEY, opacity: 0.35 }} aria-hidden />free trial</span>
+            </span>
+            <span>{shortDay(days[days.length - 1].date)}</span>
+          </span>
+        </div>
+      ) : null}
+      {e ? (
+        <div className="flex flex-col gap-1">
+          <span className="text-2xs font-medium uppercase tracking-wide text-faint">{shortDay(e.windowStart)} – {shortDay(e.windowEnd)}</span>
+          <ol className="flex flex-col">
+            {rows.map((r) => (
+              <li key={r.label} className="flex items-center justify-between border-b border-hair-2 py-1 text-sm last:border-0">
+                <span className="text-muted">{r.label}</span>
+                <span className="tabular-nums text-ink">{count(r.v)}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      ) : (
+        <p className="text-xs text-muted">{subs.eventsWhyNot || "Trial conversions and cancellations show here once Apple's subscription event report has rows."}</p>
+      )}
     </div>
   );
 }
@@ -885,18 +1110,30 @@ export function AppLens({ app, lens }: { app: GrowthApp; lens: FunnelLens }) {
           <SourceSplit sources={lens.sources} adsInstalls={adsInstalls} />
         </Panel>
       ) : null}
-      {lens.countries || lens.ratings ? (
+      {lens.web ? (
+        <Panel title="From websites to the App Store" subtitle={`Google, the app's own site, and what the App Store saw arrive from websites${days ? `, ${days}` : ""}.`}>
+          <WebFunnel web={lens.web} />
+        </Panel>
+      ) : null}
+      {lens.countries || lens.ratings || lens.subscriptions ? (
         <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(16rem,1fr)]">
           {lens.countries ? (
             <Panel title="Which countries download and pay?" subtitle={`New downloads and payments by country${days ? `, ${days}` : ""}.`}>
               <CountryBoard countries={lens.countries} ratings={lens.ratings} />
             </Panel>
           ) : null}
-          {lens.ratings ? (
-            <Panel title="Public ratings" subtitle="What people say on the App Store, country by country.">
-              <RatingsCard ratings={lens.ratings} />
-            </Panel>
-          ) : null}
+          <div className="flex flex-col gap-4">
+            {lens.subscriptions ? (
+              <Panel title="Monthly plans" subtitle="Who pays now, who is on a trial, and what changed.">
+                <SubscriptionsCard subs={lens.subscriptions} />
+              </Panel>
+            ) : null}
+            {lens.ratings ? (
+              <Panel title="Public ratings" subtitle="What people say on the App Store, country by country.">
+                <RatingsCard ratings={lens.ratings} />
+              </Panel>
+            ) : null}
+          </div>
         </div>
       ) : null}
     </div>

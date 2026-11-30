@@ -120,6 +120,7 @@
   --scrim:rgba(16,26,38,.38);
   /* chart series (validated: dataviz validate_palette, light + dark) */
   --viz-1:#EA580C; --viz-2:#2563EB; --viz-grid:#EEEEEA;
+  --viz-3:#0E93A6; --viz-4:#7C3AED; --viz-5:#DB2777;
 
   /* — §9.2 heat glows (light): bottom-rising domain ambience into transparent.
      Spec baseline percentages read well over the near-white --page/--panel;
@@ -158,6 +159,7 @@
   --crit-fg:#FF7A68;   --crit-soft:#331714;   --crit-line:#633029;
   --scrim:rgba(2,4,8,.62);
   --viz-1:#EA580C; --viz-2:#3B82F6; --viz-grid:#1F2630;
+  --viz-3:#0EA5B7; --viz-4:#9061F9; --viz-5:#E84A93;
 
   /* — §9.2 heat glows (dark): a translucent hue over the near-black substrate
      reads as EMISSIVE (adds light), so the deltas vs light are tuned for even
