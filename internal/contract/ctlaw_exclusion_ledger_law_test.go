@@ -101,11 +101,14 @@ func TestLaw_ExclusionLedger_MemoryExclusionsAccountedWithoutLeakingOwners(t *te
 
 		productMarker := envelope.ExcludedRef{Ref: "memory://product-associated-context-omitted", Reason: "foreign-owner detail"}
 		scopeMarker := envelope.ExcludedRef{Ref: ambientScopeExclusionRef, Reason: "unrelated-repo detail"}
+		decisionRow := envelope.ExcludedRef{Ref: fmt.Sprintf("decision://fixture-%d", step), Reason: "superseded fixture decision"}
+		positionRow := envelope.ExcludedRef{Ref: fmt.Sprintf("position://fixture::slot-%d", step), Reason: topicScopeExclusionReason(in.Topic)}
 		snapshot := runtimeSnapshot{
-			excludedDecisions:    []envelope.ExcludedRef{productMarker, scopeMarker},
+			excludedDecisions:    []envelope.ExcludedRef{productMarker, decisionRow, scopeMarker},
 			excludedMemoryRefs:   append(slices.Clone(excluded), productMarker),
-			excludedPositionRefs: []envelope.ExcludedRef{scopeMarker},
+			excludedPositionRefs: []envelope.ExcludedRef{scopeMarker, positionRow},
 		}
+		ledger := append(slices.Clone(excluded), decisionRow, positionRow)
 		compiled := projectRuntimeContract(baseContract, snapshot)
 		pack := projectRuntimePack(basePack, in, snapshot)
 		for _, served := range [][]envelope.ExcludedRef{compiled.Excluded, pack.Excluded} {
@@ -124,7 +127,7 @@ func TestLaw_ExclusionLedger_MemoryExclusionsAccountedWithoutLeakingOwners(t *te
 			if productCount != 1 || scopeCount != 1 {
 				c.fail("step %d: served %d product markers and %d scope markers, want one each", step, productCount, scopeCount)
 			}
-			for _, want := range excluded {
+			for _, want := range ledger {
 				if !slices.Contains(served, want) {
 					c.fail("step %d: publishing dropped ledger entry %+v", step, want)
 				}
