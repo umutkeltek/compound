@@ -54,6 +54,24 @@ func runLandLease(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, landLeaseUsage())
 		return 2
 	}
+	commonFlags := commandFlags{"--home PATH", "--work ID", "--json", "--proof"}
+	var flags commandFlags
+	switch args[0] {
+	case "acquire":
+		flags = append(commonFlags, "--actor ACTOR", "--holder HOLDER", "--ttl SECONDS", "--wait", "--timeout SECONDS")
+	case "release":
+		flags = append(commonFlags, "--actor ACTOR", "--holder HOLDER")
+	case "status":
+		flags = commonFlags
+	case "steal":
+		flags = append(commonFlags, "--actor ACTOR", "--holder HOLDER", "--reason TEXT")
+	}
+	if flags != nil {
+		if err := flags.validate("land-lease "+args[0], args[1:]); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+	}
 	if args[0] == "acquire" || args[0] == "release" || args[0] == "status" || args[0] == "steal" {
 		if err := refuseRepeatedValueFlags(args[1:], map[string]bool{"--holder": true, "--work": true, "--actor": true, "--ttl": true, "--timeout": true, "--reason": true, "--home": true}); err != nil {
 			fmt.Fprintln(stderr, "error:", err)
