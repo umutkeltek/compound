@@ -226,7 +226,7 @@ func runProbe(ctx context.Context, probe RuntimeProbe, idx int, now time.Time) C
 	case "http":
 		return runHTTPProbe(probeCtx, probe, id, start)
 	case "tcp":
-		return runTCPProbe(probeCtx, probe, id, start)
+		return runTCPProbe(ctx, probe, id, start)
 	case "file":
 		return runFileProbe(probe, id, start)
 	case "env":
@@ -267,9 +267,9 @@ func runHTTPProbe(ctx context.Context, probe RuntimeProbe, id string, start time
 
 func runTCPProbe(ctx context.Context, probe RuntimeProbe, id string, start time.Time) Check {
 	target := strings.TrimSpace(probe.Target)
-	var d net.Dialer
+	d := net.Dialer{Timeout: probeTimeout(probe)}
 	conn, err := d.DialContext(ctx, "tcp", target)
-	if err != nil && probe.OnDemand && ctx.Err() == nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.EHOSTUNREACH) || errors.Is(err, syscall.ENETUNREACH)) {
+	if probe.OnDemand && ctx.Err() == nil && sleepingHostError(err) {
 		return Check{Name: "live:" + id, Status: "ok", Detail: "no answer; off by design, wakes on request"}
 	}
 	if err != nil {
@@ -277,6 +277,16 @@ func runTCPProbe(ctx context.Context, probe RuntimeProbe, id string, start time.
 	}
 	_ = conn.Close()
 	return probeCheck(id, true, fmt.Sprintf("tcp %s reachable elapsed_ms=%d", target, elapsedMS(start)))
+}
+
+func sleepingHostError(err error) bool {
+	var dns *net.DNSError
+	if errors.As(err, &dns) {
+		return false
+	}
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) ||
+		errors.Is(err, syscall.ETIMEDOUT) || errors.Is(err, syscall.EHOSTDOWN) ||
+		errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.EHOSTUNREACH) || errors.Is(err, syscall.ENETUNREACH)
 }
 
 func runFileProbe(probe RuntimeProbe, id string, start time.Time) Check {
