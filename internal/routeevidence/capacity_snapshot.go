@@ -2,6 +2,7 @@ package routeevidence
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -410,7 +411,11 @@ func decideCodexBarCapacity(rows []codexBarCapacityRow, installed bool, provider
 			DataRef:         fmt.Sprintf("no usage rows for family: %s", provider),
 		}, false, nil
 	}
-	sort.Slice(rows, func(i, j int) bool { return rows[i].sampled.After(rows[j].sampled) })
+	sort.Slice(rows, func(i, j int) bool {
+		left, right := rows[i], rows[j]
+		return cmp.Or(right.sampled.Compare(left.sampled), cmp.Compare(right.UsedPercent, left.UsedPercent),
+			cmp.Compare(left.source, right.source), compareCapacityWindowName(left, right)) < 0
+	})
 	newest := rows[0].sampled
 	newestSource := rows[0].source
 	if freshness <= 0 {
@@ -521,7 +526,7 @@ func constrainingWindowRow(groups map[string]codexBarCapacityRow, now time.Time)
 		if windowGroupExpired(row, now) {
 			continue
 		}
-		if !found || row.UsedPercent > constraining.UsedPercent {
+		if !found || capacityWindowPreferred(row, constraining) {
 			constraining = row
 			found = true
 		}
@@ -536,12 +541,29 @@ func highestUsedWindowRow(groups map[string]codexBarCapacityRow) (codexBarCapaci
 	var constraining codexBarCapacityRow
 	found := false
 	for _, row := range groups {
-		if !found || row.UsedPercent > constraining.UsedPercent {
+		if !found || capacityWindowPreferred(row, constraining) {
 			constraining = row
 			found = true
 		}
 	}
 	return constraining, found
+}
+
+func capacityWindowPreferred(row, current codexBarCapacityRow) bool {
+	if row.UsedPercent != current.UsedPercent {
+		return row.UsedPercent > current.UsedPercent
+	}
+	reset, err := time.Parse(time.RFC3339, strings.TrimSpace(row.ResetsAt))
+	currentReset, currentErr := time.Parse(time.RFC3339, strings.TrimSpace(current.ResetsAt))
+	if (err == nil) != (currentErr == nil) {
+		return (err == nil) == (row.UsedPercent >= 100)
+	}
+	return cmp.Or(reset.Compare(currentReset), compareCapacityWindowName(row, current)) < 0
+}
+
+func compareCapacityWindowName(left, right codexBarCapacityRow) int {
+	return cmp.Or(cmp.Compare(left.WindowKind, right.WindowKind), cmp.Compare(left.WindowMinutes, right.WindowMinutes),
+		cmp.Compare(left.ResetsAt, right.ResetsAt))
 }
 
 // capacityWatchedFamilies enumerates every capacity family the blackout watchdog checks — the
