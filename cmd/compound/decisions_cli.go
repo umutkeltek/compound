@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -86,6 +87,38 @@ func cmdDecisions(args []string) {
 		}
 		printDecisionList(claims, kindFilter, hasFlag(args, "--all"))
 		return
+	}
+	requireFlags := func(flags, inlineValues commandFlags) {
+		normalized := make([]string, 0, len(args)-1)
+		for _, arg := range args[1:] {
+			name, value, hasValue := strings.Cut(arg, "=")
+			if hasValue && slices.ContainsFunc(inlineValues, func(spec string) bool {
+				return strings.HasPrefix(spec, name+" ")
+			}) {
+				normalized = append(normalized, name, value)
+			} else {
+				normalized = append(normalized, arg)
+			}
+		}
+		append(slices.Clone(flags), inlineValues...).require("decisions "+sub, normalized)
+	}
+	switch sub {
+	case "source-doctor":
+		requireFlags(nil, commandFlags{"--template PATH", "--format-doc PATH"})
+	case "show", "standing-law":
+		requireFlags(commandFlags{"--json"}, nil)
+	case "candidate-plan":
+		requireFlags(commandFlags{"--candidate ID", "--target PATH", "--work ID"}, nil)
+	case "import", "authority":
+		requireFlags(commandFlags{"--json"}, commandFlags{"--source-kind KIND", "--source PATH", "--source-dir DIR", "--brain PATH", "--policy PATH", "--policy-dir DIR"})
+	case "record":
+		requireFlags(commandFlags{"--json", "--min-terminal-samples N", "--min-window-days N", "--max-failures N"}, commandFlags{"--kind KIND", "--id ID", "--title TEXT", "--reviewed-by ACTOR", "--scope TEXT", "--owner-glob GLOB", "--keyword WORD", "--domain DOMAIN", "--falsifier TEXT", "--review-trigger TEXT", "--undo-of REF", "--auto-admit-class CLASS"})
+	case "doctor":
+		requireFlags(commandFlags{"--writeback"}, nil)
+	case "repair-plan":
+		requireFlags(nil, commandFlags{"--source-kind KIND", "--source PATH", "--source-dir DIR", "--brain PATH", "--policy-dir DIR"})
+	case "repair-apply":
+		requireFlags(commandFlags{"--write-reviewed"}, commandFlags{"--plan PATH"})
 	}
 	if sub == "source-doctor" {
 		templatePath := value("--template")
