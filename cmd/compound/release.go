@@ -22,6 +22,7 @@ func cmdRelease(args []string) {
 	}
 	switch args[0] {
 	case "export-public":
+		commandFlags{"--repo PATH", "--target PATH", "--prefix NAME", "--json"}.require("release export-public", args[1:])
 		report, err := runReleaseExportPublic(args[1:], time.Now())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "release export-public:", err)
@@ -37,6 +38,7 @@ func cmdRelease(args []string) {
 		fmt.Printf("- files: %d\n", report.Files)
 		fmt.Printf("- bytes: %d\n", report.Bytes)
 	case "export-private-audit":
+		commandFlags{"--repo PATH", "--target PATH", "--prefix NAME", "--json"}.require("release export-private-audit", args[1:])
 		report, err := runReleaseExportPrivateAudit(args[1:], time.Now())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "release export-private-audit:", err)
