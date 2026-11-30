@@ -49,14 +49,14 @@ export default async function FunnelPage() {
 
       <Panel
         title="All apps, one funnel"
-        subtitle={`Every app with data${window ? `, ${window}` : ""}. Bar height uses a log scale so the small steps stay visible. A dashed bar means nothing measures that step yet.`}
+        subtitle={`Every app with data${window ? `, ${window}` : ""}. Hover a share to see the people behind it.`}
       >
         <PortfolioFunnel board={board} apps={model.apps} />
       </Panel>
 
       <Panel
         title="Which leak costs the most?"
-        subtitle={`Each app, step by step${window ? `, ${window}` : ""}, against the middle of your own apps. The biggest leak is the step furthest below that middle, or the step that fell most since the 30 days before. Apps are ranked by what fixing their leak is worth each month.`}
+        subtitle={`Each app against the middle of your own apps${window ? `, ${window}` : ""}. The leak is the step furthest below that middle, or the one that fell most. Ranked by what fixing it is worth.`}
       >
         <div className="flex flex-col gap-4">
           <LeakBoard board={board} apps={model.apps} />

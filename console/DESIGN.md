@@ -350,6 +350,7 @@ Placement rules (hard):
 | `MetaCount` | 15px icon + tabular count, muted; `title` expands | evidence refs, member counts, run counts on cards |
 | `AvatarTile` | initials tile, deterministic identity tint (hash → one of 6 pastel pairs) | executors, harnesses — identity that survives renames |
 | `ProcessPanel` | context row → input → ONE primary CTA → result chips streaming in (`--dur-slower` fade/slide) | the generator shape; THE contract for the future ai-console `proposeView` surface — suggestion chips are registered-view invocations / action proposals, acts stay governed |
+| `FunnelFlow` | step columns (label, count, at-least or kept-private line) over one SVG: solid gates, a centred taper between them (`--viz-2` people, `--viz-1` money), share pills on the bands, "−N left here" under each taper; a step nothing counts is a dashed curtain and the band across it is hatched; heights use a 0.4 power so small steps stay visible (the caption says so); phone width becomes a bar list; a closed "See the numbers" table is the text twin | every funnel: the all-apps funnel and each app's step by step |
 
 Composition law: **screens are assembled from these atoms; a new screen introducing a bespoke
 one-off where an atom exists is a review reject.** New atom → this table first, then kit, then use.

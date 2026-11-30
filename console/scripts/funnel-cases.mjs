@@ -150,6 +150,9 @@ console.log("funnel cases ok: funnel_board maps, unknown stays unknown, absent b
   assert.equal(steps[3].value, null, "a dark step has no number");
   const flowHtml = renderToStaticMarkup(createElement(PortfolioFunnel, { board: b, apps: withBoard.apps }));
   assert.ok(flowHtml.includes("border-dashed") && flowHtml.includes("data-dark-step"), "the dark step is drawn dashed");
+  assert.ok(flow.includes("Not counted 1 app keeps this private"), `the dark step says how many apps keep it private: ${flow}`);
+  assert.ok(flow.includes("−13,335 left here") && flow.includes("−455 left somewhere in here"), "the flow says how many people left at each step, and when the step is not known");
+  assert.ok(flowHtml.includes("data-flow-table") && flow.includes("Only a count inside an app lights these steps."), "the numbers table says why a step is dark");
 
   const boardHtml = renderToStaticMarkup(createElement(LeakBoard, { board: b, apps: withBoard.apps }));
   const words = seeAll(boardHtml);
@@ -164,7 +167,8 @@ console.log("funnel cases ok: funnel_board maps, unknown stays unknown, absent b
   const legend = seeAll(renderToStaticMarkup(createElement(FunnelLegend)));
   assert.ok(legend.includes("above your apps' middle") && legend.includes("not measured yet"), legend);
   const folded = seeAll(renderToStaticMarkup(createElement(FoldedApps, { board: b, apps: withBoard.apps })));
-  assert.equal(folded, "Too few visits to judge yet: Small Step. Their first job is getting seen. Free by design: Open Meter, so its funnel ends at the download.", "too few and free by design fold into one line; an app on the board is not repeated");
+  assert.equal(folded.replace(/\b[A-Z] (?=[A-Z][a-z])/g, ""), "Too few visits to judge yet: Small Step Their first job is getting seen. Free by design: Open Meter Its funnel ends at the download.", "too few and free by design fold into two rows of app chips; an app on the board is not repeated");
+  assert.ok(!folded.includes("Tide Chart"), "an app on the board is not repeated among the folded apps");
 }
 
 console.log("funnel cases ok: the tab answers in one sentence, draws all apps and ranks the leaks from the board");
@@ -175,11 +179,12 @@ console.log("funnel cases ok: the tab answers in one sentence, draws all apps an
   const words = seeAll(html);
   assert.ok(words.includes("Pocket Log, step by step"), words);
   assert.ok(words.includes("Feb 12 – Mar 13, compared with the 30 days before."), "the funnel names its days");
-  assert.ok(words.includes("6.6% of viewers opened the page") && words.includes("was 6.9% · your apps' middle 4.0%"), words);
+  assert.ok(words.includes("6.6% of viewers opened the page 6.9% 4.0%"), `the numbers table shows the share, the 30 days before and your apps' middle: ${words}`);
   assert.ok(words.includes("↓ 8.0% of downloaders paid"), "the leaking step is marked down");
   assert.ok(html.includes("data-step-by-step") && !html.includes("data-funnel-period"), "the step-by-step funnel replaces the old strip");
-  const dark = (html.match(/data-dark-step/g) ?? []).length;
-  assert.equal(dark, 3, "three dark steps, each dashed");
+  assert.ok(words.includes("Got started · Reached the paywall — Only a count inside the app would light this. Stays dark: this app promises no tracking."), "neighbouring dark steps fold into one, keeping each note");
+  assert.ok(words.includes("Kept private This app promises to collect nothing"), "a dark step kept dark by promise says so");
+  assert.ok(words.includes("Renewed Not counted") && html.includes("data-dark-step"), "a dark step not kept by promise reads not counted");
   assert.ok(words.includes("Only a count inside the app would light this."), "a dark step names what would light it");
   assert.ok(words.includes("Stays dark: this app promises no tracking."), "a specific note from the data is shown as written");
   assert.ok(words.includes("Apple's subscription event report would light this."), words);

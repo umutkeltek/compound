@@ -2,18 +2,20 @@ import Link from "next/link";
 import type { CSSProperties, ReactNode } from "react";
 
 import { AppGlyph } from "@/components/growth/GrowthKit";
+import { FunnelFlow, ToneGlyph, appFlowColumns, portfolioFlowColumns, privateAppCount } from "@/components/growth/FunnelFlow";
+import { ArrowDownIcon, ArrowUpIcon } from "@/components/kit/icons";
+import { TooltipCard } from "@/components/kit/TooltipCard";
 import {
   boardColumns,
-  darkStepSource,
   entryFor,
   isDark,
   leakBasisWords,
   leakTitle,
   modelWords,
   percent,
-  shortTransitionWords,
   stepKey,
   stepName,
+  stepPeople,
   transitionWords,
   worthWords,
   type FunnelBoard,
@@ -24,29 +26,10 @@ import { dateRange, formatKpi, funnelPeriods, kpiPeriod, shortDate, type FunnelS
 import { adsHref, appHref } from "@/lib/links";
 
 const MONEY_STEPS = new Set(["paid", "first_payment", "renewed", "trial"]);
-const BLUE_MIX = [62, 54, 47, 41, 36, 32, 30];
-
-function stepFill(id: string, index: number): string {
-  if (MONEY_STEPS.has(stepKey(id))) return "color-mix(in srgb, var(--viz-1) 70%, var(--panel))";
-  return `color-mix(in srgb, var(--viz-2) ${BLUE_MIX[Math.min(index, BLUE_MIX.length - 1)]}%, var(--panel))`;
-}
 
 function count(n: number | null | undefined): string {
   return n == null ? "—" : Math.round(n).toLocaleString("en-US");
 }
-
-function logShare(value: number, max: number): number {
-  if (value <= 1 || max <= 1) return 0;
-  return Math.log10(value) / Math.log10(max);
-}
-
-const TONE_TEXT: Record<string, string> = { good: "text-good", bad: "text-crit", neutral: "text-ink" };
-const TONE_DOT: Record<string, string> = { good: "bg-good", bad: "bg-crit", neutral: "bg-faint" };
-const TONE_CHIP: Record<string, string> = {
-  good: "border-good-line bg-good-soft text-good",
-  bad: "border-crit-line bg-crit-soft text-crit",
-  neutral: "border-hair bg-soft text-ink",
-};
 
 export function boardWindow(board: FunnelBoard): string {
   return dateRange(board.windowStart, board.windowEnd);
@@ -118,67 +101,14 @@ export function PortfolioFunnel({ board, apps }: { board: FunnelBoard; apps: rea
     );
   }
   const steps = portfolioSteps(all, apps, new Set(board.apps.map((a) => a.productId)));
-  const max = Math.max(...steps.map((s) => s.value ?? 0), 1);
   const hasPageCaveat = all.transitions.some((t) => stepKey(t.from) === "page" && stepKey(t.to) === "download");
-  const columns: CSSProperties = { gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` };
   return (
-    <div className="flex flex-col gap-3" data-portfolio-funnel>
-      <ol className="flex flex-col gap-2 sm:hidden">
-        {steps.map((step, i) => (
-          <li key={step.id} className="flex flex-col gap-1">
-            {step.into ? (
-              <span className={`inline-flex self-start rounded-md border px-1.5 py-0.5 text-xs font-medium tabular-nums ${TONE_CHIP[step.into.tone]}`}>{transitionWords(step.into)}</span>
-            ) : null}
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="text-sm font-semibold text-ink">{step.name}</span>
-              <span className="text-xs text-faint tabular-nums">{step.dark ? "not measured" : ""}</span>
-            </div>
-            {step.dark ? (
-              <div className="rounded-md border border-dashed border-faint px-3 py-1.5 text-xs text-faint" data-dark-step>Nothing measures this step yet.</div>
-            ) : (
-              <div className="flex h-8 items-center rounded-md px-3 text-sm font-semibold text-ink tabular-nums" style={{ width: `${Math.max(22, logShare(step.value ?? 0, max) * 100)}%`, background: stepFill(step.id, i) }}>
-                {count(step.value)}
-              </div>
-            )}
-          </li>
-        ))}
-      </ol>
-      <div className="hidden items-end gap-3 sm:grid" style={columns}>
-        {steps.map((step, i) => {
-          const height = step.dark ? 55 : Math.max(10, logShare(step.value ?? 0, max) * 100);
-          return (
-            <div key={step.id} className="flex min-w-0 flex-col justify-end gap-1">
-              <div className="text-2xs leading-tight text-muted sm:text-xs">{step.name}</div>
-              <div className={`text-md font-semibold tabular-nums sm:text-xl ${step.dark ? "text-faint" : "text-ink"}`}>{step.dark ? "—" : count(step.value)}</div>
-              <div className="flex h-36 items-end">
-                {step.dark ? (
-                  <div className="w-full rounded-md border border-dashed border-faint" style={{ height: `${height}%` }} data-dark-step title="Nothing measures this step yet" />
-                ) : (
-                  <div className="w-full rounded-md" style={{ height: `${height}%`, background: stepFill(step.id, i) }} />
-                )}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-      <div className="hidden gap-3 sm:grid" style={columns}>
-        {steps.map((step) => (
-          <div key={step.id} className="min-w-0">
-            {step.into ? (
-              <span className={`inline-flex max-w-full rounded-md border px-1.5 py-0.5 text-2xs font-medium leading-tight tabular-nums sm:text-xs ${TONE_CHIP[step.into.tone]}`} title={transitionWords(step.into)}>
-                {shortTransitionWords(step.into)}
-              </span>
-            ) : step.dark ? (
-              <DarkChip />
-            ) : null}
-          </div>
-        ))}
-      </div>
-      {hasPageCaveat ? (
-        <p className="text-xs text-faint">
-          Some people download straight from the search result without opening the page, so the share who downloaded after opening the page can look better than it is.
-        </p>
-      ) : null}
+    <div data-portfolio-funnel>
+      <FunnelFlow
+        id="flow-all"
+        cols={portfolioFlowColumns(steps, privateAppCount(apps))}
+        caption={hasPageCaveat ? <span className="max-w-md text-2xs text-faint">Some people download straight from search without opening the page, so &quot;downloaded&quot; can look better than it is.</span> : null}
+      />
     </div>
   );
 }
@@ -190,59 +120,82 @@ function trackMax(board: FunnelBoard, id: string): number {
     if (t?.rate != null && t.judgeable) max = Math.max(max, t.rate);
     if (t?.middle != null) max = Math.max(max, t.middle);
   }
-  return Math.min(1, Math.max(max * 1.12, 0.01));
+  return Math.min(1, Math.max(max * 1.1, 0.01));
 }
 
-function Track({ t, max }: { t: FunnelTransition; max: number }) {
-  if (t.rate == null) return null;
-  const middle = t.middle;
-  const at = Math.min(100, (t.rate / max) * 100);
-  return (
-    <span className="relative mt-1 block h-1.5 w-full max-w-28 rounded-pill bg-soft-2" aria-hidden>
-      {middle != null ? <span className="absolute -top-0.5 h-2.5 w-px bg-faint" style={{ left: `${Math.min(100, (middle / max) * 100)}%` }} /> : null}
-      <span className={`absolute -top-0.5 h-2.5 w-2.5 -translate-x-1/2 rounded-full ring-2 ring-panel ${TONE_DOT[t.tone]}`} style={{ left: `${at}%` }} />
-    </span>
-  );
-}
+const GAUGE_FILL: Record<string, string> = {
+  good: "var(--good-fg)",
+  bad: "var(--crit-fg)",
+  neutral: "color-mix(in srgb, var(--viz-2) 45%, var(--soft-2))",
+};
 
-function RateCell({ t, max, freeByDesign, column }: { t: FunnelTransition | undefined; max: number; freeByDesign: boolean; column: { to: string } }) {
-  if (!t) return freeByDesign || MONEY_STEPS.has(stepKey(column.to)) ? <DarkChip>no paid step</DarkChip> : <DarkChip />;
-  if (!t.judgeable || t.rate == null) {
+function Gauge({ t, max, leak, freeByDesign, column }: { t: FunnelTransition | undefined; max: number; leak: boolean; freeByDesign: boolean; column: { to: string } }) {
+  if (!t) {
     return (
-      <span className="flex flex-col">
-        <span className="font-semibold tabular-nums text-faint">—</span>
-        <span className="text-2xs text-faint tabular-nums">{count(t.nTo)} of {count(t.nFrom)} · too few to judge</span>
-      </span>
+      <div className="px-2.5 py-2">
+        {freeByDesign || MONEY_STEPS.has(stepKey(column.to)) ? <DarkChip>no paid step</DarkChip> : <DarkChip />}
+      </div>
     );
   }
-  const was = t.tone === "bad" && t.previousRate != null ? ` · was ${percent(t.previousRate)}` : "";
+  if (!t.judgeable || t.rate == null) {
+    return (
+      <div className="flex flex-col gap-1.5 px-2.5 py-2">
+        <span className="text-md font-semibold leading-none text-faint">—</span>
+        <span className="hatch block h-1.5 w-full rounded-pill bg-soft-2 text-faint" aria-hidden />
+        <span className="text-2xs leading-tight text-faint tabular-nums">{count(t.nTo)} of {count(t.nFrom)} · too few to judge</span>
+      </div>
+    );
+  }
+  const at = Math.min(100, (t.rate / max) * 100);
+  const mid = t.middle != null ? Math.min(100, (t.middle / max) * 100) : null;
+  const was = t.tone === "bad" && t.previousRate != null ? ` · was ${percent(t.previousRate)}` : leak && t.middle != null ? ` · middle ${percent(t.middle)}` : "";
   return (
-    <span className="flex flex-col" title={`${transitionWords(t)}${t.middle != null ? `. Your apps' middle: ${percent(t.middle)}` : ""}`}>
-      <span className={`font-semibold tabular-nums ${TONE_TEXT[t.tone]}`}>{percent(t.rate)}</span>
-      <Track t={t} max={max} />
-      <span className="mt-0.5 text-2xs text-faint tabular-nums">{count(t.nTo)} of {count(t.nFrom)}{was}</span>
-    </span>
+    <div
+      className={`flex flex-col gap-1.5 rounded-xl px-2.5 py-2 ${leak ? "bg-crit-soft ring-1 ring-crit-line" : ""}`}
+      title={`${transitionWords(t)}${t.middle != null ? `. Your apps' middle: ${percent(t.middle)}` : ""}`}
+    >
+      <span className="flex items-center gap-1">
+        <span className="text-md font-semibold leading-none tabular-nums text-ink">{percent(t.rate)}</span>
+        <ToneGlyph tone={t.tone} />
+      </span>
+      <span className="relative block h-1.5 w-full rounded-pill bg-soft-2" aria-hidden>
+        <span className="absolute inset-y-0 left-0 rounded-pill" style={{ width: `${Math.max(3, at)}%`, background: GAUGE_FILL[t.tone] }} />
+        {mid != null ? <span className="absolute -top-1 h-3.5 w-0.5 -translate-x-1/2 rounded-pill bg-ink" style={{ left: `${mid}%` }} /> : null}
+      </span>
+      <span className="text-2xs leading-tight text-faint tabular-nums">{count(t.nTo)} of {count(t.nFrom)}{was}</span>
+    </div>
   );
 }
 
-function LeakWords({ entry }: { entry: FunnelBoardEntry }) {
+function LeakChip({ entry }: { entry: FunnelBoardEntry }) {
   const leak = entry.biggestLeak;
-  if (!leak) return <span className="text-sm text-faint">No step clearly behind</span>;
+  if (!leak) return <span className="text-xs text-faint">No step clearly behind</span>;
   const t = entry.transitions.find((x) => x.id === leak.transitionId);
   return (
-    <span className="flex flex-col gap-0.5">
-      <span className="font-semibold text-ink">{t ? leakTitle(t, leak.kind) : stepName(leak.transitionId)}</span>
-      <span className="text-xs leading-snug text-muted">{leak.sentence}</span>
-    </span>
+    <TooltipCard
+      title={t ? leakTitle(t, leak.kind) : stepName(leak.transitionId)}
+      align="end"
+      trigger={
+        <span tabIndex={0} className="inline-flex shrink-0 cursor-default items-center gap-1 whitespace-nowrap rounded-md bg-crit-soft px-1.5 py-0.5 text-xs font-semibold text-crit outline-none focus-visible:ring-2 focus-visible:ring-work">
+          <ArrowDownIcon size={12} />
+          {t ? leakTitle(t, leak.kind) : stepName(leak.transitionId)}
+        </span>
+      }
+    >
+      <div className="flex flex-col gap-1.5">
+        <div className="font-semibold leading-snug text-ink">{t ? leakTitle(t, leak.kind) : stepName(leak.transitionId)}</div>
+        <p className="leading-snug text-muted">{leak.sentence}</p>
+      </div>
+    </TooltipCard>
   );
 }
 
 function Worth({ entry, inline = false }: { entry: FunnelBoardEntry; inline?: boolean }) {
   const w = worthWords(entry.worth);
-  if (!w) return inline ? null : <span className="text-faint">—</span>;
   const extra = entry.worth?.usdMonth != null && entry.worth.downloadsMonth != null ? ` · +${Math.round(entry.worth.downloadsMonth).toLocaleString("en-US")} downloads` : "";
   const basis = leakBasisWords(entry.biggestLeak);
   if (inline) {
+    if (!w) return null;
     return (
       <span className="text-sm text-muted">
         Worth fixing: <span className="font-semibold tabular-nums text-ink">{w.value}</span> {w.unit}{extra}{basis ? `, ${basis}` : ""}
@@ -250,21 +203,31 @@ function Worth({ entry, inline = false }: { entry: FunnelBoardEntry; inline?: bo
     );
   }
   return (
-    <span className="flex flex-col">
-      <span className="font-semibold tabular-nums text-ink">{w.value}</span>
-      <span className="text-2xs text-faint">{w.unit}{extra}{basis ? `, ${basis}` : ""}</span>
-    </span>
+    <div className="flex flex-col items-end gap-1 text-right">
+      <LeakChip entry={entry} />
+      {w ? (
+        <>
+          <span className="text-xl font-semibold leading-tight tracking-tight text-ink">
+            {w.value} <span className="text-xs font-normal tracking-normal text-muted">{w.unit}</span>
+          </span>
+          <span className="text-2xs leading-tight text-faint">{`${extra.replace(/^ · /, "")}${extra && basis ? ", " : ""}${basis}`}</span>
+        </>
+      ) : null}
+    </div>
   );
 }
 
-function AppCell({ entry, app }: { entry: FunnelBoardEntry; app: GrowthApp | undefined }) {
+function AppCell({ entry, app, rank, seen }: { entry: FunnelBoardEntry; app: GrowthApp | undefined; rank: number; seen: number | null }) {
   const name = app?.name ?? entry.name;
+  const model = modelWords(entry.model);
   return (
-    <span className="flex items-center gap-2">
-      <AppGlyph productId={entry.productId} name={name} size="sm" />
+    <span className="flex min-w-0 items-center gap-3">
+      <span className="w-4 shrink-0 text-right text-xs tabular-nums text-faint">{rank}</span>
+      <AppGlyph productId={entry.productId} name={name} />
       <span className="flex min-w-0 flex-col">
-        <Link href={appHref(entry.productId)} className="font-medium text-ink hover:underline">{name}</Link>
-        {modelWords(entry.model) ? <span className="text-2xs text-faint">{modelWords(entry.model)}</span> : null}
+        <Link href={appHref(entry.productId)} className="font-semibold leading-snug text-ink hover:underline">{name}</Link>
+        {model ? <span className="text-2xs leading-snug text-faint">{model}</span> : null}
+        {seen != null ? <span className="text-2xs leading-snug text-faint tabular-nums">{count(seen)} saw it</span> : null}
       </span>
     </span>
   );
@@ -278,60 +241,58 @@ export function LeakBoard({ board, apps }: { board: FunnelBoard; apps: readonly 
   const firstFrom = columns[0]?.from ?? "";
   const seenOf = (entry: FunnelBoardEntry) => entry.transitions.find((t) => t.from === firstFrom)?.nFrom ?? null;
   if (!board.apps.length) return <p className="text-sm text-muted">No app has enough visits to judge yet.</p>;
+  const grid: CSSProperties = { gridTemplateColumns: `minmax(14rem, 1.5fr) repeat(${columns.length}, minmax(0, 1fr)) minmax(11rem, 1fr)` };
   return (
     <div data-leak-board>
-      <div className="hidden overflow-x-auto md:block">
-        <table className="w-full min-w-3xl text-left text-sm">
-          <thead>
-            <tr className="border-b border-hair text-xs text-faint">
-              <th className="py-2 pr-3 font-medium">#</th>
-              <th className="py-2 pr-3 font-medium">App</th>
-              {firstFrom ? <th className="py-2 pr-3 text-right font-medium">{stepName(firstFrom)}</th> : null}
+      <div className="hidden md:block">
+        <div className="grid items-end gap-2 border-b border-hair px-3 pb-2 text-xs text-faint" style={grid}>
+          <span className="pl-7">App</span>
+          {columns.map((c) => (
+            <span key={c.id} className="flex flex-col px-2.5 leading-tight">
+              <span className="font-medium text-muted">{stepName(c.to)}</span>
+              <span className="text-2xs">share of {stepPeople(c.from)}</span>
+            </span>
+          ))}
+          <span className="text-right">Biggest leak · worth fixing</span>
+        </div>
+        <ol className="flex flex-col">
+          {board.apps.map((entry, i) => (
+            <li key={entry.productId} className="grid items-center gap-2 rounded-xl border-b border-hair-2 px-3 py-2.5 transition-colors last:border-0 hover:bg-soft" style={grid}>
+              <AppCell entry={entry} app={byId.get(entry.productId)} rank={i + 1} seen={seenOf(entry)} />
               {columns.map((c) => (
-                <th key={c.id} className="py-2 pr-3 font-medium" title={`Share of ${stepName(c.from).toLowerCase()} who ${stepName(c.to).toLowerCase()}`}>{stepName(c.to)}</th>
+                <Gauge
+                  key={c.id}
+                  t={entry.transitions.find((t) => t.id === c.id)}
+                  max={maxes.get(c.id) ?? 1}
+                  leak={entry.biggestLeak?.transitionId === c.id}
+                  freeByDesign={free.has(entry.productId)}
+                  column={c}
+                />
               ))}
-              <th className="py-2 pr-3 font-medium">Biggest leak</th>
-              <th className="py-2 font-medium">Worth fixing</th>
-            </tr>
-          </thead>
-          <tbody>
-            {board.apps.map((entry, i) => (
-              <tr key={entry.productId} className="border-b border-hair-2 align-top last:border-0">
-                <td className="py-3 pr-3 tabular-nums text-faint">{i + 1}</td>
-                <td className="py-3 pr-3"><AppCell entry={entry} app={byId.get(entry.productId)} /></td>
-                {firstFrom ? <td className="py-3 pr-3 text-right font-medium tabular-nums text-ink">{count(seenOf(entry))}</td> : null}
-                {columns.map((c) => (
-                  <td key={c.id} className="py-3 pr-3">
-                    <RateCell t={entry.transitions.find((t) => t.id === c.id)} max={maxes.get(c.id) ?? 1} freeByDesign={free.has(entry.productId)} column={c} />
-                  </td>
-                ))}
-                <td className="max-w-64 py-3 pr-3"><LeakWords entry={entry} /></td>
-                <td className="py-3"><Worth entry={entry} /></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+              <Worth entry={entry} />
+            </li>
+          ))}
+        </ol>
       </div>
       <ol className="flex flex-col gap-3 md:hidden">
         {board.apps.map((entry, i) => (
           <li key={entry.productId} className="flex flex-col gap-3 rounded-xl border border-hair bg-panel p-3">
-            <span className="flex items-start gap-2">
-              <span className="pt-1 text-xs tabular-nums text-faint">{i + 1}</span>
-              <AppCell entry={entry} app={byId.get(entry.productId)} />
-            </span>
-            <LeakWords entry={entry} />
+            <div className="flex items-start justify-between gap-3">
+              <AppCell entry={entry} app={byId.get(entry.productId)} rank={i + 1} seen={seenOf(entry)} />
+              <LeakChip entry={entry} />
+            </div>
             <Worth entry={entry} inline />
-            <div className="grid grid-cols-2 gap-3 border-t border-hair-2 pt-3 text-sm">
-              {firstFrom ? (
-                <span className="flex flex-col">
-                  <span className="text-2xs text-faint">{stepName(firstFrom)}</span>
-                  <span className="font-semibold tabular-nums text-ink">{count(seenOf(entry))}</span>
-                </span>
-              ) : null}
+            <div className="grid grid-cols-2 gap-2 border-t border-hair-2 pt-2 text-sm">
               {columns.map((c) => (
-                <span key={c.id} className="flex flex-col gap-0.5">
-                  <span className="text-2xs text-faint">{stepName(c.to)}</span>
-                  <RateCell t={entry.transitions.find((t) => t.id === c.id)} max={maxes.get(c.id) ?? 1} freeByDesign={free.has(entry.productId)} column={c} />
+                <span key={c.id} className="flex flex-col">
+                  <span className="px-2.5 text-2xs text-faint">{stepName(c.to)}</span>
+                  <Gauge
+                    t={entry.transitions.find((t) => t.id === c.id)}
+                    max={maxes.get(c.id) ?? 1}
+                    leak={entry.biggestLeak?.transitionId === c.id}
+                    freeByDesign={free.has(entry.productId)}
+                    column={c}
+                  />
                 </span>
               ))}
             </div>
@@ -345,42 +306,53 @@ export function LeakBoard({ board, apps }: { board: FunnelBoard; apps: readonly 
 export function FunnelLegend() {
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted" data-funnel-legend>
-      <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-good" aria-hidden />above your apps&apos; middle</span>
-      <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-faint" aria-hidden />near the middle</span>
-      <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-crit" aria-hidden />the leak: below the middle, or fell</span>
+      <span className="inline-flex items-center gap-1"><ArrowUpIcon size={12} className="text-good" />above your apps&apos; middle</span>
+      <span className="inline-flex items-center gap-1"><ArrowDownIcon size={12} className="text-crit" />the leak: below the middle, or fell</span>
+      <span className="inline-flex items-center gap-1.5"><span className="h-3 w-0.5 rounded-pill bg-ink" aria-hidden />your apps&apos; middle</span>
       <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-4 rounded-sm border border-dashed border-faint" aria-hidden />not measured yet</span>
-      <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-px bg-faint" aria-hidden />the tick marks your apps&apos; middle</span>
     </div>
   );
 }
 
-function names(ids: readonly string[], apps: readonly GrowthApp[]): string[] {
+function AppChips({ ids, apps }: { ids: readonly string[]; apps: readonly GrowthApp[] }) {
   const byId = new Map(apps.map((a) => [a.productId, a.name]));
-  return ids.map((id) => byId.get(id) ?? id.replace(/^product:/, ""));
-}
-
-function joinNames(words: string[]): string {
-  if (words.length <= 1) return words[0] ?? "";
-  return `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
+  return (
+    <>
+      {ids.map((id, i) => {
+        const name = byId.get(id) ?? id.replace(/^product:/, "");
+        return (
+          <Link key={id} href={appHref(id)} className="inline-flex items-center gap-1.5 rounded-pill border border-hair bg-panel py-0.5 pl-0.5 pr-2 text-xs font-medium text-ink hover:border-faint">
+            <AppGlyph productId={id} name={name} size="sm" />
+            {name}
+            {i < ids.length - 1 ? <span className="sr-only">,</span> : null}
+          </Link>
+        );
+      })}
+    </>
+  );
 }
 
 export function FoldedApps({ board, apps }: { board: FunnelBoard; apps: readonly GrowthApp[] }) {
-  const few = names(board.tooFew, apps);
-  const free = names(board.freeByDesign.filter((id) => !board.apps.some((a) => a.productId === id)), apps);
+  const few = board.tooFew;
+  const free = board.freeByDesign.filter((id) => !board.apps.some((a) => a.productId === id));
   if (!few.length && !free.length) return null;
   return (
-    <p className="text-xs leading-relaxed text-muted" data-funnel-folded>
+    <div className="flex flex-col gap-2.5 rounded-xl bg-soft px-3 py-3" data-funnel-folded>
       {few.length ? (
-        <>
-          <span className="font-medium text-ink">Too few visits to judge yet:</span> {joinNames(few)}. Their first job is getting seen.{" "}
-        </>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="mr-1 text-xs font-medium text-ink">Too few visits to judge yet:</span>
+          <AppChips ids={few} apps={apps} />
+          <span className="ml-1 text-xs text-muted">Their first job is getting seen.</span>
+        </div>
       ) : null}
       {free.length ? (
-        <>
-          <span className="font-medium text-ink">Free by design:</span> {joinNames(free)}, so {free.length === 1 ? "its funnel ends" : "their funnels end"} at the download.
-        </>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="mr-1 text-xs font-medium text-ink">Free by design:</span>
+          <AppChips ids={free} apps={apps} />
+          <span className="ml-1 text-xs text-muted">{free.length === 1 ? "Its funnel ends" : "Their funnels end"} at the download.</span>
+        </div>
       ) : null}
-    </p>
+    </div>
   );
 }
 
@@ -418,64 +390,31 @@ export function FunnelCounts({ apps }: { apps: readonly GrowthApp[] }) {
   );
 }
 
-function StepRow({ step, index, max }: { step: FunnelStep; index: number; max: number }) {
-  const dark = isDark(step);
-  const width = dark ? 100 : Math.max(16, logShare(step.value ?? 0, max) * 100);
+export function StepByStep({ steps, entry, name = "app" }: { steps: readonly FunnelStep[]; entry: FunnelBoardEntry | null; name?: string }) {
   return (
-    <li className="grid grid-cols-1 gap-1 sm:grid-cols-4 sm:items-center sm:gap-3">
-      <div className="flex items-baseline justify-between gap-2 sm:flex-col sm:items-start sm:gap-0">
-        <span className="text-sm font-semibold text-ink">{stepName(step.id, step.label)}</span>
-        {dark ? <span className="text-xs text-faint">not measured</span> : step.status === "partial" ? <span className="text-xs text-seam">at least this many</span> : null}
-      </div>
-      <div className="sm:col-span-3">
-        {dark ? (
-          <div className="rounded-md border border-dashed border-faint px-3 py-1.5 text-xs text-faint" data-dark-step>{darkStepSource(step)}</div>
-        ) : (
-          <div className="flex h-8 items-center rounded-md px-3 text-sm font-semibold text-ink tabular-nums" style={{ width: `${width}%`, background: stepFill(step.id, index) }}>
-            {count(step.value)}
-          </div>
-        )}
-      </div>
-    </li>
-  );
-}
-
-function MoveChip({ t }: { t: FunnelTransition }) {
-  const bits: string[] = [];
-  if (t.previousRate != null) bits.push(`was ${percent(t.previousRate)}`);
-  if (t.middle != null) bits.push(`your apps' middle ${percent(t.middle)}`);
-  if (!t.judgeable) bits.push("too few to judge");
-  return (
-    <li className="grid grid-cols-1 sm:grid-cols-4 sm:gap-3" data-funnel-move>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 sm:col-span-3 sm:col-start-2">
-        <span className={`inline-flex rounded-md border px-2 py-0.5 text-xs font-medium tabular-nums ${t.judgeable ? TONE_CHIP[t.tone] : TONE_CHIP.neutral}`}>
-          {t.tone === "bad" ? "↓ " : ""}{transitionWords(t)}
-        </span>
-        {bits.length ? <span className="text-xs text-muted tabular-nums">{bits.join(" · ")}</span> : null}
-      </div>
-    </li>
-  );
-}
-
-export function StepByStep({ steps, entry }: { steps: readonly FunnelStep[]; entry: FunnelBoardEntry | null }) {
-  const max = Math.max(...steps.map((s) => s.value ?? 0), 1);
-  const into = new Map<string, FunnelTransition>();
-  for (const t of entry?.transitions ?? []) into.set(stepKey(t.to), t);
-  return (
-    <ol className="flex flex-col gap-2" data-step-by-step>
-      {steps.map((step, i) => {
-        const t = into.get(stepKey(step.id));
-        return [
-          t && !isDark(step) ? <MoveChip key={`${step.id}-move`} t={t} /> : null,
-          <StepRow key={step.id} step={step} index={i} max={max} />,
-        ];
-      })}
-    </ol>
+    <div data-step-by-step>
+      <FunnelFlow id={`flow-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`} cols={appFlowColumns(steps, entry)} />
+    </div>
   );
 }
 
 function Kicker({ children, tone = "text-muted" }: { children: ReactNode; tone?: string }) {
   return <div className={`text-xs font-bold uppercase tracking-wider ${tone}`}>{children}</div>;
+}
+
+function CompareBar({ label, rate, max, color, strong = false }: { label: string; rate: number | null | undefined; max: number; color: string; strong?: boolean }) {
+  const width = rate != null && max > 0 ? Math.max(3, (rate / max) * 100) : 0;
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="text-xs text-muted tabular-nums">{label}</span>
+        <span className={`text-xl font-semibold tracking-tight ${strong ? "text-crit" : "text-ink"}`}>{percent(rate)}</span>
+      </div>
+      <span className="block h-2 w-full rounded-pill bg-panel" aria-hidden>
+        <span className="block h-2 rounded-pill" style={{ width: `${width}%`, background: color }} />
+      </span>
+    </div>
+  );
 }
 
 export function BiggestDropCard({ entry, window }: { entry: FunnelBoardEntry; window: string }) {
@@ -488,15 +427,15 @@ export function BiggestDropCard({ entry, window }: { entry: FunnelBoardEntry; wi
       <Kicker tone="text-crit">{leak.kind === "fell" ? "Biggest drop" : "Biggest leak"}</Kicker>
       <h3 className="text-lg font-semibold tracking-tight text-ink">{t ? leakTitle(t, leak.kind) : stepName(leak.transitionId)}</h3>
       {t ? (
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <div className="text-2xl font-semibold tracking-tight text-ink tabular-nums">{percent(before)}</div>
-            <div className="text-xs text-muted">{leak.kind === "fell" ? "the 30 days before" : "your apps' middle"}</div>
-          </div>
-          <div>
-            <div className="text-2xl font-semibold tracking-tight text-crit tabular-nums">{percent(t.rate)}</div>
-            <div className="text-xs text-muted tabular-nums">{window || "this window"}{t.nTo != null && t.nFrom != null ? ` · ${count(t.nTo)} of ${count(t.nFrom)}` : ""}</div>
-          </div>
+        <div className="flex flex-col gap-2.5">
+          <CompareBar label={leak.kind === "fell" ? "the 30 days before" : "your apps' middle"} rate={before} max={Math.max(before ?? 0, t.rate ?? 0)} color="var(--faint)" />
+          <CompareBar
+            label={`${window || "this window"}${t.nTo != null && t.nFrom != null ? ` · ${count(t.nTo)} of ${count(t.nFrom)}` : ""}`}
+            rate={t.rate}
+            max={Math.max(before ?? 0, t.rate ?? 0)}
+            color="var(--crit-fg)"
+            strong
+          />
         </div>
       ) : null}
       <p className="text-sm leading-relaxed text-ink">{leak.sentence}</p>
@@ -549,10 +488,10 @@ function WeekBars({ rows, color, label }: { rows: Week[]; color: string; label: 
   return (
     <div className="flex flex-col gap-1">
       <div className="text-xs text-muted">{label}</div>
-      <div className="flex h-14 items-end gap-1" role="img" aria-label={`${label}: ${rows.map((r) => (r.value == null ? "no data" : count(r.value))).join(", ")}`}>
+      <div className="flex h-12 items-end gap-1.5 border-b border-hair-2" role="img" aria-label={`${label}: ${rows.map((r) => (r.value == null ? "no data" : count(r.value))).join(", ")}`}>
         {rows.map((r) => (
           <span key={r.end} className="flex h-full flex-1 items-end" title={`Week to ${shortDate(r.end)}: ${r.value == null ? "no data" : count(r.value)}`}>
-            {r.value == null ? null : <span className="w-full rounded-sm" style={{ height: `${Math.max(4, (r.value / max) * 100)}%`, background: color }} />}
+            {r.value == null ? null : <span className="mx-auto w-3/5 rounded-t-sm" style={{ height: `${Math.max(4, (r.value / max) * 100)}%`, background: color }} />}
           </span>
         ))}
       </div>
@@ -574,8 +513,8 @@ export function VolumeCard({ app }: { app: GrowthApp }) {
       <p className="text-sm text-ink">
         Store views went from <span className="font-semibold tabular-nums">{count(first?.value)}</span> to <span className="font-semibold tabular-nums">{count(last?.value)}</span> a week; new downloads from <span className="font-semibold tabular-nums">{count(firstDl?.value)}</span> to <span className="font-semibold tabular-nums">{count(lastDl?.value)}</span>.
       </p>
-      <WeekBars rows={weeks.views} color="var(--viz-2)" label="Store views per week" />
-      <WeekBars rows={weeks.downloads} color="var(--viz-1)" label="New downloads per week" />
+      <WeekBars rows={weeks.views} color="color-mix(in srgb, var(--viz-2) 40%, var(--panel))" label="Store views per week" />
+      <WeekBars rows={weeks.downloads} color="var(--viz-2)" label="New downloads per week" />
       <div className="text-2xs text-faint">Weeks ending {range}</div>
     </section>
   );
@@ -649,7 +588,7 @@ export function funnelAnswer(board: FunnelBoard, apps: readonly GrowthApp[]): st
 
 export function appFunnelSubtitle(app: GrowthApp, board: FunnelBoard | null): string {
   const shared = funnelPeriods(app.funnel).shared || (board ? boardWindow(board) : "");
-  return `${shared ? `${shared}, compared with the 30 days before. ` : ""}Each step shows how many people got there and the share who moved on. Bar length uses a log scale. A dashed step is not measured yet and says what would measure it.`;
+  return `${shared ? `${shared}, compared with the 30 days before. ` : ""}Each block is how many people got there; the share between blocks is how many moved on. Hover a share to compare it.`;
 }
 
 export function appFunnelState(app: GrowthApp, board: FunnelBoard | null): "full" | "counts" | "fallback" | "undated" {

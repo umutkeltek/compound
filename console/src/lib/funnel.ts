@@ -163,6 +163,10 @@ export function stepName(id: string, label = ""): string {
   return wordsFor(id, label).name;
 }
 
+export function stepPeople(id: string): string {
+  return wordsFor(id).people;
+}
+
 export function leakTitle(t: Pick<FunnelTransition, "to">, kind = ""): string {
   const name = wordsFor(t.to).leak;
   return kind === "fell" ? `${name} fell` : name;
@@ -178,6 +182,10 @@ export function transitionWords(t: Pick<FunnelTransition, "from" | "to" | "rate"
 }
 
 const SHORT_STEPS = new Set(["page", "download"]);
+
+export function moveWords(t: Pick<FunnelTransition, "from" | "to">): string {
+  return SHORT_STEPS.has(stepKey(t.to)) ? wordsFor(t.to).did : `of ${wordsFor(t.from).people} ${wordsFor(t.to).did}`;
+}
 
 export function shortTransitionWords(t: Pick<FunnelTransition, "from" | "to" | "rate">): string {
   return SHORT_STEPS.has(stepKey(t.to)) ? `${percent(t.rate)} ${wordsFor(t.to).did}` : transitionWords(t);
