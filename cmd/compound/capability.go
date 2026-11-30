@@ -43,6 +43,58 @@ func cmdCapability(args []string) {
 		os.Exit(1)
 	}
 	sub, rest := args[0], args[1:]
+	switch sub {
+	case "tool-boundary-doctor", "skill-source-doctor", "reachability", "authority",
+		"outbound-distribution-verdict-review", "outbound-distribution-dry-run-review",
+		"external-intake-review", "skill-candidate-decision":
+		commandFlags{"--json"}.require("capability "+sub, rest)
+	case "import-topology":
+		commandFlags{"--os-resolver-json PATH", "--mcporter-json PATH"}.require("capability "+sub, rest)
+	case "import-connections":
+		commandFlags{"--harness NAME", "--json"}.require("capability "+sub, rest)
+	case "import-gateway":
+		commandFlags{"--gateway-name NAME", "--json"}.require("capability "+sub, rest)
+	case "import-skills":
+		commandFlags{"--os-skill-json PATH", "--os-plugin-board-json PATH", "--brain-recipe-dir DIR", "--dry-run"}.require("capability "+sub, rest)
+	case "import-agent-lanes":
+		commandFlags{"--registry PATH", "--overlay PATH", "--launch-profiles PATH"}.require("capability "+sub, rest)
+	case "outbound-distribution-plan":
+		commandFlags{"--task TEXT", "--json"}.require("capability "+sub, rest)
+	case "outbound-distribution-verdict-plan":
+		commandFlags{"--task TEXT", "--product ID", "--product-id ID", "--change-event TEXT", "--hypothesis TEXT", "--observation-window DURATION", "--dry-run-receipt REF", "--target PATH", "--json"}.require("capability "+sub, rest)
+	case "outbound-distribution-dry-run-receipt":
+		commandFlags{"--verdict-review PATH", "--adapter-output PATH", "--target PATH", "--json"}.require("capability "+sub, rest)
+	case "external-intake":
+		commandFlags{"--source-list PATH", "--repo-file PATH", "--repo NAME", "--json"}.require("capability "+sub, rest)
+	case "external-intake-import-reviewed":
+		commandFlags{"--source-list PATH", "--repo-file PATH", "--limit N", "--json"}.require("capability "+sub, rest)
+	case "external-intake-review-plan":
+		commandFlags{"--source-list PATH", "--repo-file PATH", "--json"}.require("capability "+sub, rest)
+	case "external-intake-evaluation-plan":
+		commandFlags{"--source-list PATH", "--repo-file PATH", "--repo NAME", "--capability ID", "--target PATH", "--json"}.require("capability "+sub, rest)
+	case "import-evaluations", "import-surfacing-misses", "evaluation-review", "retire", "consume", "consume-receipts":
+		commandFlags{}.require("capability "+sub, rest)
+	case "evaluation-plan":
+		commandFlags{"--capability ID", "--target PATH"}.require("capability "+sub, rest)
+	case "skill-candidate-review":
+		commandFlags{"--target PATH", "--json"}.require("capability "+sub, rest)
+	case "skill-plan":
+		commandFlags{"--candidate ID", "--target PATH"}.require("capability "+sub, rest)
+	case "add":
+		commandFlags{"--triggers LIST"}.require("capability "+sub, rest)
+	case "resolve":
+		commandFlags{"--harness NAME", "--privacy-sensitive", "--json"}.require("capability "+sub, rest)
+	case "surface":
+		commandFlags{"--harness NAME", "--json"}.require("capability "+sub, rest)
+	case "observe":
+		commandFlags{"--signal SIGNAL", "--context TEXT", "--conf N"}.require("capability "+sub, rest)
+	case "usage":
+		commandFlags{"--since TIME", "--top N", "--json"}.require("capability "+sub, rest)
+	case "list":
+		commandFlags{"--harness NAME", "--kind KIND", "--unreachable", "--corrected", "--include-retired", "--json"}.require("capability "+sub, rest)
+	case "compact":
+		commandFlags{"--yes", "--confirm", "--json"}.require("capability "+sub, rest)
+	}
 	if sub == "lifecycle-review" {
 		cmdCapabilityLifecycleReview(homePath, rest)
 		return
