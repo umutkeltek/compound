@@ -137,7 +137,7 @@ async function consoleSourceFor(candidate: Json): Promise<Json | null> {
 export type MemoryCandidateRead = { candidates: MemoryCandidate[]; read: ProjectionRead };
 
 async function loadFromProjection(filterState?: string): Promise<MemoryCandidateRead> {
-  const args = consoleReadArgv.memoryCandidates(filterState);
+  const args = filterState ? consoleReadArgv.memoryCandidates(filterState) : consoleReadArgv.memoryCandidates();
 
   const read = await runProjection(args, { timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS });
 

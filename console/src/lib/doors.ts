@@ -1,4 +1,4 @@
-import { consoleReadArgv } from "@/lib/console-read-argv";
+import { consoleReadArgv } from "./console-read-argv.ts";
 export type Door = {
   id: string;
   label: string;

@@ -7,6 +7,7 @@ import { performance } from "node:perf_hooks";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { DOORS } from "../src/lib/doors.ts";
+import { consoleReadArgv } from "../src/lib/console-read-argv.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CONSOLE_ROOT = path.resolve(HERE, "..");
@@ -97,13 +98,29 @@ function sourceFiles() {
   return files;
 }
 
+const PROJECTION_ARGV = String.raw`(?:\[(?:\s*"(?:\\.|[^"\\])*"\s*,?)*\s*\]|consoleReadArgv\.[\w$]+\([^()]*\))`;
+
+function staticProjectionArgv(expression) {
+  if (expression.startsWith("[")) return JSON.parse(expression.replace(/,\s*]$/, "]"));
+  const [, builder, inputs] = /^consoleReadArgv\.([\w$]+)\(([^()]*)\)$/.exec(expression);
+  assert.ok(Object.hasOwn(consoleReadArgv, builder), `unknown console read builder ${builder}`);
+  let args;
+  try {
+    args = JSON.parse(`[${inputs}]`);
+  } catch {
+    return null;
+  }
+  return consoleReadArgv[builder](...args);
+}
+
 function literalProjectionCalls(source) {
   const calls = [];
   // The argv array may be followed by an options argument (runProjection's
   // { timeoutMs }); current options objects never contain ")".
-  const pattern = /\b(?:runJson|runProjection|readProjection)\s*\(\s*(\[(?:\s*"(?:\\.|[^"\\])*"\s*,?)*\s*\])\s*(?:,[^)]*)?\)/gms;
+  const pattern = new RegExp(String.raw`\b(?:runJson|runProjection|readProjection)\s*\(\s*(${PROJECTION_ARGV})\s*(?:,[^)]*)?\)`, "gms");
   for (const match of source.matchAll(pattern)) {
-    calls.push(JSON.parse(match[1].replace(/,\s*]$/, "]")));
+    const argv = staticProjectionArgv(match[1]);
+    if (argv) calls.push(argv);
   }
   return calls;
 }
@@ -116,11 +133,15 @@ function literalProjectionCalls(source) {
 // cannot turn a pre-existing non-briefing read into a new failure.
 function boundProjectionArgv(source) {
   const argv = [];
-  const pattern = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+?)?=\s*(\[(?:\s*"(?:\\.|[^"\\])*"\s*,?)*\s*\])/gms;
+  const pattern = new RegExp(String.raw`\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+?)?=\s*((?:[^?;\n]+\?\s*)?${PROJECTION_ARGV}(?:\s*:\s*${PROJECTION_ARGV})?)`, "gms");
   for (const match of source.matchAll(pattern)) {
     const binding = match[1].replace(/\$/g, "\\$");
     const passed = new RegExp(`\\b(?:runJson|runProjection|readProjection)\\s*\\(\\s*${binding}\\s*(?:,[^)]*)?\\)`);
-    if (passed.test(source)) argv.push(JSON.parse(match[2].replace(/,\s*]$/, "]")));
+    if (!passed.test(source)) continue;
+    for (const [expression] of match[2].matchAll(new RegExp(PROJECTION_ARGV, "g"))) {
+      const resolved = staticProjectionArgv(expression);
+      if (resolved) argv.push(resolved);
+    }
   }
   return argv;
 }
@@ -137,6 +158,10 @@ function assertDoorManifestCoversLiteralCalls() {
     assert.deepEqual(boundProjectionArgv(
       "const args = " + literal + "; " + reader + "(args, { timeoutMs: 1000 })",
     ), [argv], reader + " bound call must be visible");
+    assert.deepEqual(literalProjectionCalls(`${reader}(consoleReadArgv.workbench(500))`), [argv]);
+    assert.deepEqual(boundProjectionArgv(
+      `const args = recent ? consoleReadArgv.workbench(recent) : consoleReadArgv.workbench(500); ${reader}(args)`,
+    ), [argv]);
   }
   assert.deepEqual(literalProjectionCalls("unrelated(" + literal + ")"), []);
   assert.deepEqual(boundProjectionArgv("const args = " + literal + "; unrelated(args)"), []);
@@ -281,6 +306,14 @@ function assertWorkDetailReader() {
   }
 }
 
+try {
+  assertDoorManifestCoversLiteralCalls();
+  console.log("projection-doors-smoke: manifest drift guard passed");
+} catch (error) {
+  console.error(`FAIL drift-guard: ${error.message}`);
+  process.exit(1);
+}
+
 if (!HOME) skip("COMPOUND_HOME is not set");
 try {
   if (!statSync(HOME).isDirectory()) skip("COMPOUND_HOME is not a directory");
@@ -290,11 +323,6 @@ try {
 if (!binaryAvailable()) skip(`compound binary is unavailable: ${BIN}`);
 
 const failures = [];
-try {
-  assertDoorManifestCoversLiteralCalls();
-} catch (error) {
-  failures.push(`drift-guard: ${error.message}`);
-}
 try {
   assertWorkDetailReader();
 } catch (error) {
