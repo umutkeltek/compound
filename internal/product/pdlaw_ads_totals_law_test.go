@@ -86,7 +86,7 @@ func pdlawAdRow(c *pdlawCase, i int) AdRow {
 	}
 	sold := c.coin()
 	if !c.coin() {
-		row.Contributions = 1 + c.intN(4)
+		row.Contributions = c.pickInt(1, 2, 3, 4, 500)
 		row.RevenueContributions = c.intN(row.Contributions + 1)
 		sold = row.RevenueContributions > 0
 	}
@@ -129,6 +129,9 @@ func pdlawAdsTotalsBoundaries() [][]AdRow {
 		{bare("", 0)},
 		{bare("", 0), usd(100, 1, 1)},
 		{bare("JPY", 300), bare("JPY", 400)},
+		{usd(100, 1000, 999)},
+		{usd(100, 1, 1), usd(100, 400, 399)},
+		{usd(100, 1000, 1000), usd(100, 1, 1)},
 	}
 }
 
