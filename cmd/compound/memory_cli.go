@@ -133,6 +133,64 @@ func cmdMemory(args []string) {
 		os.Exit(1)
 	}
 	sub, rest := args[0], args[1:]
+	var flags commandFlags
+	switch sub {
+	case "candidate", "import-page", "positions", "patterns", "query", "show-output", "volatile-restore":
+		flags = commandFlags{}
+	case "import-topics", "canon", "doctor":
+		flags = commandFlags{"--json"}
+	case "temperature":
+		flags = commandFlags{"--rebuild", "--json"}
+	case "consumption":
+		flags = commandFlags{"--record", "--json"}
+	case "observation":
+		flags = commandFlags{"--json"}
+		if len(rest) == 0 || rest[0] != "legibility" {
+			flags = append(flags, "--record")
+		}
+	case "candidates":
+		flags = commandFlags{"--limit N", "--created-after TIME", "--kind KIND", "--state STATE", "--include-evidence", "--json"}
+	case "relate":
+		flags = commandFlags{"--conf N"}
+	case "graph":
+		flags = commandFlags{"--depth N", "--budget N", "--min-conf N", "--direction DIR", "--kind KIND", "--kinds LIST"}
+	case "confirmation":
+		flags = commandFlags{"--quote TEXT", "--reviewed-by ACTOR"}
+	case "adjudicate":
+		flags = commandFlags{"--verdict VERDICT", "--work ID", "--json"}
+		if hasFlag(rest, "--pending") {
+			flags = append(flags, "--pending", "--limit N", "--scan-limit N", "--after CURSOR", "--yes", "--dry-run")
+		} else {
+			flags = append(flags, "--undo", "--judge", "--judges-ref PATH", "--confirmation-ref REF", "--by ACTOR", "--reason TEXT")
+		}
+	case "recall":
+		flags = commandFlags{"--as-of SEQ", "--topic SLUG", "--include-retired", "--include-needs-review", "--include-evidence", "--json"}
+	case "concur":
+		flags = commandFlags{"--claim ID", "--content TEXT", "--lanes LIST", "--threshold N", "--id ID", "--json"}
+	case "parity-freeze":
+		flags = commandFlags{"--from-journal", "--window-days N", "--control-report PATH", "--out PATH", "--json"}
+	case "fold":
+		flags = commandFlags{"--entity ID", "--json"}
+	case "position":
+		flags = commandFlags{"--as-of SEQ", "--topic SLUG", "--json"}
+	case "entity", "evidence", "bakeoff":
+		flags = memoryNestedFlags(sub, rest)
+	case "write-plan":
+		flags = commandFlags{"--candidate ID", "--target PATH"}
+	case "engine-doctor":
+		flags = commandFlags{"--k N", "--json"}
+	case "engine-compare":
+		flags = commandFlags{"--k N", "--allow-expansion", "--json"}
+	case "engine-config":
+		commandFlags{"--clear", "--profile NAME", "--json"}.require("memory "+sub, rest)
+	case "render-harness-digest":
+		flags = commandFlags{"--harness NAME", "--out PATH", "--json"}
+	case "digest-doctor":
+		flags = commandFlags{"--path PATH", "--json"}
+	}
+	if flags != nil {
+		append(commandFlags{"--engine-profile NAME"}, flags...).require("memory "+sub, rest)
+	}
 	var store *mem.Store
 	// memory search is a corpus query (cmdMemoryCorpusSearch) and must NOT
 	// open the mutable memory store: mem.Open() creates ledger/, inbox/, and
@@ -993,6 +1051,27 @@ func cmdMemory(args []string) {
 		fmt.Fprintln(os.Stderr, memoryUsage(""))
 		os.Exit(2)
 	}
+}
+
+func memoryNestedFlags(sub string, args []string) commandFlags {
+	if len(args) == 0 {
+		return nil
+	}
+	switch sub + " " + args[0] {
+	case "entity register":
+		return commandFlags{"--alias LIST", "--id LIST", "--parent ID"}
+	case "entity resolve", "entity list", "evidence list":
+		return commandFlags{}
+	case "entity fold":
+		return commandFlags{"--apply", "--json"}
+	case "evidence record":
+		return commandFlags{"--source-kind KIND", "--source-id ID", "--quote TEXT", "--actor ACTOR"}
+	case "bakeoff init":
+		return commandFlags{"--queries PATH", "--force", "--json"}
+	case "bakeoff run":
+		return commandFlags{"--queries PATH", "--engine PATH", "--embedder NAME", "--k N", "--json"}
+	}
+	return nil
 }
 
 // memoryAdjudicateEnrichHints derives the (capabilityHint, contextToken)
