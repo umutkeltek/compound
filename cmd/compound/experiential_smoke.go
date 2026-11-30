@@ -129,6 +129,7 @@ type experientialSmokeOptions struct {
 }
 
 func cmdExperientialSmoke(args []string) {
+	commandFlags{"--root DIR", "--baseline PATH", "--emit", "--inject-regression", "--write-baseline", "--json"}.require("experiential-smoke", args)
 	if hasUsageFlag(args) {
 		fmt.Println(experientialSmokeUsage)
 		return
