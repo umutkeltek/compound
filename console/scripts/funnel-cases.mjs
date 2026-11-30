@@ -17,7 +17,7 @@ import {
   weekly,
 } from "../src/components/growth/Funnel.tsx";
 import { AppNumbers } from "../src/components/growth/AppNumbers.tsx";
-import { ChangeList, CountryBoard, DayTimeline, HealthStrip, SourceSplit } from "../src/components/growth/FunnelLens.tsx";
+import { AdsPayback, ChangeList, CountryBoard, DayTimeline, HealthStrip, RatingsCard, SourceSplit } from "../src/components/growth/FunnelLens.tsx";
 import { mapFunnelLens } from "../src/lib/funnel-lens.ts";
 import { FunnelFlow, appFlowColumns } from "../src/components/growth/FunnelFlow.tsx";
 
@@ -344,6 +344,36 @@ console.log("funnel cases ok: a monthly plan's first payments share the Paid col
   const countries = seeAll(renderToStaticMarkup(createElement(CountryBoard, { countries: lens.countries })));
   for (const want of ["United States", "Germany", "Japan", "2 other countries", "All countries: 1,190 new downloads, 110 paid, $2,200 proceeds", "per 100"]) assert.ok(countries.includes(want), `the country board shows ${want}: ${countries}`);
   assert.ok(!countries.includes("Netherlands"), "countries past the limit fold into one row");
+
+  const more = mapFunnelLens({
+    ...raw,
+    runs: [{ product_id: "product:pocket-log", first_date: "2030-03-01", last_date: "2030-03-09", versions: 4, first_label: "2.4.0", last_label: "2.4.3", still_going: true, metric: "paid", window_days: 28, before: span("2030-02-01", "2030-02-28", 28, 40), after: span("2030-02-14", "2030-03-13", 28, 62), paid_per_100_before: 8, paid_per_100_after: 11, p_value: 0.04, verdict: "up", also_inside: ["New screenshots"], sentence: "4 releases from Mar 1 to Mar 9, taken together: 2.2 paid a day in the last 28 days, 1.4 in the 28 days before the first one. Up." }, { product_id: "product:pocket-log", first_date: "2030-03-01", last_date: "", verdict: "up" }],
+    ads: {
+      window_start: "2030-02-12", window_end: "2030-03-13",
+      rows: [
+        { product_id: "product:pocket-log", campaign: "Pocket Log US — Search Results", country: "US", spend_usd: 120, installs: 100, taps: 140, impressions: 3000, country_downloads: 200, country_paid: 20, country_proceeds_usd: 400, paid_per_100_downloads: 10, est_paid_from_ads: 10, est_proceeds_usd: 200, return_per_dollar: 1.67, why_not: "" },
+        { product_id: "product:pocket-log", campaign: "Pocket Log DE — Search Results", country: "DE", spend_usd: 30, installs: 20, taps: 30, impressions: 600, country_downloads: 25, country_paid: 1, country_proceeds_usd: 15, paid_per_100_downloads: 4, est_paid_from_ads: null, est_proceeds_usd: null, return_per_dollar: null, why_not: "fewer than 30 new downloads in DE" },
+      ],
+      total: { spend_usd: 150, installs: 120, est_proceeds_usd: 200, return_per_dollar: 1.67 },
+    },
+    ratings: { date: "2030-03-13", since: "2030-03-01", count: 40, average: 4.6, by_country: [{ country: "US", count: 30, average: 4.8 }, { country: "DE", count: 6, average: 4.0 }], daily: Array.from({ length: 13 }, (_, i) => ({ date: `2030-03-${String(i + 1).padStart(2, "0")}`, count: 30 + i, average: 4.6 })) },
+  });
+  assert.equal(more.runs.length, 1, "a run without both dates is dropped");
+  const bunchChanges = [{ ...lens.changes[1], date: "2030-03-09", label: "2.4.3", verdict: "too_early" }, { ...lens.changes[1], date: "2030-03-06", label: "2.4.2", verdict: "confounded" }, { ...lens.changes[1], date: "2030-03-03", label: "2.4.1", verdict: "confounded" }, { ...lens.changes[1], verdict: "confounded" }];
+  const judged = seeAll(renderToStaticMarkup(createElement(ChangeList, { changes: bunchChanges, runs: more.runs, apps: withBoard.apps, showApp: true })));
+  for (const want of ["4 versions", "So they are judged together:", "taken together: 2.2 paid a day", "Together: Up", "28 days before the first", "last 28 days", "Also in these weeks: New screenshots"]) assert.ok(judged.includes(want), `the folded releases show their joint verdict: ${want}: ${judged}`);
+  const unjudged = seeAll(renderToStaticMarkup(createElement(ChangeList, { changes: bunchChanges, apps: withBoard.apps })));
+  assert.ok(unjudged.includes("Too close together") && !unjudged.includes("Together:"), "without a run readout the row says only that they came too close");
+  const banded = renderToStaticMarkup(createElement(DayTimeline, { daily: lens.daily, changes: lens.changes, apps: withBoard.apps, runs: more.runs }));
+  assert.ok(banded.includes("4 releases Mar 1 – Mar 9, judged together: Up"), "the release row shades the run and names its verdict");
+
+  const adsWords = seeAll(renderToStaticMarkup(createElement(AdsPayback, { ads: more.ads, apps: withBoard.apps, showApp: true })));
+  for (const want of ["$1.67", "back for each $1 of ads", "$150", "120 installs", "$200", "United States", "100 installs · $1.20 each", "10 paid per 100 downloads here", "Germany", "fewer than 30 new downloads in Germany", "pay as often, and as much"]) assert.ok(adsWords.includes(want), `the ads panel shows ${want}: ${adsWords}`);
+
+  const ratingWords = seeAll(renderToStaticMarkup(createElement(RatingsCard, { ratings: more.ratings })));
+  for (const want of ["4.6", "from 40 ratings on Mar 13", "+7 this week", "United States", "4.8", "(30)", "Collected every day since Mar 1", "from Mar 29"]) assert.ok(ratingWords.includes(want), `the ratings card shows ${want}: ${ratingWords}`);
+  const ratedCountries = seeAll(renderToStaticMarkup(createElement(CountryBoard, { countries: lens.countries, ratings: more.ratings })));
+  assert.ok(ratedCountries.includes("United States ★ 4.8 (30)") && ratedCountries.includes("★ is the store rating"), ratedCountries);
 }
 
 console.log("funnel cases ok: alerts, the daily timeline, what each change did, where people come from and countries");

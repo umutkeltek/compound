@@ -5,6 +5,7 @@ import { AppGlyph, Panel } from "@/components/growth/GrowthKit";
 import { ArrowDownIcon, ArrowUpIcon, CheckIcon } from "@/components/kit/icons";
 import { TooltipCard } from "@/components/kit/TooltipCard";
 import {
+  addDays,
   changeKindWords,
   checkWords,
   countryName,
@@ -15,8 +16,11 @@ import {
   type FunnelLens,
   type LensAlert,
   type LensChange,
+  type LensAds,
   type LensCountries,
+  type LensRatings,
   type LensDay,
+  type LensRun,
   type LensSources,
 } from "@/lib/funnel-lens";
 import type { GrowthApp } from "@/lib/growth";
@@ -200,7 +204,7 @@ function ChangeTip({ c, names, showApp }: { c: LensChange; names: Map<string, st
 
 const VERSION_TICK: Record<string, string> = { good: "var(--good-fg)", bad: "var(--crit-fg)", seam: "var(--muted)", quiet: "var(--muted)" };
 
-export function DayTimeline({ daily, changes, apps, showApp = false }: { daily: readonly LensDay[]; changes: readonly LensChange[]; apps: readonly AppRef[]; showApp?: boolean }) {
+export function DayTimeline({ daily, changes, apps, runs = [], showApp = false }: { daily: readonly LensDay[]; changes: readonly LensChange[]; apps: readonly AppRef[]; runs?: readonly LensRun[]; showApp?: boolean }) {
   const names = new Map(apps.map((a) => [a.productId, a.name]));
   const strips = STRIPS.filter((s) => daily.some((d) => d[s.key] != null));
   if (!daily.length || !strips.length) return <p className="text-sm text-muted">No daily numbers yet.</p>;
@@ -255,6 +259,20 @@ export function DayTimeline({ daily, changes, apps, showApp = false }: { daily: 
               <span className="text-2xs tabular-nums text-faint">{versions.length} in these days</span>
             </div>
             <div className="relative h-7 border-b border-hair-2" data-version-ticks>
+              {runs.map((r) => {
+                const first = daily.findIndex((d) => d.date >= r.firstDate);
+                const lastAt = daily.map((d) => d.date <= r.lastDate).lastIndexOf(true);
+                if (first < 0 || lastAt < first) return null;
+                return (
+                  <span
+                    key={`band-${r.productId}-${r.firstDate}`}
+                    className="absolute inset-y-1 rounded-md bg-soft-2 ring-1 ring-hair"
+                    style={{ left: `${(first / n) * 100}%`, width: `${Math.max(1, ((lastAt - first + 1) / n) * 100)}%` }}
+                    title={`${names.get(r.productId) ?? ""} ${count(r.versions)} releases ${shortDay(r.firstDate)} – ${shortDay(r.lastDate)}, judged together: ${verdictWords({ verdict: r.verdict, readyOn: "" })}`}
+                    aria-hidden
+                  />
+                );
+              })}
               {versions.map(({ c, x }) => (
                 <TooltipCard
                   key={`${c.productId}-${c.date}-${c.label}`}
@@ -323,15 +341,17 @@ export function DayTimeline({ daily, changes, apps, showApp = false }: { daily: 
   );
 }
 
-function SpanBars({ c }: { c: LensChange }) {
+type Judged = Pick<LensChange, "metric" | "before" | "after" | "paidPer100Before" | "paidPer100After">;
+
+function SpanBars({ c, beforeLabel, afterLabel }: { c: Judged; beforeLabel?: string; afterLabel?: string }) {
   const b = c.before?.days ? (c.before.perDay ?? null) : null;
   const a = c.after?.days ? (c.after.perDay ?? null) : null;
   const max = Math.max(b ?? 0, a ?? 0, 0.0001);
   const unit = c.metric === "paid" ? "paid a day" : "downloads a day";
   const color = c.metric === "paid" ? MONEY : PEOPLE;
   const rows = [
-    { label: `${count(c.before?.days)} days before`, v: b, fill: "var(--faint)" },
-    { label: `${count(c.after?.days)} days after`, v: a, fill: color },
+    { label: beforeLabel ?? `${count(c.before?.days)} days before`, v: b, fill: "var(--faint)" },
+    { label: afterLabel ?? `${count(c.after?.days)} days after`, v: a, fill: color },
   ];
   return (
     <div className="flex flex-col gap-1">
@@ -412,10 +432,35 @@ export function groupChanges(changes: readonly LensChange[]): ChangeItem[] {
   return out;
 }
 
-function BunchRow({ run, names, showApp }: { run: LensChange[]; names: Map<string, string>; showApp: boolean }) {
+function RunTicks({ run }: { run: LensChange[] }) {
+  const newest = run[0];
+  const oldest = run[run.length - 1];
+  return (
+    <span className="relative block h-4 w-full" aria-hidden>
+      {run.map((c) => {
+        const t0 = Date.parse(oldest.date);
+        const t1 = Date.parse(newest.date);
+        const x = t1 > t0 ? ((Date.parse(c.date) - t0) / (t1 - t0)) * 100 : 50;
+        return <span key={`${c.date}-${c.label}`} className="absolute top-0 h-4 w-1 -translate-x-1/2 rounded-pill bg-muted ring-2 ring-panel" style={{ left: `${x}%` }} />;
+      })}
+    </span>
+  );
+}
+
+function judgedFor(bunch: LensChange[], runs: readonly LensRun[]): LensRun | null {
+  const newest = bunch[0];
+  const oldest = bunch[bunch.length - 1];
+  const hits = runs.filter((r) => r.productId === newest.productId && r.firstDate <= newest.date && r.lastDate >= oldest.date);
+  return hits.sort((a, b) => (a.lastDate < b.lastDate ? 1 : -1))[0] ?? null;
+}
+
+function BunchRow({ run, names, showApp, judged }: { run: LensChange[]; names: Map<string, string>; showApp: boolean; judged: LensRun | null }) {
   const newest = run[0];
   const oldest = run[run.length - 1];
   const waiting = run.filter((c) => c.verdict === "too_early").length;
+  const tone = judged ? verdictTone(judged.verdict) : "seam";
+  const Icon = judged?.verdict === "up" ? ArrowUpIcon : judged?.verdict === "down" ? ArrowDownIcon : null;
+  const afterDays = judged?.after?.days ?? 0;
   return (
     <li className="grid grid-cols-1 gap-x-4 gap-y-2 border-b border-hair-2 py-3 last:border-0 md:grid-cols-[5rem_minmax(0,1fr)_15rem_11rem] md:items-start" data-version-run>
       <span className="flex flex-col">
@@ -430,8 +475,11 @@ function BunchRow({ run, names, showApp }: { run: LensChange[]; names: Map<strin
         </span>
         <span className="text-xs leading-snug text-muted">
           They came too close together to judge one at a time: each had another release within 14 days.
-          {waiting ? ` ${waiting} ${waiting === 1 ? "is" : "are"} also too recent.` : ""} To read a release on its own, leave 2 weeks before the next one.
+          {waiting ? ` ${waiting} ${waiting === 1 ? "is" : "are"} also too recent.` : ""}
+          {judged ? " So they are judged together:" : " To read a release on its own, leave 2 weeks before the next one."}
         </span>
+        {judged ? <span className="text-xs leading-snug text-ink">{judged.sentence}</span> : null}
+        <span className="mt-1 block max-w-xs"><RunTicks run={run} /></span>
         <details className="mt-1">
           <summary className="cursor-pointer text-2xs font-medium text-muted hover:text-ink">Each version</summary>
           <ul className="mt-1 flex flex-col gap-0.5">
@@ -443,17 +491,20 @@ function BunchRow({ run, names, showApp }: { run: LensChange[]; names: Map<strin
           </ul>
         </details>
       </span>
-      <span className="flex h-8 items-center" aria-hidden>
-        <span className="relative h-4 w-full">
-          {run.map((c) => {
-            const t0 = Date.parse(oldest.date);
-            const t1 = Date.parse(newest.date);
-            const x = t1 > t0 ? ((Date.parse(c.date) - t0) / (t1 - t0)) * 100 : 50;
-            return <span key={`${c.date}-${c.label}`} className="absolute top-0 h-4 w-1 -translate-x-1/2 rounded-pill bg-muted ring-2 ring-panel" style={{ left: `${x}%` }} />;
-          })}
+      {judged ? (
+        <SpanBars c={judged} beforeLabel={`${count(judged.before?.days)} days before the first`} afterLabel={judged.stillGoing ? `last ${count(afterDays)} days` : `${count(afterDays)} days after the last`} />
+      ) : (
+        <span />
+      )}
+      <span className="flex flex-col gap-1">
+        <span className={`inline-flex w-fit items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-semibold ring-1 ${TONE_CHIP[tone]}`}>
+          {Icon ? <Icon size={12} /> : null}
+          {judged ? `Together: ${verdictWords({ verdict: judged.verdict, readyOn: "" })}` : "Too close together"}
         </span>
+        {judged?.alsoInside.length && !judged.alsoInside.every((l) => judged.sentence.includes(l)) ? (
+          <span className="text-2xs leading-snug text-faint">Also in these weeks: {judged.alsoInside.join(", ")}</span>
+        ) : null}
       </span>
-      <span className="inline-flex w-fit items-center gap-1 rounded-md bg-seam-soft px-1.5 py-0.5 text-xs font-semibold text-seam ring-1 ring-seam-line">Too close together</span>
     </li>
   );
 }
@@ -472,7 +523,7 @@ function summaryWords(changes: readonly LensChange[]): string {
   return `${changes.length} ${changes.length === 1 ? "change" : "changes"} in these days: ${listWords(parts)}.`;
 }
 
-export function ChangeList({ changes, apps, showApp = false, limit = 8 }: { changes: readonly LensChange[]; apps: readonly AppRef[]; showApp?: boolean; limit?: number }) {
+export function ChangeList({ changes, apps, runs = [], showApp = false, limit = 8 }: { changes: readonly LensChange[]; apps: readonly AppRef[]; runs?: readonly LensRun[]; showApp?: boolean; limit?: number }) {
   const names = new Map(apps.map((a) => [a.productId, a.name]));
   if (!changes.length) {
     return (
@@ -488,7 +539,7 @@ export function ChangeList({ changes, apps, showApp = false, limit = 8 }: { chan
     "one" in it ? (
       <ChangeRow key={`${it.one.productId}-${it.one.kind}-${it.one.date}-${it.one.label}`} c={it.one} names={names} showApp={showApp} />
     ) : (
-      <BunchRow key={`run-${it.many[0].productId}`} run={it.many} names={names} showApp={showApp} />
+      <BunchRow key={`run-${it.many[0].productId}`} run={it.many} names={names} showApp={showApp} judged={judgedFor(it.many, runs)} />
     );
   return (
     <div data-change-list className="flex flex-col">
@@ -620,7 +671,12 @@ export function SourceSplit({ sources, adsInstalls = null }: { sources: LensSour
   );
 }
 
-export function CountryBoard({ countries, limit = 8 }: { countries: LensCountries; limit?: number }) {
+function stars(avg: number | null): string {
+  return avg == null ? "" : avg.toFixed(1);
+}
+
+export function CountryBoard({ countries, ratings = null, limit = 8 }: { countries: LensCountries; ratings?: LensRatings | null; limit?: number }) {
+  const rated = new Map((ratings?.byCountry ?? []).map((r) => [r.country.toUpperCase(), r]));
   const rows = countries.rows;
   if (!rows.length) return <p className="text-sm text-muted">No downloads or payments by country in these days.</p>;
   const shown = rows.slice(0, limit);
@@ -674,7 +730,14 @@ export function CountryBoard({ countries, limit = 8 }: { countries: LensCountrie
             r,
             <span className="flex min-w-0 items-center gap-2 text-sm">
               <span className="hidden w-7 shrink-0 rounded bg-soft-2 py-0.5 text-center font-mono text-2xs text-muted sm:inline-block">{r.country}</span>
-              <span className="truncate text-ink">{countryName(r.country)}</span>
+              <span className="flex min-w-0 flex-col">
+                <span className="truncate text-ink">{countryName(r.country)}</span>
+                {rated.get(r.country.toUpperCase())?.count ? (
+                  <span className="text-2xs tabular-nums text-faint" title={`Store rating in ${countryName(r.country)}`}>
+                    ★ {stars(rated.get(r.country.toUpperCase())?.average ?? null)} ({count(rated.get(r.country.toUpperCase())?.count)})
+                  </span>
+                ) : null}
+              </span>
             </span>,
             r.country,
           ),
@@ -683,6 +746,113 @@ export function CountryBoard({ countries, limit = 8 }: { countries: LensCountrie
       </ol>
       <p className="text-2xs text-faint">
         All countries: {count(countries.total.downloads)} new downloads, {count(countries.total.paid)} paid{countries.total.proceedsUsd != null ? `, ${dollars(countries.total.proceedsUsd)} proceeds` : ""}. &quot;Per 100&quot; is paid per 100 new downloads; payments include renewals. Exact, from Apple&apos;s sales report.
+        {ratings ? ` ★ is the store rating in that country, with how many people rated, on ${shortDay(ratings.date)}.` : ""}
+      </p>
+    </div>
+  );
+}
+
+function returnTone(r: number | null): string {
+  if (r == null) return "text-muted";
+  return r >= 1 ? "text-good" : "text-crit";
+}
+
+export function AdsPayback({ ads, apps, showApp = false }: { ads: LensAds; apps: readonly AppRef[]; showApp?: boolean }) {
+  const names = new Map(apps.map((a) => [a.productId, a.name]));
+  if (!ads.rows.length) return <p className="text-sm text-muted">No ad spend in these days.</p>;
+  const max = Math.max(...ads.rows.flatMap((r) => [r.spendUsd ?? 0, r.estProceedsUsd ?? 0]), 1);
+  const t = ads.total;
+  return (
+    <div className="flex flex-col gap-3" data-ads-payback>
+      <div className="flex flex-wrap items-end gap-x-8 gap-y-2">
+        <span className="flex flex-col">
+          <span className={`text-3xl font-semibold tracking-tight tabular-nums ${returnTone(t.returnPerDollar)}`}>{t.returnPerDollar != null ? `$${t.returnPerDollar.toFixed(2)}` : "—"}</span>
+          <span className="text-xs text-muted">back for each $1 of ads, where it can be estimated</span>
+        </span>
+        <span className="flex flex-col">
+          <span className="text-lg font-semibold tabular-nums text-ink">{dollars(t.spendUsd)}</span>
+          <span className="text-xs text-muted">spent · {count(t.installs)} installs</span>
+        </span>
+        <span className="flex flex-col">
+          <span className="text-lg font-semibold tabular-nums text-ink">{dollars(t.estProceedsUsd)}</span>
+          <span className="text-xs text-muted">estimated back</span>
+        </span>
+      </div>
+      <ol className="flex flex-col">
+        {ads.rows.map((r) => (
+          <li key={`${r.productId}-${r.campaign}`} className="grid grid-cols-1 gap-x-4 gap-y-1.5 border-b border-hair-2 py-2.5 last:border-0 md:grid-cols-[minmax(9rem,1fr)_minmax(0,1.6fr)_8rem] md:items-center">
+            <span className="flex min-w-0 flex-col">
+              <span className="flex flex-wrap items-center gap-x-2 text-sm">
+                {showApp ? <AppTag productId={r.productId} names={names} /> : null}
+                <span className="font-medium text-ink">{r.country ? countryName(r.country) : r.campaign}</span>
+              </span>
+              <span className="text-2xs tabular-nums text-faint">
+                {count(r.installs)} installs{r.spendUsd != null && r.installs ? ` · $${(r.spendUsd / r.installs).toFixed(2)} each` : ""}
+                {r.paidPer100Downloads != null ? ` · ${oneDecimal(r.paidPer100Downloads)} paid per 100 downloads here` : ""}
+              </span>
+            </span>
+            <span className="flex flex-col gap-1">
+              {[
+                { label: "Spent", v: r.spendUsd, fill: "var(--faint)" },
+                { label: "Back", v: r.estProceedsUsd, fill: MONEY },
+              ].map((b) => (
+                <span key={b.label} className="grid items-center gap-2" style={{ gridTemplateColumns: "3rem minmax(0,1fr) 3.5rem" }}>
+                  <span className="text-2xs text-faint">{b.label}</span>
+                  <span className="block h-2 rounded-pill bg-soft-2">
+                    {b.v != null ? <span className="block h-full rounded-pill" style={{ width: `${Math.max(2, (b.v / max) * 100)}%`, background: b.fill }} /> : null}
+                  </span>
+                  <span className="text-right text-xs tabular-nums text-ink">{dollars(b.v)}</span>
+                </span>
+              ))}
+            </span>
+            <span className="flex flex-col md:items-end">
+              <span className={`text-lg font-semibold tabular-nums ${returnTone(r.returnPerDollar)}`}>{r.returnPerDollar != null ? `$${r.returnPerDollar.toFixed(2)}` : "—"}</span>
+              <span className="text-2xs leading-snug text-faint md:text-right">{r.returnPerDollar != null ? "back per $1" : (r.country ? r.whyNot.replace(new RegExp(`\\b${r.country}\\b`), countryName(r.country)) : r.whyNot) || "can't estimate yet"}</span>
+            </span>
+          </li>
+        ))}
+      </ol>
+      <p className="text-2xs text-faint">
+        &quot;Back&quot; assumes people who came from an ad pay as often, and as much, as everyone else who downloaded in that country. Apple counts re-downloads as ad installs too. Spend and installs come from the ads report; payments from Apple&apos;s sales report.
+      </p>
+    </div>
+  );
+}
+
+export function RatingsCard({ ratings, limit = 6 }: { ratings: LensRatings; limit?: number }) {
+  const readable = addDays(ratings.since, 28);
+  const latest = ratings.daily.length >= 8 ? ratings.daily[ratings.daily.length - 1] : null;
+  const weekAgo = latest ? ratings.daily[ratings.daily.length - 8] : null;
+  const newThisWeek = latest?.count != null && weekAgo?.count != null ? latest.count - weekAgo.count : null;
+  const half = ratings.average != null ? Math.round(ratings.average * 2) / 2 : null;
+  return (
+    <div className="flex flex-col gap-3" data-ratings-card>
+      <div className="flex flex-wrap items-end gap-x-6 gap-y-2">
+        <span className="flex items-baseline gap-2">
+          <span className="text-3xl font-semibold tracking-tight tabular-nums text-ink">{ratings.average != null ? ratings.average.toFixed(1) : "—"}</span>
+          <span className="text-lg tracking-wide text-seam" aria-label={`${stars(ratings.average)} out of 5`}>
+            {half != null ? "★".repeat(Math.floor(half)) + (half % 1 ? "½" : "") : ""}
+          </span>
+        </span>
+        <span className="text-sm text-muted">
+          from {count(ratings.count)} {ratings.count === 1 ? "rating" : "ratings"} on {shortDay(ratings.date)}
+          {newThisWeek != null ? ` · ${newThisWeek >= 0 ? "+" : ""}${count(newThisWeek)} this week` : ""}
+        </span>
+      </div>
+      {ratings.byCountry.length ? (
+        <ol className="flex flex-col">
+          {ratings.byCountry.slice(0, limit).map((r) => (
+            <li key={r.country} className="flex items-center justify-between gap-3 border-b border-hair-2 py-1.5 text-sm last:border-0">
+              <span className="truncate text-ink">{countryName(r.country)}</span>
+              <span className="shrink-0 tabular-nums text-muted">
+                <span className="text-seam">★</span> {stars(r.average)} <span className="text-2xs text-faint">({count(r.count)})</span>
+              </span>
+            </li>
+          ))}
+        </ol>
+      ) : null}
+      <p className="text-2xs text-faint">
+        Collected every day since {shortDay(ratings.since)}. Whether ratings move downloads becomes readable once 4 weeks are in, from {shortDay(readable)}.
       </p>
     </div>
   );
@@ -700,21 +870,31 @@ export function AppLens({ app, lens }: { app: GrowthApp; lens: FunnelLens }) {
   return (
     <div className="flex flex-col gap-4" data-app-lens>
       <Panel title="Every day, every step" subtitle={`How many saw ${app.name}, downloaded it and paid, day by day, with each change marked where it happened.`}>
-        <DayTimeline daily={lens.daily} changes={lens.changes} apps={apps} />
+        <DayTimeline daily={lens.daily} changes={lens.changes} apps={apps} runs={lens.runs} />
       </Panel>
       <Panel title="What each change did" subtitle="Newest first. New versions and prices come from Apple's sales report; other changes from the change log.">
-        <ChangeList changes={lens.changes} apps={apps} limit={6} />
+        <ChangeList changes={lens.changes} apps={apps} runs={lens.runs} limit={6} />
       </Panel>
-      {lens.sources || lens.countries ? (
-        <div className="grid grid-cols-1 items-start gap-4 2xl:grid-cols-2">
-          {lens.sources ? (
-            <Panel title="Where do people come from?" subtitle={`Apple's split of views and downloads${days ? `, ${days}` : ""}.`}>
-              <SourceSplit sources={lens.sources} adsInstalls={adsInstalls} />
-            </Panel>
-          ) : null}
+      {lens.ads?.rows.length ? (
+        <Panel title="Do the ads pay back?" subtitle={`Ad spend against what people in the same country paid${days ? `, ${days}` : ""}.`}>
+          <AdsPayback ads={lens.ads} apps={apps} />
+        </Panel>
+      ) : null}
+      {lens.sources ? (
+        <Panel title="Where do people come from?" subtitle={`Apple's split of views and downloads${days ? `, ${days}` : ""}.`}>
+          <SourceSplit sources={lens.sources} adsInstalls={adsInstalls} />
+        </Panel>
+      ) : null}
+      {lens.countries || lens.ratings ? (
+        <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(16rem,1fr)]">
           {lens.countries ? (
             <Panel title="Which countries download and pay?" subtitle={`New downloads and payments by country${days ? `, ${days}` : ""}.`}>
-              <CountryBoard countries={lens.countries} />
+              <CountryBoard countries={lens.countries} ratings={lens.ratings} />
+            </Panel>
+          ) : null}
+          {lens.ratings ? (
+            <Panel title="Public ratings" subtitle="What people say on the App Store, country by country.">
+              <RatingsCard ratings={lens.ratings} />
             </Panel>
           ) : null}
         </div>

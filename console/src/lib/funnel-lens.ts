@@ -36,6 +36,56 @@ export type LensAlert = {
 };
 export type LensCheck = { id: string; ran: boolean; whyNot: string };
 export type LensDay = { date: string; impressions: number | null; pageViews: number | null; downloads: number | null; paid: number | null };
+export type LensRun = {
+  productId: string;
+  firstDate: string;
+  lastDate: string;
+  versions: number | null;
+  firstLabel: string;
+  lastLabel: string;
+  stillGoing: boolean;
+  metric: "downloads" | "paid";
+  windowDays: number | null;
+  before: LensSpan | null;
+  after: LensSpan | null;
+  paidPer100Before: number | null;
+  paidPer100After: number | null;
+  pValue: number | null;
+  verdict: LensVerdict;
+  alsoInside: string[];
+  sentence: string;
+};
+export type LensAdRow = {
+  productId: string;
+  campaign: string;
+  country: string;
+  spendUsd: number | null;
+  installs: number | null;
+  taps: number | null;
+  impressions: number | null;
+  countryDownloads: number | null;
+  countryPaid: number | null;
+  countryProceedsUsd: number | null;
+  paidPer100Downloads: number | null;
+  estPaidFromAds: number | null;
+  estProceedsUsd: number | null;
+  returnPerDollar: number | null;
+  whyNot: string;
+};
+export type LensAds = {
+  windowStart: string;
+  windowEnd: string;
+  rows: LensAdRow[];
+  total: { spendUsd: number | null; installs: number | null; estProceedsUsd: number | null; returnPerDollar: number | null };
+};
+export type LensRatings = {
+  date: string;
+  since: string;
+  count: number | null;
+  average: number | null;
+  byCountry: { country: string; count: number | null; average: number | null }[];
+  daily: { date: string; count: number | null; average: number | null }[];
+};
 export type FunnelLens = {
   windowStart: string;
   windowEnd: string;
@@ -45,6 +95,9 @@ export type FunnelLens = {
   alerts: LensAlert[];
   checks: LensCheck[];
   daily: LensDay[];
+  runs: LensRun[];
+  ads: LensAds | null;
+  ratings: LensRatings | null;
 };
 
 type Raw = Record<string, unknown>;
@@ -101,6 +154,80 @@ function mapAlert(v: unknown): LensAlert {
   };
 }
 
+function mapRun(v: unknown): LensRun {
+  const o = rec(v);
+  const verdict = str(o.verdict) as LensVerdict;
+  return {
+    productId: str(o.product_id),
+    firstDate: str(o.first_date),
+    lastDate: str(o.last_date),
+    versions: num(o.versions),
+    firstLabel: str(o.first_label),
+    lastLabel: str(o.last_label),
+    stillGoing: o.still_going === true,
+    metric: str(o.metric) === "paid" ? "paid" : "downloads",
+    windowDays: num(o.window_days),
+    before: mapSpan(o.before),
+    after: mapSpan(o.after),
+    paidPer100Before: num(o.paid_per_100_before),
+    paidPer100After: num(o.paid_per_100_after),
+    pValue: num(o.p_value),
+    verdict: VERDICTS.has(verdict) && verdict !== "confounded" ? verdict : "too_few_events",
+    alsoInside: list(o.also_inside).map(str).filter(Boolean),
+    sentence: str(o.sentence),
+  };
+}
+
+function mapAds(v: unknown): LensAds | null {
+  if (!isObj(v)) return null;
+  const o = rec(v);
+  const t = rec(o.total);
+  return {
+    windowStart: str(o.window_start),
+    windowEnd: str(o.window_end),
+    rows: list(o.rows).map((x) => {
+      const r = rec(x);
+      return {
+        productId: str(r.product_id),
+        campaign: str(r.campaign),
+        country: str(r.country),
+        spendUsd: num(r.spend_usd),
+        installs: num(r.installs),
+        taps: num(r.taps),
+        impressions: num(r.impressions),
+        countryDownloads: num(r.country_downloads),
+        countryPaid: num(r.country_paid),
+        countryProceedsUsd: num(r.country_proceeds_usd),
+        paidPer100Downloads: num(r.paid_per_100_downloads),
+        estPaidFromAds: num(r.est_paid_from_ads),
+        estProceedsUsd: num(r.est_proceeds_usd),
+        returnPerDollar: num(r.return_per_dollar),
+        whyNot: str(r.why_not),
+      };
+    }).filter((r) => r.campaign || r.country),
+    total: { spendUsd: num(t.spend_usd), installs: num(t.installs), estProceedsUsd: num(t.est_proceeds_usd), returnPerDollar: num(t.return_per_dollar) },
+  };
+}
+
+function mapRatings(v: unknown): LensRatings | null {
+  if (!isObj(v)) return null;
+  const o = rec(v);
+  return {
+    date: str(o.date),
+    since: str(o.since),
+    count: num(o.count),
+    average: num(o.average),
+    byCountry: list(o.by_country).map((x) => {
+      const r = rec(x);
+      return { country: str(r.country), count: num(r.count), average: num(r.average) };
+    }).filter((r) => r.country),
+    daily: list(o.daily).map((x) => {
+      const r = rec(x);
+      return { date: str(r.date), count: num(r.count), average: num(r.average) };
+    }).filter((d) => d.date),
+  };
+}
+
 export function mapFunnelLens(v: unknown): FunnelLens | null {
   if (!isObj(v)) return null;
   const o = rec(v);
@@ -138,6 +265,9 @@ export function mapFunnelLens(v: unknown): FunnelLens | null {
       const r = rec(x);
       return { date: str(r.date), impressions: num(r.impressions), pageViews: num(r.page_views), downloads: num(r.downloads), paid: num(r.paid) };
     }).filter((d) => d.date),
+    runs: list(o.runs).map(mapRun).filter((r) => r.firstDate && r.lastDate),
+    ads: mapAds(o.ads),
+    ratings: mapRatings(o.ratings),
   };
 }
 
@@ -199,6 +329,11 @@ const SOURCE_WORDS: Record<string, string> = { search: "App Store search", other
 
 export function sourceWords(id: string): string {
   return SOURCE_WORDS[id] ?? id.replace(/_/g, " ");
+}
+
+export function addDays(iso: string, days: number): string {
+  const t = Date.parse(`${iso.slice(0, 10)}T00:00:00Z`);
+  return Number.isNaN(t) ? "" : new Date(t + days * 86_400_000).toISOString().slice(0, 10);
 }
 
 let regionNames: Intl.DisplayNames | null = null;

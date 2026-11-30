@@ -1,7 +1,7 @@
 import { FreshnessChip, HeaderStat, PageHeader } from "@/components/kit";
 import { DegradedGrowth, Panel } from "@/components/growth/GrowthKit";
 import { FoldedApps, FULL_FUNNEL_NEEDS_NEWER_DATA, FunnelCounts, FunnelLegend, LeakBoard, PortfolioFunnel, boardWindow, funnelAnswer } from "@/components/growth/Funnel";
-import { ChangeList, CountryBoard, DayTimeline, HealthStrip, SourceSplit } from "@/components/growth/FunnelLens";
+import { AdsPayback, ChangeList, CountryBoard, DayTimeline, HealthStrip, SourceSplit } from "@/components/growth/FunnelLens";
 import { GROWTH_COMMAND, formatKpi, getGrowth, kpiPeriod } from "@/lib/growth";
 
 export const dynamic = "force-dynamic";
@@ -75,12 +75,18 @@ export default async function FunnelPage() {
       {board.lens ? (
         <>
           <Panel title="Every day, every step" subtitle="All apps together: how many saw an app, downloaded it and paid, day by day, with every change marked where it happened.">
-            <DayTimeline daily={board.lens.daily} changes={board.lens.changes} apps={model.apps} showApp />
+            <DayTimeline daily={board.lens.daily} changes={board.lens.changes} apps={model.apps} runs={board.lens.runs} showApp />
           </Panel>
 
           <Panel title="What each change did" subtitle="New versions and prices come from Apple's sales report; store-page, ads and in-app changes come from the change log agents keep. Newest first.">
-            <ChangeList changes={board.lens.changes} apps={model.apps} showApp />
+            <ChangeList changes={board.lens.changes} apps={model.apps} runs={board.lens.runs} showApp />
           </Panel>
+
+          {board.lens.ads?.rows.length ? (
+            <Panel title="Do the ads pay back?" subtitle={`Ad spend against what people in the same country paid${window ? `, ${window}` : ""}.`}>
+              <AdsPayback ads={board.lens.ads} apps={model.apps} showApp />
+            </Panel>
+          ) : null}
 
           <div className="grid grid-cols-1 gap-8 2xl:grid-cols-2">
             <Panel title="Where do people come from?" subtitle={`Apple's own split of views and downloads${window ? `, ${window}` : ""}.`}>
