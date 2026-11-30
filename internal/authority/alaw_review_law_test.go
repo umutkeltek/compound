@@ -67,8 +67,12 @@ func TestLaw_SourceControlReview_RefusalPreservesStoredBytes(t *testing.T) {
 		home := t.TempDir()
 		t.Setenv("COMPOUND_HOME", home)
 		label := fmt.Sprintf("sample-%d-%x", i, rng.Uint64())
+		gitRoot, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
 		snapshot := SourceControlSnapshot{
-			RepoID: "repo:" + label, GitRoot: t.TempDir(), Head: fmt.Sprintf("%040x", rng.Uint64()),
+			RepoID: "repo:" + label, GitRoot: gitRoot, Head: fmt.Sprintf("%040x", rng.Uint64()),
 			ChangedStateFingerprint: fmt.Sprintf("sha256:%064x", rng.Uint64()), Status: "dirty", ChangedPaths: 1, Unstaged: 1,
 		}
 		binding := SourceControlMutationBinding{
