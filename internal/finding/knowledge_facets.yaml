@@ -1,0 +1,52 @@
+dimensions:
+  product:
+    weight: 1.0
+  problem:
+    weight: 1.0
+  audience:
+    weight: 0.8
+  offer:
+    weight: 0.8
+  channel:
+    weight: 1.0
+    values:
+      community:
+        aliases: [forum, forums, community post]
+      search:
+        aliases: [seo, organic search, search engine]
+      email:
+        aliases: [newsletter, cold email, email outreach]
+      outreach:
+        aliases: [cold outreach, direct outreach]
+      content:
+        aliases: [blog post, article]
+      listing:
+        aliases: [store listing, listing page]
+  experiment:
+    weight: 1.2
+  moment:
+    weight: 0.6
+  competitor:
+    weight: 0.8
+  area:
+    weight: 0.6
+  pipeline:
+    weight: 0.4
+    values:
+      research:
+        aliases: [market research, customer research]
+      outreach:
+        aliases: [lead discovery, outreach]
+      content:
+        aliases: [copywriting, landing page]
+      distribution:
+        aliases: [distribution]
+  objective:
+    weight: 0.3
+  campaign:
+    weight: 1.2
+stale_after_days:
+  observation: 180
+  result: 365
+  suggestion: 60
+  assumption: 60

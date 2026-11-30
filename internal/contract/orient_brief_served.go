@@ -19,22 +19,37 @@ const (
 )
 
 type OrientBriefServed struct {
-	Notes      []BriefNote
-	Picked     []BriefNote
-	MemoryRefs []string
+	Notes               []BriefNote
+	Picked              []BriefNote
+	MemoryRefs          []string
+	Knowledge           []BriefServedKnowledge
+	KnowledgeMS         float64
+	KnowledgeBytes      int
+	KnowledgeCandidates int
+}
+
+type BriefServedKnowledge struct {
+	ID    string   `json:"id"`
+	Score float64  `json:"score"`
+	Why   []string `json:"why"`
+	Flags []string `json:"flags,omitempty"`
 }
 
 type BriefServedRecord struct {
-	Schema     string   `json:"schema"`
-	At         string   `json:"at"`
-	PackID     string   `json:"pack_id"`
-	Harness    string   `json:"harness"`
-	Cwd        string   `json:"cwd"`
-	TaskSHA    string   `json:"task_sha"`
-	Notes      []string `json:"notes"`
-	Picked     []string `json:"picked"`
-	MemoryRefs []string `json:"memory_refs"`
-	BriefBytes int      `json:"brief_bytes"`
+	Schema              string                 `json:"schema"`
+	At                  string                 `json:"at"`
+	PackID              string                 `json:"pack_id"`
+	Harness             string                 `json:"harness"`
+	Cwd                 string                 `json:"cwd"`
+	TaskSHA             string                 `json:"task_sha"`
+	Notes               []string               `json:"notes"`
+	Picked              []string               `json:"picked"`
+	MemoryRefs          []string               `json:"memory_refs"`
+	BriefBytes          int                    `json:"brief_bytes"`
+	Knowledge           []BriefServedKnowledge `json:"knowledge"`
+	KnowledgeMS         float64                `json:"knowledge_ms"`
+	KnowledgeBytes      int                    `json:"knowledge_bytes"`
+	KnowledgeCandidates int                    `json:"knowledge_candidates"`
 }
 
 func briefDecisionLine(d BriefMemoryItem) string {
@@ -96,16 +111,20 @@ func orientBriefServed(recall OrientBriefRecall, shown []BriefNote, written []st
 func NewBriefServedRecord(in OrientBriefInput, served OrientBriefServed, brief string) BriefServedRecord {
 	sum := sha256.Sum256([]byte(in.Input.Task))
 	rec := BriefServedRecord{
-		Schema:     BriefServedSchema,
-		At:         in.Now.UTC().Format(time.RFC3339),
-		PackID:     strings.TrimSpace(in.Pack.ID),
-		Harness:    in.Input.Harness,
-		Cwd:        in.Input.Cwd,
-		TaskSHA:    hex.EncodeToString(sum[:])[:16],
-		Notes:      []string{},
-		Picked:     []string{},
-		MemoryRefs: append([]string{}, served.MemoryRefs...),
-		BriefBytes: len(brief),
+		Schema:              BriefServedSchema,
+		At:                  in.Now.UTC().Format(time.RFC3339),
+		PackID:              strings.TrimSpace(in.Pack.ID),
+		Harness:             in.Input.Harness,
+		Cwd:                 in.Input.Cwd,
+		TaskSHA:             hex.EncodeToString(sum[:])[:16],
+		Notes:               []string{},
+		Picked:              []string{},
+		MemoryRefs:          append([]string{}, served.MemoryRefs...),
+		BriefBytes:          len(brief),
+		Knowledge:           append([]BriefServedKnowledge{}, served.Knowledge...),
+		KnowledgeMS:         served.KnowledgeMS,
+		KnowledgeBytes:      served.KnowledgeBytes,
+		KnowledgeCandidates: served.KnowledgeCandidates,
 	}
 	for _, n := range served.Notes {
 		rec.Notes = append(rec.Notes, briefNoteKey(n))

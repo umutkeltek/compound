@@ -121,8 +121,11 @@ type OrientBriefRecall struct {
 	NotesBeforePicker []BriefNote
 	// PickerOff is one line saying the note picker was asked but some or all
 	// of its parts gave no usable answer.
-	PickerOff       string
-	NoteCorrections string
+	PickerOff           string
+	NoteCorrections     string
+	Knowledge           []KnowledgeHit
+	KnowledgeMS         float64
+	KnowledgeCandidates int
 }
 
 // BriefMemoryItem is one decision or lesson line.
@@ -156,12 +159,12 @@ func LoadOrientBriefRecall(homePath string, in Input, pack envelope.ContextPack,
 // the pack was built from (nil reads the ledger) and, when meaning is set,
 // ranking by meaning as well as by words.
 func LoadOrientBriefRecallWith(homePath string, in Input, pack envelope.ContextPack, now time.Time, view *mem.CurrentView, meaning *OrientBriefMeaning) OrientBriefRecall {
-	return loadOrientBriefRecall(homePath, in, pack, now, view, meaning, nil)
+	return loadOrientBriefRecall(homePath, in, pack, now, view, meaning, nil, nil)
 }
 
 // loadOrientBriefRecall is LoadOrientBriefRecallWith with the note picker
 // request started for this brief (nil: no picker).
-func loadOrientBriefRecall(homePath string, in Input, pack envelope.ContextPack, now time.Time, view *mem.CurrentView, meaning *OrientBriefMeaning, picker *OrientBriefPicker) OrientBriefRecall {
+func loadOrientBriefRecall(homePath string, in Input, pack envelope.ContextPack, now time.Time, view *mem.CurrentView, meaning *OrientBriefMeaning, picker *OrientBriefPicker, facets []string) OrientBriefRecall {
 	var out OrientBriefRecall
 	query := briefQueryTokens(in)
 	var claims []mem.Claim
@@ -189,6 +192,8 @@ func loadOrientBriefRecall(homePath string, in Input, pack envelope.ContextPack,
 	out.Notes, out.More = notes.notes, out.More+notes.more
 	out.NotesBeforePicker, out.PickerOff = notes.before, notes.pickerOff
 	out.Problems = append(out.Problems, notes.problems...)
+	knowledge := recallKnowledge(homePath, KnowledgeQuery{Task: in.Task, Cwd: in.Cwd, Facets: facets, Now: now, Limit: orientBriefKnowledgeLimit, Mix: true}, sem)
+	out.Knowledge, out.KnowledgeMS, out.KnowledgeCandidates = knowledge.Hits, knowledge.Millis, knowledge.Candidates
 	return out
 }
 
@@ -537,7 +542,8 @@ type briefRank struct {
 	semGate float64
 	// noRare turns off the one-rare-word entry (for small item sets, where
 	// most words are rare).
-	noRare bool
+	noRare  bool
+	corpusN int
 }
 
 // noteRecencyWeight favours recent notes: a note from today weighs 1.8, one
@@ -600,6 +606,9 @@ func rankBriefDocs(docs []briefDoc, query map[string]bool, opt briefRank) []brie
 		}
 	}
 	n := float64(len(corpus))
+	if float64(opt.corpusN) > n {
+		n = float64(opt.corpusN)
+	}
 	// Length normalization (as in BM25): a long text shares more words by
 	// chance, so its score is divided by its length relative to the average.
 	lengths := make([]float64, len(docs))

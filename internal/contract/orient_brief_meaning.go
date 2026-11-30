@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	decisionstate "compound/internal/decisions"
+	"compound/internal/finding"
 	"compound/internal/mem"
 	"compound/internal/tooltopology"
 )
@@ -196,6 +197,12 @@ func BriefMeaningItems(homePath string, claims []mem.Claim) ([]MeaningItem, []st
 	}
 	for _, d := range rules {
 		items = append(items, MeaningItem{Key: meaningKeyRule + d.key, Text: strings.TrimSpace(d.title + ": " + d.text)})
+	}
+	knowledge, knowledgeProblems := finding.LoadKnowledge(homePath)
+	problems = append(problems, knowledgeProblems...)
+	for _, e := range knowledge {
+		d := knowledgeDoc(e)
+		items = append(items, MeaningItem{Key: meaningKeyKnowledge + e.ID, Text: strings.TrimSpace(d.title + ". " + d.text)})
 	}
 	return items, problems
 }

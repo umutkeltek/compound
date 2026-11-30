@@ -1224,7 +1224,7 @@ func cmdMemoryTree(args []string) {
 }
 
 const memoryPromptCheckUsage = "usage: compound memory prompt-check [--words] [--json] < message\n" +
-	"  reads one operator message on stdin and prints the open work items and memory tree notes that match it (at most 1,600 bytes; nothing for a short reply)\n" +
+	"  reads one operator message on stdin and prints the open work items, memory tree notes and typed knowledge notes (at most 3) that match it (at most 1,600 bytes; nothing for a short reply)\n" +
 	"  --words  also his earlier words from the his-words pages (words_dirs); off by default because the per-message hook already carries them"
 
 func cmdMemoryPromptCheck(args []string) {

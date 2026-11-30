@@ -28,7 +28,7 @@ import (
 // (orient_brief_native.go).
 
 // OrientBriefMaxBytes is the hard cap on the whole brief, footer included.
-const OrientBriefMaxBytes = 6000
+const OrientBriefMaxBytes = 7500
 
 // RepoBriefsRelPath is the optional per-checkout fact projection under
 // COMPOUND_HOME. Any private tool may write it; Compound only reads it.
@@ -87,6 +87,7 @@ type OrientBriefInput struct {
 	// Picker is the note picker request started for this brief (nil: no
 	// picker). See orient_brief_picker.go.
 	Picker *OrientBriefPicker
+	Facets []string
 }
 
 // RenderOrientBrief returns the plain-text brief, never longer than
@@ -106,7 +107,7 @@ func RenderOrientBriefServed(in OrientBriefInput) (string, OrientBriefServed) {
 	body = append(body, "")
 	recall := in.Recall
 	if recall == nil {
-		loaded := loadOrientBriefRecall(in.HomePath, in.Input, in.Pack, in.Now, in.MemoryView, in.Meaning, in.Picker)
+		loaded := loadOrientBriefRecall(in.HomePath, in.Input, in.Pack, in.Now, in.MemoryView, in.Meaning, in.Picker, in.Facets)
 		recall = &loaded
 	}
 	facts := body
@@ -121,9 +122,17 @@ func RenderOrientBriefServed(in OrientBriefInput) (string, OrientBriefServed) {
 	keptNotes := len(baseNotes)
 	notes := orientBriefNotes(baseNotes)
 	offers := orientBriefOffers(in.Pack)
+	knowledge := orientBriefKnowledge(recall.Knowledge)
+	knowledgeRoom := 0
+	for _, line := range knowledge {
+		knowledgeRoom += len(line) + 1
+	}
+	if knowledgeRoom > 0 {
+		knowledgeRoom++
+	}
 
 	footer := orientBriefFooter(in)
-	budget := OrientBriefMaxBytes - len(footer) - 1
+	budget := OrientBriefMaxBytes - orientBriefKnowledgeMaxBytes - len(footer) - 1
 	size := func(lines []string) int {
 		n := 0
 		for _, line := range lines {
@@ -171,6 +180,10 @@ func RenderOrientBriefServed(in OrientBriefInput) (string, OrientBriefServed) {
 	}
 	body = append(body, memory...)
 	body = append(body, "")
+	if len(knowledge) > 0 {
+		body = append(body, knowledge...)
+		body = append(body, "")
+	}
 	notesAt := len(body)
 	if len(notes) > 0 {
 		body = append(body, notes...)
@@ -178,11 +191,11 @@ func RenderOrientBriefServed(in OrientBriefInput) (string, OrientBriefServed) {
 	}
 	body = append(body, offers...)
 	body = append(body, "")
-	body = withNoteCorrections(body, notes, offers, recall.NoteCorrections, budget-len(orientBriefTruncatedLine)-1)
+	body = withNoteCorrections(body, notes, offers, recall.NoteCorrections, budget+knowledgeRoom-len(orientBriefTruncatedLine)-1)
 	var b strings.Builder
 	written := 0
 	for _, line := range body {
-		if b.Len()+len(line)+1 > budget-len(orientBriefTruncatedLine)-1 {
+		if b.Len()+len(line)+1 > budget+knowledgeRoom-len(orientBriefTruncatedLine)-1 {
 			b.WriteString(orientBriefTruncatedLine + "\n")
 			break
 		}
@@ -190,7 +203,10 @@ func RenderOrientBriefServed(in OrientBriefInput) (string, OrientBriefServed) {
 		written++
 	}
 	b.WriteString(footer + "\n")
-	return b.String(), orientBriefServed(*recall, shown, body[:written], written-notesAt)
+	served := orientBriefServed(*recall, shown, body[:written], written-notesAt)
+	served.Knowledge, served.KnowledgeBytes = knowledgeServed(recall.Knowledge, body[:written])
+	served.KnowledgeMS, served.KnowledgeCandidates = recall.KnowledgeMS, recall.KnowledgeCandidates
+	return b.String(), served
 }
 
 func orientBriefFacts(in OrientBriefInput) []string {
@@ -484,7 +500,7 @@ func orientBriefFooter(in OrientBriefInput) string {
 // when they read "--brief". A task too long for one line becomes a
 // placeholder so the footer stays inside the cap.
 func OrientFullPackCommand(args []string) string {
-	valueFlags := map[string]bool{"--harness": true, "--cwd": true, "--task": true, "--repo-kind": true, "--mode": true, "--topic": true, "--body-budget": true}
+	valueFlags := map[string]bool{"--harness": true, "--cwd": true, "--task": true, "--repo-kind": true, "--mode": true, "--topic": true, "--body-budget": true, "--facet": true}
 	words := []string{"compound", "orient"}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]

@@ -354,6 +354,17 @@ Hooks remain thin clients:
 - Missing, stale, or fail-open hook capability is recorded as readiness evidence, never hidden by a generic
   “installed” flag.
 
+### Typed knowledge notes in the brief
+
+A finding is evidence and never ambient recall, with one typed exception (ADR-0018). A finding that carries a
+`knowledge` block (kind, who said it, certainty, when it happened, source, facets) is indexed in the rebuildable
+`indexes/finding-knowledge.jsonl`; private tools may add a read-only `state/knowledge-projection.jsonl` feed. One
+recall function in `internal/contract` serves both to `orient --brief` and `memory prompt-check` as labelled
+evidence: each line names its kind, date (or "date not known"), source, id and why it was shown. Superseded notes
+and notes scoped to another campaign or experiment are left out; stale, disputed and conflicting notes, and notes
+from another product, carry a warning. A product match alone never shows an agent's note. The brief logs what it
+showed and why under `observed/brief-served/`. These notes are still never a promoted Claim or a ledger byte.
+
 ## 6. Markdown, Obsidian, dashboard, and settings clients
 
 Markdown and Obsidian remain first-class **interaction formats**, not alternate authorities. A projected note

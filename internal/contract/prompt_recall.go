@@ -38,9 +38,10 @@ type WorkHit struct {
 }
 
 type PromptRecall struct {
-	Words []WordsHit      `json:"words"`
-	Work  []WorkHit       `json:"work"`
-	Notes []MemoryTreeHit `json:"notes"`
+	Words     []WordsHit      `json:"words"`
+	Work      []WorkHit       `json:"work"`
+	Notes     []MemoryTreeHit `json:"notes"`
+	Knowledge []KnowledgeHit  `json:"knowledge,omitempty"`
 }
 
 var wordsQuoteLine = regexp.MustCompile(`^\s+- his words, ([0-9]{4}-[0-9]{2}-[0-9]{2}): (.*)$`)
@@ -56,6 +57,7 @@ var promptRecallSkippedSections = map[string]bool{
 
 type PromptRecallOptions struct {
 	Words bool
+	Now   time.Time
 }
 
 func PromptRecallFor(homePath, prompt string) PromptRecall {
@@ -75,6 +77,9 @@ func PromptRecallWith(homePath, prompt string, opt PromptRecallOptions) PromptRe
 	out.Work = findOpenWork(homePath, query, promptRecallWork)
 	if hits, _, err := FindMemoryTree(homePath, promptRecallText(prompt), promptRecallNotes); err == nil {
 		out.Notes = hits
+	}
+	if hits := RecallKnowledge(homePath, KnowledgeQuery{Task: promptRecallText(prompt), Now: opt.Now, Limit: promptRecallKnowledgeLimit, Mix: true}).Hits; len(hits) > 0 {
+		out.Knowledge = hits
 	}
 	return out
 }
@@ -212,7 +217,7 @@ func findOpenWork(homePath string, query map[string]bool, limit int) []WorkHit {
 }
 
 func (r PromptRecall) Empty() bool {
-	return len(r.Words) == 0 && len(r.Work) == 0 && len(r.Notes) == 0
+	return len(r.Words) == 0 && len(r.Work) == 0 && len(r.Notes) == 0 && len(r.Knowledge) == 0
 }
 
 func (r PromptRecall) Render() string {
@@ -233,6 +238,12 @@ func (r PromptRecall) Render() string {
 	}
 	for _, n := range r.Notes {
 		lines = append(lines, fmt.Sprintf("- Note: %s › %s › %s (%s)", n.Branch, n.Topic, n.Title, n.Path))
+	}
+	if len(r.Knowledge) > 0 {
+		lines = append(lines, orientBriefKnowledgeHeader)
+		for _, h := range r.Knowledge {
+			lines = append(lines, "- "+h.Line)
+		}
 	}
 	lines = append(lines, "If one of these covers it, continue that one instead of starting something new.")
 	out := strings.Join(lines, "\n")

@@ -248,25 +248,27 @@ type mcpToolContent struct {
 // fields are required EXCEPT the optional provenance bag. The body byte cap
 // prevents an unbounded caller from saturating stdio.
 type mcpFindingRecordInput struct {
-	Topic        string   `json:"topic"`
-	Body         string   `json:"body"`
-	WorkID       *string  `json:"work_id,omitempty"`
-	ProducedBy   *string  `json:"produced_by,omitempty"`
-	Supersedes   *string  `json:"supersedes,omitempty"`
-	EvidenceRefs []string `json:"evidence_refs,omitempty"`
+	Topic        string             `json:"topic"`
+	Body         string             `json:"body"`
+	WorkID       *string            `json:"work_id,omitempty"`
+	ProducedBy   *string            `json:"produced_by,omitempty"`
+	Supersedes   *string            `json:"supersedes,omitempty"`
+	EvidenceRefs []string           `json:"evidence_refs,omitempty"`
+	Knowledge    *finding.Knowledge `json:"knowledge,omitempty"`
 }
 
 // mcpOrientRecallInput is the typed input for compound_orient_recall. task is
 // the recall key; harness defaults to "codex" if absent. BodyBudget is an
 // estimated-token ceiling for ContextPack bodies, not a finding-body byte cap.
 type mcpOrientRecallInput struct {
-	Task       string  `json:"task"`
-	Harness    *string `json:"harness,omitempty"`
-	Cwd        *string `json:"cwd,omitempty"`
-	RepoKind   *string `json:"repo_kind,omitempty"`
-	Mode       *string `json:"mode,omitempty"`
-	Topic      *string `json:"topic,omitempty"`
-	BodyBudget int     `json:"body_budget,omitempty"`
+	Task       string   `json:"task"`
+	Harness    *string  `json:"harness,omitempty"`
+	Cwd        *string  `json:"cwd,omitempty"`
+	RepoKind   *string  `json:"repo_kind,omitempty"`
+	Mode       *string  `json:"mode,omitempty"`
+	Topic      *string  `json:"topic,omitempty"`
+	BodyBudget int      `json:"body_budget,omitempty"`
+	Facets     []string `json:"facets,omitempty"`
 }
 
 // mcpFindingRecordAck mirrors the body-free exact acknowledgement the
@@ -274,12 +276,13 @@ type mcpOrientRecallInput struct {
 // body or provenance fields — the dedicated `show` surface is the body-bearing
 // retrieval, and that boundary stays here.
 type mcpFindingRecordAck struct {
-	Schema     string `json:"schema"`
-	Status     string `json:"status"`
-	ID         string `json:"id"`
-	Path       string `json:"path"`
-	Privacy    string `json:"privacy"`
-	Visibility string `json:"visibility"`
+	Schema     string                      `json:"schema"`
+	Status     string                      `json:"status"`
+	ID         string                      `json:"id"`
+	Path       string                      `json:"path"`
+	Privacy    string                      `json:"privacy"`
+	Visibility string                      `json:"visibility"`
+	Related    []contract.KnowledgeRelated `json:"related,omitempty"`
 }
 
 // mcpOrientRecallAck is the bounded task-recall result. active_decisions and
@@ -299,6 +302,7 @@ type mcpOrientRecallAck struct {
 	BodyPackPresent    bool                        `json:"body_pack_present"`
 	PersistedArtifacts mcpOrientPersistedArtifacts `json:"persisted_artifacts"`
 	Warnings           []string                    `json:"warnings,omitempty"`
+	Knowledge          []string                    `json:"knowledge,omitempty"`
 }
 
 type mcpOrientPersistedArtifacts struct {
@@ -723,6 +727,7 @@ func mcpCallFindingRecord(rawArgs json.RawMessage) interface{} {
 		{"produced_by", "invalid_produced_by"},
 		{"supersedes", "invalid_supersedes"},
 		{"evidence_refs", "invalid_evidence_ref"},
+		{"knowledge", "invalid_knowledge"},
 	} {
 		if explicitJSONNull(rawArgs, field.name) {
 			return toolErrorResult(field.code)
@@ -768,7 +773,13 @@ func mcpCallFindingRecord(rawArgs json.RawMessage) interface{} {
 		ProducedBy:   optionalString(in.ProducedBy),
 		Supersedes:   optionalString(in.Supersedes),
 		EvidenceRefs: append([]string(nil), in.EvidenceRefs...),
+		Knowledge:    in.Knowledge,
 	}, time.Now().UTC())
+	var refusal *finding.KnowledgeRefusal
+	if errors.As(err, &refusal) {
+		text, _ := json.Marshal(map[string]any{"error": map[string]string{"code": "knowledge_refused", "message": refusal.Reason}})
+		return mcpToolCallResult{IsError: true, Content: []mcpToolContent{{Type: "text", Text: string(text)}}}
+	}
 	if err != nil {
 		return toolErrorResult("finding_record_failed")
 	}
@@ -779,6 +790,9 @@ func mcpCallFindingRecord(rawArgs json.RawMessage) interface{} {
 		Path:       filepath.ToSlash(filepath.Join(finding.Subdir, res.Finding.ID+".json")),
 		Privacy:    firstNonEmpty(res.Finding.Privacy, finding.PrivacyPrivate),
 		Visibility: firstNonEmpty(res.Finding.Visibility, finding.VisibilityOperational),
+	}
+	if res.Finding.Knowledge != nil {
+		ack.Related = contract.RelatedKnowledge(homePath, res.Finding, time.Now().UTC())
 	}
 	text, _ := json.Marshal(ack)
 	return mcpToolCallResult{Content: []mcpToolContent{{Type: "text", Text: string(text)}}}
@@ -802,6 +816,7 @@ func mcpCallOrientRecall(rawArgs json.RawMessage) interface{} {
 		{"mode", "invalid_mode"},
 		{"topic", "invalid_topic"},
 		{"body_budget", "body_pack_token_budget_invalid"},
+		{"facets", "invalid_facets"},
 	} {
 		if explicitJSONNull(rawArgs, field.name) {
 			return toolErrorResult(field.code)
@@ -828,6 +843,11 @@ func mcpCallOrientRecall(rawArgs json.RawMessage) interface{} {
 	}
 	if in.BodyBudget < 0 || in.BodyBudget > mcpMaxBodyPackTokens {
 		return toolErrorResult("body_pack_token_budget_invalid")
+	}
+	for _, raw := range in.Facets {
+		if _, _, err := finding.ParseFacet(raw); err != nil || len(in.Facets) > 16 {
+			return toolErrorResult("invalid_facets")
+		}
 	}
 	homePath, err := home.Resolve("")
 	if err != nil {
@@ -886,6 +906,9 @@ func mcpCallOrientRecall(rawArgs json.RawMessage) interface{} {
 		BodyPackPresent:    pack.BodyPack != nil,
 		PersistedArtifacts: artifacts,
 		Warnings:           warnings,
+	}
+	for _, line := range contract.KnowledgeBriefLines(homePath, orient, in.Facets, time.Now()) {
+		ack.Knowledge = append(ack.Knowledge, privacyFilterMCPString(line))
 	}
 	text, _ := json.Marshal(ack)
 	return mcpToolCallResult{Content: []mcpToolContent{{Type: "text", Text: string(text)}}}
@@ -1261,6 +1284,7 @@ func mcpFindingRecordDescriptor() mcpToolDescriptor {
 						"pattern": mcpEvidenceRefPattern.String(),
 					},
 				},
+				"knowledge": finding.KnowledgeJSONSchema(),
 			},
 		},
 	}
@@ -1292,6 +1316,7 @@ func mcpOrientRecallDescriptor() mcpToolDescriptor {
 				},
 				"topic":       boundedNonBlankSchema(mcpMaxOrientTopicChars),
 				"body_budget": map[string]interface{}{"type": "integer", "minimum": 0, "maximum": mcpMaxBodyPackTokens},
+				"facets":      map[string]interface{}{"type": "array", "maxItems": 16, "items": map[string]interface{}{"type": "string", "pattern": `^[a-z_]+=\S+$`}},
 			},
 		},
 	}

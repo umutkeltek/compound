@@ -1,15 +1,15 @@
 // Package finding is the direct-write home for an agent-authored operational finding — a durable,
-// immediately-recallable note (a runbook fact, an operational observation) that is NOT a promotable
-// truth claim and does NOT need adjudication latency. It is the POSITIVE half of the placement
-// grammar: the governed place an agent writes a finding instead of inventing a path under
-// COMPOUND_HOME (the itch the closed-world guard denies).
+// immediately-recallable note that is NOT a promotable truth claim and needs no adjudication. It is
+// the POSITIVE half of the placement grammar: the governed place an agent writes a finding instead of
+// inventing a path under COMPOUND_HOME. Findings live under COMPOUND_HOME/observed/findings, outside
+// the ledger: recording one never adds a ledger byte, and a finding is source_class=evidence.
 //
-// Findings live under COMPOUND_HOME/observed/findings — a rebuildable, provenance-tagged,
-// content-addressed directory OUTSIDE COMPOUND_HOME/ledger, mirroring observed/tool-output. Recording
-// a finding therefore never adds a ledger byte (LedgerDigest stays byte-identical by construction),
-// and a finding is source_class=evidence: recallable, but it can never enter ambient recall as a
-// promoted Claim. A finding that later proves durable is promoted through the SEPARATE governed
-// memory door — two doors, by design (capture is cheap; promotion is adjudicated).
+// A finding may carry a typed knowledge block (kind, who said it, certainty, when it happened, source,
+// facets). Such a finding is indexed in indexes/finding-knowledge.jsonl and shown in task briefs as
+// labelled evidence with its source and the reason it was shown; it is still never a promoted Claim
+// and never a ledger byte. A finding without the block is never shown in a brief. A finding that
+// later proves durable is promoted through the SEPARATE governed memory door — two doors, by design
+// (capture is cheap; promotion is adjudicated).
 package finding
 
 import (
@@ -45,18 +45,19 @@ const (
 // finding carries Supersedes = the prior id), mirroring the ledger's discipline without being in
 // the ledger.
 type Finding struct {
-	ID           string   `json:"id"`                    // "find_" + digest12(topic|body) — idempotent on content
-	CID          string   `json:"cid"`                   // "sha256:"+hex(body) — content address of the body
-	Topic        string   `json:"topic"`                 // recall key (subject / entity)
-	Body         string   `json:"body"`                  // the note (markdown)
-	ProducedBy   string   `json:"produced_by,omitempty"` // harness / agent that authored it
-	WorkID       string   `json:"work_id,omitempty"`     // provenance: the work_id it was learned under
-	SourceClass  string   `json:"source_class"`          // always "evidence" — never ambient truth
-	Supersedes   string   `json:"supersedes,omitempty"`  // prior finding id this revises
-	EvidenceRefs []string `json:"evidence_refs,omitempty"`
-	Privacy      string   `json:"privacy"`
-	Visibility   string   `json:"visibility"`
-	CreatedAt    string   `json:"created_at"`
+	ID           string     `json:"id"`                    // "find_" + digest12(topic|body) — idempotent on content
+	CID          string     `json:"cid"`                   // "sha256:"+hex(body) — content address of the body
+	Topic        string     `json:"topic"`                 // recall key (subject / entity)
+	Body         string     `json:"body"`                  // the note (markdown)
+	ProducedBy   string     `json:"produced_by,omitempty"` // harness / agent that authored it
+	WorkID       string     `json:"work_id,omitempty"`     // provenance: the work_id it was learned under
+	SourceClass  string     `json:"source_class"`          // always "evidence" — never ambient truth
+	Supersedes   string     `json:"supersedes,omitempty"`  // prior finding id this revises
+	EvidenceRefs []string   `json:"evidence_refs,omitempty"`
+	Privacy      string     `json:"privacy"`
+	Visibility   string     `json:"visibility"`
+	CreatedAt    string     `json:"created_at"`
+	Knowledge    *Knowledge `json:"knowledge,omitempty"`
 }
 
 // CID content-addresses a finding body: "sha256:"+hex(sha256(body)).
@@ -137,6 +138,15 @@ func RecordWithStatus(homePath string, f Finding, now time.Time) (RecordResult, 
 	}
 	if len(f.Body) > MaxBodyBytes {
 		return RecordResult{}, fmt.Errorf("finding body exceeds the 1 MiB limit")
+	}
+	if f.Knowledge != nil {
+		cat, err := LoadFacetCatalog(homePath)
+		if err != nil {
+			return RecordResult{}, err
+		}
+		if err := prepareKnowledge(homePath, &f, cat); err != nil {
+			return RecordResult{}, err
+		}
 	}
 	f.ID = "find_" + digest12(f.Topic+"|"+f.Body)
 	f.CID = CID(f.Body)
@@ -245,7 +255,11 @@ func RecordWithStatus(homePath string, f Finding, now time.Time) (RecordResult, 
 	if err := syncFindingDirectoryFunc(dir); err != nil {
 		syncErr = fmt.Errorf("sync finding directory: %w", err)
 	}
-	return result, errors.Join(cleanupErr, syncErr)
+	var indexErr error
+	if f.Knowledge != nil {
+		indexErr = indexKnowledgeAfterPublish(homePath, f)
+	}
+	return result, errors.Join(cleanupErr, syncErr, indexErr)
 }
 
 // syncDir dir.Sync so a successful Put means the name-to-inode link is durable across a
@@ -282,6 +296,9 @@ func duplicateAfterDirectorySync(dir string, kept Finding) (RecordResult, error)
 	result := RecordResult{Status: StatusDuplicate, Finding: kept}
 	if err := syncFindingDirectoryFunc(dir); err != nil {
 		return result, fmt.Errorf("sync finding directory for duplicate: %w", err)
+	}
+	if kept.Knowledge != nil {
+		return result, indexKnowledgeAfterPublish(filepath.Dir(filepath.Dir(dir)), kept)
 	}
 	return result, nil
 }
@@ -407,11 +424,12 @@ type FindingDigest struct {
 // are stale (older than the age threshold). It NEVER promotes, archives, or deletes — visibility only,
 // so the direct-write home stays accountable without a second authority.
 type FindingReport struct {
-	Total      int             `json:"total"`
-	Live       int             `json:"live"`
-	StaleDays  int             `json:"stale_days"`
-	Superseded []FindingDigest `json:"superseded"`
-	Stale      []FindingDigest `json:"stale"`
+	Total      int              `json:"total"`
+	Live       int              `json:"live"`
+	StaleDays  int              `json:"stale_days"`
+	Superseded []FindingDigest  `json:"superseded"`
+	Stale      []FindingDigest  `json:"stale"`
+	Knowledge  *KnowledgeDoctor `json:"knowledge,omitempty"`
 }
 
 // Doctor reports finding-home lifecycle hygiene: superseded records (an id named by a later finding's
@@ -430,7 +448,7 @@ func Doctor(homePath string, now time.Time, staleDays int) (FindingReport, error
 			supersededBy[s] = f.ID
 		}
 	}
-	rep := FindingReport{Total: len(all), StaleDays: staleDays}
+	rep := FindingReport{Total: len(all), StaleDays: staleDays, Knowledge: knowledgeDoctor(homePath, all, now)}
 	for _, f := range all {
 		if by, ok := supersededBy[f.ID]; ok {
 			rep.Superseded = append(rep.Superseded, FindingDigest{ID: f.ID, Topic: f.Topic, CreatedAt: f.CreatedAt, SupersededBy: by})

@@ -326,7 +326,7 @@ compound home <init|doctor|where|backup|export|verify|restore|archive-history|re
   compound envelope <validate <file>...|kinds>                  typed runtime envelopes
   compound schema <list|export|validate>                        JSON Schema export + contract-aware validation
   compound contract <compile|import-hooks|hooks-authority> ...  EffectiveContract and installed hook authority
-  compound orient --harness H [--cwd D] [--task T] [--topic S] [--brief]  ContextPack orient from records excluded; --topic narrows ambient recall; --brief prints a plain-text brief under 6,000 bytes
+  compound orient --harness H [--cwd D] [--task T] [--topic S] [--brief]  ContextPack orient from records excluded; --topic narrows ambient recall; --brief prints a plain-text brief under 7,500 bytes; repeatable --facet dim=value steers its knowledge notes
   compound mcp-transport                                      stdio MCP server for initialized clients: bounded finding evidence + orient recall; no memory promotion/authority
   compound console [dev|build|serve] --operator                  own the canonical local console lifecycle on :3777
   compound console status [--json]                               verify console identity, HTTP, and static-asset health
@@ -344,7 +344,7 @@ compound act dns-record --service S --host H --address A --remote-host RH --work
 compound act vhost --service S --server-name N --upstream U --remote-host RH --work W [--confirm] governed ADDITIVE NPM vhost block on an apps host over the same seam; additive-only, held by default, pre/post images + receipt in $COMPOUND_HOME/events
 compound act dev-database --project P [--extra NAME] [--env-file .env] --work W [--confirm] governed dev database on the shared Postgres: login dev_P confined to dev_* databases, SCRAM verifier only, password kept in <home>/secrets/dev-databases
 compound land-lease <acquire|release|status|steal> TTL-bounded single-holder landing mutex under $COMPOUND_HOME; steal records a reason + prior holder
-compound finding <record|list|show|doctor> private direct-write home for durable operational findings (evidence-class, never ledger); record accepts bounded --body / --body-file / --stdin and returns a minimal body-free JSON ack with status=recorded|duplicate; doctor flags superseded/stale
+compound finding <record|list|show|doctor|history|recall|served|reindex> private direct-write home for durable operational findings (evidence-class, never ledger); record accepts bounded --body / --body-file / --stdin and returns a minimal body-free JSON ack with status=recorded|duplicate; a typed knowledge note (--kind ...) is shown in task briefs as labelled evidence; doctor flags superseded/stale
 compound capture --source S [--text T] [--work W] | capture show <cid> gesture-fired capture front door: content-addressed body under observed/capture/ (never ledger), mints ONE observed-class proposed candidate (never auto-promotable); day-salted dedup
 compound placement <resolve|target> where a write belongs: positive canonical-target redirect for a blocked path (guidance, not a gate)
 compound schedule <list|show|doctor> [--json] [--source user|system|crontab|all] [--namespace N] [--stale-days N] read-only launchd + crontab projection; no --fix
@@ -2413,7 +2413,7 @@ func refuseRepeatedValueFlags(args []string, valueFlags map[string]bool, repeata
 // forms and the evidence-only/no-promotion boundary.
 func cmdFinding(args []string) {
 	const help = "" +
-		"usage: compound finding <record|list|show|doctor> ...\n" +
+		"usage: compound finding <record|list|show|doctor|history|recall|served|reindex> ...\n" +
 		"\n" +
 		"Operational finding: a durable, evidence-class note written under\n" +
 		"  COMPOUND_HOME/observed/findings. It is the positive counterpart to the placement\n" +
@@ -2428,6 +2428,12 @@ func cmdFinding(args []string) {
 		"  list    list finding ids and topics\n" +
 		"  show    show one finding by id (JSON or human; the body IS printed on retrieval)\n" +
 		"  doctor  read-only lifecycle hygiene: superseded + stale (older than --stale-days)\n" +
+		"\n" +
+		"Knowledge note: record with --kind objective|instruction|decision|idea|suggestion|assumption|observation|result\n" +
+		"  [--by operator --quote Q --source S] [--certainty C] [--facet d=v]... [--scope campaign:x] [--when D|D1..D2]\n" +
+		"  [--review-by D] [--outcome worked|failed|inconclusive] [--correction WHY] [--contradicts ID]... [--supports ID]...\n" +
+		"  It is shown in task briefs as labelled evidence with its source and why; still never a Claim, never a ledger byte.\n" +
+		contract.FindingKnowledgeUsage + "\n" +
 		"\n" +
 		"Boundary:\n" +
 		"  - First writer wins. An exact (topic, body) retry is a no-op duplicate, never an\n" +
@@ -2459,9 +2465,19 @@ func cmdFinding(args []string) {
 		cmdFindingShow(args[1:])
 	case "doctor":
 		cmdFindingDoctor(args[1:])
+	case "history", "recall", "served", "reindex":
+		findingKnowledge(args)
 	default:
 		fmt.Fprintln(os.Stderr, help)
 		os.Exit(2)
+	}
+}
+
+func findingKnowledge(args []string) {
+	homePath, err := home.Resolve("")
+	die(err)
+	if code := contract.FindingKnowledgeCLI(homePath, args, os.Stdout, os.Stderr, time.Now().UTC()); code != 0 {
+		os.Exit(code)
 	}
 }
 
@@ -2508,13 +2524,17 @@ func cmdFindingDoctor(args []string) {
 			fmt.Printf("- stale %s topic=%q age=%dd\n", d.ID, d.Topic, d.AgeDays)
 		}
 	}
+	fmt.Print(rep.Knowledge.Text())
 }
 
 func cmdFindingRecord(args []string) {
-	const usage = "usage: compound finding record --topic T (--body B | --body-file F | --stdin) [--work-id W] [--produced-by P] [--supersedes ID] [--evidence REF]... [--json]"
+	const usage = "usage: compound finding record --topic T (--body B | --body-file F | --stdin) [--work-id W] [--produced-by P] [--supersedes ID] [--evidence REF]... [--kind K ...knowledge flags, see compound finding --help] [--json]"
 	valueFlags := map[string]bool{
 		"--topic": true, "--body": true, "--body-file": true, "--work-id": true,
 		"--produced-by": true, "--supersedes": true, "--evidence": true,
+	}
+	for _, name := range finding.KnowledgeValueFlags {
+		valueFlags[name] = true
 	}
 	boolFlags := map[string]bool{
 		"--json": true, "--stdin": true,
@@ -2583,13 +2603,24 @@ func cmdFindingRecord(args []string) {
 		Supersedes: valueFlag(args, "--supersedes"),
 	}
 	f.EvidenceRefs = findingEvidenceRefs(args)
-	res, err := finding.RecordWithStatus(homePath, f, time.Now().UTC())
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
-		os.Exit(1)
+	if f.Knowledge, err = finding.KnowledgeFromFlags(func(name string) []string { return valuesFlag(args, name) }); err == nil {
+		var res finding.RecordResult
+		if res, err = finding.RecordWithStatus(homePath, f, time.Now().UTC()); err == nil {
+			cmdFindingRecordAck(homePath, res, jsonOut)
+			return
+		}
 	}
+	fmt.Fprintln(os.Stderr, "error:", err)
+	os.Exit(1)
+}
+
+func cmdFindingRecordAck(homePath string, res finding.RecordResult, jsonOut bool) {
 	if jsonOut {
-		printJSON(findingRecordAck(res))
+		ack := findingRecordAck(res)
+		if res.Finding.Knowledge != nil {
+			ack["related"] = contract.RelatedKnowledge(homePath, res.Finding, time.Now().UTC())
+		}
+		printJSON(ack)
 		return
 	}
 	if res.Status == finding.StatusDuplicate {
@@ -2747,6 +2778,10 @@ func findingBodyBoundRefusal(bound *findingBodyBoundError, topic string) gateRef
 }
 
 func cmdFindingList(args []string) {
+	if hasFlag(args, "--knowledge") {
+		findingKnowledge(append([]string{"list"}, args...))
+		return
+	}
 	commandFlags{"--topic T", "--json"}.require("finding list", args)
 	jsonOut := hasFlag(args, "--json")
 	homePath, err := home.Resolve("")
@@ -4196,7 +4231,7 @@ func cmdOrient(args []string) {
 	if hasFlag(args, "--operator") {
 		commandFlags{"--operator", "--json", "--recent N", "--stranger-exclude-topic SLUG"}.require("orient --operator", args)
 	} else {
-		append(orientInputFlags, "--body-budget N", "--brief").require("orient", args)
+		append(orientInputFlags, "--body-budget N", "--brief", "--facet DIM=VALUE").require("orient", args)
 	}
 	homePath, err := home.Resolve("")
 	die(err)
@@ -4212,7 +4247,7 @@ func cmdOrient(args []string) {
 	in, err := parseOrientArgsWithHome(args, homePath)
 	die(err)
 	if in.Harness == "" {
-		fmt.Fprintln(os.Stderr, "usage: compound orient --harness <h> [--cwd <dir>] [--task <t>] [--repo-kind <k>] [--mode <m>] [--topic <topic-slug>] [--body-budget <estimated-tokens>] [--brief]")
+		fmt.Fprintln(os.Stderr, "usage: compound orient --harness <h> [--cwd <dir>] [--task <t>] [--repo-kind <k>] [--mode <m>] [--topic <topic-slug>] [--body-budget <estimated-tokens>] [--brief] [--facet <dim=value>]...")
 		os.Exit(2)
 	}
 	bodyBudget, err := parseBodyBudget(args)
@@ -4229,7 +4264,7 @@ func cmdOrient(args []string) {
 		picker := contract.StartOrientBriefPicker(homePath, in)
 		result, err := materializeOrientContextPackDetailed(homePath, in, bodyBudget, now)
 		die(err)
-		briefIn := contract.OrientBriefInput{HomePath: homePath, Input: in, Pack: result.Pack, FullCommand: contract.OrientFullPackCommand(args), Now: now, MemoryView: result.MemoryView, Meaning: meaning, Picker: picker}
+		briefIn := contract.OrientBriefInput{HomePath: homePath, Input: in, Pack: result.Pack, FullCommand: contract.OrientFullPackCommand(args), Now: now, MemoryView: result.MemoryView, Meaning: meaning, Picker: picker, Facets: valuesFlag(args, "--facet")}
 		brief, served := contract.RenderOrientBriefServed(briefIn)
 		fmt.Print(brief)
 		contract.RecordBriefServed(briefIn, served, brief, os.Stderr)
