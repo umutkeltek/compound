@@ -131,7 +131,7 @@ func (c growthCtx) funnelDefs(g *growthGroup) map[string]growthFunnelDef {
 			r, ok := first(total("app_store_connect_first_time_downloads"), reading("app_store_connect_first_time_downloads"), reading("app.downloads_first_time"))
 			return r, "First-time downloads", "first-time downloads", growthAnalyticsDownloadsNote, ok
 		}},
-		"opened_app": {"opened_app", "Opened the app", true, eventsBlind("Lights up with Apple's App Sessions report. No code in the app."), func() (growthFunnelRead, string, string, string, bool) {
+		"opened_app": {"opened_app", "Opened the app", true, growthInstallsBlindNote, func() (growthFunnelRead, string, string, string, bool) {
 			if r, ok := c.funnelTotal(g, appFunnelMetricPrefix+"first_open"); ok {
 				return r, "Opened the app", "first opens", "Counted by app-funnel (first open of each install).", true
 			}
@@ -147,15 +147,27 @@ func (c growthCtx) funnelDefs(g *growthGroup) map[string]growthFunnelDef {
 			total("app_store_connect_iap_units"), reading("app_store_connect_iap_units"),
 			total("app_store_connect_app_units"), reading("app_store_connect_app_units"))},
 		"refunds": {"refunds", "Refunds", true, "Lights up with the Sales report's refund rows.", plain("Refunds", "refunds", "Counted by the Sales report (exact).", total(growthRefundsMetric))},
-		"trials": {"trials", "Trials", true, "Lights up with Apple's Subscription event report.", func() (growthFunnelRead, string, string, string, bool) {
+		"trials": {"trials", "Trials", true, "Lights up with the Sales report.", func() (growthFunnelRead, string, string, string, bool) {
 			if r, ok := c.funnelTotal(g, appFunnelMetricPrefix+"trial_started"); ok {
 				return r, "Trials", "trials", "Counted by app-funnel (installs that started a trial).", true
+			}
+			if r, ok := c.funnelTotal(g, growthSalesTrialStarts); ok {
+				return r, "Free trials", "free trials", "Counted by the Sales report (exact): new plans that started with a free trial.", true
 			}
 			r, ok := c.funnelTotal(g, growthTrialStartsMetric)
 			return r, "Trials", "trials", growthSubscriptionEventsNote, ok
 		}},
-		"first_payments": {"first_payments", "First payments", true, "Lights up with Apple's Subscription event report.", plain("First payments", "first payments", growthSubscriptionEventsNote, total(growthPaidStartsMetric))},
-		"renewals": {"renewals", "Renewals", true, "Lights up with Apple's Subscription event report.", func() (growthFunnelRead, string, string, string, bool) {
+		"first_payments": {"first_payments", "First payments", true, "Lights up with the Sales report.", func() (growthFunnelRead, string, string, string, bool) {
+			if r, ok := c.funnelTotal(g, growthSalesPaidStarts); ok {
+				return r, "First payments", "first payments", "Counted by the Sales report (exact): new paid plans.", true
+			}
+			r, ok := c.funnelTotal(g, growthPaidStartsMetric)
+			return r, "First payments", "first payments", growthSubscriptionEventsNote, ok
+		}},
+		"renewals": {"renewals", "Renewals", true, "Lights up with the Sales report.", func() (growthFunnelRead, string, string, string, bool) {
+			if r, ok := c.funnelTotal(g, growthSalesRenewals); ok {
+				return r, "Renewals", "renewals", "Counted by the Sales report (exact).", true
+			}
 			if r, ok := c.funnelTotal(g, growthRenewalsMetric); ok {
 				return r, "Renewals", "renewals", growthSubscriptionEventsNote, true
 			}
@@ -172,6 +184,7 @@ func (c growthCtx) funnelDefs(g *growthGroup) map[string]growthFunnelDef {
 const (
 	growthInstallsMetric         = "app_store_connect_app_installs"
 	growthInstallsNote           = "Installs from Apple's Installs and deletions report: only people who share data with developers, so a sample and a lower bound."
+	growthInstallsBlindNote      = "Apple's Installs and deletions report has no rows for this app yet. Apple counts only people who share data with developers and leaves out small numbers. No code in the app."
 	growthSubscriptionEventsNote = "Counted by Apple's Subscription event report (noised)."
 )
 

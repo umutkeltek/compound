@@ -113,10 +113,10 @@ export function PortfolioFunnel({ board, apps }: { board: FunnelBoard; apps: rea
   );
 }
 
-function trackMax(board: FunnelBoard, id: string): number {
-  let max = board.middle[id] ?? 0;
+function trackMax(board: FunnelBoard, ids: readonly string[]): number {
+  let max = Math.max(0, ...ids.map((id) => board.middle[id] ?? 0));
   for (const entry of board.apps) {
-    const t = entry.transitions.find((x) => x.id === id);
+    const t = entry.transitions.find((x) => ids.includes(x.id));
     if (t?.rate != null && t.judgeable) max = Math.max(max, t.rate);
     if (t?.middle != null) max = Math.max(max, t.middle);
   }
@@ -236,7 +236,7 @@ function AppCell({ entry, app, rank, seen }: { entry: FunnelBoardEntry; app: Gro
 export function LeakBoard({ board, apps }: { board: FunnelBoard; apps: readonly GrowthApp[] }) {
   const byId = new Map(apps.map((a) => [a.productId, a]));
   const columns = boardColumns(board);
-  const maxes = new Map(columns.map((c) => [c.id, trackMax(board, c.id)]));
+  const maxes = new Map(columns.map((c) => [c.id, trackMax(board, c.ids)]));
   const free = new Set(board.freeByDesign);
   const firstFrom = columns[0]?.from ?? "";
   const seenOf = (entry: FunnelBoardEntry) => entry.transitions.find((t) => t.from === firstFrom)?.nFrom ?? null;
@@ -262,9 +262,9 @@ export function LeakBoard({ board, apps }: { board: FunnelBoard; apps: readonly 
               {columns.map((c) => (
                 <Gauge
                   key={c.id}
-                  t={entry.transitions.find((t) => t.id === c.id)}
+                  t={entry.transitions.find((t) => c.ids.includes(t.id))}
                   max={maxes.get(c.id) ?? 1}
-                  leak={entry.biggestLeak?.transitionId === c.id}
+                  leak={c.ids.includes(entry.biggestLeak?.transitionId ?? "")}
                   freeByDesign={free.has(entry.productId)}
                   column={c}
                 />
@@ -287,9 +287,9 @@ export function LeakBoard({ board, apps }: { board: FunnelBoard; apps: readonly 
                 <span key={c.id} className="flex flex-col">
                   <span className="px-2.5 text-2xs text-faint">{stepName(c.to)}</span>
                   <Gauge
-                    t={entry.transitions.find((t) => t.id === c.id)}
+                    t={entry.transitions.find((t) => c.ids.includes(t.id))}
                     max={maxes.get(c.id) ?? 1}
-                    leak={entry.biggestLeak?.transitionId === c.id}
+                    leak={c.ids.includes(entry.biggestLeak?.transitionId ?? "")}
                     freeByDesign={free.has(entry.productId)}
                     column={c}
                   />

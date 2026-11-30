@@ -108,7 +108,7 @@ const STEP_WORDS: Record<string, StepWords> = {
   paywall: { name: "Reached the paywall", people: "people who saw the paywall", did: "reached the paywall", leak: "Reaching the paywall" },
   paid: { name: "Paid", people: "payers", did: "paid", leak: "Buying" },
   refunded: { name: "Refunded", people: "refunds", did: "asked for a refund", leak: "Refunds" },
-  trial: { name: "Started a trial", people: "trial starters", did: "started a trial", leak: "Starting a trial" },
+  trial: { name: "Free trials", people: "trial starters", did: "started a free trial", leak: "Starting a trial" },
   first_payment: { name: "First payment", people: "first payers", did: "paid the first time", leak: "First payment" },
   renewed: { name: "Renewed", people: "renewals", did: "renewed", leak: "Renewals" },
   came_back: { name: "Came back on day 7", people: "people who came back", did: "came back on day 7", leak: "Coming back" },
@@ -225,12 +225,22 @@ export function isDark(step: Pick<FunnelStep, "value" | "status">): boolean {
   return step.value == null || step.status === "blind" || step.status === "unknown" || step.status === "not_applicable";
 }
 
-export function boardColumns(board: FunnelBoard): { id: string; from: string; to: string }[] {
-  const seen = new Map<string, { id: string; from: string; to: string }>();
+export type BoardColumn = { id: string; from: string; to: string; ids: string[] };
+
+const PAID_KEYS = new Set(["paid", "first_payment"]);
+
+export function boardColumns(board: FunnelBoard): BoardColumn[] {
+  const out: BoardColumn[] = [];
   for (const entry of [...(board.all ? [board.all] : []), ...board.apps]) {
-    for (const t of entry.transitions) if (!seen.has(t.id)) seen.set(t.id, { id: t.id, from: t.from, to: t.to });
+    for (const t of entry.transitions) {
+      if (out.some((c) => c.ids.includes(t.id))) continue;
+      const paid = PAID_KEYS.has(stepKey(t.to));
+      const same = paid ? out.find((c) => c.from === t.from && PAID_KEYS.has(stepKey(c.to))) : undefined;
+      if (same) same.ids.push(t.id);
+      else out.push({ id: t.id, from: t.from, to: t.to, ids: [t.id] });
+    }
   }
-  return [...seen.values()];
+  return out;
 }
 
 export function entryFor(board: FunnelBoard | null, productId: string, aliases: readonly string[] = []): FunnelBoardEntry | null {

@@ -17,6 +17,7 @@ import {
   weekly,
 } from "../src/components/growth/Funnel.tsx";
 import { AppNumbers } from "../src/components/growth/AppNumbers.tsx";
+import { FunnelFlow, appFlowColumns } from "../src/components/growth/FunnelFlow.tsx";
 
 const text = (html) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;|&apos;/g, "'").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/\s+/g, " ").trim();
 const win = { window_start: "2030-02-12", window_end: "2030-03-13" };
@@ -234,6 +235,43 @@ console.log("funnel cases ok: the app page shows each step, the share moving on,
 }
 
 console.log("funnel cases ok: without funnel_board the page keeps today's funnel and says the full one needs newer data");
+
+{
+  const plan = {
+    product_id: "product:plan-box", name: "Plan Box", model: "subscription",
+    transitions: [
+      t("seen_page", "impressions", "product_page_views", 900, 40, { middle: 0.04 }),
+      t("page_download", "product_page_views", "first_time_downloads", 40, 30, { middle: 0.48 }),
+      t("download_first", "first_time_downloads", "first_payments", 30, 3, { middle: 0.1 }),
+    ],
+    biggest_leak: null, worth: null,
+  };
+  const planBoard = mapFunnelBoard({ ...board, apps: [...board.apps, plan] });
+  const promise = "Stays dark: this app promises no tracking, so it sends no in-app events.";
+  const planFunnel = [
+    step("impressions", "App Store impressions", 900),
+    step("product_page_views", "Product page views", 40),
+    step("first_time_downloads", "New downloads", 30),
+    step("opened_app", "Opened the app", null, { note: "Apple's Installs and deletions report has no rows for this app yet." }),
+    step("activation", "Activation", null, { note: promise }),
+    step("paywall_views", "Paywall views", null, { note: promise }),
+    step("trials", "Free trials", 4),
+    step("first_payments", "First payments", 3),
+    step("renewals", "Renewals", 2),
+  ];
+  const planApp = app("product:plan-box", "Plan Box", planFunnel);
+  const boardWords = seeAll(renderToStaticMarkup(createElement(LeakBoard, { board: planBoard, apps: [...withBoard.apps, planApp] })));
+  assert.ok(boardWords.includes("Paid share of downloaders") && !boardWords.includes("First payment share of downloaders"), `a first payment shares the one Paid column: ${boardWords}`);
+  assert.ok(boardWords.includes("10.0%") && boardWords.includes("3 of 30"), "the plan's first payments read as its paid step");
+  const cols = appFlowColumns(mapGrowthModel({ ...payload, apps: [planApp] }).apps[0].funnel, planBoard.apps.find((a) => a.productId === "product:plan-box"));
+  assert.deepEqual(cols.map((c) => c.key), ["seen", "page", "download", "opened+activated+paywall", "first_payment"], "free trials and renewals are not drawn as steps people pass through");
+  const flow = seeAll(renderToStaticMarkup(createElement(FunnelFlow, { id: "flow-plan", cols })));
+  assert.ok(flow.includes("4 free trials · 2 renewals"), `the payment step lists its free trials and renewals: ${flow}`);
+  assert.ok(flow.includes("Free trials started 4") && flow.includes("Renewed 2"), "the numbers table lists them as their own rows");
+  assert.ok(flow.includes("Kept private") && flow.includes("Apple's Installs and deletions report has no rows for this app yet."), "the folded dark step keeps Apple's reason next to the promise");
+}
+
+console.log("funnel cases ok: a monthly plan's first payments share the Paid column; trials and renewals sit under it");
 
 {
   const all = visible.join(" \n ");

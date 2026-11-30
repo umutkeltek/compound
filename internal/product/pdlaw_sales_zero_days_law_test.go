@@ -15,6 +15,9 @@ var pdlawSalesMetrics = []string{
 	"app_store_connect_redownloads",
 	"app_store_connect_updates",
 	"app_store_connect_refund_units",
+	"app_store_connect_sales_trial_starts",
+	"app_store_connect_sales_paid_starts",
+	"app_store_connect_sales_renewals",
 }
 
 type pdlawSalesWorld struct {
@@ -43,6 +46,12 @@ func pdlawSalesCarry(row *growthSalesRow, metric string, v *float64) {
 		row.Updates = v
 	case "app_store_connect_refund_units":
 		row.RefundUnits = v
+	case "app_store_connect_sales_trial_starts":
+		row.TrialStarts = v
+	case "app_store_connect_sales_paid_starts":
+		row.PaidStarts = v
+	case "app_store_connect_sales_renewals":
+		row.Renewals = v
 	}
 }
 

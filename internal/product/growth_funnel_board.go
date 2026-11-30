@@ -71,7 +71,7 @@ const (
 
 var growthPaidSteps = map[string]bool{"purchases": true, "first_payments": true}
 
-var growthBoardSkipSteps = map[string]bool{"refunds": true}
+var growthBoardSkipSteps = map[string]bool{"refunds": true, "trials": true, "renewals": true}
 
 var growthStepWords = map[string]string{
 	"impressions":          "saw it in the store",

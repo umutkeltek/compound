@@ -20,8 +20,15 @@ export type FlowColumn = {
   darkSub: string;
   money: boolean;
   into: FunnelTransition | null;
-  refunds: number | null;
+  sides: { key: string; value: number }[];
 };
+
+const SIDES: Record<string, { name: string; short: (n: number) => string; note: string }> = {
+  trial: { name: "Free trials started", short: (n) => `${count(n)} free ${n === 1 ? "trial" : "trials"}`, note: "Started the plan with a free trial, before any payment" },
+  renewed: { name: "Renewed", short: (n) => `${count(n)} ${n === 1 ? "renewal" : "renewals"}`, note: "Paid again for another period" },
+  refunded: { name: "Refunded", short: (n) => `${count(n)} refunded`, note: "Asked Apple for their money back" },
+};
+const SIDE_ANCHORS = new Set(["paid", "first_payment"]);
 
 function count(n: number | null | undefined): string {
   return n == null ? "—" : Math.round(n).toLocaleString("en-US");
@@ -39,22 +46,21 @@ function darkColumn(key: string, name: string, notes: string[], promise: boolean
     darkSub: promise ? "This app promises to collect nothing" : "",
     money: MONEY.has(key),
     into: null,
-    refunds: null,
+    sides: [],
   };
 }
 export function appFlowColumns(steps: readonly FunnelStep[], entry: FunnelBoardEntry | null): FlowColumn[] {
   const into = new Map<string, FunnelTransition>();
   for (const t of entry?.transitions ?? []) into.set(stepKey(t.to), t);
   const out: FlowColumn[] = [];
+  const anchored = steps.some((s) => SIDE_ANCHORS.has(stepKey(s.id)) && !isDark(s));
+  const sides: { key: string; value: number }[] = [];
   for (const s of steps) {
     const key = stepKey(s.id);
     const dark = isDark(s);
-    if (key === "refunded" && !dark) {
-      const paid = [...out].reverse().find((c) => c.money && c.kind === "measured");
-      if (paid) {
-        paid.refunds = s.value;
-        continue;
-      }
+    if (SIDES[key] && !dark && anchored && s.value != null) {
+      if (s.value > 0) sides.push({ key, value: s.value });
+      continue;
     }
     if (dark) {
       const note = darkStepSource(s);
@@ -82,9 +88,11 @@ export function appFlowColumns(steps: readonly FunnelStep[], entry: FunnelBoardE
       darkSub: "",
       money: MONEY.has(key),
       into: t,
-      refunds: null,
+      sides: [],
     });
   }
+  const anchor = out.find((c) => SIDE_ANCHORS.has(c.key) && c.kind === "measured");
+  if (anchor) anchor.sides = Object.keys(SIDES).flatMap((k) => sides.filter((x) => x.key === k));
   return out;
 }
 
@@ -98,7 +106,7 @@ export function portfolioFlowColumns(steps: readonly PortfolioStep[], privateApp
       return { ...darkColumn(s.id, s.name, notes, false), darkLabel: "Not counted", darkSub: privateApps ? `${privateApps} ${one ? "app keeps" : "apps keep"} this private` : "" };
     }
     const key = stepKey(s.id);
-    return { key, name: s.name, value: s.value, kind: "measured", atLeast: false, notes: [], darkLabel: "", darkSub: "", money: MONEY.has(key), into: s.into, refunds: null };
+    return { key, name: s.name, value: s.value, kind: "measured", atLeast: false, notes: [], darkLabel: "", darkSub: "", money: MONEY.has(key), into: s.into, sides: [] };
   });
 }
 export function privateAppCount(apps: readonly { funnel: readonly FunnelStep[] }[]): number {
@@ -230,7 +238,7 @@ function ColumnHead({ col }: { col: FlowColumn }) {
       </span>
     );
   }
-  const sub = col.kind === "dark" ? col.darkSub : col.kind === "marker" ? "a sample from Apple" : col.refunds ? `${count(col.refunds)} refunded` : "";
+  const sub = col.kind === "dark" ? col.darkSub : col.kind === "marker" ? "a sample from Apple" : col.sides.map((x) => SIDES[x.key].short(x.value)).join(" · ");
   return (
     <div className="flex min-w-0 flex-col gap-0.5 pr-3">
       <span className="flex items-center gap-1.5 text-xs font-medium leading-tight text-muted">
@@ -392,14 +400,15 @@ function NumbersTable({ cols }: { cols: readonly FlowColumn[] }) {
                   <td className="py-1.5 text-right tabular-nums text-muted">{t?.middle != null ? percent(t.middle) : ""}</td>
                 </tr>
               );
-              if (!c.refunds) return [row];
               return [
                 row,
-                <tr key={`${c.key}-refunds`} className="border-b border-hair-2 last:border-0">
-                  <td className="py-1.5 pr-3 font-medium text-ink">Refunded</td>
-                  <td className="py-1.5 pr-3 text-right tabular-nums text-ink">{count(c.refunds)}</td>
-                  <td className="py-1.5 pr-3 text-muted" colSpan={3}>Asked Apple for their money back</td>
-                </tr>,
+                ...c.sides.map((x) => (
+                  <tr key={`${c.key}-${x.key}`} className="border-b border-hair-2 last:border-0">
+                    <td className="py-1.5 pr-3 font-medium text-ink">{SIDES[x.key].name}</td>
+                    <td className="py-1.5 pr-3 text-right tabular-nums text-ink">{count(x.value)}</td>
+                    <td className="py-1.5 pr-3 text-muted" colSpan={3}>{SIDES[x.key].note}</td>
+                  </tr>
+                )),
               ];
             })}
           </tbody>

@@ -39,6 +39,9 @@ type growthSalesRow struct {
 	Redownloads          *float64           `json:"redownloads"`
 	Updates              *float64           `json:"updates"`
 	RefundUnits          *float64           `json:"refund_units"`
+	TrialStarts          *float64           `json:"subscription_trial_starts"`
+	PaidStarts           *float64           `json:"subscription_paid_starts"`
+	Renewals             *float64           `json:"subscription_renewals"`
 	Final                *bool              `json:"final"`
 	ProductTypes         map[string]float64 `json:"product_types"`
 }
@@ -71,10 +74,19 @@ func growthASCSalesValues(r growthSalesRow) []struct {
 		{"app_store_connect_redownloads", r.Redownloads},
 		{"app_store_connect_updates", r.Updates},
 		{growthRefundsMetric, r.RefundUnits},
+		{growthSalesTrialStarts, r.TrialStarts},
+		{growthSalesPaidStarts, r.PaidStarts},
+		{growthSalesRenewals, r.Renewals},
 	}
 }
 
 const growthRefundsMetric = "app_store_connect_refund_units"
+
+const (
+	growthSalesTrialStarts = "app_store_connect_sales_trial_starts"
+	growthSalesPaidStarts  = "app_store_connect_sales_paid_starts"
+	growthSalesRenewals    = "app_store_connect_sales_renewals"
+)
 
 func growthSoldKind(productType string) string {
 	switch productType {
