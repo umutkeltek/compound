@@ -21,9 +21,15 @@ func Run(args []string) {
 		case "--strict":
 			strict = true
 		case "--repo":
-			if i+1 < len(args) {
-				repo = args[i+1]
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "architecture doctor: --repo requires a path")
+				os.Exit(2)
 			}
+			i++
+			repo = args[i]
+		default:
+			fmt.Fprintln(os.Stderr, "architecture doctor: unknown argument", args[i])
+			os.Exit(2)
 		}
 	}
 	r := Doctor(repo, strict)
