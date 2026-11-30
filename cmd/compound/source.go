@@ -979,6 +979,7 @@ func runSourceCanonObserve(args []string, stdout, stderr io.Writer, now time.Tim
 }
 
 func cmdSourceObservationVerdictPlan(args []string) {
+	commandFlags{"--verdict PATH", "--target PATH"}.require("source observation-verdict-plan", args)
 	verdictPath := flagValue(args, "--verdict")
 	targetPath := flagValue(args, "--target")
 	if verdictPath == "" {
