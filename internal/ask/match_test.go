@@ -158,3 +158,23 @@ func TestPrivateAliasesReachTheirEntry(t *testing.T) {
 		t.Fatalf("got %+v", got.Top)
 	}
 }
+
+func TestKnowledgeQuestionsReachFindingRecall(t *testing.T) {
+	c, m := testMatcher(t)
+	for _, q := range []string{
+		"what do we know about Lantern Ledger customers",
+		"what did we try before for Quill Notes and what happened",
+		"what have we learned about lantern-ledger buyers",
+	} {
+		got := m.Match(q)
+		if !got.Hit() || got.Best.ID != "finding.knowledge" {
+			t.Errorf("%q: want finding.knowledge, got %+v (terms %v)", q, got.Top, got.Terms)
+		}
+	}
+	got := m.Match("what do we know about Lantern Ledger buyers")
+	e, _ := c.Entry("finding.knowledge")
+	argv, ok := fillSlot(e, got.Names)
+	if !ok || !strings.Contains(strings.Join(argv, " "), "--product product:lantern-ledger") {
+		t.Fatalf("argv = %v ok=%v", argv, ok)
+	}
+}

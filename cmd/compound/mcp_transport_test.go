@@ -1840,3 +1840,25 @@ func mustJSON(t *testing.T, v interface{}) []byte {
 	}
 	return b
 }
+
+func TestMCPFindingRecordKnowledgeRefusalCarriesTheMessage(t *testing.T) {
+	initBodyPackTestHome(t)
+	raw := json.RawMessage(`{"topic":"idea","body":"bundle the apps","knowledge":{"kind":"idea"}}`)
+	res, ok := mcpCallFindingRecord(raw).(mcpToolCallResult)
+	if !ok || !res.IsError || len(res.Content) != 1 || !strings.Contains(res.Content[0].Text, `"code":"knowledge_refused"`) || !strings.Contains(res.Content[0].Text, "only for his own words") {
+		t.Fatalf("refusal = %+v", res)
+	}
+	ok2 := json.RawMessage(`{"topic":"bundle","body":"bundle the apps","knowledge":{"kind":"suggestion","facets":{"offer":["bundle"]}}}`)
+	res, _ = mcpCallFindingRecord(ok2).(mcpToolCallResult)
+	if res.IsError || !strings.Contains(res.Content[0].Text, `"status":"recorded"`) {
+		t.Fatalf("knowledge record over MCP = %+v", res)
+	}
+	unknown := json.RawMessage(`{"topic":"x","body":"y","knowledge":{"kind":"suggestion","colour":"red"}}`)
+	if res, _ := mcpCallFindingRecord(unknown).(mcpToolCallResult); !res.IsError || !strings.Contains(res.Content[0].Text, "invalid_arguments") {
+		t.Fatalf("an unknown knowledge field must be refused: %+v", res)
+	}
+	facets := json.RawMessage(`{"task":"draft a thread","facets":["no equals sign"]}`)
+	if res, _ := mcpCallOrientRecall(facets).(mcpToolCallResult); !res.IsError || !strings.Contains(res.Content[0].Text, "invalid_facets") {
+		t.Fatalf("a malformed facet must be refused: %+v", res)
+	}
+}

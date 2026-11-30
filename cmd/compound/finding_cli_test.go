@@ -9,9 +9,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 
+	"compound/internal/contract"
 	"compound/internal/finding"
 	"compound/internal/home"
 )
@@ -746,5 +749,58 @@ func TestFindingBodyBoundRefusalTeachesTheCiteShape(t *testing.T) {
 	// from the bound, so a raised bound cannot leave the refusal quoting the old number.
 	if got := findingBodyBoundLabel(4 << 20); got != "4 MiB" {
 		t.Errorf("bound label = %q for a 4 MiB bound, want %q — the message is not derived from the constant", got, "4 MiB")
+	}
+}
+
+func TestFindingKnowledgeNoteReachesTheBriefThroughTheRealCommands(t *testing.T) {
+	_, cwd := initBodyPackTestHome(t)
+	when := time.Now().UTC().AddDate(0, 0, -20).Format("2006-01-02")
+	recordOut := captureStdout(t, func() {
+		cmdFinding([]string{"record", "--topic", "alpha post", "--body", "Got no installs from the launch thread.", "--produced-by", "agent:growth",
+			"--kind", "result", "--outcome", "failed", "--certainty", "measured", "--facet", "channel=community:reddit:r/alpha", "--facet", "product=example-lantern",
+			"--when", when, "--source", "https://forum.example/r/alpha/1", "--json"})
+	})
+	var ack map[string]any
+	if err := json.Unmarshal([]byte(recordOut), &ack); err != nil {
+		t.Fatalf("ack: %v\n%s", err, recordOut)
+	}
+	id, _ := ack["id"].(string)
+	if ack["status"] != "recorded" || ack["schema"] != "compound.finding.record-ack.v1" || ack["related"] == nil || strings.Contains(recordOut, "no installs") {
+		t.Fatalf("knowledge ack = %v", ack)
+	}
+	oldOut := captureStdout(t, func() {
+		cmdFinding([]string{"record", "--topic", "old note", "--body", "an old finding about the launch thread", "--json"})
+	})
+	if strings.Contains(oldOut, "related") {
+		t.Fatalf("an old finding's ack must stay exactly as before:\n%s", oldOut)
+	}
+	list := captureStdout(t, func() { cmdFinding([]string{"list"}) })
+	lines := strings.Split(strings.TrimSpace(list), "\n")
+	plain := regexp.MustCompile(`^find_[0-9a-f]{12}  \S+  (alpha post|old note)$`)
+	if len(lines) != 2 || !plain.MatchString(lines[0]) || !plain.MatchString(lines[1]) {
+		t.Fatalf("finding list without --knowledge must keep its format:\n%s", list)
+	}
+	known := captureStdout(t, func() { cmdFinding([]string{"list", "--knowledge"}) })
+	if !strings.HasPrefix(known, "current    Tried and failed, "+when+": ") || strings.Count(known, "\n") != 1 {
+		t.Fatalf("finding list --knowledge:\n%s", known)
+	}
+	brief := captureStdout(t, func() {
+		cmdOrient([]string{"--harness", "codex", "--cwd", cwd, "--task", "draft a thread for r/alpha", "--brief", "--facet", "product=example-quill"})
+	})
+	if len(brief) > contract.OrientBriefMaxBytes || !strings.Contains(brief, "What Compound knows for this work") || !strings.Contains(brief, "["+id+"] why: channel, words; from another product (example-lantern)") {
+		t.Fatalf("brief must show the note:\n%s", brief)
+	}
+	if !strings.Contains(brief, "--facet product=example-quill") {
+		t.Fatalf("the full-pack footer must keep the facet:\n%s", brief)
+	}
+	recall := captureStdout(t, func() {
+		cmdFinding([]string{"recall", "--task", "draft a thread for r/alpha", "--facet", "product=example-quill"})
+	})
+	if !strings.Contains(recall, "task facets: product=example-quill, channel=community:reddit:r/alpha") || !strings.Contains(recall, "score ") || !strings.Contains(recall, "x kind 1.30") {
+		t.Fatalf("finding recall must print the score parts:\n%s", recall)
+	}
+	shown := captureStdout(t, func() { cmdFinding([]string{"show", id}) })
+	if !strings.Contains(shown, "knowledge: result by agent:growth, certainty measured") || !strings.Contains(shown, "source: https://forum.example/r/alpha/1") || !strings.Contains(shown, "status: current") || !strings.Contains(shown, "Got no installs from the launch thread.") {
+		t.Fatalf("finding show must print the knowledge block and status:\n%s", shown)
 	}
 }

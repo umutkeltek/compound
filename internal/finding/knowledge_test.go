@@ -24,6 +24,15 @@ func mustRecordKnowledge(t *testing.T, home string, f Finding) Finding {
 	return res.Finding
 }
 
+func mustCatalog(t *testing.T, home string) FacetCatalog {
+	t.Helper()
+	cat, err := LoadFacetCatalog(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cat
+}
+
 func findingFiles(t *testing.T, home string) []string {
 	t.Helper()
 	entries, err := os.ReadDir(filepath.Join(home, Subdir))
@@ -80,9 +89,9 @@ func TestKnowledgeRefusesWhoMaySayWhatAndWritesNothing(t *testing.T) {
 	if after := findingFiles(t, home); strings.Join(after, ",") != strings.Join(before, ",") {
 		t.Fatalf("a refused note wrote a file: before %v after %v", before, after)
 	}
-	lines, _, err := KnowledgeIndexLines(home)
-	if err != nil || lines != 1 {
-		t.Fatalf("index lines = %d (%v), want only the accepted base note", lines, err)
+	ids, _, err := KnowledgeIndexIDs(home)
+	if err != nil || len(ids) != 1 || !ids[base.ID] {
+		t.Fatalf("index ids = %v (%v), want only the accepted base note", ids, err)
 	}
 	ok := mustRecordKnowledge(t, home, Finding{Topic: "ev", Body: "seen with evidence", EvidenceRefs: []string{"artifact:example"}, Knowledge: &Knowledge{Kind: KindObservation, Certainty: CertaintyObserved, Contradicts: []string{base.ID}}})
 	if ok.Knowledge.By != "agent:agent" || ok.Knowledge.Certainty != CertaintyObserved {
@@ -112,9 +121,9 @@ func TestKnowledgeRetryWithDifferentBlockKeepsFirstRecord(t *testing.T) {
 	if res.Status != StatusDuplicate || res.Finding.ID != first.ID || res.Finding.Knowledge.Kind != KindSuggestion {
 		t.Fatalf("retry must be a duplicate keeping the first block: %+v", res)
 	}
-	entries, err := LoadKnowledgeIndex(home)
-	if err != nil || len(entries) != 1 || entries[0].Knowledge.Kind != KindSuggestion {
-		t.Fatalf("index after retry = %+v (%v)", entries, err)
+	entries, problems := LoadKnowledgeIndex(home, mustCatalog(t, home))
+	if len(problems) != 0 || len(entries) != 1 || entries[0].Knowledge.Kind != KindSuggestion {
+		t.Fatalf("index after retry = %+v (%v)", entries, problems)
 	}
 }
 
@@ -140,7 +149,7 @@ func TestKnowledgeIndexAddRebuildMissingParity(t *testing.T) {
 	if err := json.Unmarshal([]byte(lines[0]), &first); err != nil || len(first.Body) != knowledgeBodyClip {
 		t.Fatalf("body must be clipped to %d bytes in the index: %d (%v)", knowledgeBodyClip, len(first.Body), err)
 	}
-	n, err := RebuildKnowledgeIndex(home)
+	n, _, err := RebuildKnowledgeIndex(home)
 	if err != nil || n != 2 {
 		t.Fatalf("rebuild = %d, %v", n, err)
 	}
@@ -151,12 +160,18 @@ func TestKnowledgeIndexAddRebuildMissingParity(t *testing.T) {
 	if err := os.Remove(knowledgeIndexPath(home)); err != nil {
 		t.Fatal(err)
 	}
-	entries, err := LoadKnowledgeIndex(home)
-	if err != nil || len(entries) != 2 {
-		t.Fatalf("missing index must rebuild on read: %d %v", len(entries), err)
+	entries, problems := LoadKnowledgeIndex(home, mustCatalog(t, home))
+	if len(entries) != 0 || strings.Join(problems, ";") != KnowledgeIndexMissing {
+		t.Fatalf("a read must never build the index: %d entries, problems %v", len(entries), problems)
+	}
+	if _, err := os.Stat(knowledgeIndexPath(home)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a read created the index: %v", err)
+	}
+	if state, _, err := RefreshKnowledgeIndex(home); err != nil || state != "rebuilt: 2 notes" {
+		t.Fatalf("refresh = %q %v", state, err)
 	}
 	if again, _ := os.ReadFile(knowledgeIndexPath(home)); string(again) != string(added) {
-		t.Fatalf("rebuilt-on-read index differs:\n%s", again)
+		t.Fatalf("refreshed index differs:\n%s", again)
 	}
 	rep, err := Doctor(home, fixedNow, 0)
 	if err != nil || rep.Knowledge == nil || !rep.Knowledge.IndexParity || rep.Knowledge.Notes != 2 || rep.Knowledge.IndexLines != 2 {
@@ -168,6 +183,14 @@ func TestKnowledgeIndexAddRebuildMissingParity(t *testing.T) {
 	rep, _ = Doctor(home, fixedNow, 0)
 	if rep.Knowledge.IndexParity || !strings.Contains(rep.Knowledge.Text(), "DOES NOT match") {
 		t.Fatalf("doctor must report broken parity: %+v\n%s", rep.Knowledge, rep.Knowledge.Text())
+	}
+	swapped := strings.Replace(lines[0], a.ID, "find_ffffffffffff", 1) + "\n" + lines[1] + "\n"
+	if err := os.WriteFile(knowledgeIndexPath(home), []byte(swapped), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rep, _ = Doctor(home, fixedNow, 0)
+	if rep.Knowledge.IndexParity || rep.Knowledge.IndexLines != 2 || strings.Join(rep.Knowledge.Missing, ",") != a.ID || strings.Join(rep.Knowledge.Unknown, ",") != "find_ffffffffffff" {
+		t.Fatalf("doctor must compare id sets, not counts: %+v", rep.Knowledge)
 	}
 }
 
@@ -189,7 +212,7 @@ func TestKnowledgeIndexConcurrentWritersLeaveOneLinePerNote(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				_, err := RebuildKnowledgeIndex(home)
+				_, _, err := RebuildKnowledgeIndex(home)
 				errs <- err
 			}()
 		}
@@ -239,19 +262,19 @@ func TestKnowledgeFeedSkipsBadLinesRefusesFindingIDsAndReadsUpToTheLimit(t *test
 	if err := os.WriteFile(path, []byte(feed), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	entries, problems := LoadKnowledgeFeed(home)
+	entries, problems := LoadKnowledgeFeed(home, mustCatalog(t, home))
 	var ids []string
 	for _, e := range entries {
 		ids = append(ids, e.ID)
 	}
-	if strings.Join(ids, ",") != "try:one,words:three" {
+	if strings.Join(ids, ",") != "try:one" {
 		t.Fatalf("feed ids = %v", ids)
 	}
 	if entries[0].Knowledge.Facets["product"][0] != "example-lantern" || !entries[0].Open || !entries[0].Feed {
 		t.Fatalf("feed entry not normalized: %+v", entries[0])
 	}
 	text := strings.Join(problems, "\n")
-	for _, want := range []string{"line 2 is not valid JSON", "find_aaaaaaaaaaaa starts with find_", "unknown kind \"gossip\""} {
+	for _, want := range []string{"line 2 is not valid JSON", "find_aaaaaaaaaaaa starts with find_", "kind \"gossip\" is unknown", "words:three: a note by operator needs --quote"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("problems missing %q:\n%s", want, text)
 		}
@@ -264,7 +287,7 @@ func TestKnowledgeFeedSkipsBadLinesRefusesFindingIDsAndReadsUpToTheLimit(t *test
 	if err := os.WriteFile(path, []byte(big.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	entries, problems = LoadKnowledgeFeed(home)
+	entries, problems = LoadKnowledgeFeed(home, mustCatalog(t, home))
 	if len(entries) == 0 || !strings.Contains(strings.Join(problems, "\n"), "only the first") {
 		t.Fatalf("over-limit feed: %d entries, problems %v", len(entries), problems)
 	}
@@ -291,9 +314,9 @@ func TestKnowledgeStatesDisputedConflictingStaleAndHistory(t *testing.T) {
 	old := mustRecordKnowledge(t, home, knowledgeNote("s1", "price page converts", Knowledge{Kind: KindObservation, ReviewBy: "2025-12-01"}))
 	a := mustRecordKnowledge(t, home, knowledgeNote("h1", "first reading", Knowledge{Kind: KindSuggestion}))
 	b := mustRecordKnowledge(t, home, Finding{Topic: "h2", Body: "second reading", Supersedes: a.ID, Knowledge: &Knowledge{Kind: KindSuggestion, Correction: "the first count was a test account"}})
-	entries, err := LoadKnowledgeIndex(home)
-	if err != nil {
-		t.Fatal(err)
+	entries, problems := LoadKnowledgeIndex(home, cat)
+	if len(problems) != 0 {
+		t.Fatal(problems)
 	}
 	states := KnowledgeStates(entries, cat, fixedNow)
 	if s := states[worked.ID]; s.Status != StatusDisputed || strings.Join(s.ConflictsWith, ",") != failed.ID {
@@ -311,11 +334,11 @@ func TestKnowledgeStatesDisputedConflictingStaleAndHistory(t *testing.T) {
 	if s := states[a.ID]; s.Status != StatusSuperseded || s.SupersededBy != b.ID {
 		t.Fatalf("superseded state = %+v", s)
 	}
-	chain, err := KnowledgeHistory(entries, b.ID)
-	if err != nil || len(chain) != 2 || chain[0].ID != a.ID || chain[1].ID != b.ID || chain[1].Knowledge.Correction == "" {
+	chain, err := KnowledgeHistory(entries, b.ID, nil)
+	if err != nil || len(chain) != 2 || chain[0].Entry.ID != a.ID || chain[1].Entry.ID != b.ID || chain[1].Entry.Knowledge.Correction == "" {
 		t.Fatalf("history = %+v (%v)", chain, err)
 	}
-	listed, err := ListKnowledge(home, KnowledgeFilter{}, fixedNow)
+	listed, _, err := ListKnowledge(home, KnowledgeFilter{}, fixedNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +347,7 @@ func TestKnowledgeStatesDisputedConflictingStaleAndHistory(t *testing.T) {
 			t.Fatal("list without --all must hide the superseded note")
 		}
 	}
-	all, _ := ListKnowledge(home, KnowledgeFilter{All: true, Facets: []string{"channel=email"}}, fixedNow)
+	all, _, _ := ListKnowledge(home, KnowledgeFilter{All: true, Facets: []string{"channel=email"}}, fixedNow)
 	if len(all) != 2 {
 		t.Fatalf("facet filter = %d items", len(all))
 	}

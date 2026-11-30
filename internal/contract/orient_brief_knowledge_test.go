@@ -229,9 +229,10 @@ func TestKnowledgeRecallNeverShowsOldFindings(t *testing.T) {
 		t.Fatalf("old findings must never be recalled: %+v", out)
 	}
 	note := recordNote(t, home, "typed", "A typed newsletter note.", finding.Knowledge{Kind: finding.KindSuggestion, Facets: map[string][]string{"channel": {"email"}}})
-	entries, err := finding.LoadKnowledgeIndex(home)
-	if err != nil || len(entries) != 1 || entries[0].ID != note.ID {
-		t.Fatalf("the index must hold only the typed note: %+v (%v)", entries, err)
+	cat, _ := finding.LoadFacetCatalog(home)
+	entries, problems := finding.LoadKnowledgeIndex(home, cat)
+	if len(problems) != 0 || len(entries) != 1 || entries[0].ID != note.ID {
+		t.Fatalf("the index must hold only the typed note: %+v (%v)", entries, problems)
 	}
 	out = recallFor(t, home, KnowledgeQuery{Task: "improve the lantern newsletter email", Cwd: "/work/example-lantern"})
 	if len(out.Hits) != 1 || out.Hits[0].ID != note.ID {
@@ -359,7 +360,7 @@ func TestKnowledgeRecallAtFiveThousandIndexLines(t *testing.T) {
 	}
 	var feed []string
 	for i := 0; i < 458; i++ {
-		feed = append(feed, fmt.Sprintf(`{"id":"his:s%05d","topic":"words","body":"%s","created_at":"2026-10-01T00:00:00Z","knowledge":{"kind":"instruction","by":"operator","quote":"keep it plain %d","facets":{"product":["example-app-%d"]}}}`, i, strings.Repeat("plain words ", 70), i, i%40))
+		feed = append(feed, fmt.Sprintf(`{"id":"his:s%05d","topic":"words","body":"%s","created_at":"2026-10-01T00:00:00Z","knowledge":{"kind":"instruction","by":"operator","quote":"keep it plain %d","source":"chat:example","facets":{"product":["example-app-%d"]}}}`, i, strings.Repeat("plain words ", 70), i, i%40))
 	}
 	writeFeed(t, home, feed)
 	q := KnowledgeQuery{Task: "rewrite the landing copy for app 7 to fix onboarding retention", Cwd: "/work/example-app-7", Facets: []string{"channel=community:reddit"}, Now: knowledgeTestNow, Limit: orientBriefKnowledgeLimit, Mix: true}
