@@ -372,3 +372,27 @@ func TestParseMCPorterListAcceptsBothShapesAndDropsUnsafeNames(t *testing.T) {
 		t.Fatal("fillSchemas did not merge the per-server schema")
 	}
 }
+
+func TestServerSummaryNamesReachableServersSoToolSearchFindsTheDoor(t *testing.T) {
+	homePath := t.TempDir()
+	catalog := testCatalog()
+	catalog.Servers = append(catalog.Servers, Server{Name: "design-gen", Tools: []Tool{{Name: "make_image"}}}, Server{Name: "offline"})
+	if err := SaveCatalog(homePath, catalog); err != nil {
+		t.Fatal(err)
+	}
+	if got := ServerSummary(homePath); got != " Listed but refused: analytics, sales-db, design-gen." {
+		t.Fatalf("summary without policy = %q", got)
+	}
+	data, _ := json.Marshal(testPolicy())
+	source := filepath.Join(t.TempDir(), "p.json")
+	os.WriteFile(source, data, 0o600)
+	if _, err := ImportPolicy(homePath, source, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got := ServerSummary(homePath); got != " Servers with allowed tools: analytics, sales-db. Listed but refused: design-gen." {
+		t.Fatalf("summary = %q", got)
+	}
+	if ServerSummary(t.TempDir()) != "" {
+		t.Fatal("summary without a catalog must be empty")
+	}
+}

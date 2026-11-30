@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"compound/internal/home"
@@ -23,10 +24,14 @@ type MCPDescriptor struct {
 }
 
 func MCPDescriptors() []MCPDescriptor {
+	reach := ""
+	if homePath, err := home.Resolve(""); err == nil {
+		reach = ServerSummary(homePath)
+	}
 	return []MCPDescriptor{
 		{
 			Name:        MCPFindToolName,
-			Description: "Find tools across every tool server Compound knows (search, analytics, app sales, store data and more) by plain words. Returns call signatures to use in compound_tools_run and says which tools are allowed (read-only) and which are refused.",
+			Description: "Find tools across every tool server Compound knows by plain words. Returns call signatures to use in compound_tools_run and says which tools are allowed (read-only) and which are refused." + reach,
 			InputSchema: map[string]interface{}{
 				"type": "object",
 				"properties": map[string]interface{}{
@@ -39,7 +44,7 @@ func MCPDescriptors() []MCPDescriptor {
 		},
 		{
 			Name:        MCPRunToolName,
-			Description: "Run a short TypeScript script in a sandbox with no file, settings or network access except the tool gateway. Call tools as `const r = await tools.<server>.<tool>({...})` (signatures from compound_tools_find), chain several calls, and print only what you need with console.log; the printed text is returned. Only read-only tools are allowed; keys stay outside the sandbox; import is not available.",
+			Description: "Run a short TypeScript script in a sandbox with no file, settings or network access except the tool gateway. Call tools as `const r = await tools.<server>.<tool>({...})` (signatures from compound_tools_find), chain several calls, and print only what you need with console.log; the printed text is returned. Only read-only tools are allowed; keys stay outside the sandbox; import is not available." + reach,
 			InputSchema: map[string]interface{}{
 				"type": "object",
 				"properties": map[string]interface{}{
@@ -101,4 +106,41 @@ func strictDecode(raw json.RawMessage, target any) error {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	return decoder.Decode(target)
+}
+
+func ServerSummary(homePath string) string {
+	catalog, err := LoadCatalog(homePath)
+	if err != nil {
+		return ""
+	}
+	loaded, err := LoadPolicy(homePath)
+	if err != nil {
+		return ""
+	}
+	var allowed, other []string
+	for _, server := range catalog.Servers {
+		if len(server.Tools) == 0 {
+			continue
+		}
+		usable := false
+		for _, tool := range server.Tools {
+			if loaded.Policy.Decide(server.Name, tool.Name).Allowed {
+				usable = true
+				break
+			}
+		}
+		if usable {
+			allowed = append(allowed, server.Name)
+		} else {
+			other = append(other, server.Name)
+		}
+	}
+	summary := ""
+	if len(allowed) > 0 {
+		summary += " Servers with allowed tools: " + strings.Join(allowed, ", ") + "."
+	}
+	if len(other) > 0 {
+		summary += " Listed but refused: " + strings.Join(other, ", ") + "."
+	}
+	return summary
 }
