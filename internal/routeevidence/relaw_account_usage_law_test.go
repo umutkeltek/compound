@@ -209,6 +209,35 @@ func relawSbEnabledMatched(sc relawSbCase) []int {
 func TestLaw_SwitchbackAccountUsage_OnlyMeasuredGenerationWindowsAdmit(t *testing.T) {
 	c := relawStart(t)
 	now := relawNow()
+	for _, freshness := range []time.Duration{5 * time.Minute, 15 * time.Minute} {
+		for _, age := range []time.Duration{freshness - time.Nanosecond, freshness, freshness + time.Nanosecond} {
+			for _, enabled := range []bool{true, false} {
+				sc := relawSbCase{
+					provider: "codex", class: "build-implement", expected: 60, freshness: freshness,
+					report: relawSbReport{
+						Schema: "switchback/account-usage@1", Purpose: "usage_observation_not_admission_authority",
+						Accounts: []relawSbAccount{{
+							Provider: "codex", Slot: "slot-a", Enabled: relawBool(enabled), State: "fresh",
+							Windows: []relawSbWindow{{
+								Name: "session", Scope: "generation", State: "fresh", Used: relawFloat(30),
+								SampledAt: now.Add(-age).Format(time.RFC3339Nano),
+							}},
+						}},
+					},
+				}
+				want := CapacityAlive
+				switch {
+				case !enabled:
+					want = CapacityDead
+				case age > freshness:
+					want = CapacityUnknown
+				}
+				if got := relawSbParse(t, sc, now); got.failed || got.state != want {
+					c.fatalf("generation window enabled=%t age=%s freshness=%s: got %+v, want %s", enabled, age, freshness, got, want)
+				}
+			}
+		}
+	}
 	admitted := 0
 	for i := 0; i < c.iterations(600); i++ {
 		sc := relawSbCaseGen(c, now)
