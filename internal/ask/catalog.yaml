@@ -553,6 +553,7 @@ entries:
   - id: finding.knowledge
     command: finding
     line: compound finding recall --task "<question>" --product {product}
+    unfilled: compound finding recall --task "<question>"
     run: false
     note: put your question in --task; run it yourself
     summary: what is known about a product's buyers, channels and earlier tries, with sources
@@ -560,7 +561,7 @@ entries:
       - what do we know about <product> buyers
       - what did we try for <product> and what happened
       - what failed before on a channel for <product>
-    aliases: [buyers, customers, tried before, what happened, learned, evidence]
+    aliases: [buyers, customers, tried before]
   - id: placement
     command: placement
     line: compound placement resolve <path>

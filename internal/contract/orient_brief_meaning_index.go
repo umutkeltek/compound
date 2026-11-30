@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -96,6 +97,10 @@ func (c MeaningConfig) Identity() string {
 }
 
 func (c MeaningConfig) embedder(timeout time.Duration) (breadth.EmbedderAdapter, error) {
+	return c.embedderWith(timeout, nil)
+}
+
+func (c MeaningConfig) embedderWith(timeout time.Duration, client *http.Client) (breadth.EmbedderAdapter, error) {
 	key := ""
 	if path := strings.TrimSpace(c.APIKeyFile); path != "" {
 		if strings.HasPrefix(path, "~/") {
@@ -121,12 +126,13 @@ func (c MeaningConfig) embedder(timeout time.Duration) (breadth.EmbedderAdapter,
 		provider = "openai"
 	}
 	return breadth.NewOpenAICompatEmbedder(breadth.OpenAICompatEmbedderConfig{
-		Provider: provider,
-		Model:    strings.TrimSpace(c.Model),
-		BaseURL:  strings.TrimSpace(c.BaseURL),
-		APIKey:   key,
-		Batch:    meaningRefreshBatch,
-		Timeout:  timeout,
+		Provider:   provider,
+		Model:      strings.TrimSpace(c.Model),
+		BaseURL:    strings.TrimSpace(c.BaseURL),
+		APIKey:     key,
+		Batch:      meaningRefreshBatch,
+		Timeout:    timeout,
+		HTTPClient: client,
 	})
 }
 
@@ -337,7 +343,14 @@ func RefreshMeaningIndex(ctx context.Context, home string, c MeaningConfig, item
 		dims = old.Dims
 	}
 	if len(todo) > 0 {
-		emb, err := c.embedder(meaningRefreshTimeout)
+		var client *http.Client
+		for _, i := range todo {
+			if strings.HasPrefix(keep[i].Key, meaningKeyKnowledge) {
+				client = loopbackOnlyClient(meaningRefreshTimeout)
+				break
+			}
+		}
+		emb, err := c.embedderWith(meaningRefreshTimeout, client)
 		if err != nil {
 			return stats, err
 		}

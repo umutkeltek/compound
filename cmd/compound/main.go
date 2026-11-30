@@ -2834,7 +2834,7 @@ func cmdFindingShow(args []string) {
 	if strings.Contains(id, ":") {
 		shown, text, ok := contract.KnowledgeShow(homePath, nil, id, time.Now().UTC())
 		if !ok {
-			fmt.Fprintln(os.Stderr, "error: no finding or outside feed line", id)
+			fmt.Fprintln(os.Stderr, "error: no finding or outside feed line has that id")
 			os.Exit(1)
 		}
 		if jsonOut {

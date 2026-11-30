@@ -135,6 +135,15 @@ func parseDay(field, value string) error {
 	return nil
 }
 
+func Visible(s string) bool {
+	for _, r := range s {
+		if !unicode.IsSpace(r) && !unicode.IsControl(r) && !unicode.Is(unicode.Cf, r) && unicode.IsGraphic(r) {
+			return true
+		}
+	}
+	return false
+}
+
 func DisplayText(s string) string {
 	return strings.Join(strings.Fields(strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
@@ -193,7 +202,7 @@ func checkKnowledge(k Knowledge, cat FacetCatalog, in knowledgeCheck) (Knowledge
 	k.Quote, k.Source, k.Correction = strings.TrimSpace(k.Quote), strings.TrimSpace(k.Source), strings.TrimSpace(k.Correction)
 	operator := k.By == ByOperator
 	if k.Kind != KindCommitment {
-		if operator && (DisplayText(k.Quote) == "" || DisplayText(k.Source) == "") {
+		if operator && (!Visible(k.Quote) || !Visible(k.Source)) {
 			return k, refuse("a note by operator needs --quote (his exact words) and --source (where he said it), both visible")
 		}
 		if operatorOnly[k.Kind] && !operator {

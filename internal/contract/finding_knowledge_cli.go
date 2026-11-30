@@ -187,6 +187,9 @@ type KnowledgeShown struct {
 }
 
 func KnowledgeShow(homePath string, f *finding.Finding, id string, now time.Time) (KnowledgeShown, string, bool) {
+	if f == nil && !finding.ValidFeedID(id) {
+		return KnowledgeShown{}, "", false
+	}
 	cat, _ := finding.LoadFacetCatalog(homePath)
 	entries, _ := finding.LoadKnowledge(homePath, cat)
 	var shown KnowledgeShown
@@ -327,6 +330,13 @@ type servedKnowledgeRow struct {
 	KnowledgeBytes      int                    `json:"knowledge_bytes"`
 	KnowledgeCandidates int                    `json:"knowledge_candidates"`
 	BriefBytes          int                    `json:"brief_bytes"`
+	KnowledgeProblems   []string               `json:"knowledge_problems,omitempty"`
+	KnowledgeTimedOut   bool                   `json:"knowledge_timed_out,omitempty"`
+}
+
+type ProblemCount struct {
+	Problem string `json:"problem"`
+	Briefs  int    `json:"briefs"`
 }
 
 type KnowledgeServedSummary struct {
@@ -337,6 +347,9 @@ type KnowledgeServedSummary struct {
 	MedianMS       float64              `json:"median_ms"`
 	P90MS          float64              `json:"p90_ms"`
 	BytesAdded     int                  `json:"bytes_added"`
+	TimedOut       int                  `json:"briefs_cut_by_deadline"`
+	WithProblems   int                  `json:"briefs_with_problems"`
+	TopProblems    []ProblemCount       `json:"top_problems,omitempty"`
 	Pack           []servedKnowledgeRow `json:"pack,omitempty"`
 	Problems       []string             `json:"problems,omitempty"`
 }
@@ -382,6 +395,10 @@ func knowledgeServedCLI(homePath string, args []string, stdout io.Writer, now ti
 	fmt.Fprintf(stdout, "briefs since %s: %d (with knowledge notes: %d)\n", sum.Since, sum.Briefs, sum.BriefsWithNote)
 	fmt.Fprintf(stdout, "recall time: median %.2f ms, p90 %.2f ms (%d briefs timed)\n", sum.MedianMS, sum.P90MS, sum.BriefsTimed)
 	fmt.Fprintf(stdout, "bytes added by knowledge notes: %d\n", sum.BytesAdded)
+	fmt.Fprintf(stdout, "recall cut off by its deadline: %d briefs; briefs with a problem: %d\n", sum.TimedOut, sum.WithProblems)
+	for _, p := range sum.TopProblems {
+		fmt.Fprintf(stdout, "- %d briefs: %s\n", p.Briefs, finding.DisplayText(p.Problem))
+	}
 	for _, p := range sum.Problems {
 		fmt.Fprintln(stdout, "problem:", p)
 	}
@@ -413,6 +430,7 @@ func SummarizeKnowledgeServed(homePath string, cutoff time.Time, pack string) (K
 	sort.Strings(files)
 	firstDay := cutoff.UTC().Format("2006-01-02")
 	var times []float64
+	counts := map[string]int{}
 	for _, path := range files {
 		if strings.TrimSuffix(filepath.Base(path), ".ndjson") < firstDay {
 			continue
@@ -444,11 +462,32 @@ func SummarizeKnowledgeServed(homePath string, cutoff time.Time, pack string) (K
 				sum.BriefsWithNote++
 			}
 			sum.BytesAdded += row.KnowledgeBytes
+			if row.KnowledgeTimedOut {
+				sum.TimedOut++
+			}
+			if len(row.KnowledgeProblems) > 0 {
+				sum.WithProblems++
+				for _, p := range dedupeStrings(row.KnowledgeProblems) {
+					counts[p]++
+				}
+			}
 			if row.KnowledgeMS != nil {
 				times = append(times, *row.KnowledgeMS)
 			}
 		}
 		f.Close()
+	}
+	for p, n := range counts {
+		sum.TopProblems = append(sum.TopProblems, ProblemCount{Problem: p, Briefs: n})
+	}
+	sort.Slice(sum.TopProblems, func(i, j int) bool {
+		if sum.TopProblems[i].Briefs != sum.TopProblems[j].Briefs {
+			return sum.TopProblems[i].Briefs > sum.TopProblems[j].Briefs
+		}
+		return sum.TopProblems[i].Problem < sum.TopProblems[j].Problem
+	})
+	if len(sum.TopProblems) > 3 {
+		sum.TopProblems = sum.TopProblems[:3]
 	}
 	sort.Float64s(times)
 	sum.BriefsTimed = len(times)
@@ -457,6 +496,18 @@ func SummarizeKnowledgeServed(homePath string, cutoff time.Time, pack string) (K
 		sum.P90MS = times[(len(times)*9+9)/10-1]
 	}
 	return sum, nil
+}
+
+func dedupeStrings(list []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, s := range list {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func writeJSON(w io.Writer, v any) error {

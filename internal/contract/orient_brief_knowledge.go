@@ -21,6 +21,7 @@ const (
 	knowledgeCommitmentShare      = 2
 	knowledgeEvidenceFloor        = 2
 	knowledgeLineMax              = 240
+	knowledgeQuoteMin             = 40
 	knowledgeSourceMax            = 60
 	knowledgeRelatedTextMax       = 120
 	knowledgeMaxWhy               = 6
@@ -619,14 +620,17 @@ func knowledgeTaskFacets(entries []finding.KnowledgeEntry, cat finding.FacetCata
 		return keys[i].value < keys[j].value
 	})
 	for _, f := range keys {
-		need, from := knowledgeWords(f.value), taskWords
-		if f.dim != "campaign" && f.dim != "experiment" {
-			last := f.value
-			if i := strings.LastIndex(last, ":"); i >= 0 {
-				last = last[i+1:]
+		if f.dim == "campaign" || f.dim == "experiment" {
+			if knowledgeTaskNames(q.Task, f.value) {
+				add(f.dim, f.value)
 			}
-			need, from = knowledgeWords(last), words
+			continue
 		}
+		last := f.value
+		if i := strings.LastIndex(last, ":"); i >= 0 {
+			last = last[i+1:]
+		}
+		need, from := knowledgeWords(last), words
 		if len(need) == 0 {
 			continue
 		}
@@ -649,6 +653,41 @@ func knowledgeTaskFacets(entries []finding.KnowledgeEntry, cat finding.FacetCata
 		}
 	}
 	return out, problems
+}
+
+func knowledgeTaskNames(task, value string) bool {
+	text := strings.ToLower(task)
+	isWord := func(i int) bool {
+		return i >= 0 && i < len(text) && ((text[i] >= 'a' && text[i] <= 'z') || (text[i] >= '0' && text[i] <= '9'))
+	}
+	for from := 0; from < len(text); {
+		at := strings.Index(text[from:], value)
+		if at < 0 {
+			break
+		}
+		start := from + at
+		if !isWord(start-1) && !isWord(start+len(value)) {
+			return true
+		}
+		from = start + 1
+	}
+	need, words := knowledgeWords(value), knowledgeWords(task)
+	if len(need) == 0 {
+		return false
+	}
+	for i := 0; i+len(need) <= len(words); i++ {
+		match := true
+		for j, w := range need {
+			if words[i+j] != w {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
 }
 
 func knowledgeCwdWords(cwd string) map[string]bool {
@@ -800,11 +839,10 @@ func knowledgeLabel(e finding.KnowledgeEntry) (string, string, bool) {
 	text := finding.DisplayText(e.Body)
 	switch {
 	case finding.IsOperatorKind(k):
-		label := map[string]string{finding.KindObjective: "goal", finding.KindInstruction: "instruction", finding.KindIdea: "idea", finding.KindDecision: "decision"}[k.Kind]
-		if quote := finding.DisplayText(k.Quote); quote != "" {
-			return "His words, " + date + ", " + label + ": ", quote, true
+		if quote := finding.DisplayText(k.Quote); finding.Visible(quote) {
+			return "His words, " + date + ", " + operatorLabel(k) + ": ", quote, true
 		}
-		return "Recorded as his " + label + " without his words, " + date + ": ", text, false
+		return "Recorded as his " + operatorLabel(k) + " without his words, " + date + ": ", text, false
 	case k.Kind == finding.KindResult && k.Outcome == finding.OutcomeFailed:
 		return "Tried and failed, " + date + ": ", text, false
 	case k.Kind == finding.KindResult:
@@ -824,6 +862,10 @@ func knowledgeLabel(e finding.KnowledgeEntry) (string, string, bool) {
 		return "Open, no due date: ", text, false
 	}
 	return "Note, " + date + ": ", text, false
+}
+
+func operatorLabel(k finding.Knowledge) string {
+	return map[string]string{finding.KindObjective: "goal", finding.KindInstruction: "instruction", finding.KindIdea: "idea", finding.KindDecision: "decision"}[k.Kind]
 }
 
 func knowledgeSource(e finding.KnowledgeEntry) string {
@@ -881,13 +923,19 @@ func knowledgeLine(h KnowledgeHit) string {
 	if src := knowledgeSource(h.Entry); src != "" {
 		srcPart = " (" + src + ")"
 	}
-	room := budget - len(prefix) - len(srcPart) - len(tail) - 1
-	if room < 16 && srcPart != "" {
+	need := 8
+	switch {
+	case quoted && len(text) <= knowledgeQuoteMin:
+		need = len(text) + 2
+	case quoted:
+		need = knowledgeQuoteMin + len("...") + 2
+	}
+	room := func() int { return budget - len(prefix) - len(srcPart) - len(tail) - 1 }
+	if srcPart != "" && room() < max(16, need) {
 		srcPart = ""
-		room = budget - len(prefix) - len(tail) - 1
 	}
 	for _, level := range []struct{ why, flag int }{{2, 48}, {1, 32}} {
-		if room >= 8 {
+		if room() >= need {
 			break
 		}
 		var compact []string
@@ -899,14 +947,17 @@ func knowledgeLine(h KnowledgeHit) string {
 			why = why[:level.why]
 		}
 		tail = knowledgeTail(clipBytes(h.ID, 40), why, compact)
-		room = budget - len(prefix) - len(srcPart) - len(tail) - 1
+	}
+	if quoted && room() < need {
+		prefix = "Recorded as his " + operatorLabel(h.Entry.Knowledge) + ", quote too long for this line, " + knowledgeDate(h.Entry) + ": "
+		text, quoted, need = "", false, 0
 	}
 	body := ""
 	switch {
-	case room >= 8 && quoted:
-		body = `"` + clipBytes(text, room-2) + `"`
-	case room >= 8:
-		body = clipBytes(text, room)
+	case room() >= need && quoted:
+		body = `"` + clipBytes(text, room()-2) + `"`
+	case room() >= 8:
+		body = clipBytes(text, room())
 	}
 	line := strings.TrimRight(prefix+body+srcPart, " ") + " " + tail
 	return clipBytes(finding.DisplayText(line), budget)

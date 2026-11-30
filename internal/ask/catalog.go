@@ -63,6 +63,8 @@ type Entry struct {
 	Fresh Fresh `yaml:"fresh,omitempty" json:"fresh,omitempty"`
 	// Note is shown when the line is printed rather than run.
 	Note string `yaml:"note,omitempty" json:"note,omitempty"`
+
+	Unfilled string `yaml:"unfilled,omitempty" json:"unfilled,omitempty"`
 }
 
 // Fresh names the data file an answer comes from. File is relative to the
@@ -133,6 +135,9 @@ func (c Catalog) Validate() error {
 		}
 		if slots > 1 {
 			return fmt.Errorf("ask catalog: entry %q has %d slots, want at most one", e.ID, slots)
+		}
+		if u := strings.Fields(e.Unfilled); e.Unfilled != "" && (slots == 0 || len(u) < 2 || u[0] != "compound" || u[1] != e.Command || strings.Contains(e.Unfilled, "{")) {
+			return fmt.Errorf("ask catalog: entry %q unfilled line must be a slot-free `compound %s` line for a line with a slot", e.ID, e.Command)
 		}
 		if n := len(e.Questions); n < 2 || n > 5 {
 			return fmt.Errorf("ask catalog: entry %q has %d example questions, want 2 to 5", e.ID, n)

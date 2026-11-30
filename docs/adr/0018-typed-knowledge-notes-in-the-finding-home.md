@@ -51,9 +51,16 @@ meaning-index job rebuilds it when it is missing or older than the newest
 finding. Reads refuse anything but a regular file and stop at 4 MiB (the newest
 part of the index). Recall has a deadline (300 ms in the brief, 150 ms in
 prompt-check) and shows nothing past it, with the reason in the served record.
-Feed rows pass the same typed rules as a record and can never supersede a
-finding. Note text enters the meaning index only when the embedder runs on this
-machine (a loopback address).
+Before it publishes a note that changes recall (a typed note, or a finding that
+supersedes one) a writer leaves a marker in `indexes/finding-knowledge.pending/`
+and removes it once its index line is written; a marker older than 2 minutes
+makes the job rebuild the index, so an interrupted correction is repaired within
+one cycle whatever is written after it, and `finding doctor` lists such markers.
+Above 3 MiB the index warns that older notes will soon fall outside the read
+window. Feed rows pass the same typed rules as a record and can never supersede
+a finding. Note text enters the meaning index only when the embedder runs on
+this machine (a loopback address), through a client that follows no redirect
+and checks the address it actually dials.
 
 ## Consequences
 

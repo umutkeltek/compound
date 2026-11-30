@@ -122,6 +122,9 @@ func Ask(c Catalog, m *Matcher, question string, opts Options) Answer {
 	entry := c.Entries[match.Best.entryIndex]
 	ans.Entry, ans.Summary = entry.ID, entry.Summary
 	argv, filled := fillSlot(entry, match.Names)
+	if !filled && entry.Unfilled != "" {
+		argv = strings.Fields(entry.Unfilled)
+	}
 	ans.Command = strings.Join(argv, " ")
 	ans.Status = StatusCommand
 	ans.NotRunReason = runRefusal(entry, argv, filled, opts)

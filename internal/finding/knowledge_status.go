@@ -2,6 +2,7 @@ package finding
 
 import (
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -392,6 +393,7 @@ type KnowledgeDoctor struct {
 	IndexPresent bool           `json:"index_present"`
 	IndexParity  bool           `json:"index_parity"`
 	Missing      []string       `json:"missing_from_index,omitempty"`
+	Unfinished   []string       `json:"unfinished_writes,omitempty"`
 	Unknown      []string       `json:"unknown_in_index,omitempty"`
 	Problems     []string       `json:"problems,omitempty"`
 }
@@ -409,7 +411,7 @@ func knowledgeDoctor(homePath string, all []Finding, now time.Time) *KnowledgeDo
 		}
 	}
 	ids, present, err := KnowledgeIndexIDs(homePath)
-	if len(home) == 0 && len(ids) == 0 && err == nil {
+	if len(home) == 0 && len(ids) == 0 && err == nil && len(KnowledgeMarkersOlderThan(homePath, KnowledgePendingMaxAge, now)) == 0 {
 		return nil
 	}
 	rep := &KnowledgeDoctor{Notes: len(home), ByKind: map[string]int{}, ByCertainty: map[string]int{}, IndexLines: len(ids), IndexPresent: present}
@@ -426,6 +428,10 @@ func knowledgeDoctor(homePath string, all []Finding, now time.Time) *KnowledgeDo
 	sort.Strings(rep.Missing)
 	sort.Strings(rep.Unknown)
 	rep.IndexParity = present && len(rep.Missing) == 0 && len(rep.Unknown) == 0
+	rep.Unfinished = KnowledgeMarkersOlderThan(homePath, KnowledgePendingMaxAge, now)
+	if info, statErr := os.Lstat(knowledgeIndexPath(homePath)); statErr == nil && info.Size() > knowledgeIndexWarnSize {
+		rep.Problems = append(rep.Problems, KnowledgeIndexNearCap)
+	}
 	if err != nil {
 		rep.Problems = append(rep.Problems, "knowledge index unreadable: "+err.Error())
 	}
@@ -472,6 +478,9 @@ func (r *KnowledgeDoctor) Text() string {
 		parity = fmt.Sprintf("DOES NOT match (%d missing, %d unknown); run `compound finding reindex`", len(r.Missing), len(r.Unknown))
 	}
 	fmt.Fprintf(&b, "- index: %d notes for %d in the home (%s)\n", r.IndexLines, r.Notes, parity)
+	if len(r.Unfinished) > 0 {
+		fmt.Fprintf(&b, "- unfinished writes older than 2 minutes: %d (%s); the meaning-index job or `compound finding reindex` repairs them\n", len(r.Unfinished), strings.Join(r.Unfinished, ", "))
+	}
 	for _, row := range []struct {
 		label string
 		ids   []string

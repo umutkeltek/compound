@@ -212,7 +212,16 @@ func RecordWithStatus(homePath string, f Finding, now time.Time) (RecordResult, 
 	if err := tmp.Close(); err != nil {
 		return RecordResult{}, err
 	}
+	marked := f.Knowledge != nil || strings.TrimSpace(f.Supersedes) != ""
+	if marked {
+		if err := writeKnowledgeMarker(homePath, f.ID); err != nil {
+			return RecordResult{}, fmt.Errorf("mark knowledge index update: %w", err)
+		}
+	}
 	if err := linkFindingFile(tmpPath, target); err != nil {
+		if marked {
+			clearKnowledgeMarker(homePath, f.ID)
+		}
 		// The link failed: best-effort inline cleanup of the staged file. If that also fails
 		// (and the file still exists), the deferred last-resort cleanup runs and we report
 		// the publish error so the caller does NOT observe a silent `recorded`.
@@ -257,7 +266,11 @@ func RecordWithStatus(homePath string, f Finding, now time.Time) (RecordResult, 
 	if err := syncFindingDirectoryFunc(dir); err != nil {
 		syncErr = fmt.Errorf("sync finding directory: %w", err)
 	}
-	return result, errors.Join(cleanupErr, syncErr, indexAfterPublish(homePath, f))
+	indexErr := indexAfterPublish(homePath, f)
+	if marked && indexErr == nil {
+		clearKnowledgeMarker(homePath, f.ID)
+	}
+	return result, errors.Join(cleanupErr, syncErr, indexErr)
 }
 
 // syncDir dir.Sync so a successful Put means the name-to-inode link is durable across a

@@ -9,11 +9,13 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -220,6 +222,26 @@ func BriefMeaningItems(homePath string, claims []mem.Claim) ([]MeaningItem, []st
 		items = append(items, MeaningItem{Key: meaningKeyKnowledge + e.ID, Text: strings.TrimSpace(d.title + ". " + d.text)})
 	}
 	return items, problems
+}
+
+func loopbackOnlyClient(timeout time.Duration) *http.Client {
+	dialer := &net.Dialer{Timeout: timeout, Control: func(_, address string, _ syscall.RawConn) error {
+		host, _, err := net.SplitHostPort(address)
+		if err != nil {
+			return err
+		}
+		if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
+			return errors.New("note text may only be sent to an embedder on this machine")
+		}
+		return nil
+	}}
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: &http.Transport{DialContext: dialer.DialContext},
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return errors.New("the embedder redirected a batch with note text; refused")
+		},
+	}
 }
 
 func meaningLoopback(cfg MeaningConfig) bool {

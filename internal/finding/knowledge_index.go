@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+	"time"
 	"unicode/utf8"
 )
 
@@ -23,6 +24,10 @@ const (
 	KnowledgeIndexMaxBytes = 4 << 20
 	knowledgeLineMaxBytes  = 1 << 20
 	KnowledgeIndexMissing  = "knowledge index missing; `compound finding reindex` builds it (the meaning-index job also does)"
+	KnowledgeIndexNearCap  = "the index is near its read limit: older notes will stop being shown; build the complete correction map"
+	knowledgePendingRelDir = "indexes/finding-knowledge.pending"
+	KnowledgePendingMaxAge = 2 * time.Minute
+	knowledgeIndexWarnSize = 3 << 20
 )
 
 type KnowledgeEntry struct {
@@ -167,13 +172,16 @@ func appendKnowledgeRowLocked(homePath string, row KnowledgeEntry) error {
 	path := knowledgeIndexPath(homePath)
 	existing, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		_, _, err := rebuildKnowledgeIndexLocked(homePath)
+		_, _, seen, err := rebuildKnowledgeIndexLocked(homePath)
+		if err == nil {
+			clearCoveredMarkers(homePath, seen, time.Now())
+		}
 		return err
 	}
 	if err != nil {
 		return err
 	}
-	if bytes.Contains(existing, []byte(`{"id":"`+row.ID+`",`)) {
+	if indexHolds(existing, row) {
 		return nil
 	}
 	line, err := json.Marshal(row)
@@ -225,21 +233,84 @@ func RebuildKnowledgeIndex(homePath string) (int, []string, error) {
 	var problems []string
 	err := withKnowledgeLock(homePath, func() error {
 		var err error
-		n, problems, err = rebuildKnowledgeIndexLocked(homePath)
+		var seen map[string]bool
+		n, problems, seen, err = rebuildKnowledgeIndexLocked(homePath)
+		if err == nil {
+			clearCoveredMarkers(homePath, seen, time.Now())
+		}
 		return err
 	})
 	return n, problems, err
 }
 
-func rebuildKnowledgeIndexLocked(homePath string) (int, []string, error) {
+func indexHolds(data []byte, row KnowledgeEntry) bool {
+	for _, raw := range bytes.Split(data, []byte("\n"))[:bytes.Count(data, []byte("\n"))] {
+		var e struct {
+			ID   string `json:"id"`
+			Edge bool   `json:"edge"`
+		}
+		if json.Unmarshal(bytes.TrimSpace(raw), &e) == nil && e.ID == row.ID && e.Edge == row.Edge {
+			return true
+		}
+	}
+	return false
+}
+
+func knowledgeMarkerPath(homePath, id string) string {
+	return filepath.Join(homePath, filepath.FromSlash(knowledgePendingRelDir), id)
+}
+
+func writeKnowledgeMarker(homePath, id string) error {
+	if err := os.MkdirAll(filepath.Join(homePath, filepath.FromSlash(knowledgePendingRelDir)), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(knowledgeMarkerPath(homePath, id), []byte(id+"\n"), 0o600)
+}
+
+func clearKnowledgeMarker(homePath, id string) {
+	_ = os.Remove(knowledgeMarkerPath(homePath, id))
+}
+
+func KnowledgeMarkersOlderThan(homePath string, age time.Duration, now time.Time) []string {
+	entries, err := os.ReadDir(filepath.Join(homePath, filepath.FromSlash(knowledgePendingRelDir)))
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, de := range entries {
+		if info, err := de.Info(); err == nil && !de.IsDir() && now.Sub(info.ModTime()) >= age {
+			out = append(out, de.Name())
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func clearCoveredMarkers(homePath string, seen map[string]bool, now time.Time) {
+	entries, err := os.ReadDir(filepath.Join(homePath, filepath.FromSlash(knowledgePendingRelDir)))
+	if err != nil {
+		return
+	}
+	for _, de := range entries {
+		info, err := de.Info()
+		if err != nil || de.IsDir() {
+			continue
+		}
+		if seen[de.Name()] || now.Sub(info.ModTime()) >= KnowledgePendingMaxAge {
+			clearKnowledgeMarker(homePath, de.Name())
+		}
+	}
+}
+
+func rebuildKnowledgeIndexLocked(homePath string) (int, []string, map[string]bool, error) {
 	dir := filepath.Join(homePath, Subdir)
 	names, err := os.ReadDir(dir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	var rows, edges []KnowledgeEntry
 	var problems []string
-	typed := map[string]bool{}
+	typed, seen := map[string]bool{}, map[string]bool{}
 	for _, de := range names {
 		if de.IsDir() || !strings.HasSuffix(de.Name(), ".json") {
 			continue
@@ -254,6 +325,7 @@ func rebuildKnowledgeIndexLocked(homePath string) (int, []string, error) {
 			problems = append(problems, de.Name()+" is not valid JSON")
 			continue
 		}
+		seen[f.ID] = true
 		switch {
 		case f.Knowledge != nil:
 			rows = append(rows, KnowledgeEntryOf(f))
@@ -277,32 +349,32 @@ func rebuildKnowledgeIndexLocked(homePath string) (int, []string, error) {
 	for _, e := range rows {
 		line, err := json.Marshal(e)
 		if err != nil {
-			return len(typed), problems, err
+			return len(typed), problems, seen, err
 		}
 		buf.Write(line)
 		buf.WriteByte('\n')
 	}
 	if err := os.MkdirAll(filepath.Join(homePath, "indexes"), 0o700); err != nil {
-		return len(typed), problems, err
+		return len(typed), problems, seen, err
 	}
 	tmp, err := os.CreateTemp(filepath.Join(homePath, "indexes"), ".finding-knowledge-*.tmp")
 	if err != nil {
-		return len(typed), problems, err
+		return len(typed), problems, seen, err
 	}
 	tmpPath := tmp.Name()
 	defer os.Remove(tmpPath)
 	if _, err := tmp.Write(buf.Bytes()); err != nil {
 		tmp.Close()
-		return len(typed), problems, err
+		return len(typed), problems, seen, err
 	}
 	if err := tmp.Sync(); err != nil {
 		tmp.Close()
-		return len(typed), problems, err
+		return len(typed), problems, seen, err
 	}
 	if err := tmp.Close(); err != nil {
-		return len(typed), problems, err
+		return len(typed), problems, seen, err
 	}
-	return len(typed), problems, os.Rename(tmpPath, knowledgeIndexPath(homePath))
+	return len(typed), problems, seen, os.Rename(tmpPath, knowledgeIndexPath(homePath))
 }
 
 func KnowledgeIndexStale(homePath string) (bool, error) {
@@ -319,6 +391,9 @@ func KnowledgeIndexStale(homePath string) (bool, error) {
 	}
 	if err != nil {
 		return false, err
+	}
+	if len(KnowledgeMarkersOlderThan(homePath, KnowledgePendingMaxAge, time.Now())) > 0 {
+		return true, nil
 	}
 	for _, de := range entries {
 		if de.IsDir() || !strings.HasSuffix(de.Name(), ".json") {
@@ -413,13 +488,18 @@ func knowledgeReason(err error) string {
 	return err.Error()
 }
 
+func ValidFeedID(id string) bool {
+	return len(id) <= maxRefBytes && id == DisplayText(id) && !strings.HasPrefix(id, "find_") && feedRefForm.MatchString(id)
+}
+
 func feedEntryProblem(e *KnowledgeEntry, cat FacetCatalog) string {
+	if len(e.ID) > maxRefBytes {
+		return fmt.Sprintf("id is longer than %d bytes", maxRefBytes)
+	}
 	e.ID = DisplayText(e.ID)
 	switch {
 	case e.ID == "":
 		return "no id"
-	case len(e.ID) > maxRefBytes:
-		return fmt.Sprintf("id is longer than %d bytes", maxRefBytes)
 	case strings.HasPrefix(e.ID, "find_"):
 		return fmt.Sprintf("id %s starts with find_, which only Compound's own findings may use", e.ID)
 	case !feedRefForm.MatchString(e.ID):
@@ -436,7 +516,7 @@ func feedEntryProblem(e *KnowledgeEntry, cat FacetCatalog) string {
 			list[i] = DisplayText(list[i])
 		}
 	}
-	e.Supersedes, e.Edge = "", false
+	e.Supersedes, e.Edge, e.Knowledge.Correction = "", false, ""
 	if err := parseDay("due", e.Due); err != nil {
 		return e.ID + ": " + knowledgeReason(err)
 	}
@@ -471,6 +551,9 @@ func LoadKnowledgeIndex(homePath string, cat FacetCatalog) ([]KnowledgeEntry, []
 		if !capped {
 			return nil, problems
 		}
+	}
+	if info, statErr := os.Lstat(knowledgeIndexPath(homePath)); statErr == nil && info.Size() > knowledgeIndexWarnSize {
+		problems = append(problems, KnowledgeIndexNearCap)
 	}
 	entries, lineProblems := parseKnowledgeLines(data, false, cat)
 	for _, p := range lineProblems {

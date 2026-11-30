@@ -42,6 +42,8 @@ type PromptRecall struct {
 	Work      []WorkHit       `json:"work"`
 	Notes     []MemoryTreeHit `json:"notes"`
 	Knowledge []KnowledgeHit  `json:"knowledge,omitempty"`
+
+	KnowledgeTimedOut bool `json:"knowledge_timed_out,omitempty"`
 }
 
 var wordsQuoteLine = regexp.MustCompile(`^\s+- his words, ([0-9]{4}-[0-9]{2}-[0-9]{2}): (.*)$`)
@@ -56,8 +58,16 @@ var promptRecallSkippedSections = map[string]bool{
 }
 
 type PromptRecallOptions struct {
-	Words bool
-	Now   time.Time
+	Words    bool
+	Now      time.Time
+	Deadline time.Duration
+}
+
+func (o PromptRecallOptions) deadline() time.Duration {
+	if o.Deadline > 0 {
+		return o.Deadline
+	}
+	return promptRecallKnowledgeDeadline
 }
 
 func PromptRecallFor(homePath, prompt string) PromptRecall {
@@ -78,9 +88,11 @@ func PromptRecallWith(homePath, prompt string, opt PromptRecallOptions) PromptRe
 	if hits, _, err := FindMemoryTree(homePath, promptRecallText(prompt), promptRecallNotes); err == nil {
 		out.Notes = hits
 	}
-	if hits := RecallKnowledge(homePath, KnowledgeQuery{Task: promptRecallText(prompt), Now: opt.Now, Limit: promptRecallKnowledgeLimit, Mix: true, Deadline: promptRecallKnowledgeDeadline}).Hits; len(hits) > 0 {
-		out.Knowledge = hits
+	knowledge := RecallKnowledge(homePath, KnowledgeQuery{Task: promptRecallText(prompt), Now: opt.Now, Limit: promptRecallKnowledgeLimit, Mix: true, Deadline: opt.deadline()})
+	if len(knowledge.Hits) > 0 {
+		out.Knowledge = knowledge.Hits
 	}
+	out.KnowledgeTimedOut = knowledge.TimedOut
 	return out
 }
 
