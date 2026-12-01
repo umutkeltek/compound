@@ -182,3 +182,22 @@ func TestAskRealCatalogRunsOnlyReadOnlyLines(t *testing.T) {
 		}
 	}
 }
+
+func TestAskWhereWereWeRunsHandoffShow(t *testing.T) {
+	c, err := askcli.LoadCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	admission := askcli.CatalogAdmission(firstPartyCommandCatalog())
+	for _, question := range []string{"where were we", "What did we decide last time?"} {
+		runner := &askRecordingRunner{}
+		ans := askcli.Ask(c, askcli.NewMatcher(c, nil, nil), question, askcli.Options{Run: true, Admission: admission, Runner: runner})
+		if ans.Command != "compound handoff show" || len(runner.calls) != 1 || strings.Join(runner.calls[0], " ") != "compound handoff show" {
+			t.Fatalf("%q: command %q, ran %v", question, ans.Command, runner.calls)
+		}
+	}
+	registry := compoundCommandRegistry()
+	if registry["handoff"].SubcommandAdmission["show"] != policy.FirstPartyCommandRead || registry["handoff"].SubcommandAdmission["write"] != policy.FirstPartyCommandGoverned {
+		t.Fatalf("handoff admission = %+v", registry["handoff"].FirstPartyCommandSpec)
+	}
+}

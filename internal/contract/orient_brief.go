@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -101,6 +102,7 @@ func RenderOrientBrief(in OrientBriefInput) string {
 func RenderOrientBriefServed(in OrientBriefInput) (string, OrientBriefServed) {
 	var body []string
 	body = append(body, orientBriefFacts(in)...)
+	factLines := len(body)
 	if line := machine.FleetLine(in.HomePath, in.Now); line != "" {
 		body = append(body, line)
 	}
@@ -192,6 +194,10 @@ func RenderOrientBriefServed(in OrientBriefInput) (string, OrientBriefServed) {
 	body = append(body, offers...)
 	body = append(body, "")
 	body = withNoteCorrections(body, notes, offers, recall.NoteCorrections, budget+knowledgeRoom-len(orientBriefTruncatedLine)-1)
+	if handoff := orientBriefHandoff(in); len(handoff) > 0 && size(body)+size(handoff) <= budget+knowledgeRoom-len(orientBriefTruncatedLine)-1 {
+		body = slices.Insert(body, factLines, handoff...)
+		notesAt += len(handoff)
+	}
 	var b strings.Builder
 	written := 0
 	for _, line := range body {

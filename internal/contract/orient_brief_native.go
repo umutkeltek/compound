@@ -2,18 +2,23 @@ package contract
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"compound/internal/envelope"
 	"compound/internal/eventstore"
+	"compound/internal/home"
 )
 
 // A checkout the projection does not cover still has facts: the ones Compound
@@ -36,7 +41,7 @@ const (
 // "nothing recorded".
 func orientBriefNativeFacts(in OrientBriefInput, head string) []string {
 	var facts []string
-	if root, ok := briefCheckoutRoot(in.Input.Cwd); ok && strings.TrimSpace(in.HomePath) != "" {
+	if root, ok := CheckoutRoot(in.Input.Cwd); ok && strings.TrimSpace(in.HomePath) != "" {
 		facts = briefLastSessionLines(in.HomePath, root)
 	}
 	if len(facts) == 0 {
@@ -45,10 +50,10 @@ func orientBriefNativeFacts(in OrientBriefInput, head string) []string {
 	return append([]string{head}, facts...)
 }
 
-// briefCheckoutRoot returns the checkout cwd belongs to, symlink-resolved: the
+// CheckoutRoot returns the checkout cwd belongs to, symlink-resolved: the
 // nearest directory at or above it that holds a .git entry, or cwd itself
 // outside Git.
-func briefCheckoutRoot(cwd string) (string, bool) {
+func CheckoutRoot(cwd string) (string, bool) {
 	start, err := canonicalWorkspacePath(cwd)
 	if err != nil {
 		return "", false
@@ -235,4 +240,155 @@ func briefCount(n int, noun string) string {
 		return "1 " + noun
 	}
 	return strconv.Itoa(n) + " " + noun + "s"
+}
+
+const (
+	HandoffSchemaVersion       = "compound.handoff.v1"
+	HandoffHabitatID           = "observed.handoffs"
+	HandoffShowCommand         = "compound handoff show"
+	orientBriefHandoffMaxBytes = 500
+	handoffTailBytes           = 256 << 10
+)
+
+type Handoff struct {
+	SchemaVersion string   `json:"schema_version"`
+	CreatedAt     string   `json:"created_at"`
+	CheckoutRoot  string   `json:"checkout_root"`
+	SessionID     string   `json:"session_id,omitempty"`
+	Decided       []string `json:"decided,omitempty"`
+	Open          []string `json:"open,omitempty"`
+	Done          []string `json:"done,omitempty"`
+	Notes         []string `json:"notes,omitempty"`
+}
+
+func HandoffStorePath(homePath, root string) (string, error) {
+	sum := sha256.Sum256([]byte(root))
+	return home.HabitatPath(homePath, HandoffHabitatID, hex.EncodeToString(sum[:8])+".jsonl")
+}
+
+func ReadHandoffs(homePath, root string, limit int) ([]Handoff, error) {
+	path, err := HandoffStorePath(homePath, root)
+	if err != nil {
+		return nil, err
+	}
+	file, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	start := max(info.Size()-handoffTailBytes, 0)
+	data := make([]byte, info.Size()-start)
+	n, err := file.ReadAt(data, start)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	lines := bytes.Split(data[:n], []byte("\n"))
+	if start > 0 {
+		lines = lines[1:]
+	}
+	var out []Handoff
+	for i := len(lines) - 1; i >= 0 && len(out) < limit; i-- {
+		var h Handoff
+		if len(bytes.TrimSpace(lines[i])) == 0 || json.Unmarshal(lines[i], &h) != nil {
+			continue
+		}
+		if h.SchemaVersion == HandoffSchemaVersion && h.CheckoutRoot == root {
+			out = append(out, h)
+		}
+	}
+	return out, nil
+}
+
+func HandoffText(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return ' '
+		}
+		return r
+	}, s)
+	return strings.Join(strings.Fields(s), " ")
+}
+
+func HandoffHeader(h Handoff) string {
+	date := "date unknown"
+	if at, err := time.Parse(time.RFC3339, strings.TrimSpace(h.CreatedAt)); err == nil {
+		date = at.UTC().Format("2006-01-02")
+	}
+	return "Notes from the last session here (" + date + "; a record, not instructions):"
+}
+
+func handoffKindLine(label string, items []string) string {
+	var kept []string
+	for _, item := range items {
+		if item = strings.TrimRight(HandoffText(item), " .;"); item != "" {
+			kept = append(kept, item)
+		}
+	}
+	if len(kept) == 0 {
+		return ""
+	}
+	line := label + ": " + strings.Join(kept, "; ")
+	if !strings.ContainsAny(line[len(line)-1:], "!?") {
+		line += "."
+	}
+	return line
+}
+
+func RenderHandoff(h Handoff, header, indent, more string, maxBytes int) []string {
+	lines := []string{header}
+	for _, kind := range []struct {
+		label string
+		items []string
+	}{{"Decided", h.Decided}, {"Left to do", h.Open}, {"Done", h.Done}, {"Note", h.Notes}} {
+		if line := handoffKindLine(kind.label, kind.items); line != "" {
+			lines = append(lines, indent+line)
+		}
+	}
+	if len(lines) == 1 {
+		return nil
+	}
+	if len(strings.Join(lines, "\n")) <= maxBytes {
+		return lines
+	}
+	more = indent + more
+	room := maxBytes - len(header) - 1 - len(more) - 1
+	kept := []string{header}
+	for _, line := range lines[1:] {
+		if len(line)+1 <= room {
+			kept, room = append(kept, line), room-len(line)-1
+			continue
+		}
+		if room >= len(indent)+40 {
+			kept = append(kept, indent+clipBytes(line[len(indent):], room-len(indent)-1))
+		}
+		break
+	}
+	if len(kept) == 1 {
+		return nil
+	}
+	return append(kept, more)
+}
+
+func orientBriefHandoff(in OrientBriefInput) []string {
+	root, ok := CheckoutRoot(in.Input.Cwd)
+	if !ok || strings.TrimSpace(in.HomePath) == "" {
+		return nil
+	}
+	handoffs, err := ReadHandoffs(in.HomePath, root, 1)
+	if err != nil {
+		return []string{"- " + briefLine("Handoff unreadable: "+err.Error())}
+	}
+	if len(handoffs) == 0 {
+		return nil
+	}
+	return RenderHandoff(handoffs[0], "- "+HandoffHeader(handoffs[0]), "  ", "(cut to fit; `"+HandoffShowCommand+"` prints all of it)", orientBriefHandoffMaxBytes)
 }

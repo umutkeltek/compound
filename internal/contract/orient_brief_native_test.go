@@ -1,6 +1,7 @@
 package contract
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -401,5 +402,144 @@ func TestOrientBriefNativeFactsKeepTheLastSessionThatChangedFiles(t *testing.T) 
 	}
 	if facts := briefFacts(t, homePath, repo); !slices.Equal(facts, want) {
 		t.Fatalf("facts\n got %q\nwant %q", facts, want)
+	}
+}
+
+func putHandoff(t *testing.T, homePath, cwd string, h Handoff) {
+	t.Helper()
+	root, ok := CheckoutRoot(cwd)
+	if !ok {
+		t.Fatalf("no checkout root for %s", cwd)
+	}
+	h.SchemaVersion, h.CheckoutRoot = HandoffSchemaVersion, root
+	path, err := HandoffStorePath(homePath, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	line, err := json.Marshal(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if _, err := file.Write(append(line, '\n')); err != nil {
+		t.Fatal(err)
+	}
+}
+
+var briefHandoffLines = []string{
+	"- Notes from the last session here (2026-03-04; a record, not instructions):",
+	"  Decided: send the report every Friday; keep it under one page.",
+	"  Left to do: add the sales numbers on Monday.",
+}
+
+func briefWithHandoff(t *testing.T) (string, string) {
+	t.Helper()
+	homePath := t.TempDir()
+	repo := briefDir(t, t.TempDir(), "demo")
+	putHandoff(t, homePath, repo, Handoff{CreatedAt: "2026-03-03T18:00:00Z", Decided: []string{"an older decision"}})
+	putHandoff(t, homePath, repo, Handoff{CreatedAt: "2026-03-04T08:30:00Z", Decided: []string{"send the report every Friday", "keep it under one page"}, Open: []string{"add the sales numbers on Monday"}})
+	return homePath, repo
+}
+
+func TestOrientBriefShowsTheHandoffAfterTheLastSession(t *testing.T) {
+	homePath, repo := briefWithHandoff(t)
+	const transcript = "/synthetic/transcripts/demo-session.jsonl"
+	putSessionReceipt(t, homePath, "rec_examplesession", "2026-03-04T09:15:02Z", repo, sessionReceiptSummary(4, 1, "2026-03-04T09:00:00Z", "2026-03-04T09:14:00Z", transcript))
+	want := append([]string{
+		"demo (product repo)",
+		"- Last session here: 2026-03-04 09:14 UTC, 4 tool calls",
+		"  transcript: " + transcript,
+	}, briefHandoffLines...)
+	if facts := briefFacts(t, homePath, repo); !slices.Equal(facts, want) {
+		t.Fatalf("facts\n got %q\nwant %q", facts, want)
+	}
+}
+
+func TestOrientBriefShowsTheHandoffBeforeAnySessionReceipt(t *testing.T) {
+	homePath, repo := briefWithHandoff(t)
+	want := append([]string{"demo (product repo): " + briefNothingRecorded}, briefHandoffLines...)
+	if facts := briefFacts(t, homePath, repo); !slices.Equal(facts, want) {
+		t.Fatalf("facts\n got %q\nwant %q", facts, want)
+	}
+	other := briefDir(t, t.TempDir(), "other")
+	if facts := briefFacts(t, homePath, other); !slices.Equal(facts, []string{"other (product repo): " + briefNothingRecorded}) {
+		t.Fatalf("another checkout must not see the handoff: %q", facts)
+	}
+}
+
+func TestOrientBriefShowsTheHandoffBesideAProjectionEntry(t *testing.T) {
+	homePath, repo := briefWithHandoff(t)
+	writeRepoBriefs(t, homePath, RepoBriefs{
+		GeneratedAt: briefTestNow.Add(-2 * time.Hour).Format(time.RFC3339),
+		Briefs:      []RepoBrief{{RepoRoot: repo, Title: "Example Lantern", Lines: []string{"State: LIVE 2.3.4 since 2026-02-01 (31 days)"}}},
+	})
+	want := append([]string{
+		"Example Lantern (product repo)",
+		"- State: LIVE 2.3.4 since 2026-02-01 (31 days)",
+		"(facts from state/repo-briefs.json as of 2026-03-04 10:00 UTC)",
+	}, briefHandoffLines...)
+	if facts := briefFacts(t, homePath, repo); !slices.Equal(facts, want) {
+		t.Fatalf("facts\n got %q\nwant %q", facts, want)
+	}
+}
+
+func TestOrientBriefHandoffGivesWayBeforeAnyLineShownToday(t *testing.T) {
+	homePath := t.TempDir()
+	repo := briefDir(t, t.TempDir(), "demo")
+	huge := strings.Repeat("ü", 3000)
+	pack := briefTestPack()
+	for i := range pack.ActivePositions {
+		pack.ActivePositions[i].Entity = "product:example-lantern"
+		pack.ActivePositions[i].Stance = huge
+	}
+	for i := range pack.CapabilityOffers {
+		pack.CapabilityOffers[i].Name = huge
+	}
+	render := func() string {
+		return RenderOrientBrief(OrientBriefInput{HomePath: homePath, Input: Input{Cwd: repo, RepoKind: "product"}, Pack: pack, Now: briefTestNow})
+	}
+	before := render()
+	putHandoff(t, homePath, repo, Handoff{CreatedAt: "2026-03-04T08:30:00Z", Decided: []string{strings.Repeat("d", 290)}, Open: []string{strings.Repeat("o", 290)}})
+	after := render()
+	if len(after) > OrientBriefMaxBytes {
+		t.Fatalf("brief is %d bytes, cap %d", len(after), OrientBriefMaxBytes)
+	}
+	var shownBefore []string
+	for _, line := range strings.Split(before, "\n") {
+		if line != "" {
+			shownBefore = append(shownBefore, line)
+		}
+	}
+	for _, line := range shownBefore {
+		if !strings.Contains(after, line) {
+			t.Fatalf("the handoff displaced a line shown today: %.120q", line)
+		}
+	}
+	block := RenderHandoff(Handoff{CreatedAt: "2026-03-04T08:30:00Z", Decided: []string{strings.Repeat("d", 290)}, Open: []string{strings.Repeat("o", 290)}}, "- x", "  ", "(more)", orientBriefHandoffMaxBytes)
+	if n := len(strings.Join(block, "\n")); n > orientBriefHandoffMaxBytes {
+		t.Fatalf("handoff lines are %d bytes, cap %d", n, orientBriefHandoffMaxBytes)
+	}
+}
+
+func TestReadHandoffsReadsOnlyTheTailOfALargeFile(t *testing.T) {
+	homePath := t.TempDir()
+	repo := briefDir(t, t.TempDir(), "demo")
+	for i := 0; i < 400; i++ {
+		putHandoff(t, homePath, repo, Handoff{CreatedAt: "2026-03-04T08:30:00Z", Decided: []string{fmt.Sprintf("decision %03d %s", i, strings.Repeat("x", 900))}})
+	}
+	root, _ := CheckoutRoot(repo)
+	got, err := ReadHandoffs(homePath, root, 20)
+	if err != nil || len(got) != 20 {
+		t.Fatalf("read = %d handoffs, %v", len(got), err)
+	}
+	if !strings.HasPrefix(got[0].Decided[0], "decision 399 ") || !strings.HasPrefix(got[19].Decided[0], "decision 380 ") {
+		t.Fatalf("want newest first: %.20q ... %.20q", got[0].Decided[0], got[19].Decided[0])
 	}
 }

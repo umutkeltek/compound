@@ -321,6 +321,7 @@ usage:
   compound version
   compound init [--harness claude-code|codex|opencode|oh-my-pi] [--check]  set up this user: create the home, wire every supported harness found, check PATH
   compound receipt last [--json]                                 the newest receipt: what the last session or closed work item did
+  compound handoff write|show [--decided T] [--open T] [--all]  save, or show, what the last session in this folder decided and left to do
   compound ask "<question>" [--json] [--run=false] | ask --list   plain question -> the command that holds the answer (runs it only if read-only and quick), with command: and fresh: lines; misses go to observed/ask-misses.ndjson
 compound home <init|doctor|where|backup|export|verify|restore|archive-history|restore-history|compact|private-custody> [--home P] [--local] COMPOUND_HOME runtime body + archive/restore; private-custody repair is explicit permission repair; archive-history requires --kind work|lease|review|comparison|create-plan|memory-candidate to archive (or --dry-run to preview) and accepts --path <rel> and --max-files <N>
   compound envelope <validate <file>...|kinds>                  typed runtime envelopes
@@ -1691,6 +1692,7 @@ func cmdHookInstall(args []string) {
 // `compound receipt last`. Both live in internal/hook (setup_cli.go).
 func cmdInit(args []string)    { os.Exit(hook.RunInitCommand(args, os.Stdout, os.Stderr)) }
 func cmdReceipt(args []string) { os.Exit(hook.RunReceiptCommand(args, os.Stdout, os.Stderr)) }
+func cmdHandoff(args []string) { os.Exit(hook.RunHandoffCommand(args, os.Stdin, os.Stdout, os.Stderr)) }
 
 // withInstalledHookAuthorityLock serializes Compound CLI writers that can replace the managed
 // native-hook roster or its installed-hooks authority. Native config preimage checks still defend

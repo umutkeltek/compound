@@ -455,6 +455,28 @@ entries:
       - show the newest receipt
       - what did the last closed work item change
     aliases: [receipt, last session]
+  - id: handoff.show
+    command: handoff
+    line: compound handoff show
+    run: true
+    summary: what the last session in this folder decided and left to do, from the handoff it saved
+    questions:
+      - where were we
+      - what did we decide last time
+      - what is left to do from the last session
+      - what did the previous session leave open
+    aliases: [handoff, where were we, left to do, decided last time]
+  - id: handoff.write
+    command: handoff
+    line: compound handoff write --decided "<text>" --open "<text>"
+    run: false
+    note: writes a record; run it yourself
+    summary: save what this session decided and left to do, for the next session in the same folder
+    questions:
+      - save a handoff for the next session
+      - how do I leave notes for the next session
+      - record what we decided before stopping
+    aliases: [save handoff, leave notes, write handoff]
   - id: transition
     command: transition
     line: compound transition show <id>

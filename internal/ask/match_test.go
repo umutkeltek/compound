@@ -67,6 +67,10 @@ func TestParaphrasedQuestionsReachTheRightCommand(t *testing.T) {
 		{"which decisions wait for the operator", "attention"},
 		{"what are the seats doing", "executors"},
 		{"what permission mode do harnesses run in", "harness.permission-mode"},
+		{"where were we?", "handoff.show"},
+		{"what did we decide in the last session", "handoff.show"},
+		{"what is still left to do here", "handoff.show"},
+		{"what did the last session do", "receipt"},
 	}
 	for _, tc := range cases {
 		got := m.Match(tc.question)
