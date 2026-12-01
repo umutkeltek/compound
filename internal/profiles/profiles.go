@@ -13,6 +13,11 @@ import (
 
 const GenMarker = "compound-profile: generated"
 
+// claudeDisallowedTools is denied to every generated Claude role without its
+// own tools list: subagents never publish pages, and the tool's schema is
+// re-sent on every model call.
+const claudeDisallowedTools = "Artifact"
+
 type Harness string
 
 const (
@@ -268,6 +273,8 @@ func frontmatter(role Role, harness Harness) string {
 	}
 	if role.Tools != "" {
 		lines = append(lines, "tools: "+role.Tools)
+	} else if harness == HarnessClaude {
+		lines = append(lines, "disallowedTools: "+claudeDisallowedTools)
 	}
 	lines = append(lines, "---")
 	return strings.Join(lines, "\n")

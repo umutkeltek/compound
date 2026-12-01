@@ -110,6 +110,120 @@ func TestRenderIndependenceLine(t *testing.T) {
 	}
 }
 
+// --- disallowedTools for Claude roles without a tools list ---
+
+// frontmatterLines returns the lines between the first two "---" lines of a
+// rendered profile, so a test can tell the front matter apart from the body.
+func frontmatterLines(t *testing.T, out string) []string {
+	t.Helper()
+	lines := strings.Split(out, "\n")
+	if len(lines) == 0 || lines[0] != "---" {
+		t.Fatalf("render does not start with a front-matter fence:\n%s", out)
+	}
+	for i := 1; i < len(lines); i++ {
+		if lines[i] == "---" {
+			return lines[1:i]
+		}
+	}
+	t.Fatalf("render has no closing front-matter fence:\n%s", out)
+	return nil
+}
+
+func countLine(lines []string, want string) int {
+	n := 0
+	for _, line := range lines {
+		if line == want {
+			n++
+		}
+	}
+	return n
+}
+
+var disallowArtifactLine = "disallowedTools: " + claudeDisallowedTools
+
+func TestRenderClaudeRoleWithoutToolsDisallowsArtifactInFrontmatter(t *testing.T) {
+	out := Render(lonelyRole("no-tools", HarnessClaude), HarnessClaude)
+	if claudeDisallowedTools != "Artifact" {
+		t.Fatalf("claudeDisallowedTools = %q, want %q", claudeDisallowedTools, "Artifact")
+	}
+	if got := countLine(strings.Split(out, "\n"), disallowArtifactLine); got != 1 {
+		t.Fatalf("render carries %d %q lines, want exactly 1:\n%s", got, disallowArtifactLine, out)
+	}
+	if got := countLine(frontmatterLines(t, out), disallowArtifactLine); got != 1 {
+		t.Fatalf("%q is not inside the front matter:\n%s", disallowArtifactLine, out)
+	}
+}
+
+func TestRenderClaudeRoleWithToolsHasNoDisallowedTools(t *testing.T) {
+	role := lonelyRole("with-tools", HarnessClaude)
+	role.Tools = "Read, Grep"
+	out := Render(role, HarnessClaude)
+	if strings.Contains(out, "disallowedTools") {
+		t.Fatalf("a role with an explicit tools list must not get disallowedTools:\n%s", out)
+	}
+	if got := countLine(frontmatterLines(t, out), "tools: Read, Grep"); got != 1 {
+		t.Fatalf("tools line missing from the front matter:\n%s", out)
+	}
+}
+
+func TestRenderCodexRoleHasNoDisallowedTools(t *testing.T) {
+	out := Render(lonelyRole("codex-role", HarnessCodex), HarnessCodex)
+	if strings.Contains(out, "disallowedTools") {
+		t.Fatalf("a Codex render must not carry disallowedTools:\n%s", out)
+	}
+}
+
+// TestCheckReportsClaudeFileWithoutDisallowedToolsAsDrift proves the checker
+// and the generator agree: a generated Claude file written before the line
+// existed is drift, and a freshly synced tree is in sync.
+func TestCheckReportsClaudeFileWithoutDisallowedToolsAsDrift(t *testing.T) {
+	targets, _ := newSyncTargets(t)
+	roles := []Role{lonelyRole("older-file", bothHarnesses...)}
+	if _, err := Sync(roles, targets, SyncOptions{}); err != nil {
+		t.Fatalf("seed Sync: %v", err)
+	}
+	path := filepath.Join(targets[HarnessClaude], "older-file.md")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	older := strings.Replace(string(data), disallowArtifactLine+"\n", "", 1)
+	if older == string(data) {
+		t.Fatalf("seeded Claude file has no %q line to remove:\n%s", disallowArtifactLine, data)
+	}
+	if err := os.WriteFile(path, []byte(older), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := Sync(roles, targets, SyncOptions{Check: true, InstalledOnly: true})
+	if err != nil {
+		t.Fatalf("check: %v", err)
+	}
+	if report.Drift != 1 {
+		t.Fatalf("Drift = %d, want 1 (the Claude file without the line); summary %v", report.Drift, report.Summary)
+	}
+	drift := false
+	for _, line := range report.Summary {
+		if strings.Contains(line, "DRIFT claude/older-file") {
+			drift = true
+		}
+	}
+	if !drift {
+		t.Fatalf("expected a DRIFT line for claude/older-file, got %v", report.Summary)
+	}
+
+	if _, err := Sync(roles, targets, SyncOptions{}); err != nil {
+		t.Fatalf("resync: %v", err)
+	}
+	report, err = Sync(roles, targets, SyncOptions{Check: true, InstalledOnly: true})
+	if err != nil {
+		t.Fatalf("check after resync: %v", err)
+	}
+	if report.Drift != 0 {
+		t.Fatalf("Drift = %d after a fresh sync, want 0; summary %v", report.Drift, report.Summary)
+	}
+}
+
 // --- Sync ---
 
 func newSyncTargets(t *testing.T) (Targets, string) {
