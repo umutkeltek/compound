@@ -221,7 +221,7 @@ func TestNoteOpensMergesClaudeSubagentRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	subagents := filepath.Join(dir, "sess_parent", "subagents")
-	if err := os.MkdirAll(filepath.Join(subagents, "broken.jsonl"), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(subagents, "0-broken.jsonl"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	sub := strings.Join([]string{
