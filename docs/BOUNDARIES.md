@@ -56,6 +56,12 @@ directory (`docs_private/`) that is never committed. A gitignored in-tree overla
 convenient but reachable by `git add -f` or a removed ignore rule, so the public/private
 contamination check plus a redact scan gate every commit.
 
+The maintainer's own operations code and internal history (scripts for one machine, dated run
+records, notes about private work) live in one tracked folder of the private repository,
+`operator/`, which the public copy never receives. The publish step drops it,
+`compound release export-public` refuses a tree that contains it, and an architecture test fails
+when a public file needs a path inside it.
+
 Routine CI (`.woodpecker.yml`) runs on the owned Woodpecker agent for scheduled/manual builds (and
 push/pull-request events when a forge webhook is reachable), so ordinary verification does not
 consume GitHub-hosted Actions minutes.

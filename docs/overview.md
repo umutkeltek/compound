@@ -228,6 +228,30 @@ Health gates:
 
 Public behavior must be proven with leak-free fixtures and explicit runtime inputs.
 
+## What is in this repository
+
+One line per top-level folder: what it holds and who it is for. "Users" run Compound,
+"contributors" change it, "optional" means you can ignore the folder unless you want that feature.
+
+| Folder | What it holds | For |
+|---|---|---|
+| `cmd/compound/` | The `compound` command, the one program you install. | users, contributors |
+| `internal/` | The engine: every package behind the command. [status](architecture/status.md) lists them. | contributors |
+| `docs/` | Guides, architecture, decision records (`adr/`) and the recovery runbook. | users, contributors |
+| `skills/` | Plain-text procedures agents follow to take, land and verify work in this repository. | contributors |
+| `fixtures/` | Synthetic test data, with no real people, paths or accounts. | contributors |
+| `console/` | The local web dashboard. | optional |
+| `adapters/` | Plugins for supported agent harnesses and installers for isolated agent profiles. | optional |
+| `scripts/` | Install and release scripts, the push leak gate, the test battery, and optional helpers. | contributors, optional |
+| `tools/` | Bun bridges that turn exports from outside services into signals Compound can read. | optional |
+| `evals/` | The prompt-injection evaluation plan and its pinned cases. | contributors |
+| `release/` | The public key that signs release checksums. | users who verify a download |
+| `.github/` | Inactive reference workflows, kept for tests; CI runs from `.woodpecker.yml`. | contributors |
+
+At the top level, `install.sh` and `Makefile` build and install Compound; `AGENTS.md` and `CLAUDE.md`
+are the build contract for agents that change this repository; `CONTRIBUTING.md`, `SECURITY.md`,
+`SUPPORT.md` and `CHANGELOG.md` are what their names say.
+
 ## Architecture reading list
 
 | Guide | For |

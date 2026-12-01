@@ -104,11 +104,20 @@ internal/                 All implementation packages
   policy/                 ActionIntent → PolicyDecision
   work/                   WorkEnvelope lifecycle
   ...                     (see docs/architecture/status.md for all)
-docs/                     Architecture, guides, roadmap
+docs/                     Architecture, guides, decisions, roadmap
 fixtures/                 Synthetic test data (no personal data)
 console/                  Next.js operator console (optional)
 skills/                   Agent ceremony definitions
+adapters/                 Harness plugins and agent-profile installers (optional)
+scripts/                  Install, release, leak gate, test battery, optional helpers
+tools/                    Bun bridges from outside services into signals (optional)
+evals/                    Prompt-injection evaluation plan and pinned cases
+release/                  Public key that signs release checksums
+.github/                  Inactive reference workflows, kept for tests
 ```
+
+The [repository map](docs/overview.md#what-is-in-this-repository) says the same in plain words,
+with who each folder is for.
 
 ## Sending a change
 
