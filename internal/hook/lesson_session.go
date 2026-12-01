@@ -172,11 +172,12 @@ func lockLessonSession(path string, lockBy time.Time) (func(), error) {
 				_ = file.Close()
 			}, nil
 		}
-		if time.Now().After(deadline) {
+		left := time.Until(deadline)
+		if left <= 0 {
 			_ = file.Close()
 			return nil, errLessonSessionLockBusy
 		}
-		time.Sleep(time.Millisecond)
+		time.Sleep(min(left, time.Millisecond))
 	}
 }
 

@@ -194,7 +194,7 @@ func TestNoteUseCountsReadsAndKeepsV1SessionsOutOfTheExport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Sessions != 2 || report.SessionsWithBrief != 1 || report.V1Sessions != 1 || report.Listed != 2 || len(report.Problems) != 0 {
+	if report.Sessions != 2 || report.SessionsWithBrief != 1 || report.V1Sessions != 1 || report.Listed != 2 || report.Misses != 1 || report.Hits != 0 || len(report.Problems) != 0 {
 		t.Fatalf("report = %+v", report)
 	}
 	for _, row := range report.MostMissed {

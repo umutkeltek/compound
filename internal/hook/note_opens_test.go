@@ -270,8 +270,8 @@ func TestNoteOpensAcceptsASymlinkedFolderAliasUnderTheCanonicalPath(t *testing.T
 
 func stepNoteOpensClock(t *testing.T, calls int) {
 	t.Helper()
-	clock, budget := noteOpensClock, noteOpensSubagentBudget
-	t.Cleanup(func() { noteOpensClock, noteOpensSubagentBudget = clock, budget })
+	clock, deadline := noteOpensClock, sessionEndScanDeadline
+	t.Cleanup(func() { noteOpensClock, sessionEndScanDeadline = clock, deadline })
 	n := 0
 	noteOpensClock = func() time.Time {
 		n++
@@ -280,7 +280,7 @@ func stepNoteOpensClock(t *testing.T, calls int) {
 		}
 		return fixedNow.Add(time.Hour)
 	}
-	noteOpensSubagentBudget = time.Second
+	sessionEndScanDeadline = func(Fixture) time.Time { return fixedNow.Add(time.Second) }
 }
 
 func subagentRead(t *testing.T, id, note string, padding int) string {
@@ -322,19 +322,20 @@ func TestNoteOpensSubagentScanStopsAtItsBudgetSmallestFirst(t *testing.T) {
 	if rec := build(); strings.Join(rec.Opened, ",") != mainNote+","+small || rec.SubagentsSkipped != 2 {
 		t.Fatalf("time for one file must go to the smallest record: opened %v, skipped %d", rec.Opened, rec.SubagentsSkipped)
 	}
-	noteOpensClock, noteOpensSubagentBudget = time.Now, 0
+	noteOpensClock = time.Now
+	sessionEndScanDeadline = func(Fixture) time.Time { return time.Now().Add(-time.Second) }
 	rec := build()
-	if strings.Join(rec.Opened, ",") != mainNote || rec.SubagentsSkipped != 3 {
-		t.Fatalf("no budget left: the main record is still read whole and every subagent record is skipped: opened %v, skipped %d", rec.Opened, rec.SubagentsSkipped)
+	if len(rec.Opened) != 0 || rec.SubagentsSkipped != 3 || !rec.Truncated {
+		t.Fatalf("a deadline already passed reads nothing and marks the record truncated: opened %v, skipped %d, truncated %v", rec.Opened, rec.SubagentsSkipped, rec.Truncated)
 	}
-	if raw, _ := json.Marshal(rec); !strings.Contains(string(raw), `"subagents_skipped":3`) {
+	if raw, _ := json.Marshal(rec); !strings.Contains(string(raw), `"subagents_skipped":3`) || !strings.Contains(string(raw), `"truncated":true`) {
 		t.Fatalf("record = %s", raw)
 	}
-	noteOpensSubagentBudget = time.Hour
-	if rec := build(); len(rec.Opened) != 4 || rec.SubagentsSkipped != 0 {
+	sessionEndScanDeadline = func(Fixture) time.Time { return time.Time{} }
+	if rec := build(); len(rec.Opened) != 4 || rec.SubagentsSkipped != 0 || rec.Truncated {
 		t.Fatalf("with time left every record is read: opened %v, skipped %d", rec.Opened, rec.SubagentsSkipped)
-	} else if raw, _ := json.Marshal(rec); strings.Contains(string(raw), "subagents_skipped") {
-		t.Fatalf("a zero skip count must be left out: %s", raw)
+	} else if raw, _ := json.Marshal(rec); strings.Contains(string(raw), "subagents_skipped") || strings.Contains(string(raw), "truncated") {
+		t.Fatalf("a zero skip count and no truncation must be left out: %s", raw)
 	}
 }
 
@@ -361,5 +362,21 @@ func TestNoteOpensSubagentScanStopsInsideALongRecordAndKeepsWhatItFound(t *testi
 	}
 	if strings.Join(rec.Opened, ",") != early || rec.SubagentsSkipped != 1 {
 		t.Fatalf("a record cut off by the budget keeps what it gave and counts as skipped: opened %v, skipped %d", rec.Opened, rec.SubagentsSkipped)
+	}
+}
+
+func TestNoteOpensRedirectTargetIsAWriteNotARead(t *testing.T) {
+	notes := t.TempDir()
+	written, appended, read := filepath.Join(notes, "fresh.md"), filepath.Join(notes, "log.md"), filepath.Join(notes, "source.md")
+	path := writeTranscript(t, t.TempDir(), strings.Join([]string{
+		claudeToolUse(t, "w1", "Bash", map[string]any{"command": "cat > " + written + " <<'EOF'\nnew note\nEOF"}),
+		claudeToolUse(t, "w2", "Bash", map[string]any{"command": "cat " + read + " >>'" + appended + "'"}),
+	}, "\n")+"\n")
+	scan, err := scanNoteOpens(path, []string{notes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(scan.Opened, ",") != read {
+		t.Fatalf("opened = %v, want only the note that was read (%s), not the redirect targets", scan.Opened, read)
 	}
 }

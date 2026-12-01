@@ -23,13 +23,32 @@ const (
 
 	noteOpensMaxSubagentFiles = 64
 	noteOpensClockEveryLines  = 256
+
+	SessionEndWorkerTimeoutEnv = "COMPOUND_SESSION_END_WORKER_TIMEOUT"
+	sessionEndScanMargin       = 300 * time.Millisecond
 )
 
 var (
-	noteOpensSubagentBudget = 750 * time.Millisecond
-	noteOpensClock          = time.Now
-	errNoteOpensOutOfTime   = errors.New("note-opens scan ran out of its time budget")
+	hookProcessStarted     = time.Now()
+	noteOpensClock         = time.Now
+	errNoteOpensOutOfTime  = errors.New("note-opens scan ran out of its time budget")
+	shellRedirectTarget    = regexp.MustCompile(`>>?\s*['"]?([^\s'"|;&<>()]+)`)
+	sessionEndScanDeadline = liveSessionEndScanDeadline
 )
+
+func liveSessionEndScanDeadline(fx Fixture) time.Time {
+	if !fx.Live {
+		return time.Time{}
+	}
+	return hookProcessStarted.Add(sessionEndWorkerLimit(os.Getenv) - sessionEndScanMargin)
+}
+
+func sessionEndWorkerLimit(getenv func(string) string) time.Duration {
+	if limit, err := time.ParseDuration(strings.TrimSpace(getenv(SessionEndWorkerTimeoutEnv))); err == nil && limit >= 10*time.Millisecond && limit <= sessionEndAdapterMaxReplayTimeout {
+		return limit
+	}
+	return sessionEndAdapterDefaultTimeout
+}
 
 type NoteOpensRecord struct {
 	Schema           string   `json:"schema"`
@@ -42,6 +61,7 @@ type NoteOpensRecord struct {
 	IndexOpened      []string `json:"index_opened"`
 	Listed           []string `json:"listed"`
 	SubagentsSkipped int      `json:"subagents_skipped,omitempty"`
+	Truncated        bool     `json:"truncated,omitempty"`
 }
 
 type noteOpenResult struct {
@@ -50,6 +70,7 @@ type noteOpenResult struct {
 	IndexOpened      []string
 	Listed           []string
 	SubagentsSkipped int
+	Truncated        bool
 }
 
 var briefPackIDPattern = regexp.MustCompile(`ctx_[0-9a-f]{16}`)
@@ -156,23 +177,33 @@ func (s *noteOpenScan) searchesNoteFolder(p string) bool {
 }
 
 func scanNoteOpens(path string, dirs []string) (noteOpenResult, error) {
+	return scanNoteOpensUntil(path, dirs, time.Time{})
+}
+
+func scanNoteOpensUntil(path string, dirs []string, deadline time.Time) (noteOpenResult, error) {
 	s := newNoteOpenScan(dirs)
-	if err := s.scanFile(path, time.Time{}); err != nil {
+	subs, skipped := subagentTranscripts(path)
+	truncated := false
+	if err := s.scanFile(path, deadline); errors.Is(err, errNoteOpensOutOfTime) {
+		truncated = true
+		skipped += len(subs)
+		subs = nil
+	} else if err != nil {
 		return noteOpenResult{}, err
 	}
-	subs, skipped := subagentTranscripts(path)
-	deadline := noteOpensClock().Add(noteOpensSubagentBudget)
 	for i, sub := range subs {
-		if !noteOpensClock().Before(deadline) {
+		err := s.scanFile(sub, deadline)
+		if errors.Is(err, errNoteOpensOutOfTime) {
 			skipped += len(subs) - i
 			break
 		}
-		if s.scanFile(sub, deadline) != nil {
+		if err != nil {
 			skipped++
 		}
 	}
 	res := s.result()
 	res.SubagentsSkipped = skipped
+	res.Truncated = truncated
 	return res, nil
 }
 
@@ -215,7 +246,7 @@ func (s *noteOpenScan) scanFile(path string, deadline time.Time) error {
 	defer f.Close()
 	s.pending = map[string]pendingNoteResult{}
 	reader := bufio.NewReaderSize(f, 64*1024)
-	for lines := 1; ; lines++ {
+	for lines := 0; ; lines++ {
 		if !deadline.IsZero() && lines%noteOpensClockEveryLines == 0 && !noteOpensClock().Before(deadline) {
 			return errNoteOpensOutOfTime
 		}
@@ -313,6 +344,10 @@ func (s *noteOpenScan) applyCommand(command string) bool {
 		return r == ' ' || r == '\t' || r == '\n' || strings.ContainsRune("|;&<>()'\"`=,[]{}\\", r)
 	})
 	reader, searchesFolder := false, false
+	written := map[string]bool{}
+	for _, m := range shellRedirectTarget.FindAllStringSubmatch(command, -1) {
+		written[s.clean(m[1])] = true
+	}
 	for _, t := range tokens {
 		if noteReaderCommands[filepath.Base(t)] {
 			reader = true
@@ -323,6 +358,9 @@ func (s *noteOpenScan) applyCommand(command string) bool {
 	}
 	for _, t := range tokens {
 		p := s.clean(t)
+		if p != "" && written[p] {
+			continue
+		}
 		if s.searchesNoteFolder(p) {
 			searchesFolder = true
 			continue
@@ -439,7 +477,7 @@ func BuildNoteOpensRecord(homePath string, fx Fixture, transcriptPath string, no
 	if err != nil {
 		return NoteOpensRecord{}, err
 	}
-	scan, err := scanNoteOpens(transcriptPath, dirs)
+	scan, err := scanNoteOpensUntil(transcriptPath, dirs, sessionEndScanDeadline(fx))
 	if err != nil {
 		return NoteOpensRecord{}, err
 	}
@@ -455,6 +493,7 @@ func BuildNoteOpensRecord(homePath string, fx Fixture, transcriptPath string, no
 		Listed:      scan.Listed,
 
 		SubagentsSkipped: scan.SubagentsSkipped,
+		Truncated:        scan.Truncated,
 	}, nil
 }
 
@@ -498,4 +537,9 @@ func recordSessionNoteOpens(homePath string, fx Fixture, now time.Time) error {
 		return fmt.Errorf("note-opens scan: %w", err)
 	}
 	return AppendNoteOpens(homePath, rec)
+}
+
+func finishSessionEnd(homePath string, fx Fixture, now time.Time) {
+	ForgetLessonSession(homePath, fx.SessionID, LessonSessionEnded)
+	_ = recordSessionNoteOpens(homePath, fx, now)
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"compound/internal/home"
+	"compound/internal/work"
 )
 
 var sessionTestNow = time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
@@ -135,6 +136,17 @@ func TestLessonServedOncePerSessionAndCountedAsSuppressed(t *testing.T) {
 			t.Fatalf("raw session id on disk: %s", entry.Name())
 		}
 	}
+	data, err := os.ReadFile(filepath.Join(homePath, filepath.FromSlash(lessonSessionDir), hashStr("sess_a")+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st lessonSessionState
+	if err := json.Unmarshal(data, &st); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "sess_a") || st.SessionKey != hashStr("sess_a") {
+		t.Fatalf("the state must hold only the hashed session key: %s", data)
+	}
 }
 
 func TestLessonServedToAnotherSession(t *testing.T) {
@@ -250,7 +262,7 @@ func TestLessonSessionFailsOpen(t *testing.T) {
 		if got := runSessionSpool(t, "sess_a", "widget --force all", sessionTestNow.Add(time.Minute)); !strings.Contains(got, lesson.Apply) {
 			t.Fatalf("a lock that cannot be taken must serve as before: %q", got)
 		}
-		if waited := time.Since(start); waited > LessonMatchBudget+lessonSessionLockWait+time.Second {
+		if waited := time.Since(start); waited > 250*time.Millisecond {
 			t.Fatalf("the hook waited %s for a held lock", waited)
 		}
 	})
@@ -435,5 +447,48 @@ func TestLockWaitStaysInsideTheCallBudget(t *testing.T) {
 	}
 	if waited := time.Since(start); waited > time.Second {
 		t.Fatalf("the call waited %s for the lock with no budget left", waited)
+	}
+}
+
+func TestSessionEndScanRunsAfterTheCloseAndStopsAtItsDeadline(t *testing.T) {
+	homePath, notes := noteOpensFixtureHome(t)
+	store, err := work.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, _ := store.Create(work.CreateInput{Owner: "o", SuccessPredicate: "p"}, fixedNow)
+	store.Claim(w.ID, "claude_code", fixedNow)
+	store.Advance(w.ID, work.AdvanceInput{To: "running", Actor: "claude_code"}, fixedNow)
+	store.Advance(w.ID, work.AdvanceInput{To: "verifying", Actor: "claude_code"}, fixedNow)
+	path := writeTranscript(t, t.TempDir(), claudeToolUse(t, "r1", "Read", map[string]any{"file_path": filepath.Join(notes, "shelf.md")})+"\n")
+
+	clock, deadline := noteOpensClock, sessionEndScanDeadline
+	defer func() { noteOpensClock, sessionEndScanDeadline = clock, deadline }()
+	stateAtScan := ""
+	noteOpensClock = func() time.Time {
+		if stateAtScan == "" {
+			current, _ := store.Get(w.ID)
+			stateAtScan = string(current.State)
+		}
+		return fixedNow
+	}
+	sessionEndScanDeadline = func(Fixture) time.Time { return fixedNow.Add(-time.Second) }
+
+	deps := baseDeps()
+	deps.Store = store
+	deps.HomePath = homePath
+	res, err := Run(Fixture{Hook: "session-end", Harness: "claude_code", SessionID: "sess_close", WorkID: w.ID, MoveType: "outward_delta", Outcome: "completed", Summary: "done", Cwd: t.TempDir(), TranscriptPath: path}, deps, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := kinds(res.Produced); len(got) != 2 || got[0] != "receipt" || got[1] != "transition" {
+		t.Fatalf("produced = %v, want the receipt and the close even with the scan deadline passed", got)
+	}
+	if stateAtScan != "completed" {
+		t.Fatalf("the note scan ran while the work was %q; it must run after the close", stateAtScan)
+	}
+	recs := readNoteOpensLines(t, homePath)
+	if len(recs) != 1 || !recs[0].Truncated || len(recs[0].Opened) != 0 {
+		t.Fatalf("want one record marked truncated with nothing read, got %+v", recs)
 	}
 }

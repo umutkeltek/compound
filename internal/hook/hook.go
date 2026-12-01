@@ -2196,8 +2196,7 @@ func sessionEnd(name string, fx Fixture, deps Deps, now time.Time) (Result, erro
 		return Result{}, fmt.Errorf("session-end fixture needs work_id or session_id")
 	}
 	if name == "SessionEnd" {
-		_ = recordSessionNoteOpens(deps.HomePath, fx, now)
-		ForgetLessonSession(deps.HomePath, fx.SessionID, LessonSessionEnded)
+		defer finishSessionEnd(deps.HomePath, fx, now)
 	}
 	if name == "Stop" && (fx.StopHookActive || fx.StopTriageHandled) {
 		parts := []string{name, fx.SessionID, fx.TurnID, fx.WorkID, fx.Cwd, fx.Summary, fx.Outcome, fx.MoveType}

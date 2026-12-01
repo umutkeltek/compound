@@ -896,6 +896,7 @@ func runSessionEndAdapterWorker(workerPath, harnessName string, input []byte, ti
 	command := exec.Command(workerPath, "hook", "session-end", "--live", "--harness", harnessName)
 	setSessionEndAdapterProcessGroup(command)
 	command.Stdin = bytes.NewReader(input)
+	command.Env = append(os.Environ(), SessionEndWorkerTimeoutEnv+"="+timeout.String())
 	stdout := newSessionEndAdapterCapture(sessionEndAdapterMaxChildOutputBytes)
 	stderr := newSessionEndAdapterCapture(sessionEndAdapterMaxChildOutputBytes)
 	command.Stdout = stdout
