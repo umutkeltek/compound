@@ -501,6 +501,34 @@ func TestGetScriptRefusesVersionsBeforeTheFirstSupportedRelease(t *testing.T) {
 	}
 }
 
+const stubInstaller = `#!/bin/sh
+printf 'ran\n' >>"$INSTALLER_MARKER"
+mkdir -p "$HOME/.local/bin"
+printf '#!/bin/sh\n[ "$1" = init ] || exit 64\ncat "$INIT_OUTPUT"\nexit "${INIT_EXIT:-0}"\n' >"$HOME/.local/bin/compound"
+chmod +x "$HOME/.local/bin/compound"
+printf '%s\n' "- binary: $HOME/.local/bin/compound" "- home: $HOME/.compound"
+`
+
+const initWiredCodex = `Compound home: /fixture/.compound (ready)
+Claude Code: not found
+Codex: wired (/fixture/.codex/hooks.json)
+OpenCode: not found
+oh-my-pi: not found
+
+Next: start Codex in any project. Compound gives it context when the session starts
+and writes a receipt when it ends.
+Check: compound init --check   Last session: compound receipt last   Undo: compound hook uninstall --harness codex
+`
+
+const initWiredNothing = `Compound home: /fixture/.compound (ready)
+Claude Code: not found
+Codex: not found
+OpenCode: not found
+oh-my-pi: not found
+
+No supported harness found. Install Claude Code, Codex, OpenCode or oh-my-pi, open it once, then run ` + "`compound init`" + ` again.
+`
+
 func getScriptForKey(t *testing.T, fingerprint string) string {
 	t.Helper()
 	body, err := os.ReadFile(getScriptPath)
@@ -516,6 +544,122 @@ func getScriptForKey(t *testing.T, fingerprint string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func writeInitOutput(t *testing.T, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "init-output")
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func assertInstallerRanOnce(t *testing.T, run getScriptRun) {
+	t.Helper()
+	ran, err := os.ReadFile(run.marker)
+	if err != nil || string(ran) != "ran\n" {
+		t.Fatalf("installer ran %q times (%v):\n%s", ran, err, run.output)
+	}
+	if entries, err := os.ReadDir(run.tmp); err != nil || len(entries) != 0 {
+		t.Fatalf("the temporary folder was not removed: %v %v", entries, err)
+	}
+}
+
+func TestGetScriptInstallsAValidReleaseAndSummarizesWhatInitWired(t *testing.T) {
+	requireSSHKeygen(t)
+	key := newTestReleaseKey(t, "release@example.invalid")
+	script := getScriptForKey(t, key.fingerprint)
+	dir := signedGetDir(t, key, key.signers, stubInstaller)
+	for _, tc := range []struct {
+		name, init     string
+		want, unwanted []string
+	}{
+		{"codex wired", initWiredCodex,
+			[]string{"Next: open your coding agent in any project and work as usual.\n", "Remove Compound's connection:    ~/.local/bin/compound hook uninstall --harness codex\n"},
+			[]string{"claude-code", "install a supported coding agent"}},
+		{"nothing wired", initWiredNothing,
+			[]string{"Next: install a supported coding agent (Claude Code, Codex, OpenCode or oh-my-pi), open it once, then run: ~/.local/bin/compound init\n"},
+			[]string{"Remove Compound's connection", "open your coding agent in any project"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := runGetScript(t, script, getScriptStubs(t, "Linux", "x86_64"), "COMPOUND_GET_DIR="+dir, "INIT_OUTPUT="+writeInitOutput(t, tc.init))
+			if run.err != nil {
+				t.Fatalf("valid release refused: %v\n%s", run.err, run.output)
+			}
+			assertInstallerRanOnce(t, run)
+			for _, want := range append([]string{
+				"Signature and checksums are good. Installing ...\n",
+				tc.init,
+				"Compound 0.1.2 is installed.\n  program: ~/.local/bin/compound\n  data:    ~/.compound   (everything stays on this computer)\n",
+				"See what the last session did:   ~/.local/bin/compound receipt last\n",
+				"Every command:                   ~/.local/bin/compound --help\n",
+			}, tc.want...) {
+				if !strings.Contains(run.output, want) {
+					t.Errorf("output lacks %q:\n%s", want, run.output)
+				}
+			}
+			for _, unwanted := range tc.unwanted {
+				if strings.Contains(run.output[strings.Index(run.output, "Compound 0.1.2 is installed."):], unwanted) {
+					t.Errorf("summary contains %q:\n%s", unwanted, run.output)
+				}
+			}
+		})
+	}
+}
+
+func TestGetScriptSaysCompoundIsInstalledWhenInitFails(t *testing.T) {
+	requireSSHKeygen(t)
+	key := newTestReleaseKey(t, "release@example.invalid")
+	run := runGetScript(t, getScriptForKey(t, key.fingerprint), getScriptStubs(t, "Linux", "x86_64"),
+		"COMPOUND_GET_DIR="+signedGetDir(t, key, key.signers, stubInstaller),
+		"INIT_OUTPUT="+writeInitOutput(t, "error: wire hooks: fixture failure\n"), "INIT_EXIT=3")
+	if exitErr, ok := run.err.(*exec.ExitError); !ok || exitErr.ExitCode() != 1 {
+		t.Fatalf("want exit 1, got %v:\n%s", run.err, run.output)
+	}
+	assertInstallerRanOnce(t, run)
+	if !strings.Contains(run.output, "error: wire hooks: fixture failure\n\ncompound install: Compound 0.1.2 is installed, but connecting your coding agents did not finish; the reason is above.\nWhen that is fixed, run: ~/.local/bin/compound init\n") {
+		t.Fatalf("init failure message:\n%s", run.output)
+	}
+	if strings.Contains(run.output, "again to see why") || strings.Contains(run.output, "Compound 0.1.2 is installed.\n") {
+		t.Fatalf("init failure printed the old advice or the success summary:\n%s", run.output)
+	}
+}
+
+func TestGetScriptSummaryCommandsWorkWithAndWithoutTheFolderOnPath(t *testing.T) {
+	requireSSHKeygen(t)
+	key := newTestReleaseKey(t, "release@example.invalid")
+	script := getScriptForKey(t, key.fingerprint)
+	dir := signedGetDir(t, key, key.signers, stubInstaller)
+	stubs := getScriptStubs(t, "Linux", "x86_64")
+	off := runGetScript(t, script, stubs, "COMPOUND_GET_DIR="+dir, "COMPOUND_NO_INIT=1")
+	on := newGetScriptRun(t)
+	on = on.exec(t, script, stubs, "COMPOUND_GET_DIR="+dir, "COMPOUND_NO_INIT=1",
+		"PATH="+filepath.Join(on.home, ".local", "bin")+string(os.PathListSeparator)+stubs+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for _, tc := range []struct {
+		run     getScriptRun
+		program string
+	}{{off, "~/.local/bin/compound"}, {on, "compound"}} {
+		if tc.run.err != nil {
+			t.Fatalf("install failed: %v\n%s", tc.run.err, tc.run.output)
+		}
+		assertInstallerRanOnce(t, tc.run)
+		for _, want := range []string{
+			"Connect your coding agents:      " + tc.program + " init\n",
+			"See what the last session did:   " + tc.program + " receipt last\n",
+			"Every command:                   " + tc.program + " --help\n",
+		} {
+			if !strings.Contains(tc.run.output, want) {
+				t.Errorf("output lacks %q:\n%s", want, tc.run.output)
+			}
+		}
+		if strings.Contains(tc.run.output, "Remove Compound's connection") {
+			t.Errorf("summary offers to remove a connection nobody made:\n%s", tc.run.output)
+		}
+	}
+	if strings.Contains(on.output, "~/.local/bin/compound init") {
+		t.Errorf("summary names the full path although the folder is on PATH:\n%s", on.output)
+	}
 }
 
 func TestGetScriptRefusesChecksumsThatDoNotListEachFileOnce(t *testing.T) {

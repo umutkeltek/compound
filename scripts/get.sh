@@ -176,14 +176,37 @@ run_installer() {
   [ -n "$data" ] || data=${COMPOUND_HOME:-$HOME/.compound}
 }
 
+program_word() {
+  case "$(tilde "$binary")" in
+    *[!A-Za-z0-9_./~+-]*) printf "'%s'\n" "$(printf '%s' "$binary" | sed "s/'/'\\\\''/g")" ;;
+    *) tilde "$binary" ;;
+  esac
+}
+
+pick_command() {
+  case ":$PATH:" in
+    *":${binary%/*}:"*) cmd=compound ;;
+    *) cmd=$(program_word) ;;
+  esac
+}
+
 run_init() {
+  wired=
   if [ "${COMPOUND_NO_INIT:-}" = 1 ]; then
     return 0
   fi
   out ""
-  if ! "$binary" init </dev/null; then
+  {
+    init_status=0
+    "$binary" init </dev/null || init_status=$?
+    printf '%s\n' "$init_status" >"$work/init.status"
+  } | tee "$work/init.log"
+  wired=$(sed -n 's/^.*Undo: compound hook uninstall --harness \([A-Za-z0-9_.-]*\).*$/\1/p' "$work/init.log" | tail -n 1)
+  if [ "$(cat "$work/init.status" 2>/dev/null || :)" != 0 ]; then
+    rm -rf "$work"
     out "" >&2
-    out "compound install: Compound is installed, but \`compound init\` did not finish. Run \`compound init\` again to see why." >&2
+    out "compound install: Compound $version is installed, but connecting your coding agents did not finish; the reason is above." >&2
+    out "When that is fixed, run: $cmd init" >&2
     exit 1
   fi
 }
@@ -199,17 +222,21 @@ print_summary() {
   out "  data:    $(tilde "$data")   (everything stays on this computer)"
   out ""
   if [ "${COMPOUND_NO_INIT:-}" = 1 ]; then
-    next_step "Connect your coding agents:" "compound init"
-  else
+    next_step "Connect your coding agents:" "$cmd init"
+  elif [ -n "$wired" ]; then
     out "Next: open your coding agent in any project and work as usual."
-  fi
-  next_step "See what the last session did:" "compound receipt last"
-  if [ "$version" = 0.1.2 ]; then
-    next_step "Every command:" "compound --help"
   else
-    next_step "Short help:" "compound help"
+    out "Next: install a supported coding agent (Claude Code, Codex, OpenCode or oh-my-pi), open it once, then run: $cmd init"
   fi
-  next_step "Remove Compound's connection:" "compound hook uninstall --harness claude-code"
+  next_step "See what the last session did:" "$cmd receipt last"
+  if [ "$version" = 0.1.2 ]; then
+    next_step "Every command:" "$cmd --help"
+  else
+    next_step "Short help:" "$cmd help"
+  fi
+  if [ -n "$wired" ]; then
+    next_step "Remove Compound's connection:" "$cmd hook uninstall --harness $wired"
+  fi
 }
 
 main() {
@@ -239,8 +266,9 @@ main() {
   check_release_files
   out "Signature and checksums are good. Installing ..."
   run_installer
-  rm -rf "$work"
+  pick_command
   run_init
+  rm -rf "$work"
   print_summary
 }
 
