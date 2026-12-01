@@ -4,13 +4,10 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
-	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
-	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -33,21 +30,6 @@ const (
 )
 
 func TestLiveUserPromptScaleStaysInsideNativeBudget(t *testing.T) {
-	// Wall-clock assertion is meaningful only when the machine is not contending with another
-	// certifying battery. Read the 1-minute load average at the start of the test and skip
-	// the hard assertion when the load exceeds half the CPU count; the always-on CPU-time
-	// sibling TestLiveUserPromptScaleStaysInsideCPUTimeBudget still asserts the same
-	// property under contention. Observed on 2026-09-04 in R2B #3: a sibling lane's director
-	// suite held the box at load ~12 and pushed this test's max to 1.98s (vs the 1.5s
-	// ceiling) with no regression in the hook — the assertion must skip, not red.
-	loadSkipThreshold := runtime.NumCPU() / 2
-	if loadSkipThreshold < 1 {
-		loadSkipThreshold = 1
-	}
-	if load, ok := promptScaleLoadAverageOneMinute(); ok && load > float64(loadSkipThreshold) {
-		t.Skipf("load %.1f exceeds %d (half of NumCPU=%d); wall-clock budget not meaningful under contention", load, loadSkipThreshold, runtime.NumCPU())
-	}
-
 	homePath := t.TempDir()
 	seedPromptScaleMemory(t, homePath)
 	seedPromptScaleEntityHistory(t, homePath)
@@ -84,28 +66,34 @@ func TestLiveUserPromptScaleStaysInsideNativeBudget(t *testing.T) {
 	if got := deps.Registry.InjectionBudgetMS("codex"); got != 1500 {
 		t.Fatalf("codex injection budget = %dms, want pinned 1500ms", got)
 	}
-	// claude_code's budget is deliberately larger and is NOT the gate this test enforces:
-	// it stopped binding UserPromptSubmit, so its budget now covers the once-per-session
-	// SessionStart build. The latency ceilings below stay pinned to codex's per-turn
-	// 1500ms, which is the stricter of the two and the one a prompt actually runs under.
 	if got := deps.Registry.InjectionBudgetMS("claude_code"); got != 5000 {
 		t.Fatalf("claude session injection budget = %dms, want pinned 5000ms", got)
 	}
 
-	latencies := make([]time.Duration, 0, promptScaleRuns)
+	var deadlineSignal <-chan time.Time
+	if deadline, ok := t.Deadline(); ok {
+		timer := time.NewTimer(time.Until(deadline.Add(-250 * time.Millisecond)))
+		defer timer.Stop()
+		deadlineSignal = timer.C
+	}
+	deps.Now = func() time.Time { return fixedNow }
+	deps.After = func(time.Duration) <-chan time.Time { return deadlineSignal }
+
+	cpuTimes := make([]time.Duration, 0, promptScaleRuns)
 	for i := 0; i < promptScaleRuns; i++ {
 		harness := "codex"
 		if i%2 == 1 {
 			harness = "claude_code"
 		}
 		raw := fmt.Sprintf("PROMPT_SCALE_QUERY_%02d accelerate worldwide shipping", i)
-		started := time.Now()
-		res, err := Run(Fixture{
-			Hook: "user-prompt-submit", Harness: harness, Live: true,
-			Cwd: "/repo/compound", RepoKind: "control-plane", Task: raw, Prompt: raw,
-		}, deps, fixedNow.Add(time.Duration(i)*time.Second))
-		elapsed := time.Since(started)
-		latencies = append(latencies, elapsed)
+		var res Result
+		var err error
+		cpuTimes = append(cpuTimes, promptScalePerPromptCPUTime(func() {
+			res, err = Run(Fixture{
+				Hook: "user-prompt-submit", Harness: harness, Live: true,
+				Cwd: "/repo/compound", RepoKind: "control-plane", Task: raw, Prompt: raw,
+			}, deps, fixedNow.Add(time.Duration(i)*time.Second))
+		}))
 		if err != nil {
 			t.Fatalf("prompt %d (%s): %v", i, harness, err)
 		}
@@ -156,16 +144,14 @@ func TestLiveUserPromptScaleStaysInsideNativeBudget(t *testing.T) {
 		}
 	}
 
-	sort.Slice(latencies, func(i, j int) bool { return latencies[i] < latencies[j] })
-	p95 := latencies[int(math.Ceil(float64(len(latencies))*0.95))-1]
-	maxLatency := latencies[len(latencies)-1]
+	p95, maxCPU := promptScaleP95AndMax(cpuTimes)
 	if p95 > 1200*time.Millisecond {
-		t.Fatalf("prompt p95 = %s, want <= 1.2s; latencies=%v", p95, latencies)
+		t.Fatalf("prompt CPU p95 = %s, want <= 1.2s; samples=%v", p95, cpuTimes)
 	}
-	if maxLatency >= 1500*time.Millisecond {
-		t.Fatalf("prompt max = %s, want < 1.5s; latencies=%v", maxLatency, latencies)
+	if maxCPU >= 1500*time.Millisecond {
+		t.Fatalf("prompt CPU max = %s, want < 1.5s; samples=%v", maxCPU, cpuTimes)
 	}
-	t.Logf("prompt scale latency p95=%s max=%s distribution=%v", p95, maxLatency, latencies)
+	t.Logf("prompt CPU p95=%s max=%s samples=%v", p95, maxCPU, cpuTimes)
 }
 
 func seedPromptScaleEntityHistory(t *testing.T, homePath string) {

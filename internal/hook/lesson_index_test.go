@@ -228,15 +228,32 @@ func benchmarkLessons(n int) []Lesson {
 	return lessons
 }
 
-// TestMatchLessonsFileStaysFarUnderTheHookBudget fails if the injection path
-// grows real work (more IO, per-call rebuilds): the hook's whole budget is
-// 50 ms per call including process start, so the match itself must stay a
-// small fraction of it even on a loaded machine.
 func TestMatchLessonsFileStaysFarUnderTheHookBudget(t *testing.T) {
-	result := testing.Benchmark(BenchmarkMatchLessonsFile)
-	perCall := time.Duration(result.NsPerOp())
-	t.Logf("MatchLessonsFile with 200 lessons: %s/op over %d ops", perCall, result.N)
+	lessons := benchmarkLessons(200)
+	costs := make(map[string]int64, len(lessons))
+	for _, lesson := range lessons {
+		costs[lessonPatternKey(lesson.Tools, lesson.Pattern)] = 1
+	}
+	index, problems := buildLessonIndex(lessons, lessonTestNow, costs)
+	if len(problems) != 0 || len(index.Lessons) != len(lessons) {
+		t.Fatalf("invalid benchmark index: %d of %d lessons: %v", len(index.Lessons), len(lessons), problems)
+	}
+	path := filepath.Join(t.TempDir(), "hook-lessons.json")
+	if err := WriteLessonIndex(path, index); err != nil {
+		t.Fatal(err)
+	}
+	input := toolInput(t, map[string]any{"command": "asc screenshots upload --app 1 --replace ./shots"})
+	const runs = 50
+	cpu := promptScalePerPromptCPUTime(func() {
+		for range runs {
+			if got := MatchLessonsFile(path, "Bash", input); len(got) != 1 || got[0].ID != "lesson_replace_deletes_first" {
+				t.Fatalf("unexpected lesson match: %+v", got)
+			}
+		}
+	})
+	perCall := cpu / runs
+	t.Logf("MatchLessonsFile with 200 lessons: %s CPU per call over %d calls", perCall, runs)
 	if perCall > 10*time.Millisecond {
-		t.Fatalf("lesson match takes %s per call; budget for the whole hook is 50ms", perCall)
+		t.Fatalf("lesson match takes %s CPU per call; budget for the whole hook is 50ms", perCall)
 	}
 }

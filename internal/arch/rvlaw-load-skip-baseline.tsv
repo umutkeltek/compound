@@ -1,2 +1,1 @@
-internal/hook/prompt_context_scale_test.go	1
 internal/hook/prompt_scale_cpu_budget_test.go	1
