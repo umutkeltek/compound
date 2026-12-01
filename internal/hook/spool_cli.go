@@ -31,15 +31,26 @@ func RunSpoolCommand(harnessName, hookName string, stdin io.Reader, stdout, stde
 		fmt.Fprintln(stderr, "hook spool: read stdin:", err)
 	}
 	homePath, homeErr := home.Resolve("")
+	writeErr := homeErr
+	if homeErr == nil {
+		// Same rule as every other home writer: never append to a home
+		// this binary cannot mutate (missing or newer manifest). The
+		// manifest is about 100 bytes; the check costs about 2 ms.
+		writeErr = home.RequireMutationCompatible(homePath)
+	}
 	lessonContext := ""
 	if len(data) > 0 {
 		in := DecodeSpoolInput(data)
-		var lessonIDs []string
+		var lessonIDs, suppressedIDs []string
 		indexState := ""
 		if in.Err == nil && homeErr == nil {
 			indexPath := LessonIndexPath(homePath)
 			tool := NormalizeNativeTool(harnessName, in.ToolName)
-			matches, state, running := MatchLessonsFileWithin(indexPath, tool, in.ToolInput, spoolMatchDeadline())
+			ranked, state, running := matchLessonsFileWithin(indexPath, tool, in.ToolInput, spoolMatchDeadline(), -1)
+			matches := capLessonMatches(ranked)
+			if writeErr == nil {
+				matches, suppressedIDs = ServeLessonsOncePerSession(homePath, in.SessionID, ranked, now, os.Getenv)
+			}
 			for _, match := range matches {
 				lessonIDs = append(lessonIDs, match.ID)
 			}
@@ -55,20 +66,15 @@ func RunSpoolCommand(harnessName, hookName string, stdin io.Reader, stdout, stde
 				fmt.Fprintf(stderr, "hook spool: lesson index %s at %s; serving no lessons (repair: %s)\n", state, indexPath, LessonIndexRepairCommand)
 			}
 		}
-		if homeErr == nil {
-			// Same rule as every other home writer: never append to a home
-			// this binary cannot mutate (missing or newer manifest). The
-			// manifest is about 100 bytes; the check costs about 2 ms.
-			homeErr = home.RequireMutationCompatible(homePath)
-		}
-		if homeErr == nil {
+		if writeErr == nil {
 			line := NewSpoolLine(hookName, harnessName, in, now, lessonIDs)
 			line.LessonIndex = indexState
+			line.Suppressed = suppressedIDs
 			if err := AppendSpoolLine(homePath, line, now); err != nil {
 				fmt.Fprintln(stderr, "hook spool: not recorded:", err)
 			}
 		} else {
-			fmt.Fprintln(stderr, "hook spool: home unavailable; not recorded:", homeErr)
+			fmt.Fprintln(stderr, "hook spool: home unavailable; not recorded:", writeErr)
 		}
 	}
 	encoded, err := json.Marshal(respond(lessonContext))

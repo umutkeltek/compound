@@ -1,0 +1,165 @@
+package hook
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+const (
+	LessonRepeatAfter   = 6 * time.Hour
+	LessonEveryCallEnv  = "COMPOUND_HOOK_LESSON_EVERY_CALL"
+	lessonSessionSchema = "compound.lesson_session.v0.1"
+	lessonSessionDir    = "observed/lesson-sessions"
+)
+
+var lessonSessionLockWait = 25 * time.Millisecond
+
+var errLessonSessionLockBusy = errors.New("lesson session state is locked")
+
+type lessonServedRecord struct {
+	At         string `json:"at"`
+	TextSHA256 string `json:"text_sha256"`
+}
+
+type lessonSessionState struct {
+	Schema     string                        `json:"schema"`
+	SessionKey string                        `json:"session_key"`
+	Served     map[string]lessonServedRecord `json:"served"`
+	UpdatedAt  string                        `json:"updated_at"`
+}
+
+func lessonEveryCall(getenv func(string) string) bool {
+	if getenv == nil {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(getenv(LessonEveryCallEnv))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
+
+func capLessonMatches(matches []LessonMatch) []LessonMatch {
+	if len(matches) > LessonMaxInjected {
+		return matches[:LessonMaxInjected]
+	}
+	return matches
+}
+
+func lessonServedText(match LessonMatch) string {
+	return hashStr(LessonContext([]LessonMatch{match}))
+}
+
+func ServeLessonsOncePerSession(homePath, sessionID string, matches []LessonMatch, now time.Time, getenv func(string) string) ([]LessonMatch, []string) {
+	if len(matches) == 0 {
+		return nil, nil
+	}
+	everyCall := capLessonMatches(matches)
+	sessionID = strings.TrimSpace(sessionID)
+	if strings.TrimSpace(homePath) == "" || sessionID == "" || lessonEveryCall(getenv) {
+		return everyCall, nil
+	}
+	dir := filepath.Join(homePath, filepath.FromSlash(lessonSessionDir))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return everyCall, nil
+	}
+	key := hashStr(sessionID)
+	unlock, err := lockLessonSession(filepath.Join(dir, key+".lock"))
+	if err != nil {
+		return everyCall, nil
+	}
+	defer unlock()
+	statePath := filepath.Join(dir, key+".json")
+	prior, ok := readLessonSessionState(statePath, key)
+	if !ok {
+		return everyCall, nil
+	}
+	served, suppressed, next := decideSessionLessons(prior, matches, now)
+	next.UpdatedAt = now.UTC().Format(time.RFC3339Nano)
+	if writeLessonSessionState(statePath, next) != nil {
+		return everyCall, nil
+	}
+	return served, suppressed
+}
+
+func decideSessionLessons(prior lessonSessionState, matches []LessonMatch, now time.Time) ([]LessonMatch, []string, lessonSessionState) {
+	next := lessonSessionState{Schema: lessonSessionSchema, SessionKey: prior.SessionKey, Served: map[string]lessonServedRecord{}}
+	for id, rec := range prior.Served {
+		if at, err := time.Parse(time.RFC3339Nano, rec.At); err == nil && now.Sub(at) < LessonRepeatAfter {
+			next.Served[id] = rec
+		}
+	}
+	var served []LessonMatch
+	var suppressed []string
+	for _, match := range matches {
+		if len(served) >= LessonMaxInjected {
+			break
+		}
+		text := lessonServedText(match)
+		if rec, seen := next.Served[match.ID]; seen && rec.TextSHA256 == text {
+			suppressed = append(suppressed, match.ID)
+			continue
+		}
+		served = append(served, match)
+		next.Served[match.ID] = lessonServedRecord{At: now.UTC().Format(time.RFC3339Nano), TextSHA256: text}
+	}
+	return served, suppressed, next
+}
+
+func lockLessonSession(path string) (func(), error) {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	deadline := time.Now().Add(lessonSessionLockWait)
+	for {
+		if lockSpoolFile(file, false) == nil {
+			return func() {
+				unlockSpoolFile(file)
+				_ = file.Close()
+			}, nil
+		}
+		if time.Now().After(deadline) {
+			_ = file.Close()
+			return nil, errLessonSessionLockBusy
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func readLessonSessionState(path, key string) (lessonSessionState, bool) {
+	fresh := lessonSessionState{Schema: lessonSessionSchema, SessionKey: key, Served: map[string]lessonServedRecord{}}
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return fresh, true
+	}
+	if err != nil {
+		return lessonSessionState{}, false
+	}
+	var st lessonSessionState
+	if json.Unmarshal(data, &st) != nil || st.Schema != lessonSessionSchema || st.SessionKey != key || st.Served == nil {
+		_ = os.Remove(path)
+		return lessonSessionState{}, false
+	}
+	return st, true
+}
+
+func writeLessonSessionState(path string, st lessonSessionState) error {
+	data, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}

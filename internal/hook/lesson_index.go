@@ -236,6 +236,10 @@ func MatchLessonsFileWithState(indexPath, tool string, toolInput json.RawMessage
 // regexps cannot be cancelled, so that match keeps running in its goroutine;
 // the spooled hook exits right after answering.
 func MatchLessonsFileWithin(indexPath, tool string, toolInput json.RawMessage, deadline <-chan time.Time) ([]LessonMatch, string, string) {
+	return matchLessonsFileWithin(indexPath, tool, toolInput, deadline, LessonMaxInjected)
+}
+
+func matchLessonsFileWithin(indexPath, tool string, toolInput json.RawMessage, deadline <-chan time.Time, limit int) ([]LessonMatch, string, string) {
 	data, state := readLessonIndexBytes(indexPath)
 	if state != "" {
 		return nil, state, ""
@@ -255,7 +259,7 @@ func MatchLessonsFileWithin(indexPath, tool string, toolInput json.RawMessage, d
 	if deadline == nil {
 		evaluateLessons(lessons, order, tool, subject, checked, progress)
 		found, _ := progress.snapshot()
-		return selectMatches(lessons, found), "", ""
+		return selectMatches(lessons, found, limit), "", ""
 	}
 	done := make(chan struct{})
 	go func() {
@@ -265,14 +269,14 @@ func MatchLessonsFileWithin(indexPath, tool string, toolInput json.RawMessage, d
 	select {
 	case <-done:
 		found, _ := progress.snapshot()
-		return selectMatches(lessons, found), "", ""
+		return selectMatches(lessons, found, limit), "", ""
 	case <-deadline:
 		found, running := progress.snapshot()
 		id := ""
 		if running >= 0 {
 			id = lessons[running].ID
 		}
-		return selectMatches(lessons, found), LessonMatchTimeout, id
+		return selectMatches(lessons, found, limit), LessonMatchTimeout, id
 	}
 }
 
@@ -340,11 +344,11 @@ func evaluateLessons(lessons []Lesson, order []int, tool, subject string, checke
 }
 
 // selectMatches serves the best-ranked matches: the lowest index positions.
-func selectMatches(lessons []Lesson, found []int) []LessonMatch {
+func selectMatches(lessons []Lesson, found []int, limit int) []LessonMatch {
 	sort.Ints(found)
 	var matches []LessonMatch
 	for _, i := range found {
-		if len(matches) >= LessonMaxInjected {
+		if limit >= 0 && len(matches) >= limit {
 			break
 		}
 		lesson := lessons[i]
@@ -387,7 +391,7 @@ func MatchLessons(lessons []Lesson, tool, subject string) []LessonMatch {
 	progress := &matchProgress{running: -1}
 	evaluateLessons(lessons, lessonEvalOrder(lessons, false), tool, subject, false, progress)
 	found, _ := progress.snapshot()
-	return selectMatches(lessons, found)
+	return selectMatches(lessons, found, LessonMaxInjected)
 }
 
 // LessonContext renders matched lessons as the additionalContext text.

@@ -66,6 +66,7 @@ type SpoolLine struct {
 	SessionID     string                     `json:"session_id,omitempty"`
 	ToolName      string                     `json:"tool_name,omitempty"`
 	Lessons       []string                   `json:"lessons,omitempty"`
+	Suppressed    []string                   `json:"lessons_suppressed,omitempty"`
 	Input         json.RawMessage            `json:"input,omitempty"`
 	InputError    string                     `json:"input_error,omitempty"`
 	InputSHA256   string                     `json:"input_sha256,omitempty"`
