@@ -1048,7 +1048,13 @@ func checkDocLeak(repoRoot string, strict bool) []Finding {
 			}
 			inDocRoot := relUnderAnyPrefix(rel, docLeakScanRootPrefixes)
 			inSourceRoot := sourcePresent && relUnderAnyPrefix(rel, sourceLeakScanRootPrefixes)
+			inPublicBundle := relUnderAnyPrefix(rel, publicBundleLeakScanPrefixes)
 			for i, line := range strings.Split(text, "\n") {
+				if inPublicBundle {
+					for _, leak := range findPublicBundleLeaks(line) {
+						f = append(f, Finding{"doc-leak", Fail, rel + ":" + itoa(i+1) + " public bundle refuses " + leak.kind + " " + strconv(leak.match)})
+					}
+				}
 				// GENERIC identity-shape pass: the full tracked universe, no root scoping.
 				if m := findGenericLeak(line); m != "" {
 					f = append(f, Finding{"doc-leak", Fail, rel + ":" + itoa(i+1) + " leaks " + strconv(m)})
@@ -1087,6 +1093,7 @@ func checkDocLeak(repoRoot string, strict bool) []Finding {
 		if sourcePresent {
 			msg += "; configured source surfaces clean"
 		}
+		msg += "; public skill bundles clean for money, e-mail, IP, host, home-path and phone shapes"
 		f = append(f, Finding{"doc-leak", Info, msg})
 	}
 	return f
