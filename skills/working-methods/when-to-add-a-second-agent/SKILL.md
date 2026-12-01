@@ -6,77 +6,107 @@ license: Apache-2.0
 
 # When to add a second agent
 
-More agents feel faster, but each one adds setup, coordination and review. Start with
-the smallest team that can deliver an accepted result. Add a second agent only when you
-can name what it buys.
+Extra agents feel faster, but each one costs setup, coordination and review. Begin with
+the fewest agents that can deliver a result someone accepts, and add one only when you
+can say what it will buy.
 
-## Six lines before any job of size
+## Which jobs need this
 
-Write these before starting. They take five minutes and decide the team size.
+Use this page for a job that passes any one of these tests: it will take more than an
+hour; it touches more than one file, system or person; or a mistake in it would reach a
+customer or the public. Smaller jobs: just do them.
+
+## Six lines to write first
+
+Write these before starting. Five minutes of answers settle how many agents to use.
 
 ```text
-Outcome and user     What can someone do when this is finished?
-Plausible wrong      What result could look finished and still hurt that person?
-Acceptance check     Which check fails on that wrong result? What output proves success?
-Owner and scope      Who owns which files or inputs? Which actions are allowed?
-Help trigger         What visible failure, or independent piece, earns a second agent?
-Return               The result, the check's output, what is left, who takes it next.
+Who gains           When this is finished, who can do what they cannot do today?
+Boundaries          Which files, inputs and actions belong to whom? What is off limits?
+Looks right, isn't  Which result would pass a quick glance and still let that person down?
+Done means          Which check, run at the end, proves it finished, and fails on that result?
+Handed back         What comes back at the end, and who takes over from there?
+Second agent if     Which visible failure, or which separate piece of work, justifies a helper?
 ```
 
-One person or agent owns the final result and the conversation with the user. Every
-helper returns its work and its evidence to that owner.
+Exactly one owner, a person or one agent, keeps the final result and talks to whoever
+asked for the work. Helpers send their work and their proof to that owner, never around.
 
-## Choose the arrangement
+## Pick the arrangement
 
-| What you know before starting | How to run it |
+| Before starting, you know that... | Run it as |
 |---|---|
-| One owner can do and check the work, or each step depends on the last. | **One agent.** Let it fix what its own check finds. |
-| A first pass is cheap, and a specialist could fix one known kind of failure. | **One agent, then a specialist on failure.** Send only the failing input, the expected result and the evidence. Re-run the same check. |
-| Two parts can be made and checked separately. | **Two agents, separate scopes.** Each gets its own files and a named result. One owner joins them and runs the joint check. Split only if parallel time plus setup and joining beats doing it in order. |
-| An independent review or sign-off is required. | **Book the reviewer before starting**, and count its time in the plan. |
+| The work is one chain (each step needs the last), or one owner can make and check all of it. | **One agent**, which fixes whatever its own check finds. |
+| A cheap first try usually works, and one known kind of failure needs a specialist. | **One agent first; a specialist only for that failure.** Give the specialist just the failing input, the expected result and the evidence, then run the same check again. |
+| The job splits into parts that can be made and checked apart. | **Two agents, each with its own part.** Each owns its files and returns a named result; the owner joins them and checks the whole. Worth it only when working side by side, plus setup and joining, beats working one after the other. |
+| Someone else must review or approve. | **Book that reviewer at the start**, and plan for their time. |
 
-## What a brief for a helper must contain
+## What a helper's brief must hold
 
-A helper knows only what the brief says. These items prevent the most common failures:
+A helper knows only what its brief says. These items prevent the usual failures:
 
-- **The goal and who will use the result.**
-- **What already exists.** Search first, by every name the thing might have: "what
-  already does this job, under any name?" Put what you find in the brief as "this
-  exists; build on it". Helpers that are not told rebuild what is already there.
-- **The scope, and a stop rule with its edge.** Not "stop if you must change shared
-  files" (read as widely as possible, it stops the whole job), but "do not change shared
-  files; if one step needs that, write the exact change for that step and finish the
-  others".
-- **The bar, as a count or a check's answer, decided before the first review.** A reviewer
-  always finds something, so "until the reviewer is satisfied" never ends. Cap review
-  rounds (see [maker-critic-check](../maker-critic-check/SKILL.md)).
-- **What to hand back:** the result, the check output, what is left, and a short handoff
-  note so a stopped helper can be restarted in minutes.
-- **No knots.** For anything that waits on a condition, ask: can this condition come true
-  without this helper's own work? If not, the helper will wait forever.
+- **The goal, and who will use the result.**
+- **What is already there.** Before writing the brief, search under every name the thing
+  could have, and put what you find in the brief as "build on this". Helpers who are not
+  told will rebuild it.
+- **Limits that say what to do at the edge.** A limit such as "stop if you must change
+  shared files" gets read as broadly as possible and halts everything. Write instead:
+  "do not change shared files; when one step would need that, describe that one change
+  exactly and finish the rest."
+- **The bar, set before any review**, as a number or a check result. Reviews always find
+  one more thing, so "until the reviewer is happy" never ends. Limit the rounds (see
+  [maker-critic-check](../maker-critic-check/SKILL.md)).
+- **What comes back:** the result, the check's output, what is unfinished, and a short
+  handoff file that lets someone restart a stopped helper within minutes.
 
-## Mind the machine
+## The owner's check: can every wait end?
 
-Each helper uses memory, processor time and rate limits. Start helpers in small waves (a
-few at a time), check that the computer has room before each start, and let heavy jobs
-finish between waves. Two helpers that call the same online service share its limits.
+Before starting helpers, the owner looks at each thing a helper will wait for ("start
+when the page is live", "go on after the review") and asks: does it depend on something
+that very helper is supposed to do? If it does, the helper will wait forever; change the
+order of the steps before anyone starts.
 
-## Check that the extra agent paid off
+## With a single chat assistant
 
-Compare arrangements on the same kind of job, with the same inputs. Count, per job:
-accepted results, time to acceptance, your own minutes, cost, and rework. Count failed
-and timed-out attempts too. Keep the current arrangement when the comparison is unclear.
-Often the cheaper fix for slow work is a better check, a smaller input or a clearer
-handoff, not another agent.
+All of this works with one chat app. The second agent is simply a second chat: open a
+new conversation, paste in the brief, then copy its answer back into the first chat,
+which stays the owner. A new chat has not seen the first one, which makes it a fair
+reviewer; it also knows only what you paste.
+
+Example (made up): Ana drafts a grant application with one assistant. In a new chat she
+pastes the draft and the funder's checklist and asks: "Which checklist items does this
+draft miss?" She copies the answer into her first chat and asks it to fix those items.
+
+## Spare the computer
+
+Each helper takes memory, processor time and a share of any online service's usage
+limits. Start helpers a few at a time, check that the machine has room before each
+start, and let heavy jobs finish between waves. Helpers that use the same online service
+share its limits.
+
+## Did the helper pay off?
+
+Run both arrangements on the same kind of job, with the same inputs, and fill in:
+
+| Per job | One agent | With a helper |
+|---|---|---|
+| Results accepted | | |
+| Time until accepted | | |
+| Your own minutes | | |
+| Cost | | |
+| Rework, failed and timed-out tries | | |
+
+Keep the current arrangement when the numbers do not clearly favour the change. A sharper
+check, a smaller input or a better handoff note often helps more than another agent.
 
 ## Example (made up)
 
-A two-person software team adds export to their invoicing tool. The owner writes:
+A two-person software team adds export to its invoicing tool. The owner writes:
 
-- Outcome: a user downloads this month's invoices as a spreadsheet and as PDF files.
-- Plausible wrong: totals in the spreadsheet differ from the PDFs by rounding.
-- Acceptance check: a test exports the same ten invoices both ways and compares every total.
-- Scope: helper A owns the spreadsheet export, helper B the PDF export; the owner owns the
-  shared invoice model and the joint test.
-- Help trigger: the two exports are independent, so two helpers save time.
-- Return: each helper returns its code, its own test output, and open questions.
+- Who gains: a user downloads this month's invoices as a spreadsheet and as PDF files.
+- Boundaries: helper A owns the spreadsheet export, helper B the PDF export; the owner
+  owns the shared invoice model and the joint test.
+- Looks right, isn't: spreadsheet totals that differ from the PDFs by rounding.
+- Done means: a test exports the same ten invoices both ways and compares every total.
+- Handed back: each helper returns its code, its own test output and open questions.
+- Second agent if: the two exports do not depend on each other, so two helpers save time.

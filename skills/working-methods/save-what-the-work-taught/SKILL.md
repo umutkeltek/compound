@@ -1,91 +1,110 @@
 ---
 name: save-what-the-work-taught
-description: "Use when a job ends and it taught something another agent or a later session could use: a result, a failed try, a working method, a guess you had to make, or a decision taken on someone's behalf. Also use at the start of a job, to read what earlier work already learned."
+description: "Use when a job ends and it taught something another agent or a later session could use: a result, a failed try, a working method, a guess you had to make, or a decision taken on someone's behalf. Also use before a job begins, to read what earlier work already learned."
 license: Apache-2.0
 ---
 
-# Save what the work taught
+# Notes that outlive the session
 
-What one session learns is lost when the session ends, unless it is written where the
-next session will see it. A long report rarely gets read. A short note, saved where the
-next related job looks first, does. This takes about two minutes per job.
+A session forgets everything when it ends, unless something is written where the next
+session will look. Long reports are rarely read twice; a short note in the right place
+is. Writing one takes about two minutes per job.
 
-## At the start of a job
+## Where notes live
 
-Look for notes from earlier related work before you plan: the notes folder, the project
-log, or your tool's memory search. Each note names its source; open the source before
-you rely on it. A note is a lead, not a fact.
+By default an agent keeps notes in a folder named `notes` inside the project folder,
+unless the person's rules file names another place. If that folder does not exist yet,
+the agent creates it, writes the first note there, and mentions the new folder in its
+report. A shared sheet or Compound works too (see "Storage options").
 
-## At the end: one note per thing learned
+## Before a job
 
-Usually one to four notes. Each note answers these questions:
+Read the notes left by earlier, related work before you plan. Treat each one as a lead,
+not a fact: it says where it came from, and you check that place before acting on it.
 
-1. **What happened?** One statement. Say what happened, not what you did: "Friday
-   deliveries arrived on Monday in three of the last four weeks", not "I checked the
-   deliveries".
-2. **What kind of note is it?** One of the kinds below.
-3. **How sure are you?** `measured` (counted from a real record), `observed` (seen at the
-   source), `inferred` (your conclusion), or `unknown`.
-4. **Where did it come from?** A file and line, or a link and the day you read it.
-5. **When would it be wrong?** For a guess or a rule: the result that would show it wrong.
-6. **Who should see it next?** Tags that the next related job will search for: the
-   project, the customer group, the topic.
+## After a job: one note for each thing learned
 
-| Kind | Use it for |
+One to four notes is usual. Each answers six questions:
+
+1. **What is now known?** One statement about the world, not about your activity:
+   "Friday deliveries arrived on Monday in three of the last four weeks", not "I looked
+   at the deliveries".
+2. **Which kind?** See the table below.
+3. **How certain?** `measured` (counted in a real record), `observed` (seen directly at
+   the source), `inferred` (your own conclusion or estimate), or `unknown`.
+4. **Based on what?** A file and line, or a link with the date you read it.
+5. **Which result would disprove it?** Required for an assumption or a method.
+6. **Who needs it next?** Tags the next related job will look for: the project, the
+   customer group, the topic.
+
+| Kind | For |
 |---|---|
-| result | the outcome of a try, with numbers if there are any |
-| observation | something seen at its source, or a conclusion of yours (mark it `inferred`) |
-| assumption | something you had to assume; always add "wrong if ..." |
-| method | a checked rule: "When <situation>: <move>". Only after it held in real use more than once |
-| decision | a choice made for one project or campaign, with its scope |
+| result | how a try turned out, with its numbers |
+| observation | something seen at its source; never your own conclusion |
+| assumption | something you assumed or concluded: certainty `inferred`, plus "wrong if ..." |
+| method | a tested rule, "When <situation>: <move>", only after it held in real use more than once |
+| decision | a choice made for one project, naming the project it applies to |
 
 ## Rules for notes
 
 - **One statement per note.** Two findings make two notes.
-- **Never raise the certainty.** An estimate stays `inferred`. Unknown stays `unknown`. A
-  missing date stays empty.
-- **A failed try is the most useful note there is.** Save it with the reason, as plainly
-  as a success.
-- **Quote people exactly or not at all.** A person's words go in a note only as an exact
-  quote with the place they said it. A summary of what someone "wants" is your
-  assumption; label it so.
-- **A person is not a note.** Names, addresses and contact details stay in their own
-  file. A note may say that a list exists, how long it is, and where it is.
-- **Correct, do not erase.** When a note turns out wrong, write a new note that replaces
-  it and says why. Keep the old one in the history.
-- **Do not repeat what is already written** as a rule or a task elsewhere.
+- **Certainty only goes down.** An estimate is `inferred`; what nobody knows is `unknown`;
+  a date nobody recorded stays blank.
+- **Write down what failed, too.** A try that did not work, with its reason, often helps
+  the next person more than a success does. Give it the same care.
+- **Exact words or none.** A person's words enter a note only as an exact quote, with
+  where they said it. A summary of what someone "wants" is an assumption; mark it so.
+- **No personal data in notes.** Names, addresses and contact details stay in their own
+  file; a note may say that such a list exists, how long it is and where it sits.
+- **Replace, do not delete.** A note that proves wrong gets a newer note that replaces it
+  and says why; the old one stays in the history.
+- **Skip what is already written down** as a rule or a task somewhere else.
 
-## Decided on someone's behalf
+## Decisions taken for someone else
 
-When you decide something that the person would normally decide (because they were away,
-or the rules allowed it), save one note with three parts, in this order:
+When you decide something the person would normally decide (they were away, or their
+rules allowed it), save one note with three labelled parts:
 
-1. **What was done.**
-2. **Why.**
-3. **Undo:** how to reverse it, or "cannot be undone".
+- **Decision:** what you did.
+- **How to reverse it:** the steps, or "cannot be reversed".
+- **Reason:** why you did it.
 
-The person reads these when they come back, least certain first. A missing "Undo" part
-moves the note to the top.
+When they are back, the person reads these notes starting with the least certain. Notes
+that cannot be reversed, or that say nothing about reversing, go to the top of the pile.
 
-## Where to keep notes
+## Storage options
 
-- **A plain folder:** one small text file per note, with the questions above as headings.
-  A name like `2030-03-14-friday-deliveries-late.md` keeps them sorted.
-- **A shared document:** one row per note, one column per question.
-- **With Compound:** `compound finding record --topic "<short name>" --body "<the note>"
-  --kind <kind> --certainty <how sure> --source "<file:line or link>"`, plus
-  `--wrong-if "<result>"` for an assumption or method and `--facet <tag>=<value>` for
-  tags. The note then appears in the brief of the next related task.
-  `compound finding --help` lists the other options.
+- **Plain folder:** one short text file per note, the six questions as headings, named
+  like `2030-03-14-friday-deliveries-late.md` so the files sort by date.
+- **Shared sheet:** one row per note, one column per question.
+- **Compound:** the simplest correct line records an observation:
 
-## Example (made up)
+  ```bash
+  compound finding record --kind observation --certainty observed \
+    --topic "friday deliveries late" --body "<the note>" --source "<file:line or link>"
+  ```
 
-A small office's assistant sent invoice reminders three days before the due date, instead
-of on the due date, for one month. It saves:
+  The other kinds need a little more:
 
-- result, measured: "With early reminders, 22 of 30 invoices were paid on time, against
-  15 of 31 the month before." Source: the invoice list, columns "due" and "paid".
-- assumption: "The earlier reminder, not the time of year, caused the rise. Wrong if: on-time
-  payments stay this high next month with reminders back on the due date."
-- decision (scope: invoicing): "Kept the early reminders. Why: more invoices paid on time
-  and no client complained. Undo: set the reminder back to the due date."
+  | Kind | Add |
+  |---|---|
+  | result | `--outcome worked`, `failed` or `inconclusive`, and `--facet experiment=<name>` (or `--facet channel=<name>`) |
+  | assumption | `--wrong-if "<what would disprove it>"`; Compound stores its certainty as assumed |
+  | method | `--certainty measured` or `observed`, `--wrong-if`, `--review-by <YYYY-MM-DD>`, `--facet area=<name>` |
+  | decision | `--scope experiment:<name>` (or `campaign:<name>`, `product:<name>`) |
+
+  `compound finding --help` lists what each kind needs. Recorded notes are offered to
+  later tasks that share their tags.
+
+## Example (made up, round numbers)
+
+For one month, a small office's assistant sent invoice reminders three days before the
+due date instead of on it. It saves:
+
+- result, measured: "With early reminders, 20 of 30 invoices were paid on time; the month
+  before, 15 of 30." Source: the invoice list, columns "due" and "paid".
+- assumption, inferred: "The earlier reminder caused the rise, not the season. Wrong if:
+  on-time payments stay this high next month with reminders back on the due date."
+- decision (project: invoicing): "Decision: kept the early reminders. How to reverse it:
+  set the reminder back to the due date. Reason: more invoices were paid on time and no
+  client complained."
