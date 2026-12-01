@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -15,8 +16,11 @@ import (
 )
 
 const (
-	NoteOpensSchema = "compound.note-opens.v1"
-	NoteOpensRelDir = "observed/note-opens"
+	NoteOpensSchema   = "compound.note-opens.v2"
+	NoteOpensSchemaV1 = "compound.note-opens.v1"
+	NoteOpensRelDir   = "observed/note-opens"
+
+	noteOpensMaxSubagentFiles = 64
 )
 
 type NoteOpensRecord struct {
@@ -28,6 +32,14 @@ type NoteOpensRecord struct {
 	PackIDs     []string `json:"pack_ids"`
 	Opened      []string `json:"opened"`
 	IndexOpened []string `json:"index_opened"`
+	Listed      []string `json:"listed"`
+}
+
+type noteOpenResult struct {
+	PackIDs     []string
+	Opened      []string
+	IndexOpened []string
+	Listed      []string
 }
 
 var briefPackIDPattern = regexp.MustCompile(`ctx_[0-9a-f]{16}`)
@@ -66,11 +78,16 @@ type noteOpenScan struct {
 	opened      []string
 	indexOpened []string
 	seen        map[string]bool
+	listed      []string
+	listedSeen  map[string]bool
+	canon       map[string]string
+	resolved    map[string]string
 	resultPaths []*regexp.Regexp
 }
 
 func newNoteOpenScan(dirs []string) *noteOpenScan {
-	s := &noteOpenScan{dirSet: map[string]bool{}, pending: map[string]pendingNoteResult{}, seen: map[string]bool{}}
+	s := &noteOpenScan{dirSet: map[string]bool{}, pending: map[string]pendingNoteResult{}, seen: map[string]bool{},
+		listedSeen: map[string]bool{}, canon: map[string]string{}, resolved: map[string]string{}}
 	s.home, _ = os.UserHomeDir()
 	for _, d := range dirs {
 		d = filepath.Clean(strings.TrimSpace(d))
@@ -79,18 +96,88 @@ func newNoteOpenScan(dirs []string) *noteOpenScan {
 		}
 		s.dirSet[d] = true
 		s.dirs = append(s.dirs, d)
-		s.resultPaths = append(s.resultPaths, regexp.MustCompile(regexp.QuoteMeta(d+string(filepath.Separator))+`[^\s:'"`+"`"+`/]+\.md`))
+		s.resultPaths = append(s.resultPaths, noteResultPathPattern(d))
+		if real, err := filepath.EvalSymlinks(d); err == nil {
+			if _, taken := s.canon[filepath.Clean(real)]; !taken {
+				s.canon[filepath.Clean(real)] = d
+			}
+		}
 	}
 	return s
 }
 
-func scanNoteOpens(path string, dirs []string) (packIDs, opened, indexOpened []string, err error) {
+func noteResultPathPattern(dir string) *regexp.Regexp {
+	return regexp.MustCompile(regexp.QuoteMeta(dir+string(filepath.Separator)) + `[^\s:'"` + "`" + `/]+\.md`)
+}
+
+func (s *noteOpenScan) noteDir(dir string) (string, bool) {
+	if s.dirSet[dir] {
+		return dir, true
+	}
+	if dir == "" {
+		return "", false
+	}
+	if c, cached := s.resolved[dir]; cached {
+		return c, c != ""
+	}
+	c := ""
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		c = s.canon[filepath.Clean(real)]
+	}
+	s.resolved[dir] = c
+	if c != "" {
+		s.resultPaths = append(s.resultPaths, noteResultPathPattern(dir))
+	}
+	return c, c != ""
+}
+
+func (s *noteOpenScan) searchesNoteFolder(p string) bool {
+	if p == "" {
+		return false
+	}
+	if _, ok := s.noteDir(p); ok {
+		return true
+	}
+	if !strings.ContainsAny(filepath.Base(p), "*?") {
+		return false
+	}
+	_, ok := s.noteDir(filepath.Dir(p))
+	return ok
+}
+
+func scanNoteOpens(path string, dirs []string) (noteOpenResult, error) {
+	s := newNoteOpenScan(dirs)
+	if err := s.scanFile(path); err != nil {
+		return noteOpenResult{}, err
+	}
+	for _, sub := range subagentTranscripts(path) {
+		_ = s.scanFile(sub)
+	}
+	return s.result(), nil
+}
+
+func subagentTranscripts(path string) []string {
+	if !strings.HasSuffix(path, ".jsonl") {
+		return nil
+	}
+	files, err := filepath.Glob(filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents", "*.jsonl"))
+	if err != nil {
+		return nil
+	}
+	sort.Strings(files)
+	if len(files) > noteOpensMaxSubagentFiles {
+		files = files[:noteOpensMaxSubagentFiles]
+	}
+	return files
+}
+
+func (s *noteOpenScan) scanFile(path string) error {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, nil, nil, err
+		return err
 	}
 	defer f.Close()
-	s := newNoteOpenScan(dirs)
+	s.pending = map[string]pendingNoteResult{}
 	reader := bufio.NewReaderSize(f, 64*1024)
 	for {
 		line, readErr := reader.ReadBytes('\n')
@@ -98,13 +185,22 @@ func scanNoteOpens(path string, dirs []string) (packIDs, opened, indexOpened []s
 			s.applyLine([]byte(trimmed))
 		}
 		if readErr == io.EOF {
-			break
+			return nil
 		}
 		if readErr != nil {
-			return nil, nil, nil, readErr
+			return readErr
 		}
 	}
-	return nonNil(s.packIDs), nonNil(s.opened), nonNil(s.indexOpened), nil
+}
+
+func (s *noteOpenScan) result() noteOpenResult {
+	var listed []string
+	for _, p := range s.listed {
+		if !s.seen[p] {
+			listed = append(listed, p)
+		}
+	}
+	return noteOpenResult{PackIDs: nonNil(s.packIDs), Opened: nonNil(s.opened), IndexOpened: nonNil(s.indexOpened), Listed: nonNil(listed)}
 }
 
 func nonNil(v []string) []string {
@@ -149,7 +245,7 @@ func (s *noteOpenScan) applyToolUse(id, name string, input map[string]any) {
 		s.open(toolInputPath(input))
 	case "grep", "glob":
 		target := s.clean(toolInputPath(input))
-		if s.dirSet[target] || (strings.ContainsAny(filepath.Base(target), "*?") && s.dirSet[filepath.Dir(target)]) {
+		if s.searchesNoteFolder(target) {
 			s.pending[id] = pendingNoteResult{listsFolder: true}
 			return
 		}
@@ -188,7 +284,7 @@ func (s *noteOpenScan) applyCommand(command string) bool {
 	}
 	for _, t := range tokens {
 		p := s.clean(t)
-		if s.dirSet[p] || (strings.ContainsAny(filepath.Base(p), "*?") && s.dirSet[filepath.Dir(p)]) {
+		if s.searchesNoteFolder(p) {
 			searchesFolder = true
 			continue
 		}
@@ -214,7 +310,7 @@ func (s *noteOpenScan) applyResult(id, text string) {
 	if p.listsFolder {
 		for _, re := range s.resultPaths {
 			for _, m := range re.FindAllString(text, -1) {
-				s.open(m)
+				s.list(m)
 			}
 		}
 	}
@@ -234,14 +330,38 @@ func (s *noteOpenScan) clean(p string) string {
 	return filepath.Clean(p)
 }
 
-func (s *noteOpenScan) open(raw string) {
+func (s *noteOpenScan) notePath(raw string) string {
 	p := s.clean(raw)
-	if p == "" || !strings.HasSuffix(p, ".md") || strings.ContainsAny(filepath.Base(p), "*?") || !s.dirSet[filepath.Dir(p)] || s.seen[p] {
+	if p == "" || !strings.HasSuffix(p, ".md") || strings.ContainsAny(filepath.Base(p), "*?") {
+		return ""
+	}
+	dir, ok := s.noteDir(filepath.Dir(p))
+	if !ok {
+		return ""
+	}
+	return filepath.Join(dir, filepath.Base(p))
+}
+
+func isNoteIndexName(name string) bool {
+	return strings.EqualFold(name, "MEMORY.md") || strings.HasPrefix(name, "index-")
+}
+
+func (s *noteOpenScan) list(raw string) {
+	p := s.notePath(raw)
+	if p == "" || isNoteIndexName(filepath.Base(p)) || s.listedSeen[p] {
+		return
+	}
+	s.listedSeen[p] = true
+	s.listed = append(s.listed, p)
+}
+
+func (s *noteOpenScan) open(raw string) {
+	p := s.notePath(raw)
+	if p == "" || s.seen[p] {
 		return
 	}
 	s.seen[p] = true
-	name := filepath.Base(p)
-	if strings.EqualFold(name, "MEMORY.md") || strings.HasPrefix(name, "index-") {
+	if isNoteIndexName(filepath.Base(p)) {
 		s.indexOpened = append(s.indexOpened, p)
 		return
 	}
@@ -280,7 +400,7 @@ func BuildNoteOpensRecord(homePath string, fx Fixture, transcriptPath string, no
 	if err != nil {
 		return NoteOpensRecord{}, err
 	}
-	packIDs, opened, indexOpened, err := scanNoteOpens(transcriptPath, dirs)
+	scan, err := scanNoteOpens(transcriptPath, dirs)
 	if err != nil {
 		return NoteOpensRecord{}, err
 	}
@@ -290,9 +410,10 @@ func BuildNoteOpensRecord(homePath string, fx Fixture, transcriptPath string, no
 		SessionID:   fx.SessionID,
 		Harness:     fx.Harness,
 		Cwd:         fx.Cwd,
-		PackIDs:     packIDs,
-		Opened:      opened,
-		IndexOpened: indexOpened,
+		PackIDs:     scan.PackIDs,
+		Opened:      scan.Opened,
+		IndexOpened: scan.IndexOpened,
+		Listed:      scan.Listed,
 	}, nil
 }
 
