@@ -3,6 +3,7 @@ package hook
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -21,6 +22,16 @@ const (
 	NoteOpensRelDir   = "observed/note-opens"
 
 	noteOpensMaxSubagentFiles = 64
+	noteOpensClockEveryLines  = 256
+)
+
+// noteOpensSubagentBudget bounds the subagent part of the session-end scan:
+// the main record is read whole, then subagent records smallest first until
+// this much wall-clock time is used. Tests replace it and noteOpensClock.
+var (
+	noteOpensSubagentBudget = 750 * time.Millisecond
+	noteOpensClock          = time.Now
+	errNoteOpensOutOfTime   = errors.New("note-opens scan ran out of its time budget")
 )
 
 type NoteOpensRecord struct {
@@ -33,13 +44,17 @@ type NoteOpensRecord struct {
 	Opened      []string `json:"opened"`
 	IndexOpened []string `json:"index_opened"`
 	Listed      []string `json:"listed"`
+	// SubagentsSkipped counts subagent records not read to their end (time
+	// budget, file cap or read error); what they gave before is kept.
+	SubagentsSkipped int `json:"subagents_skipped,omitempty"`
 }
 
 type noteOpenResult struct {
-	PackIDs     []string
-	Opened      []string
-	IndexOpened []string
-	Listed      []string
+	PackIDs          []string
+	Opened           []string
+	IndexOpened      []string
+	Listed           []string
+	SubagentsSkipped int
 }
 
 var briefPackIDPattern = regexp.MustCompile(`ctx_[0-9a-f]{16}`)
@@ -147,31 +162,61 @@ func (s *noteOpenScan) searchesNoteFolder(p string) bool {
 
 func scanNoteOpens(path string, dirs []string) (noteOpenResult, error) {
 	s := newNoteOpenScan(dirs)
-	if err := s.scanFile(path); err != nil {
+	if err := s.scanFile(path, time.Time{}); err != nil {
 		return noteOpenResult{}, err
 	}
-	for _, sub := range subagentTranscripts(path) {
-		_ = s.scanFile(sub)
+	subs, skipped := subagentTranscripts(path)
+	deadline := noteOpensClock().Add(noteOpensSubagentBudget)
+	for i, sub := range subs {
+		if !noteOpensClock().Before(deadline) {
+			skipped += len(subs) - i
+			break
+		}
+		if s.scanFile(sub, deadline) != nil {
+			skipped++
+		}
 	}
-	return s.result(), nil
+	res := s.result()
+	res.SubagentsSkipped = skipped
+	return res, nil
 }
 
-func subagentTranscripts(path string) []string {
+// subagentTranscripts lists a Claude session's subagent records smallest
+// first, at most noteOpensMaxSubagentFiles of them, and how many it left out.
+func subagentTranscripts(path string) ([]string, int) {
 	if !strings.HasSuffix(path, ".jsonl") {
-		return nil
+		return nil, 0
 	}
 	files, err := filepath.Glob(filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents", "*.jsonl"))
 	if err != nil {
-		return nil
+		return nil, 0
 	}
-	sort.Strings(files)
+	sizes := map[string]int64{}
+	kept := files[:0]
+	for _, f := range files {
+		if info, err := os.Stat(f); err == nil {
+			sizes[f] = info.Size()
+			kept = append(kept, f)
+		}
+	}
+	files = kept
+	sort.Slice(files, func(i, j int) bool {
+		if sizes[files[i]] != sizes[files[j]] {
+			return sizes[files[i]] < sizes[files[j]]
+		}
+		return files[i] < files[j]
+	})
+	skipped := 0
 	if len(files) > noteOpensMaxSubagentFiles {
+		skipped = len(files) - noteOpensMaxSubagentFiles
 		files = files[:noteOpensMaxSubagentFiles]
 	}
-	return files
+	return files, skipped
 }
 
-func (s *noteOpenScan) scanFile(path string) error {
+// scanFile applies one record. A non-zero deadline is checked every
+// noteOpensClockEveryLines lines; past it the scan stops with what it found.
+func (s *noteOpenScan) scanFile(path string, deadline time.Time) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
@@ -179,7 +224,10 @@ func (s *noteOpenScan) scanFile(path string) error {
 	defer f.Close()
 	s.pending = map[string]pendingNoteResult{}
 	reader := bufio.NewReaderSize(f, 64*1024)
-	for {
+	for lines := 1; ; lines++ {
+		if !deadline.IsZero() && lines%noteOpensClockEveryLines == 0 && !noteOpensClock().Before(deadline) {
+			return errNoteOpensOutOfTime
+		}
 		line, readErr := reader.ReadBytes('\n')
 		if trimmed := strings.TrimSpace(string(line)); trimmed != "" {
 			s.applyLine([]byte(trimmed))
@@ -414,6 +462,8 @@ func BuildNoteOpensRecord(homePath string, fx Fixture, transcriptPath string, no
 		Opened:      scan.Opened,
 		IndexOpened: scan.IndexOpened,
 		Listed:      scan.Listed,
+
+		SubagentsSkipped: scan.SubagentsSkipped,
 	}, nil
 }
 

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"compound/internal/contract"
 )
@@ -264,5 +265,105 @@ func TestNoteOpensAcceptsASymlinkedFolderAliasUnderTheCanonicalPath(t *testing.T
 	}
 	if strings.Join(scan.Listed, ",") != printed {
 		t.Fatalf("listed = %v, want the canonical path %s", scan.Listed, printed)
+	}
+}
+
+// stepNoteOpensClock makes the scan clock read "now" for its first calls
+// and an hour later after that. The scan reads the clock once for its
+// deadline, once before each subagent file, and every
+// noteOpensClockEveryLines lines inside a file.
+func stepNoteOpensClock(t *testing.T, calls int) {
+	t.Helper()
+	clock, budget := noteOpensClock, noteOpensSubagentBudget
+	t.Cleanup(func() { noteOpensClock, noteOpensSubagentBudget = clock, budget })
+	n := 0
+	noteOpensClock = func() time.Time {
+		n++
+		if n <= calls {
+			return fixedNow
+		}
+		return fixedNow.Add(time.Hour)
+	}
+	noteOpensSubagentBudget = time.Second
+}
+
+func subagentRead(t *testing.T, id, note string, padding int) string {
+	t.Helper()
+	return claudeToolUse(t, id, "Read", map[string]any{"file_path": note}) + "\n" + claudeToolResult(t, id, strings.Repeat("x", padding)) + "\n"
+}
+
+func TestNoteOpensSubagentScanStopsAtItsBudgetSmallestFirst(t *testing.T) {
+	home, notes := noteOpensFixtureHome(t)
+	mainNote, small, mid, big := filepath.Join(notes, "main.md"), filepath.Join(notes, "small.md"), filepath.Join(notes, "mid.md"), filepath.Join(notes, "big.md")
+	dir := t.TempDir()
+	mainPath := filepath.Join(dir, "sess_parent.jsonl")
+	if err := os.WriteFile(mainPath, []byte(subagentRead(t, "m1", mainNote, 10)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	subagents := filepath.Join(dir, "sess_parent", "subagents")
+	if err := os.MkdirAll(subagents, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"a-big.jsonl":   subagentRead(t, "b1", big, 9000),
+		"m-mid.jsonl":   subagentRead(t, "d1", mid, 3000),
+		"z-small.jsonl": subagentRead(t, "s1", small, 10),
+	} {
+		if err := os.WriteFile(filepath.Join(subagents, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	build := func() NoteOpensRecord {
+		t.Helper()
+		rec, err := BuildNoteOpensRecord(home, Fixture{Harness: "claude_code", SessionID: "sess_parent", Cwd: t.TempDir()}, mainPath, fixedNow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec
+	}
+
+	stepNoteOpensClock(t, 2)
+	if rec := build(); strings.Join(rec.Opened, ",") != mainNote+","+small || rec.SubagentsSkipped != 2 {
+		t.Fatalf("time for one file must go to the smallest record: opened %v, skipped %d", rec.Opened, rec.SubagentsSkipped)
+	}
+	noteOpensClock, noteOpensSubagentBudget = time.Now, 0
+	rec := build()
+	if strings.Join(rec.Opened, ",") != mainNote || rec.SubagentsSkipped != 3 {
+		t.Fatalf("no budget left: the main record is still read whole and every subagent record is skipped: opened %v, skipped %d", rec.Opened, rec.SubagentsSkipped)
+	}
+	if raw, _ := json.Marshal(rec); !strings.Contains(string(raw), `"subagents_skipped":3`) {
+		t.Fatalf("record = %s", raw)
+	}
+	noteOpensSubagentBudget = time.Hour
+	if rec := build(); len(rec.Opened) != 4 || rec.SubagentsSkipped != 0 {
+		t.Fatalf("with time left every record is read: opened %v, skipped %d", rec.Opened, rec.SubagentsSkipped)
+	} else if raw, _ := json.Marshal(rec); strings.Contains(string(raw), "subagents_skipped") {
+		t.Fatalf("a zero skip count must be left out: %s", raw)
+	}
+}
+
+func TestNoteOpensSubagentScanStopsInsideALongRecordAndKeepsWhatItFound(t *testing.T) {
+	home, notes := noteOpensFixtureHome(t)
+	early, late := filepath.Join(notes, "early.md"), filepath.Join(notes, "late.md")
+	dir := t.TempDir()
+	mainPath := filepath.Join(dir, "sess_parent.jsonl")
+	if err := os.WriteFile(mainPath, []byte(claudeToolUse(t, "m1", "Bash", map[string]any{"command": "ls"})+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	subagents := filepath.Join(dir, "sess_parent", "subagents")
+	if err := os.MkdirAll(subagents, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	body := subagentRead(t, "e1", early, 10) + strings.Repeat(`{"type":"system","content":"filler"}`+"\n", 2*noteOpensClockEveryLines) + subagentRead(t, "l1", late, 10)
+	if err := os.WriteFile(filepath.Join(subagents, "agent-long.jsonl"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stepNoteOpensClock(t, 2)
+	rec, err := BuildNoteOpensRecord(home, Fixture{Harness: "claude_code", SessionID: "sess_parent", Cwd: t.TempDir()}, mainPath, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(rec.Opened, ",") != early || rec.SubagentsSkipped != 1 {
+		t.Fatalf("a record cut off by the budget keeps what it gave and counts as skipped: opened %v, skipped %d", rec.Opened, rec.SubagentsSkipped)
 	}
 }
