@@ -6,7 +6,8 @@ fail() { printf 'release-publish: %s\n' "$*" >&2; exit 1; }
 version_re='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 changelog_section() {
   awk -v want="## [$2]" '
-    index($0, "## [") == 1 { if (found) exit; found = (index($0, want) == 1); next }
+    index($0, "```") == 1 { fence = !fence }
+    !fence && index($0, "## [") == 1 { if (found) exit; found = (index($0, want) == 1); next }
     found { line[++n] = $0; if ($0 ~ /[^[:space:]]/) { if (!first) first = n; last = n } }
     END { if (!first) exit 1; for (i = first; i <= last; i++) print line[i] }
   ' "$1"

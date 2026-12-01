@@ -243,6 +243,20 @@ func TestReleaseNotesComeFromTheVersionChangelogSection(t *testing.T) {
 	}
 }
 
+func TestReleaseNotesKeepHeadingsInsideCodeFences(t *testing.T) {
+	changelog := "# Changelog\n\n## [0.2.0] - 2030-01-02\n\nExample:\n\n```md\n## [not a heading] inside code\n```\nafter the code block\n\n## [0.1.9]\n- old\n"
+	notes, err := runNotesOnly(t, changelog, "0.2.0")
+	if err != nil {
+		t.Fatalf("notes builder failed: %v\n%s", err, notes)
+	}
+	if !strings.HasPrefix(notes, "Example:\n\n```md\n## [not a heading] inside code\n```\nafter the code block\n\n## Install\n") {
+		t.Fatalf("a heading inside a code fence ended the section:\n%s", notes)
+	}
+	if strings.Contains(notes, "- old") {
+		t.Fatalf("notes ran into the next section:\n%s", notes)
+	}
+}
+
 func TestReleaseNotesRefuseAVersionWithoutAChangelogSection(t *testing.T) {
 	for _, version := range []string{"0.3.0", "0.2", "0.2.00"} {
 		output, err := runNotesOnly(t, notesFixtureChangelog, version)
