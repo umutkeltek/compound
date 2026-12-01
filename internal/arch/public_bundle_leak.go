@@ -28,31 +28,64 @@ var publicBundleLeakRules = []publicBundleLeakRule{
 	{"phone number", findPublicBundlePhone},
 }
 
-const publicBundleCurrencyCodes = `USD|EUR|GBP|TRY|JPY|CHF|CAD|AUD|CNY|INR|SEK|NOK|DKK|PLN|BRL|MXN|RUB`
+const (
+	publicBundleCurrencyCodes = `USD|EUR|GBP|TRY|JPY|CHF|CAD|AUD|CNY|INR|SEK|NOK|DKK|PLN|BRL|MXN|RUB|TL`
+	publicBundleGap           = `[\s\x{00A0}\x{2009}\x{202F}]?`
+	publicBundleAmount        = `\d(?:[\d.,]|[\x{00A0}\x{2009}\x{202F}]\d)*`
+	publicBundleSigns         = `[$€£¥₺₹₽₩]`
+	publicBundleMoneyWords    = `dollars?|euros?|liras?|pounds?|bucks?`
+)
 
-var publicBundleMoneyPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`[$€£¥₺₹₽₩]\s?\d[\d.,]*`),
-	regexp.MustCompile(`\d[\d.,]*\s?[€£¥₺₹₽₩]`),
-	regexp.MustCompile(`\b(?:` + publicBundleCurrencyCodes + `)\s?\d[\d.,]*`),
-	regexp.MustCompile(`\d[\d.,]*\s?(?:` + publicBundleCurrencyCodes + `)\b`),
-	regexp.MustCompile(`(?i)\b\d[\d.,]*\s?(?:dollars?|euros?)\b`),
-}
+var (
+	publicBundleSignBefore = regexp.MustCompile(publicBundleSigns + publicBundleGap + publicBundleAmount)
+	publicBundleSignAfter  = regexp.MustCompile(publicBundleAmount + publicBundleGap + publicBundleSigns)
+	publicBundleCodeBefore = regexp.MustCompile(`(?i)\b(` + publicBundleCurrencyCodes + `)` + publicBundleGap + publicBundleAmount)
+	publicBundleCodeAfter  = regexp.MustCompile(`(?i)` + publicBundleAmount + publicBundleGap + `(?:` + publicBundleCurrencyCodes + `)\b`)
+	publicBundleWordAfter  = regexp.MustCompile(`(?i)\b` + publicBundleAmount + publicBundleGap + `(?:` + publicBundleMoneyWords + `)\b`)
+	publicBundleShellParam = regexp.MustCompile(`^\$\d$`)
+)
 
-var publicBundleIPv4 = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
+var publicBundleCodesThatAreWords = map[string]bool{"try": true, "cad": true, "rub": true}
+
+var publicBundleIPv4 = regexp.MustCompile(`\b\d{1,3}\.\d{1,3}\.(?:\d{1,3}|[xX*])\.(?:\d{1,3}|[xX*])`)
 
 var publicBundleIPv6 = regexp.MustCompile(`(?i)(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|[0-9a-f:]*::[0-9a-f:]*`)
 
-var publicBundleHost = regexp.MustCompile(`(?i)\b[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.(?:local|internal)\b`)
+var publicBundleVersionWords = map[string]bool{"version": true, "versions": true, "ver": true, "release": true, "build": true}
 
-var publicBundleUnixPath = regexp.MustCompile("(?i)(^|[^/\\w])/(Users|Volumes|home)/([a-z][^/\\s\"'`,;:()\\[\\]{}<>]*)")
+var publicBundleHost = regexp.MustCompile(`(?i)\b[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.(?:local|internal|lan|home\.arpa|ts\.net)\b`)
 
-var publicBundleWindowsPath = regexp.MustCompile(`(?i)\b[a-z]:\\Users\\([^\\\s"'` + "`" + `]+)`)
+var publicBundleSpelledEmails = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)[a-z0-9._%+-]+\s*[\[({<]\s*at\s*[\])}>]\s*[a-z0-9-]+(?:\s*(?:[\[({<]\s*dot\s*[\])}>]|\.|\s+dot\s+)\s*[a-z0-9-]+)*`),
+	regexp.MustCompile(`(?i)\b[a-z0-9._%+-]+\s+at\s+[a-z0-9-]+(?:\s+dot\s+[a-z0-9-]+)+\b`),
+}
+
+const publicBundlePathChars = "[^/\\s\"'`,;:()\\[\\]{}<>]"
+
+var (
+	publicBundleUnixPath    = regexp.MustCompile("(?i)(^|[^/\\w])/(Users|Volumes|home)/([a-z]" + publicBundlePathChars + "*)")
+	publicBundleFileURLPath = regexp.MustCompile("(?i)file://(?:/[a-z]:)?/(Users|Volumes|home)/(" + publicBundlePathChars + "+)")
+	publicBundleWSLPath     = regexp.MustCompile("(?i)/mnt/[a-z]/(Users|home)/(" + publicBundlePathChars + "+)")
+	publicBundleTildePath   = regexp.MustCompile("(?i)~/(Projects|Documents|Desktop|Downloads|Dropbox|Code|src|dev|work|repos|git|GitHub|Sites)/(" + publicBundlePathChars + "+)")
+	publicBundleWindowsPath = regexp.MustCompile(`(?i)\b[a-z]:\\Users\\([^\\\s"'` + "`" + `]+)`)
+	publicBundleDrivePath   = regexp.MustCompile(`(?i)\b[a-z]:\\([^\\\s"'` + "`" + `<>|]+)\\([^\\\s"'` + "`" + `<>|]+)`)
+)
+
+var publicBundleSystemFolders = map[string]bool{"users": true, "windows": true, "programdata": true, "temp": true, "tmp": true}
+
+var publicBundlePlaceholderNames = map[string]bool{"example": true, "my-project": true, "your-project": true, "project": true, "...": true}
 
 var publicBundlePhonePatterns = []*regexp.Regexp{
 	regexp.MustCompile(`\+\d[\d\s().-]{6,}\d`),
 	regexp.MustCompile(`\(\d{3}\)\s?\d{3}[\s.-]\d{4}\b`),
-	regexp.MustCompile(`\b\d{3}[.-]\d{3}[.-]\d{4}\b`),
 }
+
+var (
+	publicBundleDashedPhone = regexp.MustCompile(`\b(\d)\d{2}[.-](\d)\d{2}[.-]\d{4}\b`)
+	publicBundleLocalPhone  = regexp.MustCompile(`(?:^|[^\d+.,:/-])(\(?0\d{1,4}\)?(?:[ \x{00A0}]\d{2,4}){2,4})\b`)
+	publicBundleDatePlus    = regexp.MustCompile(`^\+\d{4}-\d{1,2}-\d{1,2}$`)
+	publicBundlePhoneWords  = regexp.MustCompile(`(?i)\b(?:call|phone|tel|telephone|mobile|cell|fax|whatsapp|dial)\b`)
+)
 
 func findPublicBundleLeaks(line string) []publicBundleLeak {
 	var out []publicBundleLeak
@@ -65,23 +98,62 @@ func findPublicBundleLeaks(line string) []publicBundleLeak {
 }
 
 func findPublicBundleMoney(line string) string {
-	for _, re := range publicBundleMoneyPatterns {
-		for _, loc := range re.FindAllStringIndex(line, -1) {
-			if publicBundleQuotedShellArgument(line, loc[0], loc[1]) {
-				continue
-			}
+	for _, loc := range publicBundleSignBefore.FindAllStringIndex(line, -1) {
+		if !publicBundleShellArgument(line, loc[0], loc[1]) {
 			return strings.TrimSpace(line[loc[0]:loc[1]])
+		}
+	}
+	for _, loc := range publicBundleSignAfter.FindAllStringIndex(line, -1) {
+		if !publicBundleSignStartsShellVariable(line, loc[1]) {
+			return strings.TrimSpace(line[loc[0]:loc[1]])
+		}
+	}
+	for _, m := range publicBundleCodeBefore.FindAllStringSubmatchIndex(line, -1) {
+		code := strings.ToLower(line[m[2]:m[3]])
+		if publicBundleCodesThatAreWords[code] || publicBundleLetterAt(line, m[1]) {
+			continue
+		}
+		return strings.TrimSpace(line[m[0]:m[1]])
+	}
+	for _, re := range []*regexp.Regexp{publicBundleCodeAfter, publicBundleWordAfter} {
+		if m := re.FindString(line); m != "" {
+			return strings.TrimSpace(m)
 		}
 	}
 	return ""
 }
 
-func publicBundleQuotedShellArgument(line string, start, end int) bool {
-	m := line[start:end]
-	if len(m) != 2 || m[0] != '$' || end >= len(line) {
+func publicBundleShellArgument(line string, start, end int) bool {
+	if !publicBundleShellParam.MatchString(line[start:end]) {
 		return false
 	}
-	return strings.IndexByte(`"'}/)`, line[end]) >= 0
+	if end < len(line) && strings.IndexByte(`"'}/)`, line[end]) >= 0 {
+		return true
+	}
+	before := strings.Fields(line[:start])
+	after := strings.Fields(line[end:])
+	return (len(before) > 0 && publicBundleShellParam.MatchString(before[len(before)-1])) ||
+		(len(after) > 0 && publicBundleShellParam.MatchString(after[0]))
+}
+
+func publicBundleSignStartsShellVariable(line string, end int) bool {
+	if end == 0 || line[end-1] != '$' || end >= len(line) {
+		return false
+	}
+	next := line[end]
+	return next == '{' || next == '(' || next == '_' || publicBundleWordByte(next)
+}
+
+func publicBundleLetterAt(line string, i int) bool {
+	if i >= len(line) {
+		return false
+	}
+	b := line[i]
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+func publicBundleWordByte(b byte) bool {
+	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 }
 
 var publicBundleLoopbackAddresses = map[string]bool{
@@ -94,28 +166,65 @@ func findPublicBundleEmail(line string) string {
 	if m := genericEmailLeak.FindStringSubmatch(line); m != nil {
 		return m[1]
 	}
+	for _, re := range publicBundleSpelledEmails {
+		if m := re.FindString(line); m != "" {
+			return strings.TrimSpace(m)
+		}
+	}
 	return ""
 }
 
-func findPublicBundleIP(line string) string {
-	for _, m := range publicBundleIPv4.FindAllString(line, -1) {
-		if publicBundleOctetsValid(m) && !publicBundleLoopbackAddresses[m] {
+func publicBundleUndefang(line string) string {
+	return strings.NewReplacer("[.]", ".", "(.)", ".", "{.}", ".").Replace(line)
+}
+
+func findPublicBundleIP(raw string) string {
+	line := publicBundleUndefang(raw)
+	for _, loc := range publicBundleIPv4.FindAllStringIndex(line, -1) {
+		m := line[loc[0]:loc[1]]
+		if loc[1] < len(line) && (publicBundleWordByte(line[loc[1]]) || line[loc[1]] == '*') {
+			continue
+		}
+		if loc[1]+1 < len(line) && line[loc[1]] == '.' && publicBundleWordByte(line[loc[1]+1]) {
+			continue
+		}
+		if publicBundleOctetsValid(m) && !publicBundleLoopbackAddresses[m] && !publicBundleAfterVersionWord(line, loc[0]) {
 			return m
 		}
 	}
 	for _, loc := range publicBundleIPv6.FindAllStringIndex(line, -1) {
 		m := line[loc[0]:loc[1]]
-		if publicBundleIPv6Shape(m) && publicBundleStandsAlone(line, loc[0], loc[1]) && !publicBundleLoopbackAddresses[m] {
+		if publicBundleIPv6Shape(m) && publicBundleStandsAlone(line, loc[0], loc[1]) && !publicBundleLoopbackAddresses[m] && !publicBundleSliceStep(line, loc[0], m) {
 			return m
 		}
 	}
 	return ""
+}
+
+func publicBundleAfterVersionWord(line string, start int) bool {
+	words := strings.Fields(line[:start])
+	if len(words) == 0 {
+		return false
+	}
+	return publicBundleVersionWords[strings.ToLower(strings.Trim(words[len(words)-1], ":=(\"'`"))]
+}
+
+func publicBundleSliceStep(line string, start int, m string) bool {
+	if !strings.HasPrefix(m, "::") || start < 2 || line[start-1] != '[' {
+		return false
+	}
+	before := line[start-2]
+	return publicBundleWordByte(before) || before == '_' || before == ')' || before == ']'
 }
 
 func publicBundleOctetsValid(m string) bool {
 	for _, part := range strings.Split(m, ".") {
 		n := 0
 		for _, r := range part {
+			if r < '0' || r > '9' {
+				n = -1
+				break
+			}
 			n = n*10 + int(r-'0')
 		}
 		if n > 255 {
@@ -143,7 +252,7 @@ func publicBundleIPv6Shape(m string) bool {
 
 func publicBundleStandsAlone(line string, start, end int) bool {
 	isWord := func(b byte) bool {
-		return b == '_' || b == ':' || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+		return b == '_' || b == ':' || publicBundleWordByte(b)
 	}
 	if start > 0 && isWord(line[start-1]) {
 		return false
@@ -155,7 +264,16 @@ func publicBundleStandsAlone(line string, start, end int) bool {
 }
 
 func findPublicBundleHost(line string) string {
-	return publicBundleHost.FindString(line)
+	for _, loc := range publicBundleHost.FindAllStringIndex(line, -1) {
+		if loc[0] > 0 && line[loc[0]-1] == '.' {
+			continue
+		}
+		if loc[1]+1 < len(line) && line[loc[1]] == '.' && publicBundleWordByte(line[loc[1]+1]) {
+			continue
+		}
+		return line[loc[0]:loc[1]]
+	}
+	return ""
 }
 
 func findPublicBundlePath(line string) string {
@@ -165,8 +283,28 @@ func findPublicBundlePath(line string) string {
 		}
 		return "/" + m[2] + "/" + m[3]
 	}
+	for _, re := range []*regexp.Regexp{publicBundleFileURLPath, publicBundleWSLPath} {
+		for _, m := range re.FindAllStringSubmatch(line, -1) {
+			if isAllowedGenericLeakPathSegment(m[2]) {
+				continue
+			}
+			return m[0]
+		}
+	}
+	for _, m := range publicBundleTildePath.FindAllStringSubmatch(line, -1) {
+		if publicBundlePlaceholder(m[2]) {
+			continue
+		}
+		return m[0]
+	}
 	for _, m := range publicBundleWindowsPath.FindAllStringSubmatch(line, -1) {
 		if isAllowedGenericLeakPathSegment(m[1]) {
+			continue
+		}
+		return m[0]
+	}
+	for _, m := range publicBundleDrivePath.FindAllStringSubmatch(line, -1) {
+		if publicBundleSystemFolders[strings.ToLower(m[1])] || publicBundlePlaceholder(m[2]) {
 			continue
 		}
 		return m[0]
@@ -174,19 +312,44 @@ func findPublicBundlePath(line string) string {
 	return ""
 }
 
+func publicBundlePlaceholder(segment string) bool {
+	if segment == "" || strings.ContainsAny(segment[:1], "<{$*") {
+		return true
+	}
+	return publicBundlePlaceholderNames[strings.ToLower(segment)] || isAllowedGenericLeakPathSegment(segment)
+}
+
 func findPublicBundlePhone(line string) string {
 	for _, re := range publicBundlePhonePatterns {
 		for _, m := range re.FindAllString(line, -1) {
-			digits := 0
-			for _, r := range m {
-				if r >= '0' && r <= '9' {
-					digits++
-				}
+			if publicBundleDatePlus.MatchString(m) {
+				continue
 			}
-			if digits >= 8 && digits <= 15 {
+			if n := publicBundleDigits(m); n >= 8 && n <= 15 {
 				return strings.TrimSpace(m)
 			}
 		}
 	}
+	for _, m := range publicBundleDashedPhone.FindAllStringSubmatch(line, -1) {
+		nanp := m[1] >= "2" && m[2] >= "2"
+		if nanp || publicBundlePhoneWords.MatchString(line) {
+			return m[0]
+		}
+	}
+	for _, m := range publicBundleLocalPhone.FindAllStringSubmatch(line, -1) {
+		if n := publicBundleDigits(m[1]); n >= 9 && n <= 12 {
+			return strings.TrimSpace(m[1])
+		}
+	}
 	return ""
+}
+
+func publicBundleDigits(s string) int {
+	n := 0
+	for _, r := range s {
+		if r >= '0' && r <= '9' {
+			n++
+		}
+	}
+	return n
 }

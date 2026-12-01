@@ -50,8 +50,9 @@ for tagged releases, subject to the public-alpha compatibility policy in
 - `skills/working-methods/`: an optional bundle of eight plain-language skills for anyone who hands work to an AI
   assistant or agent (one rules file for every agent, plain writing, what may interrupt you, maker-critic-check,
   a spend gate script, saving what the work taught, when to add a second agent, judgment rules). The
-  architecture doctor's doc-leak check refuses money amounts, e-mail and IP addresses, `.local`/`.internal` hosts,
-  personal home or drive paths and phone numbers in that folder.
+  architecture doctor's doc-leak check refuses common written forms of money amounts, e-mail and IP addresses,
+  private host names (`.local`, `.internal`, `.lan`, `.home.arpa`, `.ts.net`), personal home or drive paths and
+  phone numbers in that folder; a plain number with no currency is not read as money.
 
 ## [0.1.2] - 2026-11-29
 
