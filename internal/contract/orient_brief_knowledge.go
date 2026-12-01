@@ -249,7 +249,8 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 		}
 		s := scored{hit: KnowledgeHit{ID: e.ID, Kind: e.Knowledge.Kind, Entry: e, group: knowledgeGroup(e)}, dims: map[string]bool{}}
 		explicit := map[string]bool{}
-		for dim, values := range e.Knowledge.Facets {
+		for _, dim := range knowledgeFacetDims(e.Knowledge.Facets) {
+			values := e.Knowledge.Facets[dim]
 			best, bestValue := 0.0, ""
 			for _, v := range values {
 				for _, t := range task {
@@ -271,6 +272,11 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 			if best > 0 {
 				s.hit.Parts.Facet += finite(cat.Weight(dim)) * rarity(dim, bestValue) * best
 				s.dims[dim] = true
+				if dim == "area" && e.Knowledge.Kind != finding.KindMethod {
+					for _, v := range knowledgeFurtherAreas(task, values, bestValue) {
+						s.hit.Parts.Facet += finite(cat.Weight(dim)) * rarity(dim, v)
+					}
+				}
 			}
 		}
 		s.hit.Parts.Word = words[e.ID]
@@ -516,6 +522,27 @@ func boundStrings(list []string, n, max int) []string {
 	out := make([]string, 0, len(list))
 	for _, s := range list {
 		out = append(out, clipBytes(finding.DisplayText(s), max))
+	}
+	return out
+}
+
+func knowledgeFacetDims(facets map[string][]string) []string {
+	dims := make([]string, 0, len(facets))
+	for dim := range facets {
+		dims = append(dims, dim)
+	}
+	sort.Strings(dims)
+	return dims
+}
+
+func knowledgeFurtherAreas(task []knowledgeFacet, values []string, counted string) []string {
+	seen := map[string]bool{counted: true}
+	var out []string
+	for _, v := range values {
+		if !seen[v] && taskHasScope(task, "area", v) {
+			seen[v] = true
+			out = append(out, v)
+		}
 	}
 	return out
 }
