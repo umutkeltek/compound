@@ -756,9 +756,11 @@ Recall was measured only by hand-written must-see sets. It now also leaves a rec
   appeared in a shell result. `MEMORY.md` and `index-*.md` that were read go in `index_opened`. A path through
   a symlinked alias of a note folder is recorded under the configured folder. Nothing else from the transcript
   is kept. Covered: Claude-format transcripts and Codex rollouts, the harnesses that send `SessionEnd`. For a
-  Claude session the scan also reads the subagent records under `<session>/subagents/`: the main record is read
-  whole, then the subagent records smallest first, at most 64 of them, until 750 ms are used. A subagent record
-  not read to its end is counted in `subagents_skipped`; what it gave before is kept.
+  Claude session the scan also reads the subagent records under `<session>/subagents/`, smallest first, at most
+  64 of them. The scan runs after the receipt is written and the work is closed, and it stops at one deadline:
+  the session-end worker's start plus its time limit (2 s by default, passed down by the session-end adapter)
+  minus 300 ms. A subagent record not read to its end is counted in `subagents_skipped`; a main record cut by
+  the deadline sets `truncated`. What was read before the deadline is kept.
 - **Join.** A session's briefs are the served lines whose pack id the session saw. A note read but not served
   is a miss. A note served and read is a hit. A note served but never read is unused. A session that saw no
   brief counts as `no_brief`, not as misses. `compound memory note-use [--since <RFC3339|Nd>] [--limit N]
