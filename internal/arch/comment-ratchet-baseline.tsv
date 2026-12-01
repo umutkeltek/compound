@@ -141,7 +141,6 @@ cmd/compound/jobprobe_cli.go	5
 cmd/compound/landlease_ceremony_test.go	67
 cmd/compound/landlease_cli.go	17
 cmd/compound/landlease_cli_test.go	24
-cmd/compound/lane_safety_script_test.go	12
 cmd/compound/lanebeliefs.go	4
 cmd/compound/lanebeliefs_cli_test.go	1
 cmd/compound/lanebeliefs_test.go	9
@@ -2649,6 +2648,9 @@ internal/writeback/writeback.go	23
 operator/adapters/bitwarden-session/install.py	2
 operator/adapters/bitwarden-session/main.swift	6
 operator/adapters/bitwarden-session/test_bridge.py	5
+operator/scripts/consolidate-imports.sh	20
+operator/scripts/lane-safety-check.sh	28
+operator/scripts/lane_safety_script_test.go	12
 operator/scripts/ssd-guardian/audit_switchback_capture.ts	44
 operator/scripts/ssd-guardian/check_backup_freshness.test.ts	4
 operator/scripts/ssd-guardian/check_backup_freshness.ts	22
@@ -2670,7 +2672,6 @@ scripts/_lib/heartbeat-promote-stage.sh	75
 scripts/_lib/heartbeat-promote-stage.test.sh	78
 scripts/attention-letter.py	3
 scripts/compound-autonomy-heartbeat.sh	88
-scripts/consolidate-imports.sh	20
 scripts/desktop_compound_zip.py	6
 scripts/desktop_zip_review.py	1
 scripts/install-release.sh	28
@@ -2684,7 +2685,6 @@ scripts/inventory/readers/edges_file.py	3
 scripts/inventory/readers/json_file.py	2
 scripts/inventory/readers/repo_scan.py	5
 scripts/inventory/test_collect.py	26
-scripts/lane-safety-check.sh	28
 scripts/leak-gate/leak-gate.py	18
 scripts/leak-gate/leak_gate_test.go	2
 scripts/leak-gate/test_leak_gate.py	12
