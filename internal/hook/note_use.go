@@ -34,6 +34,8 @@ type NoteUseReport struct {
 	Hits              int          `json:"hits"`
 	Misses            int          `json:"misses"`
 	Unused            int          `json:"unused"`
+	Listed            int          `json:"listed"`
+	V1Sessions        int          `json:"v1_sessions"`
 	MostMissed        []NoteUseRow `json:"most_missed"`
 	ServedNeverOpened []NoteUseRow `json:"served_never_opened"`
 	Problems          []string     `json:"problems,omitempty"`
@@ -136,13 +138,15 @@ func BuildNoteUseReport(homePath string, since time.Time, limit int) (NoteUseRep
 	type sessionAcc struct {
 		packIDs []string
 		opened  []string
+		listed  []string
+		v1      bool
 		seen    map[string]bool
 	}
 	sessions := map[string]*sessionAcc{}
 	var order []string
 	err = readNDJSONDir(filepath.Join(homePath, filepath.FromSlash(NoteOpensRelDir)), func(line []byte) {
 		var rec NoteOpensRecord
-		if json.Unmarshal(line, &rec) != nil || rec.Schema != NoteOpensSchema {
+		if json.Unmarshal(line, &rec) != nil || (rec.Schema != NoteOpensSchema && rec.Schema != NoteOpensSchemaV1) {
 			bad++
 			return
 		}
@@ -156,6 +160,7 @@ func BuildNoteUseReport(homePath string, since time.Time, limit int) (NoteUseRep
 			sessions[key] = acc
 			order = append(order, key)
 		}
+		acc.v1 = acc.v1 || rec.Schema == NoteOpensSchemaV1
 		for _, p := range rec.PackIDs {
 			if !acc.seen["p\x00"+p] {
 				acc.seen["p\x00"+p] = true
@@ -166,6 +171,12 @@ func BuildNoteUseReport(homePath string, since time.Time, limit int) (NoteUseRep
 			if !acc.seen["n\x00"+n] {
 				acc.seen["n\x00"+n] = true
 				acc.opened = append(acc.opened, n)
+			}
+		}
+		for _, n := range rec.Listed {
+			if !acc.seen["l\x00"+n] {
+				acc.seen["l\x00"+n] = true
+				acc.listed = append(acc.listed, n)
 			}
 		}
 	})
@@ -179,6 +190,14 @@ func BuildNoteUseReport(homePath string, since time.Time, limit int) (NoteUseRep
 	for _, key := range order {
 		acc := sessions[key]
 		report.Sessions++
+		if acc.v1 {
+			report.V1Sessions++
+		}
+		for _, n := range acc.listed {
+			if !acc.seen["n\x00"+n] {
+				report.Listed++
+			}
+		}
 		s := NoteUseSession{SessionID: key, Opened: acc.opened}
 		for _, p := range acc.packIDs {
 			if b, ok := briefs[p]; ok {
@@ -198,6 +217,9 @@ func BuildNoteUseReport(homePath string, since time.Time, limit int) (NoteUseRep
 		report.Unused += len(j.Unused)
 		for _, n := range j.Misses {
 			missed[n]++
+			if acc.v1 {
+				continue
+			}
 			for _, b := range s.Briefs {
 				report.misses = append(report.misses, noteUseMiss{packID: b.PackID, cwd: b.Cwd, note: n})
 			}
@@ -250,7 +272,7 @@ type MustSeeSet struct {
 	Tasks                  []MustSeeTask `json:"tasks"`
 }
 
-const mustSeeRule = "Each entry is a note an agent opened in a session whose brief for this task did not serve it. Served = the brief prints the note's file name. Markers are case-insensitive substrings."
+const mustSeeRule = "Each entry is a note an agent read (a read tool or a reader command named it; a search listing does not count) in a session whose brief for this task did not serve it. Served = the brief prints the note's file name. Markers are case-insensitive substrings."
 
 func BuildMustSeeExport(homePath string, report NoteUseReport, now time.Time) (MustSeeSet, int) {
 	set := MustSeeSet{WrittenAt: now.UTC().Format(time.RFC3339), Rule: mustSeeRule, Source: "compound memory note-use", Tasks: []MustSeeTask{}}
@@ -438,6 +460,10 @@ func RunNoteUse(args []string, homePath string, now time.Time, stdout, stderr io
 	}
 	fmt.Fprintf(stdout, "note use, %s: %d sessions recorded, %d with a brief, %d without (no_brief)\n", window, report.Sessions, report.SessionsWithBrief, report.NoBrief)
 	fmt.Fprintf(stdout, "briefs %d, notes served %d, hits %d, misses %d, unused %d\n", report.Briefs, report.NotesServed, report.Hits, report.Misses, report.Unused)
+	fmt.Fprintf(stdout, "notes only listed by a search, never read: %d\n", report.Listed)
+	if report.V1Sessions > 0 {
+		fmt.Fprintf(stdout, "%d sessions were recorded under %s: they still count search listings as opens, and --export-must-see leaves them out\n", report.V1Sessions, NoteOpensSchemaV1)
+	}
 	printNoteUseRows(stdout, "most missed notes (opened, not served)", report.MostMissed)
 	printNoteUseRows(stdout, "most served, never opened", report.ServedNeverOpened)
 	for _, p := range report.Problems {

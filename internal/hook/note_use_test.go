@@ -172,3 +172,59 @@ func TestNoteUseRefusesUnknownFlagAndWritesNothing(t *testing.T) {
 		t.Fatal("note-use must not create anything in the home")
 	}
 }
+
+func TestNoteUseCountsReadsAndKeepsV1SessionsOutOfTheExport(t *testing.T) {
+	home := t.TempDir()
+	at := "2026-03-04T10:00:00Z"
+	writeNDJSON(t, filepath.Join(home, "observed", "brief-served"), "2026-03-04",
+		contract.BriefServedRecord{Schema: contract.BriefServedSchema, At: at, PackID: "ctx_00000000000000b1", Cwd: "/work/example", Notes: []string{"/n/a.md"}},
+	)
+	writeNDJSON(t, filepath.Join(home, "observed", "note-opens"), "2026-03-04",
+		map[string]any{"schema": "compound.note-opens.v1", "at": at, "session_id": "s_old", "harness": "claude_code", "pack_ids": []string{"ctx_00000000000000b1"}, "opened": []string{"/n/c.md"}},
+		map[string]any{"schema": "compound.note-opens.v2", "at": at, "session_id": "s_new", "harness": "claude_code", "pack_ids": []string{"ctx_00000000000000b1"},
+			"opened": []string{"/n/e.md"}, "listed": []string{"/n/f.md", "/n/g.md"}},
+	)
+	if err := os.MkdirAll(filepath.Join(home, "context", "packs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "context", "packs", "ctx_00000000000000b1.json"), []byte(`{"id":"ctx_00000000000000b1","task_contract":{"intent":"sort the archive shelf"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	report, err := BuildNoteUseReport(home, time.Time{}, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Sessions != 2 || report.SessionsWithBrief != 2 || report.V1Sessions != 1 || report.Listed != 2 || len(report.Problems) != 0 {
+		t.Fatalf("report = %+v", report)
+	}
+	for _, row := range report.MostMissed {
+		if row.File == "/n/f.md" || row.File == "/n/g.md" {
+			t.Fatalf("a listing-only note counted as a miss: %+v", report.MostMissed)
+		}
+	}
+	out := filepath.Join(t.TempDir(), "must-see.json")
+	var stdout, stderr bytes.Buffer
+	if code := RunNoteUse([]string{"--export-must-see", out}, home, time.Now(), &stdout, &stderr); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "1 sessions were recorded under compound.note-opens.v1") || !strings.Contains(stdout.String(), "notes only listed by a search, never read: 2") {
+		t.Fatalf("stdout = %s", stdout.String())
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var set MustSeeSet
+	if err := json.Unmarshal(data, &set); err != nil {
+		t.Fatal(err)
+	}
+	var markers []string
+	for _, task := range set.Tasks {
+		for _, fact := range task.Facts {
+			markers = append(markers, fact.Markers...)
+		}
+	}
+	if strings.Join(markers, ",") != "e.md" {
+		t.Fatalf("export markers = %v, want only the v2 read e.md", markers)
+	}
+}
