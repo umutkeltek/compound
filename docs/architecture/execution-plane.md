@@ -1,8 +1,8 @@
 # The Execution Plane (model-traffic gateway)
 
-The optional [shared Bitwarden adapter](../../adapters/bitwarden-session/README.md)
-is an owned credential-session bridge at the rented edge. Its macOS source,
-installer and real-terminal regression tests live in this repository; installed
+The optional shared Bitwarden adapter is an owned credential-session bridge at
+the rented edge. Its macOS source, installer and real-terminal regression tests
+are the maintainer's own and are not part of the public tree; installed
 binaries and build provenance live in the instance's existing `actuator/` habitat.
 Bitwarden owns the encrypted vault and Keychain holds its shared unlock session.
 All harnesses discover the same installed entry point through the existing

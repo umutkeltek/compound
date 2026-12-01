@@ -7,9 +7,6 @@ adapters/_lib/lanes.sh	23
 adapters/_lib/statusline-install.sh	16
 adapters/_lib/zshrc-overlay.zsh	19
 adapters/_lib/zshrc-snippet.zsh	21
-adapters/bitwarden-session/install.py	2
-adapters/bitwarden-session/main.swift	6
-adapters/bitwarden-session/test_bridge.py	5
 adapters/claude-codex/install.sh	2
 adapters/claude-minimax/install.sh	2
 adapters/claude-qwen/install.sh	2
@@ -2649,6 +2646,9 @@ internal/work/worktree_retirement_source.go	2
 internal/writeback/run.go	17
 internal/writeback/run_test.go	4
 internal/writeback/writeback.go	23
+operator/adapters/bitwarden-session/install.py	2
+operator/adapters/bitwarden-session/main.swift	6
+operator/adapters/bitwarden-session/test_bridge.py	5
 operator/scripts/ssd-guardian/audit_switchback_capture.ts	44
 operator/scripts/ssd-guardian/check_backup_freshness.test.ts	4
 operator/scripts/ssd-guardian/check_backup_freshness.ts	22
