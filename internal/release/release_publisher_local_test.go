@@ -179,3 +179,96 @@ func TestLocalPublisherRequiresPassedAcceptanceReportBeforeSigning(t *testing.T)
 		})
 	}
 }
+
+const notesFixtureChangelog = `# Changelog
+
+## [Unreleased]
+
+### Added
+- unreleased fixture entry
+
+## [0.2.0] - 2030-01-02
+
+Plain summary of the fixture release.
+
+### Fixed
+- fixture fix that ships in 0.2.0
+
+## [0.1.9] - 2030-01-01
+
+### Added
+- older fixture entry that must not appear
+`
+
+func runNotesOnly(t *testing.T, changelog, version string) (string, error) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "CHANGELOG.md")
+	if err := os.WriteFile(path, []byte(changelog), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", "../../scripts/release-publish-local.sh", "--notes-only", path, version,
+		strings.Repeat("a", 40), "12", "SHA256:fixture-fingerprint", "example-owner/example-repo")
+	cmd.Env = append(os.Environ(), "PATH=/usr/bin:/bin")
+	output, err := cmd.CombinedOutput()
+	return string(output), err
+}
+
+func TestReleaseNotesComeFromTheVersionChangelogSection(t *testing.T) {
+	notes, err := runNotesOnly(t, notesFixtureChangelog, "0.2.0")
+	if err != nil {
+		t.Fatalf("notes builder failed: %v\n%s", err, notes)
+	}
+	if !strings.HasPrefix(notes, "Plain summary of the fixture release.\n\n### Fixed\n- fixture fix that ships in 0.2.0\n\n## Install\n") {
+		t.Fatalf("notes do not start with the 0.2.0 section body:\n%s", notes)
+	}
+	for _, want := range []string{
+		"curl -fsSL https://raw.githubusercontent.com/example-owner/example-repo/main/scripts/get.sh | sh\n",
+		"| COMPOUND_VERSION=0.2.0 sh\n",
+		"## Verification\n",
+		"compound 0.2.0, commit " + strings.Repeat("a", 40) + ", Woodpecker pipeline 12.",
+		"fingerprint: SHA256:fixture-fingerprint.",
+		"See docs/release.md and SECURITY.md at tag v0.2.0",
+	} {
+		if !strings.Contains(notes, want) {
+			t.Errorf("notes lack %q:\n%s", want, notes)
+		}
+	}
+	for _, unwanted := range []string{"older fixture entry", "unreleased fixture entry", "## [0.1.9]", "The maintainer must review this draft"} {
+		if strings.Contains(notes, unwanted) {
+			t.Errorf("notes contain %q:\n%s", unwanted, notes)
+		}
+	}
+}
+
+func TestReleaseNotesRefuseAVersionWithoutAChangelogSection(t *testing.T) {
+	for _, version := range []string{"0.3.0", "0.2", "0.2.00"} {
+		output, err := runNotesOnly(t, notesFixtureChangelog, version)
+		if err == nil {
+			t.Fatalf("notes for %s built without a changelog section:\n%s", version, output)
+		}
+	}
+	output, _ := runNotesOnly(t, notesFixtureChangelog, "0.3.0")
+	if !strings.Contains(output, "CHANGELOG.md has no ## [0.3.0] section") || strings.Contains(output, "## Install") {
+		t.Fatalf("missing-section refusal was unclear:\n%s", output)
+	}
+	empty, err := runNotesOnly(t, "# Changelog\n\n## [0.4.0] - 2030-02-01\n\n## [0.3.9]\n- old\n", "0.4.0")
+	if err == nil {
+		t.Fatalf("notes built from an empty section:\n%s", empty)
+	}
+}
+
+func TestLocalPublisherChecksTheChangelogBeforeCreatingAnything(t *testing.T) {
+	body, err := os.ReadFile("../../scripts/release-publish-local.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := string(body)
+	check := strings.Index(script, `changelog_section <(git show "$commit:CHANGELOG.md") "$version"`)
+	if check < 0 || check > strings.Index(script, "root=$(mktemp -d)") || check > strings.Index(script, "scp -r") {
+		t.Fatal("publisher must refuse a version without a changelog section before it transfers or creates anything")
+	}
+	notes := strings.Index(script, `write_release_notes "$source/CHANGELOG.md"`)
+	if notes < 0 || notes > strings.Index(script, "gh release create") {
+		t.Fatal("publisher must write notes from the tag's changelog before it creates the draft")
+	}
+}

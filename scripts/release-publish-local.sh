@@ -3,9 +3,52 @@
 set -euo pipefail
 
 fail() { printf 'release-publish: %s\n' "$*" >&2; exit 1; }
+version_re='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+changelog_section() {
+  awk -v want="## [$2]" '
+    index($0, "## [") == 1 { if (found) exit; found = (index($0, want) == 1); next }
+    found { line[++n] = $0; if ($0 ~ /[^[:space:]]/) { if (!first) first = n; last = n } }
+    END { if (!first) exit 1; for (i = first; i <= last; i++) print line[i] }
+  ' "$1"
+}
+write_release_notes() {
+  local changelog=$1 version=$2 commit=$3 pipeline=$4 fingerprint=$5 repository=$6 body
+  [[ "$version" =~ $version_re ]] || fail 'version must be strict stable SemVer'
+  body=$(changelog_section "$changelog" "$version") || fail "CHANGELOG.md has no ## [$version] section; add one before publishing"
+  cat <<EOF
+$body
+
+## Install
+
+\`\`\`sh
+curl -fsSL https://raw.githubusercontent.com/$repository/main/scripts/get.sh | sh
+\`\`\`
+
+That line installs the newest release. To install exactly this one:
+
+\`\`\`sh
+curl -fsSL https://raw.githubusercontent.com/$repository/main/scripts/get.sh | COMPOUND_VERSION=$version sh
+\`\`\`
+
+Building from source and installing on a machine with no network are in docs/getting-started.md.
+
+## Verification
+
+compound $version, commit $commit, Woodpecker pipeline $pipeline.
+
+The nine-file bundle was built twice on the owned Linux agent and compared with
+a third build on Darwin. Native Linux and Darwin installed acceptance precede
+this release. SHA256SUMS is SSH-signed; fingerprint: $fingerprint.
+See docs/release.md and SECURITY.md at tag v$version for verification and trust limits.
+EOF
+}
+if [[ "${1:-}" == --notes-only ]]; then
+  [[ $# == 7 ]] || fail 'usage: scripts/release-publish-local.sh --notes-only <changelog> <version> <commit> <pipeline> <fingerprint> <owner/repository>'
+  write_release_notes "$2" "$3" "$4" "$5" "$6" "$7"
+  exit 0
+fi
 [[ $# == 1 ]] || fail 'usage: scripts/release-publish-local.sh <version>'
 version=$1
-version_re='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 [[ "$version" =~ $version_re ]] || fail 'version must be strict stable SemVer'
 : "${COMPOUND_RELEASE_STAGE:?set COMPOUND_RELEASE_STAGE to user@host:/absolute/path}"
 [[ "$COMPOUND_RELEASE_STAGE" =~ ^[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+:/[a-zA-Z0-9/._-]+$ ]] || fail 'invalid COMPOUND_RELEASE_STAGE; require user@host:/absolute/path without shell metacharacters'
@@ -33,6 +76,7 @@ check_remote_tag() {
 check_remote_tag
 repository=$(gh repo view "$(git remote get-url origin)" --json nameWithOwner --jq .nameWithOwner)
 [[ "$repository" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]] || fail 'cannot resolve origin repository identity'
+changelog_section <(git show "$commit:CHANGELOG.md") "$version" >/dev/null || fail "CHANGELOG.md at $tag has no ## [$version] section; nothing was created"
 
 root=$(mktemp -d)
 source="$root/source"
@@ -117,15 +161,7 @@ fingerprint=$(awk '{print $3, $4}' "$allowed_signers" | ssh-keygen -lf - | awk '
 git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
 [[ "$commit" == "$(git rev-parse refs/remotes/origin/main)" ]] || fail 'main moved during validation; stage a new candidate'
 check_remote_tag
-cat > "$root/notes.md" <<EOF
-compound $version, commit $commit, Woodpecker pipeline $pipeline.
-
-The nine-file bundle was built twice on the owned Linux agent and compared with
-a third build on Darwin. Native Linux and Darwin installed acceptance precede
-this draft. SHA256SUMS is SSH-signed; fingerprint: $fingerprint.
-See docs/release.md and SECURITY.md at tag $tag for verification and trust limits.
-The maintainer must review this draft and explicitly publish it.
-EOF
+write_release_notes "$source/CHANGELOG.md" "$version" "$commit" "$pipeline" "$fingerprint" "$repository" > "$root/notes.md"
 files=()
 for name in "${names[@]}" SHA256SUMS.sig; do files+=("$staged/$name"); done
 gh release create "$tag" --repo "$repository" --draft --verify-tag \

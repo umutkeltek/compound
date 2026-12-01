@@ -138,6 +138,10 @@ prior bundle and acceptance reports are CI workspace evidence, not release asset
    refusal; the script does not overwrite assets or resume a partial draft.
    It verifies that the release remains a draft and prints download verification
    commands. Failed local runs retain their temporary evidence for inspection.
+   The release notes are the version's section of `CHANGELOG.md` at the tag, the
+   one-line install command and the verification facts; when that section is
+   missing, the script stops before it transfers or creates anything
+   (`--notes-only` writes the notes alone, without `gh` or network).
 5. Review CI results, draft metadata, asset inventory, and generated notes.
    Publish explicitly through GitHub only after accepting the release floor.
    The script never changes the draft to a published release. No release is

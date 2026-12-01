@@ -38,6 +38,8 @@ for tagged releases, subject to the public-alpha compatibility policy in
   optional check that is absent prints `not installed (optional)` instead of `MISSING`. Source builds print as before.
 - The release installer keeps the home check output to itself and prints one line, `home check: ok`; it shows the
   full output only when the check fails. Its `next:` block names `compound init` first.
+- Release notes are the version's section of this changelog, the one-line install command and the verification
+  facts. The publisher stops before it transfers or creates anything when the section is missing.
 
 ## [0.1.2] - 2026-11-29
 
