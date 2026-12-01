@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import signal
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 from urllib.parse import urlunparse
@@ -352,6 +353,8 @@ class LaunchCoordinationTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
+        deadline = os.environ.get("COMPOUND_RECOVERY_FIXTURE_DEADLINE")
+        self.deadline = time.monotonic() + (int(deadline) - time.time_ns()) / 1e9 if deadline else None
         self.home = self.root / "home"
         self.home.mkdir()
         self.binary = self.root / "fixture-command"
@@ -363,101 +366,117 @@ if sys.argv[1:3]==["work","show"]:
  if sys.argv[3]!=base:
   sys.exit("error: not found: "+sys.argv[3]+".json: missing")
  print(json.dumps({"id":base,"owner":"automation:memory-refresh","state":"verifying"}))
-else:
+elif os.environ["COMPOUND_RECOVERY_FIXTURE_BLOCK"] == "1":
  (home/"entered").write_text(str(os.getpid()))
- end=time.monotonic()+8
- while not (home/"release").exists() and time.monotonic()<end:time.sleep(.02)
+ deadline = os.environ.get("COMPOUND_RECOVERY_FIXTURE_DEADLINE")
+ while not (home/"release").exists() and (not deadline or time.time_ns() < int(deadline)):
+  time.sleep(.02)
+else:
+ print(json.dumps({"status": "fixture_completed"}))
 """)
         self.binary.chmod(0o700)
 
-    def launch(self):
-        return subprocess.Popen([service.sys.executable, str(Path(service.__file__).resolve()), "tick",
-                                 "--binary", str(self.binary), "--memory-home", str(self.home),
-                                 "--workspace", str(self.root)], stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True)
+    def launch(self, block=False):
+        env = dict(os.environ, COMPOUND_RECOVERY_FIXTURE_BLOCK=str(int(block)))
+        process = subprocess.Popen([service.sys.executable, str(Path(service.__file__).resolve()), "tick",
+                                    "--binary", str(self.binary), "--memory-home", str(self.home),
+                                    "--workspace", str(self.root)], stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, text=True, env=env)
+        self.addCleanup(self.reap, process)
+        return process
 
-    def wait_entered(self):
-        # The fixture creates the marker and then writes its pid: wait for the pid, not only the file.
-        deadline=service.time.monotonic()+4
-        marker=self.home/"entered"
-        while not (marker.exists() and marker.read_text().strip()):
-            if service.time.monotonic()>deadline:
-                self.fail("fixture admission never started")
-            service.time.sleep(.02)
+    def reap(self, process):
+        (self.home / "release").touch()
+        if process.poll() is None:
+            process.kill()
+        process.communicate(timeout=self.remaining())
+
+    def remaining(self):
+        return None if self.deadline is None else max(0, self.deadline - time.monotonic())
+
+    def wait_marker(self, path, process):
+        while True:
+            try:
+                marker = path.read_text().strip()
+            except FileNotFoundError:
+                marker = ""
+            if marker:
+                return marker
+            if process.poll() is not None:
+                self.fail(f"fixture exited with {process.returncode} before writing {path.name}")
+            if self.remaining() == 0:
+                self.fail(f"test runner deadline waiting for {path.name}")
+            time.sleep(.02)
+
+    def assert_lock_held(self):
+        second = self.launch()
+        out, err = second.communicate(timeout=self.remaining())
+        self.assertEqual(second.returncode, 0, err)
+        self.assertEqual(json.loads(out)["status"], "already_running")
+
+    def assert_lock_released(self):
+        third = self.launch()
+        out, err = third.communicate(timeout=self.remaining())
+        self.assertEqual(third.returncode, 0, err)
+        self.assertEqual(json.loads(out)["status"], "fixture_completed")
 
     def test_only_one_waiting_command_and_lock_releases_after_completion(self):
-        first=self.launch()
-        try:
-            self.wait_entered()
-            second=self.launch()
-            out,err=second.communicate(timeout=3)
-            self.assertEqual(second.returncode,0,err)
-            self.assertEqual(json.loads(out)["status"],"already_running")
-            (self.home/"release").touch()
-            _,err=first.communicate(timeout=3)
-            self.assertEqual(first.returncode,0,err)
-            third=self.launch()
-            out,err=third.communicate(timeout=3)
-            self.assertEqual(third.returncode,0,err)
-            self.assertNotIn("already_running",out)
-        finally:
-            (self.home/"release").touch()
-            if first.poll() is None:first.terminate()
-            first.communicate(timeout=3)
+        first = self.launch(block=True)
+        self.wait_marker(self.home / "entered", first)
+        self.assert_lock_held()
+        (self.home / "release").touch()
+        _, err = first.communicate(timeout=self.remaining())
+        self.assertEqual(first.returncode, 0, err)
+        self.assert_lock_released()
 
     def test_waiting_child_keeps_lock_if_helper_crashes(self):
-        first=self.launch()
-        try:
-            self.wait_entered()
-            first.kill()
-            first.wait(timeout=3)
-            second=self.launch()
-            out,err=second.communicate(timeout=3)
-            self.assertEqual(second.returncode,0,err)
-            self.assertEqual(json.loads(out)["status"],"already_running")
-        finally:
-            (self.home/"release").touch()
-            first.communicate(timeout=3)
-
-        third = self.launch()
-        out, err = third.communicate(timeout=3)
-        self.assertEqual(third.returncode, 0, err)
-        self.assertNotIn("already_running", out)
+        first = self.launch(block=True)
+        self.wait_marker(self.home / "entered", first)
+        first.kill()
+        first.wait(timeout=self.remaining())
+        self.assert_lock_held()
+        (self.home / "release").touch()
+        first.communicate(timeout=self.remaining())
+        self.assert_lock_released()
 
     def test_launch_lock_releases_after_helper_and_native_child_are_killed(self):
-        first = self.launch()
-        try:
-            self.wait_entered()
-            native_pid = int((self.home / "entered").read_text())
-            first.kill()
-            first.wait(timeout=3)
-            second = self.launch()
-            out, err = second.communicate(timeout=3)
-            self.assertEqual(second.returncode, 0, err)
-            self.assertEqual(json.loads(out)["status"], "already_running")
-            os.kill(native_pid, signal.SIGKILL)
-            first.communicate(timeout=3)
-            (self.home / "release").touch()
-            third = self.launch()
-            out, err = third.communicate(timeout=3)
-            self.assertEqual(third.returncode, 0, err)
-            self.assertNotIn("already_running", out)
-        finally:
-            (self.home / "release").touch()
-            if first.poll() is None:
-                first.kill()
-            first.communicate(timeout=3)
+        first = self.launch(block=True)
+        native_pid = int(self.wait_marker(self.home / "entered", first))
+        first.kill()
+        first.wait(timeout=self.remaining())
+        self.assert_lock_held()
+        os.kill(native_pid, signal.SIGKILL)
+        first.communicate(timeout=self.remaining())
+        self.assert_lock_released()
 
     def test_deadline_requests_graceful_native_cancellation(self):
-        marker=self.root/"terminated"
-        child=self.root/"slow.py"
-        child.write_text("import signal,sys,time,pathlib\n"
+        marker = self.root / "terminated"
+        ready = self.root / "ready"
+        child = self.root / "slow.py"
+        child.write_text("import pathlib,signal,sys\n"
                          "def stop(*args):\n pathlib.Path(sys.argv[1]).touch()\n sys.exit(0)\n"
                          "signal.signal(signal.SIGTERM,stop)\n"
-                         "while True:time.sleep(.02)\n")
-        with self.assertRaisesRegex(RuntimeError,"deadline exceeded"):
-            service.run(Path(service.sys.executable),[str(child),str(marker)],timeout=.3)
-        self.assertTrue(marker.exists())
+                         "pathlib.Path(sys.argv[2]).write_text('ready')\n"
+                         "while True:signal.pause()\n")
+        communicate = subprocess.Popen.communicate
+        expired = False
+        def expire_after_readiness(process, timeout=None):
+            nonlocal expired
+            if not expired:
+                expired = True
+                try:
+                    self.wait_marker(ready, process)
+                except BaseException:
+                    process.kill()
+                    communicate(process, timeout=self.remaining())
+                    raise
+                raise subprocess.TimeoutExpired(process.args, timeout)
+            return communicate(process, timeout=self.remaining())
+
+        with patch.object(subprocess.Popen, "communicate", expire_after_readiness):
+            with self.assertRaisesRegex(RuntimeError, "deadline exceeded"):
+                service.run(Path(service.sys.executable), [str(child), str(marker), str(ready)], timeout=1)
+        self.assertTrue(marker.exists(), "native child did not receive SIGTERM")
 
 if __name__ == "__main__":
     unittest.main()

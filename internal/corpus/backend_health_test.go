@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -84,8 +85,16 @@ func TestBackendReadinessUnavailableAndUnownedEndpoint(t *testing.T) {
 
 func TestMemoryServiceRecoveryFixtures(t *testing.T) {
 	script := filepath.Join("..", "..", "scripts", "test_memory_service_health.py")
-	cmd := exec.Command("python3", script)
-	cmd.Env = append(cmd.Environ(), "PYTHONDONTWRITEBYTECODE=1")
+	ctx := t.Context()
+	deadlineEnv := "COMPOUND_RECOVERY_FIXTURE_DEADLINE="
+	if deadline, ok := t.Deadline(); ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, deadline.Add(-250*time.Millisecond))
+		defer cancel()
+		deadlineEnv += strconv.FormatInt(deadline.Add(-time.Second).UnixNano(), 10)
+	}
+	cmd := exec.CommandContext(ctx, "python3", script)
+	cmd.Env = append(cmd.Environ(), "PYTHONDONTWRITEBYTECODE=1", deadlineEnv)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("recovery fixtures: %v\n%s", err, out)
 	}
