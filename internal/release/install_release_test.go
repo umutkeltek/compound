@@ -2069,3 +2069,75 @@ func assertFileBody(t *testing.T, path, want string) {
 		t.Fatalf("%s body = %q, want %q", path, body, want)
 	}
 }
+
+func TestOfflineInstallerSummaryHidesHomeCheckAndNamesInitFirst(t *testing.T) {
+	for _, onPath := range []bool{false, true} {
+		dist, tarball := buildInstallerFixture(t)
+		installDir := t.TempDir()
+		var extra []string
+		if onPath {
+			extra = []string{"PATH=" + installDir + string(os.PathListSeparator) + os.Getenv("PATH")}
+		}
+		output, err := runReleaseInstaller(filepath.Join(dist, "install-release.sh"), tarball, installDir, t.TempDir(), extra)
+		if err != nil {
+			t.Fatalf("install failed: %v\n%s", err, output)
+		}
+		text := string(output)
+		if !strings.Contains(text, "\nhome check: ok\n") && !strings.HasPrefix(text, "home check: ok\n") {
+			t.Fatalf("summary lacks the one home check line:\n%s", text)
+		}
+		if strings.Contains(text, "compound 0.1.0 (build") {
+			t.Fatalf("home init and doctor output leaked into a successful install:\n%s", text)
+		}
+		_, next, found := strings.Cut(text, "\nnext:\n")
+		if !found {
+			t.Fatalf("summary lacks a next: block:\n%s", text)
+		}
+		want := "  compound init\n  compound version\n"
+		if !onPath {
+			physical, err := filepath.EvalSymlinks(installDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want = "  export PATH=\"" + physical + ":$PATH\"\n" + want
+		}
+		if next != want {
+			t.Fatalf("next block (install dir on PATH: %v) = %q, want %q", onPath, next, want)
+		}
+	}
+}
+
+func TestOfflineInstallerShowsHomeCheckOutputWhenDoctorFails(t *testing.T) {
+	dist, tarball := buildInstallerFixture(t)
+	failing := map[string][]byte{}
+	rewriteReleaseArchive(t, tarball, func(name string, body []byte) []byte {
+		if strings.HasSuffix(name, "/compound") {
+			_, rest, _ := strings.Cut(string(body), "\n")
+			body = []byte("#!/bin/sh\nif [ \"$1\" = home ] && [ \"$2\" = doctor ]; then echo 'setup.fixture: doctor failure shown'; exit 1; fi\n" + rest)
+			failing["compound"] = body
+			return body
+		}
+		if strings.HasSuffix(name, "/RELEASE-IDENTITY") {
+			lines := strings.Split(string(body), "\n")
+			for i, line := range lines {
+				if strings.HasPrefix(line, "binary compound ") {
+					lines[i] = "binary compound " + testSHA256String(string(failing["compound"]))
+				}
+			}
+			return []byte(strings.Join(lines, "\n"))
+		}
+		return body
+	}, false)
+	rewriteChecksumEntry(t, filepath.Join(dist, "SHA256SUMS"), filepath.Base(tarball), tarball)
+	output, err := runReleaseInstaller(filepath.Join(dist, "install-release.sh"), tarball, t.TempDir(), t.TempDir(), nil)
+	if err == nil {
+		t.Fatalf("installer succeeded although home doctor failed:\n%s", output)
+	}
+	text := string(output)
+	if !strings.Contains(text, "setup.fixture: doctor failure shown") || !strings.Contains(text, "home doctor failed") {
+		t.Fatalf("failed home check did not show its output:\n%s", text)
+	}
+	if strings.Contains(text, "home check: ok") {
+		t.Fatalf("failed home check printed ok:\n%s", text)
+	}
+}

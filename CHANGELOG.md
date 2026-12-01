@@ -32,6 +32,8 @@ for tagged releases, subject to the public-alpha compatibility policy in
 ### Changed
 - `compound home doctor` on a release build no longer requires Go: Go is only needed to build from source. An
   optional check that is absent prints `not installed (optional)` instead of `MISSING`. Source builds print as before.
+- The release installer keeps the home check output to itself and prints one line, `home check: ok`; it shows the
+  full output only when the check fails. Its `next:` block names `compound init` first.
 
 ## [0.1.2] - 2026-11-29
 

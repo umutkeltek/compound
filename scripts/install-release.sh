@@ -1381,12 +1381,16 @@ durability_barrier targets
 crash_at after_targets_synced
 
 validate_physical_install_root || die "physical install root changed before home initialization"
-if ! PATH="$install_dir:$PATH" COMPOUND_HOME="$compound_home" "$compound_target" home init --home "$compound_home" --global; then
+home_check_log=$work_dir/home-check.log
+if ! PATH="$install_dir:$PATH" COMPOUND_HOME="$compound_home" "$compound_target" home init --home "$compound_home" --global >"$home_check_log" 2>&1; then
+  cat "$home_check_log" >&2
   die "home init failed"
 fi
-if ! PATH="$install_dir:$PATH" COMPOUND_HOME="$compound_home" "$compound_target" home doctor --home "$compound_home"; then
+if ! PATH="$install_dir:$PATH" COMPOUND_HOME="$compound_home" "$compound_target" home doctor --home "$compound_home" >>"$home_check_log" 2>&1; then
+  cat "$home_check_log" >&2
   die "home doctor failed"
 fi
+printf 'home check: ok\n'
 
 target_has_digest "$compound_target" "$compound_expected" || die "published compound identity changed before commit"
 target_has_digest "$breadth_target" "$breadth_expected" || die "published breadth identity changed before commit"
@@ -1430,7 +1434,9 @@ compound installed
 - home: $compound_home
 
 next:
-  export PATH="$install_dir:\$PATH"
-  compound version
-  compound workbench
 EOM
+case ":$PATH:" in
+  *":$install_dir:"* | *":$requested_install_path:"*) ;;
+  *) printf '  export PATH="%s:$PATH"\n' "$install_dir" ;;
+esac
+printf '  compound init\n  compound version\n'
