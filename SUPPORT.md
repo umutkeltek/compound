@@ -82,5 +82,6 @@ private prompts.
 
 CI and release builds do not run on GitHub-hosted Actions. Each release starts as a draft and is
 published only after the maintainer reviews it. The [release procedure](docs/release.md) has the
-details; [Getting started](docs/getting-started.md#option-a-prebuilt-binary) has the commands to
-verify a download.
+details. [`scripts/get.sh`](scripts/get.sh) verifies every download before it installs anything
+(it is the single copy of the checks); for a machine with no network, follow "A machine with no
+network" in [Getting started](docs/getting-started.md#option-a-prebuilt-binary).

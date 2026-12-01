@@ -63,4 +63,6 @@ key, under identity and namespace `compound-release`: write the checked key to a
 and pass that file to `ssh-keygen -Y verify`, never the downloaded `allowed_signers` as it is. The
 downloads must match the signed `SHA256SUMS`. This proves the files were signed by the key the
 repository publishes. It does not prove who controls that key.
-[Getting started](docs/getting-started.md#option-a-prebuilt-binary) has the exact commands.
+The one-line installer, [`scripts/get.sh`](scripts/get.sh), makes these three checks; it is the single
+copy of them. For a machine with no network, follow "A machine with no network" in
+[Getting started](docs/getting-started.md#option-a-prebuilt-binary).

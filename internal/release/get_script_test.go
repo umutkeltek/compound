@@ -727,3 +727,33 @@ func TestGetScriptBoundsEveryDownload(t *testing.T) {
 		}
 	}
 }
+
+func TestSecurityAndSupportPointAtTheInstallerForDownloadChecks(t *testing.T) {
+	guide, err := os.ReadFile("../../docs/getting-started.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(guide), "\n### Option A: prebuilt binary\n") || !strings.Contains(string(guide), "\n**A machine with no network.**") {
+		t.Fatal("Getting started lost the heading or the offline steps that SECURITY.md and SUPPORT.md point at")
+	}
+	if _, err := os.Stat("../../scripts/get.sh"); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"../../SECURITY.md", "../../SUPPORT.md"} {
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := strings.Join(strings.Fields(string(body)), " ")
+		for _, want := range []string{"[`scripts/get.sh`](scripts/get.sh)", "single copy of", `follow "A machine with no network" in [Getting started](docs/getting-started.md#option-a-prebuilt-binary)`} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s lacks %q", path, want)
+			}
+		}
+		for _, stale := range []string{"has the exact commands", "has the commands to verify"} {
+			if strings.Contains(text, stale) {
+				t.Errorf("%s still says Getting started %q", path, stale)
+			}
+		}
+	}
+}
