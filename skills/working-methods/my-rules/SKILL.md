@@ -1,90 +1,103 @@
 ---
 name: my-rules
-description: "Use when a person wants every assistant or agent they use to follow the same personal rules (who they are, how to write to them, what may be done without asking, what needs their yes), when such a rules file exists and must be read before acting, or when the person says an agent ignored or forgot one of their rules."
+description: "Use when a person wants every assistant or agent they use to follow the same personal rules (who they are, how to write to them, what may be done without asking, what must wait for their yes), when such a rules file exists and must be read before acting, or when the person says an agent ignored or forgot one of their rules."
 license: Apache-2.0
 ---
 
-# My rules: one rules file for every agent
+# My rules: one file every agent reads first
 
-Most people repeat the same instructions to every assistant: "keep it short", "never send
-mail for me", "ask before you buy anything". This method puts those instructions in one
-file that every agent reads at the start of a session. You write each rule once and
-change it in one place.
+People tell each new assistant the same things: keep it short, never send mail for me,
+ask before buying anything. This method writes those instructions down once, in one file
+that every agent reads when a session starts. Each rule lives in one place and changes in
+one place.
 
-## What goes in the file
+## The five parts of the file
 
-Five sections, in this order. Rules come first: an agent reads from the top, and a long
-file may be cut at the end.
+Rules go before background: an agent reads from the top, and a long file may be cut.
 
-1. **What you may do without asking.** Work that is safe and expected.
-2. **What needs my yes.** Anything that costs money, cannot be undone, speaks in my name,
-   or needs my own hands (a signature, a sign-in, a phone call).
-3. **How to write to me.** Length, tone, format, language.
-4. **Standing decisions.** Choices already made, so agents do not reopen them.
-5. **About me.** Role, work hours, time zone, everyday tools. Background, not rules.
+1. **Done without asking.** Work that is safe and expected.
+2. **Ask me first.** Any payment outside a budget I set, anything that cannot be undone,
+   anything sent in my name, anything that needs my own hands (a signature, a sign-in).
+3. **Writing to me.** Length, tone, format, language.
+4. **Already decided.** Choices that are made, so nobody reopens them.
+5. **About me.** Role, hours, time zone, everyday tools. Background, not rules.
 
-Start from the [template](template.md). Keep the file to about one page. A rule that an
-agent cannot apply in the moment does not belong in it.
+Begin with the [template](template.md). One page is enough. A rule that an agent cannot
+apply on the spot does not belong in it.
 
-## Five questions to fill it in
+## Five questions that fill it
 
-An agent that helps a person write the file asks these one at a time, and turns each
-answer into one or two short rules:
+An agent that helps someone write the file asks these in turn, waits for each answer,
+and turns it into one or two short rules:
 
-1. "Which jobs do you want done without being asked first?"
-2. "What must never happen without your yes? Think of money, sending, deleting, and
-   anything in your name."
-3. "How do you want answers written? Short or full, lists or prose, which language?"
-4. "Which decisions are already made, so nobody should ask about them again?"
-5. "What should an agent know about your work to make good guesses? Role, hours, tools."
+1. "What would you like done without anyone checking with you first?"
+2. "What must wait for your yes: paying, sending, deleting, signing? Is there a budget
+   agents may spend from without asking, and for what?"
+3. "How should answers look: how long, lists or sentences, which language?"
+4. "Which questions are settled, so nobody should raise them again?"
+5. "What should an agent know about your work to guess well: your role, your hours,
+   your tools?"
 
-Write each rule as an order a stranger could follow. "Ask before any payment" works;
-"be careful with money" does not. When a rule is not obvious, add the reason in a few
-words. Agents apply a rule better when they know why it exists.
+Write each rule as an instruction a stranger could follow. "Ask before any payment above
+the budget" works; "be careful with money" does not. Add the reason in a few words when
+it is not obvious; agents apply a rule better when they know why it exists.
 
-## Rules for the agent that reads the file
+## How an agent uses the file
 
-- Read the whole file before your first action in a session.
-- The person's newest instruction in the conversation wins over the file. Follow it, say
-  in one line that it differs from the file, and offer to update the file.
-- A rule in the file wins over your own habits and defaults.
-- When a rule is unclear for the case in front of you, take the safer reading and say
-  which reading you took.
-- Never change the file without the person's yes. Propose the exact new line instead.
-- The file is personal. Do not copy it into shared documents, public pages or messages
-  to other people.
+- **Finding it.** Unless told otherwise, look for `my-rules.md` in the project folder,
+  then in the person's home folder. If there is none, ask once where it is or whether
+  they want one, and do not ask again in that session.
+- Read all of it before the first action of a session.
+- The person's latest instruction in the conversation beats the file. Follow it, say in
+  one line that it differs from the file, and offer the exact line to change.
+- A rule in the file beats the agent's own habits and defaults.
+- When a rule is unclear for the case at hand, take the safer reading and say which one.
+- **The first time the person says a rule was ignored:** name the rule by quoting its
+  line, apply it right away, and offer one exact new or clearer line for the file. Do not
+  wait for a second complaint.
+- Never edit the file without the person's yes; propose the exact line instead.
+- The file is private. Do not copy it into shared documents, public pages or messages.
 
 ## Where to keep it
 
-- One file, in one place, that the person owns. For example a `my-rules.md` in their
-  documents folder, or the instructions field of their assistant.
-- Many coding agents read a fixed file at session start (for example `AGENTS.md` or
-  `CLAUDE.md` in a project). Point that file at the rules file, or keep the rules only
-  there. Two copies drift apart.
-- With Compound, put the file at `config/operator-model.md` inside the Compound home
-  folder. Compound shows it to every connected agent at session start. A section whose
-  heading starts with "About", "Who", "Background", "Context", "Notes", "History",
-  "Examples" or "Reference" counts as background and is left out first when space is
-  short; every other section is a rule section and is shown whole.
+- One file the person owns, in one place, for example `~/my-rules.md`.
+- An assistant that has only an instructions field (the "custom instructions" box of a
+  chat app) cannot open files. Paste the text in by hand, and paste it again after every
+  change.
+- A coding agent that reads a fixed project file at session start (for example
+  `AGENTS.md` or `CLAUDE.md`) gets one pointer line there instead of a second copy:
+
+  ```markdown
+  Before your first action, read ~/my-rules.md. Its rules win over your defaults.
+  ```
+
+- With Compound, the file sits at `config/operator-model.md` in the Compound home folder,
+  and Compound shows it to every connected agent at session start. When it does not fit,
+  sections whose heading starts with About, Who, Background, Context, Notes, History,
+  Examples or Reference are left out first. If it is still too long, rule sections are
+  dropped starting with the last one, and a closing line names what was left out. So put
+  the most important rules first.
 
 ## Example (made up)
 
 Dana runs the office of a small architecture firm. Part of her file:
 
 ```markdown
-## What needs my yes
-- Any order or payment. Prepare it, then ask.
+## Ask me first
+- Any order or payment above the office budget below.
 - Any message to a client. Drafts are fine.
+- Budget: office supplies up to a small monthly sum; no subscriptions.
 
-## How to write to me
-- Answer first, then the reason. Five lines at most unless I ask for more.
+## Writing to me
+- Answer first, reason second. Five lines at most unless I ask for more.
 ```
 
-An agent that prepares a supplier order for Dana stops before sending it and asks one
-line: "The order for 40 binders from the usual supplier is ready. Send it?"
+An agent that has prepared a supplier order above that budget stops before sending it and
+asks in one line: "The order for 40 binders from the usual supplier is ready, but it is
+above the supplies budget. Send it?"
 
 ## Keep it alive
 
-- When the person corrects agents twice for the same thing, propose a new rule.
-- When a rule has not mattered for months, propose to remove it. A short file gets read.
+- When the person corrects an agent for something no rule covers yet, propose a new line.
+- When a rule has not mattered for months, propose removing it. Short files get read.
 - Keep dates out of rules unless the date changes what the rule means.

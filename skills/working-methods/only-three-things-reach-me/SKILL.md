@@ -4,76 +4,85 @@ description: "Use when deciding whether to interrupt a person with a question, a
 license: Apache-2.0
 ---
 
-# Only three things reach me
+# Three kinds of interruption, and nothing else
 
-Every question an agent asks costs the person attention. Most questions can be settled
-without them: by checking a source, by following a rule they already wrote, or by taking
-a sensible default and saying so. This method keeps interruptions for the few things
-only the person can handle.
+Every message an agent sends costs the person some attention. Most questions never needed
+asking: a file, an earlier note or the person's own rules held the answer, or a sensible
+default was there to take. This method saves the person's attention for the few matters
+nobody else can settle.
 
-## The rule
+## What may reach the person
 
-Only three kinds of things may interrupt the person:
+An agent interrupts the person for these three kinds, and for nothing else:
 
-1. **Money past their limit.** A payment, order or plan that would go over a budget they
-   set. Inside the budget, follow [reserve-before-paying](../reserve-before-paying/SKILL.md)
-   and go ahead.
-2. **A step that cannot be undone.** Deleting something with no copy, sending a message
-   that cannot be recalled, signing, publishing, cancelling something that cannot be
-   restarted.
-3. **A step only they can take.** Their signature, their sign-in, their presence, or a
-   choice about their own life or values that nobody else can make for them.
+1. **A payment outside the budget.** Any spending beyond a limit the person wrote down.
+   No budget set: every payment reaches the person. Inside a budget, the agent follows
+   [reserve-before-paying](../reserve-before-paying/SKILL.md) and pays without asking.
+2. **An action with no way back.** Deleting the only copy, sending mail that cannot be
+   recalled, signing, publishing, ending a contract or an account for good.
+3. **A decision or step only they can take.** Their signature or sign-in, anything that
+   needs them in person, a choice about their own life, money or values, and anything
+   that would go out in their name before they agreed to it (the "draft first" mode below).
 
-Everything else: do it, then tell them in one line.
+For these three kinds, silence never means yes. The agent asks and then waits; until the
+answer comes, the default is to do nothing about that item.
 
-When something does reach the person, ask one yes/no question, give the default you will
-take if they do not answer, and say by when you will take it.
+Everything else the agent simply does, and afterwards reports in a line.
 
-## Three modes for any piece of work
+## How to ask
 
-Each recurring kind of work gets one mode. The mode decides what an agent may do.
+Send one message with one question that a yes or a no answers. Put the two or three facts
+the person needs above it. Say plainly that nothing happens until they reply, and name
+the work that carries on meanwhile, if any.
 
-| Mode | Meaning | The agent... |
+## Modes: how far an agent may go with each kind of work
+
+Give every repeating kind of work one of three modes:
+
+| Mode | What it means | What the agent does |
 |---|---|---|
-| **standing** | The person already committed to this work. | decides, acts, then tells. |
-| **propose** | The person has not committed yet. | prepares everything, then the person decides. |
-| **capture** | Nothing is owed. It is an idea, a link, a maybe. | keeps it, links it to related things, brings it back when it fits. Never turns it into a task. |
+| **parked** | Nothing is promised yet: an idea, a link, a maybe. | Files it beside related items and shows it again when it fits. Never turns it into a task. |
+| **draft first** | Not agreed yet, or it goes out in the person's name. | Prepares it fully; the person decides (kind 3 above). |
+| **agreed** | The person has already said yes to this kind of work. | Decides, acts, and reports afterwards. |
 
-Only the person moves a captured idea into a commitment. Anything sent out in the
-person's own name stays in propose mode unless they set it to standing.
+Only the person moves a parked item up to draft first or agreed. Work that goes out under
+the person's own name stays draft first until they say otherwise.
 
-## Missing information is not automatically a question
+## A missing fact is not yet a question
 
-When an agent lacks a fact, it first looks for it (files, past notes, the rules file,
-the source). If the fact cannot be found and a reasonable default exists, the agent
-takes the default, writes it down with the reason, and carries on. The person can
-correct it later. Only when no safe default exists does it become a question, and then
-it is one of the three kinds above.
+First look: the files, earlier notes, the rules file, the original source. If the fact is
+still missing and a safe default exists, take the default, write down which one and why,
+and carry on; the person can correct it later. A missing fact becomes a question only
+when no safe default exists, and then it must fit one of the three kinds above.
 
-## Count what reaches the person
+## Keep count
 
-Their attention is a cost, like money. Once a week, count the questions and approvals
-that reached them. If the count grows, look for the cause: a missing rule, a missing
-budget, a mode set too strict. Fix the cause instead of asking faster.
+Attention is spent like money, so it gets counted. Whoever sends the person a weekly
+summary (an agent or an assistant) counts the questions and approval requests that
+reached them that week and puts the number at the top of that summary. With no weekly
+summary, keep a log of one line per week in the folder that holds the rules file. When
+the number climbs, look for the cause (a rule not written yet, a missing budget, work
+left in draft first that could be agreed) and fix the cause instead of asking faster.
 
 ## Example (made up)
 
-Mira owns a small bakery shop and uses an assistant for the paperwork.
+Mira runs a small bakery and lets an assistant handle the paperwork.
 
-- **Reordering flour within the monthly budget** is standing work. The assistant places
-  the order and tells her: "Ordered the usual flour; delivery Thursday."
-- **A new price list** is propose work. The assistant drafts it with last year's prices
-  beside the new ones and asks: "New price list is ready for your review. Publish it on
-  Monday as drafted?"
-- **An idea for a summer menu** that came up in a call is capture. The assistant saves
-  it with the call date and shows it again when she plans the summer.
-- **A supplier offers a two-year contract** with a big discount. That is money past the
-  limit and hard to undo, so it reaches her with a short comparison and one question.
+- **Reordering flour** inside the monthly budget is agreed work. The assistant orders and
+  then tells her: "Ordered the usual flour; it arrives Thursday."
+- **A new price list** is draft-first work. The assistant prepares it with last year's
+  prices beside the new ones and asks: "The new price list is ready. Shall I publish it
+  on Monday as drafted? Until you answer, the old list stays up."
+- **An idea for a summer menu** from a phone call is parked. The assistant files it with
+  the date of the call and brings it back when she plans the summer.
+- **A supplier offers a two-year contract** with a large discount. That money is outside
+  the budget and hard to undo, so it reaches her with a short comparison and one
+  question. Nothing is signed while she has not answered.
 
 ## Setting it up
 
-1. List the recurring kinds of work in the person's day. Give each a mode.
-2. Write the budget and the "cannot be undone" examples into their rules file (see
+1. List the repeating kinds of work in the person's week and give each one a mode.
+2. Write the budget and a few examples of "no way back" into their rules file (see
    [my-rules](../my-rules/SKILL.md)).
-3. Agree how the agent tells after acting: a daily summary, a message per action, or a
-   log the person reads when they like.
+3. Agree how the agent reports after acting: one daily summary, one message per action,
+   or a log the person reads when they like.

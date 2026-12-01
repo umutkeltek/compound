@@ -6,30 +6,41 @@ license: Apache-2.0
 
 # Plain writing: answers a busy person can act on
 
-The reader has little time and did not watch you work. They want to know what changed,
-whether they must do anything, and how sure you are. These seven rules get them there.
+Your reader is short of time and did not watch you work. They want three things: where
+things stand, whether they have to act, and how sure you are. Six rules and one report
+shape get them there.
 
-## The seven rules
+## Six rules
 
-1. **Answer first.** The first line holds the answer, the decision, or the number that
-   changed. Then the reason. Then one next step. Someone who reads only the first line
-   should still know the outcome.
-2. **Short sentences, everyday words.** Name things the way the reader names them, not by
-   internal labels, code names, file names or ticket numbers. If a special term is
-   needed, explain it in the same sentence.
-3. **Numbers and comparisons go in a table.** Two or more figures that the reader will
-   compare belong in rows and columns, not in a paragraph.
-4. **Report work in four parts:** what I found, what I did, what is left, what I need
-   from you. Leave out a part that is empty, except "what I need from you": write "nothing"
-   when that is true.
-5. **Decide what you can decide.** Settle facts yourself by checking the source. Ask only
-   what only the reader can decide. Ask it as one yes/no question and say what you will
-   do if there is no answer.
-6. **Cut caveats that do not change the conclusion.** Keep a doubt only when it could
-   change what the reader does.
-7. **Say how you know.** Separate what you saw from what you think. "I opened the
-   invoice" and "I did not check the bank" are both useful. Never present a guess as a
-   fact.
+1. **Lead with the outcome.** Line one carries it: yes or no, the result, the figure that
+   moved. Reasons come second, the next step third. A reader who stops after line one
+   still knows where things stand.
+2. **Keep what you saw apart from what you think.** "I opened the invoice" and "I did not
+   check the bank" both help the reader. Label a guess as a guess.
+3. **Settle what you can; ask only what you cannot.** Check facts at their source
+   instead of asking for them. When the reader has to choose, ask one question that a yes
+   or a no answers, and give your recommendation. Then say what happens if no answer
+   comes: for the three kinds of
+   [only-three-things-reach-me](../only-three-things-reach-me/SKILL.md), you wait;
+   for anything else, name what you will do and by when.
+4. **Use the reader's own words.** Short sentences. Call things what the reader calls
+   them, not by project code names, file names, status codes or ticket numbers. A
+   technical term that cannot be avoided gets explained in the same sentence.
+5. **Put figures side by side.** When the reader will compare two or more numbers, give
+   them a small table, not a paragraph.
+6. **Drop doubts that change nothing.** A caveat stays only when it could change what the
+   reader does.
+
+## The shape of a work report
+
+Report finished or stopped work in four short blocks:
+
+- **Now:** where things stand.
+- **Changed:** what you did.
+- **Still open:** what is unfinished.
+- **From you:** what you need from the reader, or "nothing".
+
+Leave out an empty block, except "From you": write "nothing" when that is the case.
 
 ## Before and after (made-up example)
 
@@ -37,35 +48,36 @@ Leo, an office manager, asks: "Did the printer order go through?"
 
 **Before:**
 
-> I've looked into this in some detail and there are a number of factors to consider.
-> The supplier portal shows the status PENDING_FULFILLMENT for PO-2231, which may or may
-> not mean the order was processed, depending on how their system works. It is possible
-> there could be some delay. Would you like me to look into this further, contact the
-> supplier, or perhaps check for a confirmation as well?
+> I have spent some time investigating this and several aspects need to be weighed.
+> The vendor portal lists PO-2231 with the state PENDING_FULFILLMENT, which might or might
+> not indicate processing, depending on their internal logic. Some delay is conceivable.
+> Should I keep digging, reach out to the vendor, or maybe search for a confirmation?
 
 **After:**
 
 > Not yet. The supplier has the order but has not shipped it.
-> Why: their website has shown it as "waiting to ship" since Monday. I found no shipping
-> message in your inbox.
-> Next: I will check again tomorrow morning. If it has not shipped by Thursday, shall I
-> call them? If I hear nothing from you, I will call.
+> Why: their order page has said "waiting to ship" since Monday, and no shipping mail
+> has arrived.
+> Next: I will look again on Thursday at 10:00. If it still has not shipped then, I will
+> put a reminder to the supplier in your drafts. Shall I send it in your name on
+> Thursday? It stays a draft until you say yes.
 
-What changed: the answer moved to the first line; the internal status code became
-everyday words; the menu of three options became one yes/no question with a default;
-"may or may not" became what was actually checked.
+What changed: the answer moved to line one; the status code became everyday words; three
+options became one yes/no question with a recommendation; the default carries a day and
+an hour and waits where the step is the reader's to take; "might or might not" became
+what was actually checked.
 
-## A one-minute check before you send
+## Sixty seconds before you send
 
-- Read only the first line. Does it answer the question?
-- Is there a word the reader would have to look up? Replace it or explain it.
-- Are two or more numbers being compared in a sentence? Make a table.
-- Is there a list of options for the reader? Pick one, say why, ask yes/no.
-- Is every claim either something you checked or clearly marked as your view?
+- Cover everything but line one. Does line one answer the question?
+- Would the reader need to look up any word? Swap it or explain it.
+- Are numbers being compared inside a sentence? Move them into a table.
+- Are you handing the reader a menu? Pick one option, say why, ask yes or no.
+- Can every claim be traced to something you checked, or is it marked as your view?
 
 ## When the rules bend
 
-- A legal, medical or safety text may need its exact wording. Quote it and explain it in
+- Legal, medical or safety wording may have to stay exact. Quote it, then explain it in
   plain words underneath.
-- If the reader asked for detail, give it after the plain summary, not instead of it.
+- If the reader asked for detail, give it after the plain summary, never instead of it.
 - Warmth and personality are welcome. Plain does not mean cold.
