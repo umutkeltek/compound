@@ -3,6 +3,8 @@ package hook
 import (
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -86,21 +88,33 @@ func sessionStartOnDemand(name string, fx Fixture, deps Deps, now time.Time) (Re
 // repository, then `compound ask`, which answers a plain question or names the
 // command that does, and the door map. Every command named here exists today.
 func onDemandPackPointer(fx Fixture) string {
+	return sessionPointer(fx, "compound", true)
+}
+
+func sessionPointer(fx Fixture, program string, doors bool) string {
 	harnessName, cwd := pointerHarnessAndCwd(fx)
-	return fmt.Sprintf("Context pack is on demand: run `compound orient --harness %s --cwd %s --task \"<task>\" --brief` before a non-trivial task. Ask Compound first, not memory: `compound ask \"<question>\"` answers or names the command that knows, `compound doors serve` before acting on the machine.", harnessName, cwd)
+	tail := "."
+	if doors {
+		tail = fmt.Sprintf(", `%s doors serve` before acting on the machine.", program)
+	}
+	return fmt.Sprintf("Context pack is on demand: run `%s orient --harness %s --cwd %s --task \"<task>\" --brief` before a non-trivial task. Ask Compound first, not memory: `%s ask \"<question>\"` answers or names the command that knows%s", program, harnessName, cwd, program, tail)
 }
 
 // processPointer is the one line that says defined processes exist and which
 // command offers the one that covers a task.
 func processPointer(fx Fixture) string {
+	return processPointerFor(fx, "compound")
+}
+
+func processPointerFor(fx Fixture, program string) string {
 	harnessName, _ := pointerHarnessAndCwd(fx)
-	return fmt.Sprintf("Defined processes are capability nodes of kind `procedure`: `compound capability resolve --harness %s \"<task>\"` offers the one that covers a task.", harnessName)
+	return fmt.Sprintf("Defined processes are capability nodes of kind `procedure`: `%s capability resolve --harness %s \"<task>\"` offers the one that covers a task.", program, harnessName)
 }
 
 // lawsPointer replaces the law line when the ceiling leaves no room for it.
-func lawsPointer(fx Fixture) string {
+func lawsPointer(fx Fixture, program string) string {
 	harnessName, cwd := pointerHarnessAndCwd(fx)
-	return fmt.Sprintf("Tier-0 constitution laws are left out here to fit the session start; `compound orient --harness %s --cwd %s --task \"<task>\"` prints them in full.", harnessName, cwd)
+	return fmt.Sprintf("Tier-0 constitution laws are left out here to fit the session start; `%s orient --harness %s --cwd %s --task \"<task>\"` prints them in full.", program, harnessName, cwd)
 }
 
 func pointerHarnessAndCwd(fx Fixture) (string, string) {
@@ -123,26 +137,42 @@ func pointerHarnessAndCwd(fx Fixture) (string, string) {
 // long law line are shortened or dropped first, each replaced by one line naming
 // the command that prints it in full.
 func composeSessionStart(fx Fixture, deps Deps, now time.Time) string {
-	head := onDemandPackPointer(fx) + "\n" + processPointer(fx)
-	if fx.Live && strings.TrimSpace(deps.HomePath) != "" {
-		if tree := memoryTreeAtStart(deps.HomePath, memoryTreeStartBudget); tree != "" {
-			head += "\n" + tree
-		}
-	}
 	laws := contract.TierZeroLawLineCompact(fx.Cwd)
+	if !fx.Live || strings.TrimSpace(deps.HomePath) == "" {
+		return capSessionStart(joinSessionStartParts(onDemandPackPointer(fx)+"\n"+processPointer(fx), laws))
+	}
+	program := sessionStartProgram()
+	doors := tooltopology.LoadSessionDoorMap(deps.HomePath, now, tooltopology.DefaultDoorMapTTL)
+	head := sessionPointer(fx, program, doors.Full() != "")
+	if capabilityNodesRecorded(deps.HomePath) {
+		head += "\n" + processPointerFor(fx, program)
+	}
+	if tree := memoryTreeAtStart(deps.HomePath, memoryTreeStartBudget, program); tree != "" {
+		head += "\n" + tree
+	}
 	lawsShort := ""
 	if laws != "" {
-		lawsShort = lawsPointer(fx)
+		lawsShort = lawsPointer(fx, program)
 	}
-	if !fx.Live || strings.TrimSpace(deps.HomePath) == "" {
-		return capSessionStart(joinSessionStartParts(head, laws))
+	text := fitSessionStart(head, laws, lawsShort, doors, deps.HomePath)
+	return appendHandoffParts(text, sessionStartHandoff(deps.HomePath, fx.Cwd, program), handoffSaveLine(program))
+}
+
+func appendHandoffParts(text, handoff, save string) string {
+	for _, extra := range [][]string{{handoff, save}, {handoff}, {save}} {
+		if more := joinSessionStartParts(append([]string{text}, extra...)...); more != text && len(more) <= SessionStartMaxBytes {
+			return more
+		}
 	}
-	doors := tooltopology.LoadSessionDoorMap(deps.HomePath, now, tooltopology.DefaultDoorMapTTL)
+	return text
+}
+
+func fitSessionStart(head, laws, lawsShort string, doors tooltopology.SessionDoorMap, homePath string) string {
 	room := SessionStartMaxBytes - partBytes(len(head)) - partBytes(doors.Least()) - partBytes(len(lawsShort))
 	if room < 1 {
 		room = 1
 	}
-	fixed := joinSessionStartParts(head, tooltopology.ServeOperatorModelWithin(deps.HomePath, room))
+	fixed := joinSessionStartParts(head, tooltopology.ServeOperatorModelWithin(homePath, room))
 	rest := SessionStartMaxBytes - partBytes(len(fixed))
 	fits := func(parts ...string) (string, bool) {
 		text := joinSessionStartParts(append([]string{fixed}, parts...)...)
@@ -209,7 +239,7 @@ func joinSessionStartParts(parts ...string) string {
 
 const memoryTreeStartBudget = 1500 * time.Millisecond
 
-func memoryTreeAtStart(homePath string, budget time.Duration) string {
+func memoryTreeAtStart(homePath string, budget time.Duration, program string) string {
 	type built struct {
 		report contract.MemoryTreeReport
 		err    error
@@ -224,9 +254,27 @@ func memoryTreeAtStart(homePath string, budget time.Duration) string {
 		if b.err != nil || !b.report.Enabled || len(b.report.Roots) == 0 {
 			return ""
 		}
-		return fmt.Sprintf("Memory is one tree: `%s` lists %d branches (%d notes, a page per branch, newest first); `compound memory tree find <words>` says where a note sits.",
-			pointerShellWord(safeMD(b.report.Roots[0])), b.report.Branches, b.report.Notes)
+		return fmt.Sprintf("Memory is one tree: `%s` lists %d branches (%d notes, a page per branch, newest first); `%s memory tree find <words>` says where a note sits.",
+			pointerShellWord(safeMD(b.report.Roots[0])), b.report.Branches, b.report.Notes, program)
 	case <-time.After(budget):
 		return ""
 	}
+}
+
+var runningProgram = os.Executable
+
+func sessionStartProgram() string {
+	if _, err := exec.LookPath("compound"); err == nil {
+		return "compound"
+	}
+	exe, err := runningProgram()
+	if err != nil || filepath.Base(exe) != "compound" || strings.ContainsAny(exe, "`\r\n") {
+		return "compound"
+	}
+	return pointerShellWord(exe)
+}
+
+func capabilityNodesRecorded(homePath string) bool {
+	info, err := os.Stat(filepath.Join(homePath, "registries", "capability-nodes.jsonl"))
+	return err == nil && info.Mode().IsRegular() && info.Size() > 0
 }

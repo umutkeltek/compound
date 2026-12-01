@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"compound/internal/capgraph"
 	"compound/internal/home"
 	"compound/internal/hook"
 	"compound/internal/tooltopology"
@@ -83,6 +84,13 @@ func liveSessionStartText(t *testing.T, harnessFlag, model string) string {
 		t.Fatalf("init home: %v", err)
 	}
 	worstCaseDoorMap(t, homePath)
+	manifest, err := capgraph.LoadSkillManifest(filepath.Join("..", "..", "fixtures", "skills", "harness-split.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := capgraph.ApplySkillManifest(homePath, manifest, cliTestNow); err != nil {
+		t.Fatal(err)
+	}
 	modelPath := filepath.Join(homePath, filepath.FromSlash(tooltopology.OperatorModelPath))
 	if err := os.MkdirAll(filepath.Dir(modelPath), 0o755); err != nil {
 		t.Fatal(err)

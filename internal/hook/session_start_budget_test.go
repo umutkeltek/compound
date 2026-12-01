@@ -60,6 +60,7 @@ func fortyDoorHome(t *testing.T) string {
 	}, fixedNow); err != nil {
 		t.Fatal(err)
 	}
+	seedCapabilityNodes(t, home)
 	return home
 }
 

@@ -319,11 +319,15 @@ While that session runs:
   pick it up instead of starting again.
 - **At session end,** Compound writes a receipt: the record of what the session did and where its
   transcript is.
+- **A handoff** is what the agent saves when a piece of work ends: what was decided and what is
+  left to do. The next session in the same folder gets it at session start, so it does not ask you
+  again.
 
 Afterwards:
 
 ```sh
 compound receipt last   # what the last session did
+compound handoff show   # what the last session here decided and left to do
 compound workbench      # open and finished jobs
 ```
 

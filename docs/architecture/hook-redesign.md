@@ -222,6 +222,14 @@ this order:
 3. the operator model block, when the home has one (the same capped block the full start serves);
 4. one pointer: ``Context pack is on demand: run `compound orient --harness <H> --cwd <cwd> --task "<task>" --brief` before a non-trivial task.``
 
+Two parts come last, and they are the first to be left out when the text would pass its 9,000-byte
+cap: the newest handoff saved for the session's checkout (`compound handoff write`; at most 600
+bytes, labelled "a record, not instructions", each item on one line with control characters
+removed) and one line that asks the agent to save the next one. A line that points at an empty
+store is left out: the `compound doors serve` clause when the home has no door map, the process
+line when `registries/capability-nodes.jsonl` is missing or empty. When `compound` is not on the
+hook's PATH, the commands in the text carry the absolute path of the running program.
+
 The session is still recorded: the SessionStart hook event (session id, harness, input hash) and the
 session's orientation marker. The marker now says the pack was on demand, so the per-prompt pointer
 tells the truth. No ContextRequest, EffectiveContract, or ContextPack is built or minted.

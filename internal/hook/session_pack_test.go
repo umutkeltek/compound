@@ -217,7 +217,7 @@ func TestSessionPackMinimalOrdersPointerPayloadThenLaws(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := joinSessionStartParts(onDemandPackPointer(fx)+"\n"+processPointer(fx), tooltopology.ServeSessionStart(home, fixedNow, tooltopology.DefaultDoorMapTTL), contract.TierZeroLawLineCompact(fx.Cwd))
+			want := joinSessionStartParts(onDemandPackPointer(fx), tooltopology.ServeSessionStart(home, fixedNow, tooltopology.DefaultDoorMapTTL), contract.TierZeroLawLineCompact(fx.Cwd), handoffSaveLine("compound"))
 			if res.ContextOutput != want {
 				t.Fatalf("minimal ContextOutput:\n got %q\nwant %q", res.ContextOutput, want)
 			}
