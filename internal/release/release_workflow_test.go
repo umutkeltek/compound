@@ -252,7 +252,6 @@ func TestGettingStartedSourceInstallIsBoundToSignedTagAndCommit(t *testing.T) {
 	text := string(body)
 	for _, required := range []string{
 		`VERSION=0.1.2`, // the current release; prebuilt binaries exist from 0.1.1 on
-		`VERSION must be strict stable SemVer`,
 		`TAG="v${VERSION}"`,
 		`REPOSITORY=${COMPOUND_RELEASE_REPOSITORY:?`,
 		`/releases/download/${TAG}`,
@@ -285,10 +284,26 @@ func TestGettingStartedSourceInstallIsBoundToSignedTagAndCommit(t *testing.T) {
 			t.Errorf("source-install instructions retain mutable selector %q", forbidden)
 		}
 	}
-	if strings.Count(text, `https://raw.githubusercontent.com/${REPOSITORY}/${TAG}/release/allowed_signers`) != 2 || strings.Count(text, `ssh-keygen -Y verify`) != 2 {
-		t.Error("both installation paths must verify the signature against the release tag's trust anchor")
-	}
 	source := text[strings.Index(text, "### Option B"):]
+	if !strings.Contains(source, `https://raw.githubusercontent.com/${REPOSITORY}/${TAG}/release/allowed_signers`) || !strings.Contains(source, `ssh-keygen -Y verify`) {
+		t.Error("the source installation path must verify the signature against the release tag's trust anchor")
+	}
+	prebuilt, err := os.ReadFile("../../scripts/get.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, required := range []string{
+		`https://raw.githubusercontent.com/$repo/v$version/release/allowed_signers`,
+		`ssh-keygen -Y verify -f allowed_signers -I compound-release -n compound-release`,
+		`VERSION must be strict stable SemVer`,
+	} {
+		if !strings.Contains(string(prebuilt), required) {
+			t.Errorf("the prebuilt installation script lacks the release tag's trust anchor check %q", required)
+		}
+	}
+	if !strings.Contains(text, "raw.githubusercontent.com/umutkeltek/compound/main/scripts/get.sh") {
+		t.Error("the prebuilt installation path must name the one-line script")
+	}
 	if !(strings.Index(source, "ssh-keygen -Y verify") < strings.Index(source, "sha256sum --check") && strings.Index(source, "sha256sum --check") < strings.Index(source, "COMMIT=")) {
 		t.Error("source commit must be read only after SSH and checksum verification")
 	}

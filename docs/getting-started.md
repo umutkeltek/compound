@@ -3,24 +3,24 @@
 This guide installs Compound and wires it into your coding agent. Then it walks one job through
 by hand, so you can see each record Compound keeps.
 
-Compound is a developer preview. Setup needs a terminal. Every step below is a command you can
-read before you run it.
+Compound is a developer preview. You install it with one line in a terminal, and every step below
+is a command you can read before you run it.
 
 | You want to | Go to |
 |---|---|
-| Install a release without Go | [Option A](#option-a-prebuilt-binary) |
+| Install a release with one line, without Go | [Option A](#option-a-prebuilt-binary) |
 | Build a release from source | [Option B](#option-b-build-from-source) |
 | Wire Claude Code, Codex, OpenCode or oh-my-pi | [3. Wire your harness](#3-wire-your-harness) |
 | See what Compound records, one step at a time | [5. Walk one job through by hand](#5-walk-one-job-through-by-hand) |
 
 ## Prerequisites
 
-- macOS or Linux, and Git.
-- **Option A (prebuilt):** `curl`, `ssh-keygen`, `sha256sum` or `shasum`, `gzip` and `tar`. The
-  installer also takes a lock with `lockf -s -t 0 9` on macOS 15 or newer, or with
-  BusyBox-compatible `flock -n 9` on Linux. macOS ships all of these. On Linux, install
-  `openssh-client` if `ssh-keygen` is missing.
-- **Option B (source):** Go 1.27.1 or newer, Python 3 and `make`.
+- macOS or Linux.
+- **Option A (prebuilt, one line):** `curl`, `ssh-keygen`, `sha256sum` or `shasum`, `gzip` and
+  `tar`; the script names any that is missing. The installer also takes a lock with
+  `lockf -s -t 0 9` on macOS 15 or newer, or with BusyBox-compatible `flock -n 9` on Linux. macOS
+  ships all of these. On Linux, install `openssh-client` if `ssh-keygen` is missing. No Go and no Git.
+- **Option B (source):** Git, Go 1.27.1 or newer, Python 3 and `make`.
 - **Optional:** Bun and Node 20 or newer for the [dashboard](console.md). A local Ollama server
   for [semantic memory](memory-quickstart.md).
 
@@ -58,71 +58,62 @@ Pick one option. Both install `compound` into `~/.local/bin` and create your Com
 ### Option A: prebuilt binary
 
 These are release-consumer instructions, not evidence that a release exists.
-Prebuilt files are attached to releases from 0.1.1 on; 0.1.0 has none. The block below installs
-0.1.2. For a later version, change `VERSION` to one listed on the repository's Releases page.
+Prebuilt files are attached to releases from 0.1.1 on; 0.1.0 has none. The install script below
+installs 0.1.2 or newer: 0.1.2 is the first release whose `compound init` wires all four harnesses.
 
 Prebuilt files exist for exactly two platforms: `darwin/arm64` on macOS 15 or newer (Apple
 silicon), and `linux/amd64`. On any other machine, use Option B.
 
-First, name the repository that publishes the release, as `owner/name`. For the main repository:
+Paste this line in a terminal:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/umutkeltek/compound/main/scripts/get.sh | sh
+```
+
+To read the script before it runs, download it, read it, then run it:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/umutkeltek/compound/main/scripts/get.sh -o get.sh
+less get.sh
+sh get.sh
+```
+
+The script looks up the newest release and downloads it into a new temporary folder. Before it
+installs anything, it checks three things:
+
+1. The key in the release tag's `release/allowed_signers` has the fingerprint published in
+   [SECURITY.md](../SECURITY.md).
+2. `SHA256SUMS.sig` verifies with `ssh-keygen` under identity and namespace `compound-release`.
+3. `RELEASE`, `install-release.sh` and the archive for this machine match the signed `SHA256SUMS`.
+
+If a check fails, it installs nothing, says which check failed, and keeps the downloaded files in the
+folder it names. If every check passes, it runs the release's `install-release.sh`, then
+`compound init` (section 2 shows its output), and prints where Compound is and what to do next. It
+removes the temporary folder after a successful install. It never edits a shell profile and never
+uses `sudo`.
+
+**Pick a version.** Put `COMPOUND_VERSION` before `sh` to install one release instead of the
+newest. The script refuses versions older than 0.1.2:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/umutkeltek/compound/main/scripts/get.sh | COMPOUND_VERSION=0.1.2 sh
+```
+
+**Other folders.** `GOBIN` and `COMPOUND_HOME` choose other folders, as described above.
+`COMPOUND_NO_INIT=1` installs without running `compound init`.
+
+**Another repository.** The script installs from the main repository unless
+`COMPOUND_RELEASE_REPOSITORY` names another `owner/name`. Option B needs the variable set:
 
 ```sh
 export COMPOUND_RELEASE_REPOSITORY=umutkeltek/compound
 ```
 
-Then go to an empty folder, such as `~/Downloads`, and paste the whole block, from `sh <<'EOF'`
-to `EOF`. It runs in its own shell, stops at the first check that fails, and installs nothing
-unless every check passes.
-
-```sh
-sh <<'EOF'
-set -eu
-VERSION=0.1.2
-if ! printf '%s\n' "$VERSION" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
-  echo "VERSION must be strict stable SemVer" >&2; exit 1
-fi
-REPOSITORY=${COMPOUND_RELEASE_REPOSITORY:?set the public owner/repository identity}
-TAG="v${VERSION}"
-BASE_URL="https://github.com/${REPOSITORY}/releases/download/${TAG}"
-case "$(uname -s)/$(uname -m)" in
-  Darwin/arm64) PLATFORM=darwin_arm64 ;;
-  Linux/x86_64|Linux/amd64) PLATFORM=linux_amd64 ;;
-  *) echo "No prebuilt binary for this machine. Use Option B." >&2; exit 1 ;;
-esac
-ARCHIVE="compound_${VERSION}_${PLATFORM}.tar.gz"
-mkdir "compound-release-${VERSION}"
-cd "compound-release-${VERSION}"
-
-# 1. Download the installer, the archive for this machine and the signed checksums.
-for FILE in RELEASE SHA256SUMS SHA256SUMS.sig install-release.sh "$ARCHIVE"; do
-  curl --fail --location --output "$FILE" "$BASE_URL/$FILE"
-done
-curl --fail --location --output allowed_signers \
-  "https://raw.githubusercontent.com/${REPOSITORY}/${TAG}/release/allowed_signers"
-
-# 2. Check the signing key, the signature, and the checksums of the files the install uses.
-FINGERPRINT=$(awk '{print $3, $4}' allowed_signers | ssh-keygen -lf - | awk '{print $2}')
-test "$FINGERPRINT" = 'SHA256:iAb0Eaq9vv9CrfNRy/YbitZVbaSpwqE0wY8uf5jftRE' ||
-  { echo "Signing key does not match SECURITY.md. Stop." >&2; exit 1; }
-ssh-keygen -Y verify -f allowed_signers -I compound-release -n compound-release \
-  -s SHA256SUMS.sig < SHA256SUMS
-awk -v a="$ARCHIVE" '$2 == "RELEASE" || $2 == "install-release.sh" || $2 == a { print; n++ }
-  END { if (n != 3) exit 1 }' SHA256SUMS > SHA256SUMS.used
-if command -v sha256sum >/dev/null 2>&1; then sha256sum --check SHA256SUMS.used
-else shasum -a 256 --check SHA256SUMS.used; fi
-
-# 3. Install into ~/.local/bin and create ~/.compound.
-COMPOUND_VERSION="$VERSION" COMPOUND_RELEASE_TARBALL="$PWD/$ARCHIVE" sh install-release.sh
-EOF
-```
-
-`mkdir` stops the block if `compound-release-0.1.2` already exists, so old files never mix with
-new ones. The fingerprint in the block is the one published in [SECURITY.md](../SECURITY.md).
-
 **What the checks prove.** The checksums catch a damaged or mixed-up download. The signature shows
 that the checksums were signed by the key this repository publishes in `release/allowed_signers`.
 Neither proves who controls that key, and neither makes a Git tag or a GitHub release immutable.
-The installer does not check the signature itself, so run the whole block, not the installer alone.
+The installer does not check the signature itself, so install with the script, not with
+`install-release.sh` alone.
 
 **What the installer does.** It checks its own bytes, `RELEASE` and the archive against
 `SHA256SUMS` again. Then it replaces both binaries and runs `compound home init` and
@@ -133,10 +124,25 @@ lock and deterministically restores or reconciles the pair. Do not run `compound
 is in progress. If the installer finds recovery state it cannot explain, it keeps that state and
 refuses to run until you inspect it.
 
-**Offline machine.** Download and check on a connected machine, then copy the folder over
-unchanged. The installer reads only `install-release.sh`, `SHA256SUMS`, `RELEASE` and the archive,
-and all four must sit in one folder. On the offline machine, run the last line of the block from
-inside that folder.
+**A machine with no network.** On a connected machine, put the six release files for the other
+machine in one folder. For example, for Linux x86-64:
+
+```sh
+VERSION=0.1.2
+PLATFORM=linux_amd64
+REPOSITORY=umutkeltek/compound
+mkdir "compound-files-${VERSION}"
+cd "compound-files-${VERSION}"
+for FILE in RELEASE SHA256SUMS SHA256SUMS.sig install-release.sh "compound_${VERSION}_${PLATFORM}.tar.gz"; do
+  curl --fail --location --output "$FILE" "https://github.com/${REPOSITORY}/releases/download/v${VERSION}/${FILE}"
+done
+curl --fail --location --output allowed_signers \
+  "https://raw.githubusercontent.com/${REPOSITORY}/v${VERSION}/release/allowed_signers"
+```
+
+Copy that folder and `get.sh` to the machine with no network. There, run
+`COMPOUND_GET_DIR=compound-files-0.1.2 sh get.sh`. The script downloads nothing; it makes the same
+three checks on the copied files before it installs.
 
 ### Option B: build from source
 
@@ -229,9 +235,11 @@ ad-hoc signature as before. The first signed install still asks once; later rebu
 
 ## 2. First run
 
-The signed installation commands above select **v0.1.2**, which wires Claude Code, Codex,
-OpenCode and oh-my-pi. v0.1.1 wires Claude Code and Codex only; the version column below shows
-which release added each harness. A checkout of `main` is not a supported release.
+The one-line script installs the newest release, **v0.1.2** today; Option B builds **v0.1.2**. Both
+wire Claude Code, Codex, OpenCode and oh-my-pi. v0.1.1 wires Claude Code and Codex only; the version
+column below shows which release added each harness. A checkout of `main` is not a supported release.
+
+The one-line script runs `compound init` for you. After Option B, run it yourself:
 
 ```sh
 export PATH="$HOME/.local/bin:$PATH"

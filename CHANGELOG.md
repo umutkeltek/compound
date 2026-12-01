@@ -26,6 +26,10 @@ for tagged releases, subject to the public-alpha compatibility policy in
   own operations code and internal history (a disk watchdog, a vault-session bridge, an activity sensor, old release
   run records, dated journals and internal notes) left the public tree, and `compound release export-public` refuses
   a tree that contains the private `operator/` folder.
+- A one-line installer: `curl -fsSL https://raw.githubusercontent.com/umutkeltek/compound/main/scripts/get.sh | sh`.
+  It downloads the newest release, checks the signing key, the signature and the checksums, installs nothing if a
+  check fails, runs `compound init`, and prints a short summary. `COMPOUND_VERSION` pins a release and
+  `COMPOUND_GET_DIR` installs from files copied to a machine with no network.
 - `compound help`, `compound --help` and `compound -h` print a short list of the first commands to stdout and exit 0.
   `compound help --all` prints every command. An unknown command prints two lines that point at both.
 

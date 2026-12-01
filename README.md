@@ -5,39 +5,31 @@ already happened and asks you the same question again. Compound keeps your goals
 and evidence in local files, so the next session starts from what is already known.
 
 **Status: public alpha, version 0.1.2.** One user, one machine, plain files. Compound works with
-Claude Code, Codex, OpenCode and oh-my-pi through `compound init`. Setup needs a terminal. Compound
-does not yet prove that your later work got easier.
+Claude Code, Codex, OpenCode and oh-my-pi. Compound does not yet prove that your later work got easier.
 
-## First run (a minute or two)
-
-You need macOS or Linux, Git, Go 1.27.1 or newer, Python 3 and `make`. If `go version` prints
-anything older than 1.27.1 (Debian 13 packages Go 1.24), get Go from [go.dev/dl](https://go.dev/dl/);
-[Getting started](docs/getting-started.md#get-a-current-go) has the exact commands.
-
-These lines build the tagged release from source:
+## Install (one line)
 
 ```sh
-git clone https://github.com/umutkeltek/compound.git
-cd compound
-git checkout --quiet v0.1.2
-make install
-export PATH="$HOME/.local/bin:$PATH"
-compound init
+curl -fsSL https://raw.githubusercontent.com/umutkeltek/compound/main/scripts/get.sh | sh
 ```
 
-To skip Go, use the prebuilt, signed files for macOS on Apple silicon and Linux x86-64 attached
-to the release: [Getting started, Option A](docs/getting-started.md#option-a-prebuilt-binary).
+This works on macOS with Apple silicon (macOS 15 or newer) and on Linux x86-64. You need no Go, no
+account and no cloud service. The script:
 
-What these lines did:
+1. downloads the newest release and checks its signature and checksums; if a check fails, it
+   installs nothing;
+2. puts `compound` in `~/.local/bin` and creates `~/.compound`, the folder where Compound keeps
+   everything;
+3. connects each supported coding agent it finds (Compound calls an agent a *harness*) and prints one
+   line per agent: wired, already wired, or not found;
+4. tells you what it changed and how to undo it.
 
-- `make install` built `compound` into `~/.local/bin`. It created your Compound home,
-  `~/.compound`, the folder where Compound keeps everything, and checked that it is healthy.
-- `compound init` looked for each supported coding agent (Compound calls it a *harness*) and wired
-  the ones it found. Wiring adds hooks: commands the harness runs at fixed points in a session, such
-  as session start. Your other settings stay as they were. `init` prints one line per harness:
-  wired, already wired, or not found.
-- The `export PATH=...` line works for this terminal only. If `~/.local/bin` is not in your shell
-  profile yet, `compound init` prints the exact line to add.
+The script is short: [read it first](scripts/get.sh) if you like. Building from source, pinning a
+version and installing on a machine with no network are in
+[Getting started](docs/getting-started.md).
+
+Wiring adds hooks: commands the harness runs at fixed points in a session, such as session start.
+Your other settings stay as they were.
 
 | Harness | Available from | What `compound init` writes |
 |---|---|---|
