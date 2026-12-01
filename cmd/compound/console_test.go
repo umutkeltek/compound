@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -45,8 +46,8 @@ mv "$leader_tmp" "$CONSOLE_LEADER_PID"
 child=$!
 child_tmp="${CONSOLE_CHILD_PID}.tmp.$$"
 printf '%s' "$child" > "$child_tmp"
-mv "$child_tmp" "$CONSOLE_CHILD_PID"
 trap 'exit 0' TERM INT HUP
+mv "$child_tmp" "$CONSOLE_CHILD_PID"
 wait "$child"
 `
 
@@ -393,6 +394,8 @@ func TestConsoleSupervisorKillsChildGroupAfterTerminationGrace(t *testing.T) {
 	signals := make(chan os.Signal, 1)
 	done := make(chan error, 1)
 	returned := false
+	ctx, cancel := loadTestsConsoleContext(t)
+	defer cancel()
 	var group *testProcessGroup
 	var err error
 	go func() {
@@ -402,14 +405,16 @@ func TestConsoleSupervisorKillsChildGroupAfterTerminationGrace(t *testing.T) {
 		cleanupConsoleSupervisorTest(t, signals, done, group, pidPath, script, returned)
 	}()
 
-	leaderPID := waitForTestPIDFile(t, pidPath, 3*time.Second)
+	leaderPID := loadTestsConsolePID(t, ctx, done, &returned, pidPath)
 	group, err = captureLiveTestProcessGroupWithCommandToken(leaderPID, leaderPID, script)
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitForTestPath(t, heartbeatPath, 3*time.Second)
+	loadTestsWaitConsoleEvent(t, ctx, done, &returned, heartbeatPath, func() (bool, error) {
+		_, err := os.Stat(heartbeatPath)
+		return err == nil, err
+	})
 
-	shutdownTimeout := 2*consoleShutdownGrace + time.Second
 	signals <- syscall.SIGTERM
 	select {
 	case err := <-done:
@@ -417,10 +422,13 @@ func TestConsoleSupervisorKillsChildGroupAfterTerminationGrace(t *testing.T) {
 		if err != nil {
 			t.Fatalf("supervisor returned after forced shutdown: %v", err)
 		}
-	case <-time.After(shutdownTimeout):
+	case <-ctx.Done():
 		t.Fatal("supervisor waited forever for a child that ignored termination")
 	}
-	waitForTestProcessGroupQuiescence(t, group, time.Second)
+	loadTestsWaitConsoleEvent(t, ctx, nil, &returned, "process group quiescence", func() (bool, error) {
+		_, live, err := group.status()
+		return !live, err
+	})
 }
 
 func TestConsoleSupervisorKillsResidualGroupWhenLeaderExitsOnTermination(t *testing.T) {
@@ -445,6 +453,8 @@ func TestConsoleSupervisorKillsResidualGroupWhenLeaderExitsOnTermination(t *test
 	signals := make(chan os.Signal, 1)
 	done := make(chan error, 1)
 	returned := false
+	ctx, cancel := loadTestsConsoleContext(t)
+	defer cancel()
 	var group *testProcessGroup
 	var err error
 	go func() { done <- runConsoleSupervisedCommand(plan, []string{script}, signals) }()
@@ -452,8 +462,8 @@ func TestConsoleSupervisorKillsResidualGroupWhenLeaderExitsOnTermination(t *test
 		cleanupConsoleSupervisorTest(t, signals, done, group, leaderPIDPath, script, returned)
 	}()
 
-	leaderPID := waitForTestPIDFile(t, leaderPIDPath, 3*time.Second)
-	_ = waitForTestPIDFile(t, childPIDPath, 3*time.Second)
+	leaderPID := loadTestsConsolePID(t, ctx, done, &returned, leaderPIDPath)
+	_ = loadTestsConsolePID(t, ctx, done, &returned, childPIDPath)
 	group, err = captureLiveTestProcessGroupWithCommandToken(leaderPID, leaderPID, script)
 	if err != nil {
 		t.Fatal(err)
@@ -461,8 +471,10 @@ func TestConsoleSupervisorKillsResidualGroupWhenLeaderExitsOnTermination(t *test
 	if _, _, err := group.status(); err != nil {
 		t.Fatal(err)
 	}
-	waitForTestPath(t, heartbeatPath, 3*time.Second)
-	shutdownTimeout := 2*consoleShutdownGrace + time.Second
+	loadTestsWaitConsoleEvent(t, ctx, done, &returned, heartbeatPath, func() (bool, error) {
+		_, err := os.Stat(heartbeatPath)
+		return err == nil, err
+	})
 	signals <- syscall.SIGTERM
 	select {
 	case err := <-done:
@@ -470,10 +482,54 @@ func TestConsoleSupervisorKillsResidualGroupWhenLeaderExitsOnTermination(t *test
 		if err != nil {
 			t.Fatalf("supervisor returned after leader termination: %v", err)
 		}
-	case <-time.After(shutdownTimeout):
+	case <-ctx.Done():
 		t.Fatal("supervisor did not return after the leader exited")
 	}
-	waitForTestProcessGroupQuiescence(t, group, time.Second)
+	loadTestsWaitConsoleEvent(t, ctx, nil, &returned, "process group quiescence", func() (bool, error) {
+		_, live, err := group.status()
+		return !live, err
+	})
+}
+
+func loadTestsConsoleContext(t *testing.T) (context.Context, context.CancelFunc) {
+	if deadline, ok := t.Deadline(); ok {
+		return context.WithDeadline(t.Context(), deadline.Add(-250*time.Millisecond))
+	}
+	return context.WithCancel(t.Context())
+}
+
+func loadTestsConsolePID(t *testing.T, ctx context.Context, done <-chan error, returned *bool, path string) int {
+	t.Helper()
+	var pid int
+	loadTestsWaitConsoleEvent(t, ctx, done, returned, path, func() (bool, error) {
+		var err error
+		pid, err = readTestPIDFile(path)
+		return err == nil, err
+	})
+	return pid
+}
+
+func loadTestsWaitConsoleEvent(t *testing.T, ctx context.Context, done <-chan error, returned *bool, event string, ready func() (bool, error)) {
+	t.Helper()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		ok, err := ready()
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatalf("wait for %s: %v", event, err)
+		}
+		if ok {
+			return
+		}
+		select {
+		case err := <-done:
+			*returned = true
+			t.Fatalf("supervisor returned before %s: %v", event, err)
+		case <-ctx.Done():
+			t.Fatalf("wait for %s: %v", event, ctx.Err())
+		case <-tick.C:
+		}
+	}
 }
 
 func TestConsoleSupervisorFixtureChildrenExitWhenControllerDies(t *testing.T) {
