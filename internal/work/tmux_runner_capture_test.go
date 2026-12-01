@@ -1,11 +1,11 @@
 package work
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 // These tests exist because of a real, expensive failure: on 2026-07-26 a
@@ -34,19 +34,6 @@ func TestTmuxRunnerCreateCapturesPaneOutputToLog(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = cr.Kill(session) })
 
-	logPath := filepath.Join(logDir, session+".log")
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		b, err := os.ReadFile(logPath)
-		if err == nil && strings.Contains(string(b), marker) {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("pane output never reached %s (err=%v, contents=%q) -- delegate output is unobservable again", logPath, err, string(b))
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-
 	// pipe-pane must be installed before respawn-pane, or the startup
 	// window (where wedged-cwd and trust-prompt failures live) is blind.
 	var pipeIdx, respawnIdx = -1, -1
@@ -74,6 +61,14 @@ func TestTmuxRunnerCreateCapturesPaneOutputToLog(t *testing.T) {
 	if pipeIdx > respawnIdx {
 		t.Fatalf("pipe-pane ran at %d, after respawn-pane at %d: startup output is unobservable", pipeIdx, respawnIdx)
 	}
+	logPath := filepath.Join(logDir, session+".log")
+	loadTestsWaitTmuxEvent(t, "pane output in "+logPath, func(context.Context) (bool, error) {
+		body, err := os.ReadFile(logPath)
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return strings.Contains(string(body), marker), err
+	})
 }
 
 // TestTmuxRunnerCreatePipePaneFailureFailsClosed pins the fail-closed

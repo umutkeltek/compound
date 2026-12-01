@@ -23,6 +23,7 @@
 package work
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -75,13 +76,17 @@ func newPrivateTmuxServer(t *testing.T) string {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	sock := filepath.Join(dir, "t.sock")
-	_ = exec.Command("tmux", "-S", sock, "kill-server").Run()
-	if err := runTmux(sock, "start-server"); err != nil {
-		t.Fatalf("start tmux server on %s: %v", sock, err)
-	}
 	t.Cleanup(func() {
-		_ = exec.Command("tmux", "-S", sock, "kill-server").Run()
+		_ = runTmux(sock, "kill-server")
 	})
+	ctx, cancel := loadTestsTmuxContext(t)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "tmux", "-f", "/dev/null", "-S", sock,
+		"start-server", ";", "set-option", "-s", "exit-empty", "off", ";",
+		"show-options", "-sv", "exit-empty").CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "off" {
+		t.Fatalf("start private tmux server: %v: %s", err, out)
+	}
 	return sock
 }
 
@@ -115,28 +120,6 @@ func hostCanRespawnPanes(sock string) bool {
 		return false
 	}
 	return runTmux(sock, "respawn-pane", "-k", "-t", probe, "--", "/bin/sh", "-c", "exit 0") == nil
-}
-
-// createForStatusTest creates a session for an exit-observation test, absorbing a
-// transient host failure and skipping only when the host provably cannot host panes.
-func createForStatusTest(t *testing.T, r *TmuxRunner, sock, name, dir, command string) {
-	t.Helper()
-	var lastErr error
-	for attempt := 1; attempt <= 3; attempt++ {
-		if err := r.Create(name, dir, command, nil); err == nil {
-			return
-		} else {
-			lastErr = err
-		}
-		// Create is documented NOT to kill a half-created session, so the retry has to
-		// clear it or the next new-session collides with the leftover.
-		_ = r.Kill(name)
-		time.Sleep(time.Duration(attempt) * 150 * time.Millisecond)
-	}
-	if !hostCanRespawnPanes(sock) {
-		t.Skipf("host cannot respawn a tmux pane right now (tmux-side, not this code): create %s: %v", command, lastErr)
-	}
-	t.Fatalf("create %s: %v (host CAN respawn panes, so this is a Create regression)", command, lastErr)
 }
 
 func sessionExistsOnSock(t *testing.T, sock, name string) bool {
@@ -214,7 +197,7 @@ func TestTmuxRunnerCreateLaunchOrderAgainstProduction(t *testing.T) {
 	sock := newPrivateTmuxServer(t)
 	cr := newCapturingRunner(t, sock)
 	dir := t.TempDir()
-	if err := cr.Create("sess-launch-order", dir, "/bin/sleep", []string{"30"}); err != nil {
+	if err := cr.Create("sess-launch-order", dir, "/bin/cat", nil); err != nil {
 		t.Fatalf("create: %v", err)
 	}
 	t.Cleanup(func() { _ = cr.Kill("sess-launch-order") })
@@ -228,7 +211,7 @@ func TestTmuxRunnerCreateLaunchOrderAgainstProduction(t *testing.T) {
 		t.Fatalf("new-session argv wrong (production): %v", first)
 	}
 	for _, tok := range first {
-		if tok == "/bin/sleep" {
+		if tok == "/bin/cat" {
 			t.Fatalf("new-session launched the real command (forbidden): %v", first)
 		}
 	}
@@ -245,7 +228,7 @@ func TestTmuxRunnerCreateLaunchOrderAgainstProduction(t *testing.T) {
 	// caller argv must follow verbatim after the script.
 	want := []string{
 		"respawn-pane", "-k", "-c", dir, "-t", "sess-launch-order", "--",
-		"/bin/sh", "-c", `cd -- "$0" && exec "$@"`, dir, "/bin/sleep", "30"}
+		"/bin/sh", "-c", `cd -- "$0" && exec "$@"`, dir, "/bin/cat"}
 	if len(third) != len(want) {
 		t.Fatalf("respawn-pane argv wrong (cd-guard or verbatim args missing): got %v want %v", third, want)
 	}
@@ -264,8 +247,8 @@ func TestTmuxRunnerCreateWithEnvironmentInstallsOpaqueValuesBeforeRespawn(t *tes
 	if err := cr.CreateWithEnvironment(
 		"sess-environment",
 		dir,
-		"/bin/sleep",
-		[]string{"30"},
+		"/bin/cat",
+		nil,
 		map[string]string{
 			"SB_LAUNCH_PROFILE_ID": "claude-minimax",
 			"COMPOUND_WORK_ID":     opaque,
@@ -317,22 +300,24 @@ func TestTmuxRunnerCreatePaneCwdIsWorkspace(t *testing.T) {
 		t.Fatalf("create: %v", err)
 	}
 	t.Cleanup(func() { _ = cr.Kill("sess-cwd-proof") })
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		b, err := os.ReadFile(out)
-		if err == nil {
-			got := strings.TrimSpace(string(b))
-			resolved, _ := filepath.EvalSymlinks(dir)
-			if got != dir && got != resolved {
-				t.Fatalf("pane cwd = %q, want workspace %q", got, dir)
-			}
-			return
+	loadTestsWaitTmuxEvent(t, "pane cwd proof file", func(context.Context) (bool, error) {
+		body, err := os.ReadFile(out)
+		if os.IsNotExist(err) {
+			return false, nil
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("pane never wrote pwd proof file: %v", err)
+		if err != nil {
+			return false, err
 		}
-		time.Sleep(50 * time.Millisecond)
-	}
+		got := strings.TrimSpace(string(body))
+		resolved, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			return false, err
+		}
+		if got != dir && got != resolved {
+			return false, fmt.Errorf("pane cwd = %q, want workspace %q", got, dir)
+		}
+		return true, nil
+	})
 }
 
 func TestTmuxRunnerCreateSetOptionFailureDoesNotKill(t *testing.T) {
@@ -340,14 +325,14 @@ func TestTmuxRunnerCreateSetOptionFailureDoesNotKill(t *testing.T) {
 	cr := newCapturingRunner(t, sock)
 	cr.forceFail("set-option")
 	dir := t.TempDir()
-	err := cr.Create("sess-set-fail", dir, "/bin/sleep", []string{"30"})
+	err := cr.Create("sess-set-fail", dir, "/bin/cat", nil)
 	if err == nil {
 		t.Fatalf("create must fail when set-option fails")
 	}
 	if !strings.Contains(err.Error(), "set-option") {
 		t.Fatalf("error must mention set-option: %v", err)
 	}
-	if strings.Contains(err.Error(), "/bin/sleep") || strings.Contains(err.Error(), "/bin/false") {
+	if strings.Contains(err.Error(), "/bin/cat") || strings.Contains(err.Error(), "/bin/false") {
 		t.Fatalf("error leaks argv: %v", err)
 	}
 	// CRITICAL: no kill-session issued for the partial create.
@@ -374,14 +359,14 @@ func TestTmuxRunnerCreateRespawnFailureDoesNotKill(t *testing.T) {
 	cr := newCapturingRunner(t, sock)
 	cr.forceFail("respawn-pane")
 	dir := t.TempDir()
-	err := cr.Create("sess-rsp-fail", dir, "/bin/sleep", []string{"30"})
+	err := cr.Create("sess-rsp-fail", dir, "/bin/cat", nil)
 	if err == nil {
 		t.Fatalf("create must fail when respawn-pane fails")
 	}
 	if !strings.Contains(err.Error(), "respawn-pane") {
 		t.Fatalf("error must mention respawn-pane: %v", err)
 	}
-	if strings.Contains(err.Error(), "/bin/sleep") || strings.Contains(err.Error(), "/bin/false") {
+	if strings.Contains(err.Error(), "/bin/cat") || strings.Contains(err.Error(), "/bin/false") {
 		t.Fatalf("error leaks argv: %v", err)
 	}
 	for _, c := range cr.recorded() {
@@ -443,7 +428,9 @@ func TestTmuxRunnerSessionStatusTrueAndFalseExit(t *testing.T) {
 	}
 
 	dir1 := t.TempDir()
-	createForStatusTest(t, r, sock, "sess-true", dir1, truePath)
+	if err := r.Create("sess-true", dir1, truePath, nil); err != nil {
+		t.Fatalf("create %s: %v", truePath, err)
+	}
 	t.Cleanup(func() { _ = r.Kill("sess-true") })
 	waitPaneDead(t, sock, "sess-true")
 	stTrue, err := r.SessionStatus("sess-true")
@@ -458,7 +445,9 @@ func TestTmuxRunnerSessionStatusTrueAndFalseExit(t *testing.T) {
 	}
 
 	dir2 := t.TempDir()
-	createForStatusTest(t, r, sock, "sess-false", dir2, falsePath)
+	if err := r.Create("sess-false", dir2, falsePath, nil); err != nil {
+		t.Fatalf("create %s: %v", falsePath, err)
+	}
 	t.Cleanup(func() { _ = r.Kill("sess-false") })
 	waitPaneDead(t, sock, "sess-false")
 	stFalse, err := r.SessionStatus("sess-false")
@@ -478,7 +467,7 @@ func TestTmuxRunnerSessionStatusLivePaneReturnsMinusOne(t *testing.T) {
 	r := NewTmuxRunner()
 	r.setTestSocketPrefix(sock)
 	dir := t.TempDir()
-	if err := r.Create("sess-live", dir, "/bin/sleep", []string{"30"}); err != nil {
+	if err := r.Create("sess-live", dir, "/bin/cat", nil); err != nil {
 		t.Fatalf("create: %v", err)
 	}
 	t.Cleanup(func() { _ = r.Kill("sess-live") })
@@ -496,13 +485,40 @@ func TestTmuxRunnerSessionStatusLivePaneReturnsMinusOne(t *testing.T) {
 
 func waitPaneDead(t *testing.T, sock, name string) {
 	t.Helper()
-	deadline := 50
-	for i := 0; i < deadline; i++ {
-		out, err := runTmuxCapture(sock, "list-panes", "-t", name, "-F", "#{pane_dead}")
-		if err == nil && strings.TrimSpace(out) == "1" {
+	loadTestsWaitTmuxEvent(t, "dead pane "+name, func(ctx context.Context) (bool, error) {
+		out, err := exec.CommandContext(ctx, "tmux", "-S", sock, "list-panes", "-t", name, "-F", "#{pane_dead}").CombinedOutput()
+		if err != nil {
+			return false, fmt.Errorf("list-panes: %w: %s", err, out)
+		}
+		return strings.TrimSpace(string(out)) == "1", nil
+	})
+}
+
+func loadTestsTmuxContext(t *testing.T) (context.Context, context.CancelFunc) {
+	if deadline, ok := t.Deadline(); ok {
+		return context.WithDeadline(t.Context(), deadline.Add(-250*time.Millisecond))
+	}
+	return context.WithCancel(t.Context())
+}
+
+func loadTestsWaitTmuxEvent(t *testing.T, event string, observe func(context.Context) (bool, error)) {
+	t.Helper()
+	ctx, cancel := loadTestsTmuxContext(t)
+	defer cancel()
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		ready, err := observe(ctx)
+		if err != nil {
+			t.Fatalf("wait for %s: %v", event, err)
+		}
+		if ready {
 			return
 		}
-		time.Sleep(100 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			t.Fatalf("wait for %s: %v", event, ctx.Err())
+		case <-tick.C:
+		}
 	}
-	t.Fatalf("pane %q did not die within 5s", name)
 }
