@@ -435,6 +435,7 @@ type SetupReport struct {
 	RequiredGoVersion string
 	Checks            []SetupCheck
 	OK                bool
+	ReleaseBuild      bool
 }
 
 // Report is the doctor result.
@@ -470,6 +471,7 @@ type DoctorOptions struct {
 	// PrivateCustodyDeep verifies every private artifact digest. The default
 	// fast mode checks names, ownership, modes, and link shape only.
 	PrivateCustodyDeep bool
+	ReleaseBuild       bool
 }
 
 func Doctor(homePath string) Report {
@@ -527,7 +529,7 @@ func DoctorWithOptions(homePath string, opts DoctorOptions) Report {
 	r.InsideGitRepo = underGitRepo(homePath)
 	r.Hygiene, r.HygieneOK = hygieneChecks(homePath)
 	r.BackupWarnings = backupFreshnessWarnings(homePath, now)
-	r.Setup = DoctorSetup(SetupOptions{})
+	r.Setup = DoctorSetup(SetupOptions{ReleaseBuild: opts.ReleaseBuild})
 	r.SetupOK = r.Setup.OK
 	r.PrivateCustody = PrivateCustody(homePath, PrivateCustodyOptions{SkipDigest: !opts.PrivateCustodyDeep})
 	return r
@@ -601,6 +603,52 @@ type SetupOptions struct {
 	GoVersionOutput string
 	LookPath        func(string) (string, error)
 	GoVersion       func(env []string) (string, error)
+	ReleaseBuild    bool
+}
+
+func IsReleaseBuildID(id string) bool {
+	id = strings.TrimSpace(id)
+	if len(id) != 40 {
+		return false
+	}
+	for _, c := range id {
+		if !('0' <= c && c <= '9' || 'a' <= c && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func (r SetupReport) CheckLabel(check SetupCheck) string {
+	switch {
+	case check.OK:
+		return "ok"
+	case r.ReleaseBuild && !check.Required:
+		return "not installed (optional)"
+	default:
+		return "MISSING"
+	}
+}
+
+func WriteSetupReport(w io.Writer, r SetupReport) error {
+	var b strings.Builder
+	setupState := "ok"
+	if !r.OK {
+		setupState = "MISSING"
+	}
+	fmt.Fprintf(&b, "setup: %s\n", setupState)
+	fmt.Fprintf(&b, "setup.install_dir: %s\n", r.InstallDir)
+	if r.RequiredGoVersion != "" {
+		fmt.Fprintf(&b, "setup.required_go: %s\n", r.RequiredGoVersion)
+	}
+	for _, item := range r.Checks {
+		fmt.Fprintf(&b, "%s: %s — %s\n", item.Name, r.CheckLabel(item), item.Detail)
+		if !item.OK && item.Fix != "" {
+			fmt.Fprintf(&b, "%s.fix: %s\n", item.Name, item.Fix)
+		}
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
 }
 
 func DoctorSetup(opts SetupOptions) SetupReport {
@@ -622,7 +670,7 @@ func DoctorSetup(opts SetupOptions) SetupReport {
 		repoRoot = findAncestorFile("go.mod")
 	}
 	requiredGo := requiredGoVersion(repoRoot)
-	report := SetupReport{InstallDir: installDir, RequiredGoVersion: requiredGo, OK: true}
+	report := SetupReport{InstallDir: installDir, RequiredGoVersion: requiredGo, OK: true, ReleaseBuild: opts.ReleaseBuild}
 	add := func(check SetupCheck) {
 		report.Checks = append(report.Checks, check)
 		if check.Required && !check.OK {
@@ -651,13 +699,19 @@ func DoctorSetup(opts SetupOptions) SetupReport {
 			}
 		}
 	}
-	add(SetupCheck{
+	goCheck := SetupCheck{
 		Name:     "setup.go_toolchain",
 		OK:       goOK,
 		Required: true,
 		Detail:   goDetail,
 		Fix:      "install Go " + firstNonEmpty(requiredGo, "from go.dev/dl") + " or newer, then rerun `make install`",
-	})
+	}
+	if opts.ReleaseBuild {
+		goCheck.Required = false
+		goCheck.Detail = goDetail + "; only needed to build Compound from source"
+		goCheck.Fix = "install Go " + firstNonEmpty(requiredGo, "from go.dev/dl") + " or newer if you want to build Compound from source"
+	}
+	add(goCheck)
 
 	add(SetupCheck{
 		Name:     "setup.install_dir_on_path",
@@ -668,12 +722,16 @@ func DoctorSetup(opts SetupOptions) SetupReport {
 	})
 
 	compoundPath, compoundErr := lookPath("compound")
+	compoundFix := "make install"
+	if opts.ReleaseBuild {
+		compoundFix = "install the release again (docs/getting-started.md), or add " + installDir + " to PATH"
+	}
 	add(SetupCheck{
 		Name:     "setup.compound_on_path",
 		OK:       compoundErr == nil,
 		Required: true,
 		Detail:   firstNonEmpty(compoundPath, "compound not found"),
-		Fix:      "make install",
+		Fix:      compoundFix,
 	})
 
 	bunPath, bunErr := lookPath("bun")

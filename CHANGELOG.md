@@ -26,6 +26,12 @@ for tagged releases, subject to the public-alpha compatibility policy in
   own operations code and internal history (a disk watchdog, a vault-session bridge, an activity sensor, old release
   run records, dated journals and internal notes) left the public tree, and `compound release export-public` refuses
   a tree that contains the private `operator/` folder.
+- `compound help`, `compound --help` and `compound -h` print a short list of the first commands to stdout and exit 0.
+  `compound help --all` prints every command. An unknown command prints two lines that point at both.
+
+### Changed
+- `compound home doctor` on a release build no longer requires Go: Go is only needed to build from source. An
+  optional check that is absent prints `not installed (optional)` instead of `MISSING`. Source builds print as before.
 
 ## [0.1.2] - 2026-11-29
 

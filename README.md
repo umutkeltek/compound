@@ -60,6 +60,7 @@ Everything stays in `~/.compound`.
   needs `compound init`.
 - `compound hook uninstall --harness claude-code` removes Compound's hooks and leaves the rest of
   your settings alone. It also accepts `codex`, `opencode` and `oh-my-pi` (the last two from v0.1.2).
+- `compound help` shows the short list of commands.
 
 ## What it is not
 

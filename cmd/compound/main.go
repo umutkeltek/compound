@@ -113,13 +113,21 @@ func main() {
 		os.Exit(2)
 	}
 	if len(args) == 0 {
-		usage()
+		fmt.Fprint(os.Stderr, hook.RootShortHelp)
 		os.Exit(2)
+	}
+	if args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
+		if hasFlag(args[1:], "--all") {
+			printUsage(os.Stdout)
+		} else {
+			fmt.Print(hook.RootShortHelp)
+		}
+		os.Exit(0)
 	}
 	os.Args = append([]string{os.Args[0]}, args...)
 	command, ok := compoundCommandRegistry()[os.Args[1]]
 	if !ok {
-		usage()
+		fmt.Fprintf(os.Stderr, "compound: unknown command %q\nRun `compound help` for the short list, `compound help --all` for every command.\n", os.Args[1])
 		os.Exit(2)
 	}
 	die(firstPartyCommandCatalog().RequireHomeCompatibility(os.Args[1], os.Args[2:]))
@@ -314,8 +322,10 @@ func eligibleDecisionSourceFiles(root, sourceKind string) ([]string, error) {
 	}
 }
 
-func usage() {
-	fmt.Fprint(os.Stderr, `compound — local meaning + execution substrate
+func usage() { printUsage(os.Stderr) }
+
+func printUsage(w io.Writer) {
+	fmt.Fprint(w, `compound — local meaning + execution substrate
 
 usage:
   compound version
@@ -342,8 +352,8 @@ compound presence [--json] [--ttl D] [--include-stale] [--tail-bytes N] read-onl
 compound stream (--once [--backlog N] | --follow [--cursor BYTE]) [--json] [--home P] read-only byte-cursor tail over events/work.jsonl + ledger/seq; --once is a bounded snapshot (last N + end-of-log cursor + seq + generated_at), --follow is a live JSONL tail; never takes the work-event write lock
 compound act repoint --target-path P --target-id KEY --value V --work W [--confirm] [--capability CAP] generic governed OUTBOUND write through the act seam (config-key repoint); dry-run unless --confirm; requires an allowing PolicyDecision; pre/post images + receipt land in $COMPOUND_HOME/events
 compound act dns-record --service S --host H --address A --remote-host RH --work W [--confirm] governed ADDITIVE DNS record on a router over an injectable ssh transport; external_side_effect held by default; preflight-resolves the service:* entity
-compound act vhost --service S --server-name N --upstream U --remote-host RH --work W [--confirm] governed ADDITIVE NPM vhost block on an apps host over the same seam; additive-only, held by default, pre/post images + receipt in $COMPOUND_HOME/events
-compound act dev-database --project P [--extra NAME] [--env-file .env] --work W [--confirm] governed dev database on the shared Postgres: login dev_P confined to dev_* databases, SCRAM verifier only, password kept in <home>/secrets/dev-databases
+compound act vhost --service S --server-name N --upstream U --remote-host RH --work W [--confirm] governed ADDITIVE reverse-proxy host entry on a remote host over the same seam; additive-only, held by default, pre/post images + receipt in $COMPOUND_HOME/events
+compound act dev-database --project P [--extra NAME] [--env-file .env] --work W [--confirm] governed dev database on a Postgres server: login dev_P confined to dev_* databases, SCRAM verifier only, password kept in <home>/secrets/dev-databases
 compound land-lease <acquire|release|status|steal> TTL-bounded single-holder landing mutex under $COMPOUND_HOME; steal records a reason + prior holder
 compound finding <record|list|show|doctor|history|recall|served|reindex> private direct-write home for durable operational findings (evidence-class, never ledger); record accepts bounded --body / --body-file / --stdin and returns a minimal body-free JSON ack with status=recorded|duplicate; a typed knowledge note (--kind ...) is shown in task briefs as labelled evidence; doctor flags superseded/stale
 compound capture --source S [--text T] [--work W] | capture show <cid> gesture-fired capture front door: content-addressed body under observed/capture/ (never ledger), mints ONE observed-class proposed candidate (never auto-promotable); day-salted dedup
@@ -377,7 +387,7 @@ compound proof-check [--json] [--dry-run] [--dev] [--repo P] [--out FILE] determ
 	  compound route promotion-revert --applied route_promotion.applied.json --work W [--confirm] [--json] governed exact-pre-image undo; dry-run by default
   compound route evidence-authority [--json] [--recent N] read-only route evidence authority
   compound route import-provider-ledger <provider-calls.ndjson> [--limit N|--tail N] provider-call NDJSON -> route/cost projections
-  compound route import-account-projection <admin-accounts.json>  switchback/admin-accounts@1 -> projections/account-projection.json (lane admission gate)
+  compound route import-account-projection <admin-accounts.json>  account projection JSON -> projections/account-projection.json (lane admission gate)
   compound route execution-profile (--list|--profile ID ...) [--json] provider-neutral resolved intent; no provider call or home mutation
   compound route cost-doctor <provider-calls.ndjson> [--limit N|--tail N] [--record] provider cost coverage -> route observation/no-promote
   compound route outcome-review (--route-id ID|--route-evidence file) --receipt file [--target file] [--record] join route evidence to work outcome
@@ -4390,7 +4400,7 @@ func cmdHome(args []string) {
 	case "where":
 		fmt.Println(resolve())
 	case "doctor", "":
-		report := home.DoctorWithOptions(resolve(), home.DoctorOptions{PrivateCustodyDeep: hasFlag(args, "--deep")})
+		report := home.DoctorWithOptions(resolve(), home.DoctorOptions{PrivateCustodyDeep: hasFlag(args, "--deep"), ReleaseBuild: home.IsReleaseBuildID(buildSHA)})
 		if hasFlag(args, "--json") {
 			jsonReport := buildHomeDoctorReport(report)
 			printJSON(jsonReport)
@@ -4844,17 +4854,7 @@ func printHomeDoctor(r home.Report) {
 		fmt.Printf("  boundary: %s\n", action.Boundary)
 		fmt.Printf("  proof: %s\n", action.Proof)
 	}
-	fmt.Printf("setup: %s\n", homeOKStr(r.SetupOK))
-	fmt.Printf("setup.install_dir: %s\n", r.Setup.InstallDir)
-	if r.Setup.RequiredGoVersion != "" {
-		fmt.Printf("setup.required_go: %s\n", r.Setup.RequiredGoVersion)
-	}
-	for _, item := range r.Setup.Checks {
-		fmt.Printf("%s: %s — %s\n", item.Name, homeOKStr(item.OK), item.Detail)
-		if !item.OK && item.Fix != "" {
-			fmt.Printf("%s.fix: %s\n", item.Name, item.Fix)
-		}
-	}
+	_ = home.WriteSetupReport(os.Stdout, r.Setup)
 	printHomeGovernanceDoctor(r.Home)
 	fmt.Printf("verdict: %s\n", homeOKStr(r.OK && !smell && r.PrivateCustody.OK))
 	// The exit code follows the printed verdict, as the --json path does: a
