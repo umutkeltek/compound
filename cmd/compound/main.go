@@ -4400,7 +4400,7 @@ func cmdHome(args []string) {
 	case "where":
 		fmt.Println(resolve())
 	case "doctor", "":
-		report := home.DoctorWithOptions(resolve(), home.DoctorOptions{PrivateCustodyDeep: hasFlag(args, "--deep"), ReleaseBuild: home.IsReleaseBuildID(buildSHA)})
+		report := home.DoctorWithOptions(resolve(), homeDoctorOptions(args))
 		if hasFlag(args, "--json") {
 			jsonReport := buildHomeDoctorReport(report)
 			printJSON(jsonReport)
@@ -4434,7 +4434,7 @@ func cmdHome(args []string) {
 			archivePath = restPos[0]
 		}
 		if archivePath == "" {
-			printHomeDoctor(home.Doctor(resolve()))
+			printHomeDoctor(home.DoctorWithOptions(resolve(), homeDoctorOptions(args)))
 			return
 		}
 		report, err := home.VerifyArchiveWithBlobStore(archivePath, valueFlag(args, "--blob-store"))
@@ -4810,6 +4810,10 @@ func buildHomeDoctorHygieneActions(h homeDoctorHygieneReport) []homeDoctorHygien
 		})
 	}
 	return actions
+}
+
+func homeDoctorOptions(args []string) home.DoctorOptions {
+	return home.DoctorOptions{PrivateCustodyDeep: hasFlag(args, "--deep"), ReleaseBuild: home.IsReleaseBuildID(buildSHA)}
 }
 
 func printHomeDoctor(r home.Report) {

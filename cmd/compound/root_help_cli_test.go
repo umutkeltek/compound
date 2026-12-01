@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -87,6 +88,48 @@ func TestRootHelpNamesNoPrivateHomeServerSetup(t *testing.T) {
 	for _, private := range []string{"NPM vhost", "apps host", "the shared Postgres", "admin-accounts@1"} {
 		if strings.Contains(stdout, private) {
 			t.Errorf("full help still names %q", private)
+		}
+	}
+}
+
+const releaseBuildSHAEnv = "COMPOUND_TEST_RELEASE_BUILD_SHA"
+
+func TestReleaseBuildCLIChild(t *testing.T) {
+	sha := os.Getenv(releaseBuildSHAEnv)
+	if sha == "" {
+		return
+	}
+	buildSHA = sha
+	TestCLIFlagSeamChild(t)
+}
+
+func TestHomeDoctorAndVerifyUseTheReleaseBuildLabels(t *testing.T) {
+	t.Parallel()
+	target, _ := initializedCLIFlagHomes(t)
+	userHome := t.TempDir()
+	bin := filepath.Join(userHome, ".local", "bin")
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "compound"), []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{"doctor", "verify"} {
+		raw, err := json.Marshal([]string{"home", command, "--home", target})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(os.Args[0], "-test.run=^TestReleaseBuildCLIChild$")
+		cmd.Env = cliFlagSeamEnv(target,
+			cliFlagSeamChildEnv+"=1",
+			cliFlagSeamArgsEnv+"="+base64.RawStdEncoding.EncodeToString(raw),
+			releaseBuildSHAEnv+"="+strings.Repeat("a", 40),
+			"HOME="+userHome, "PATH="+bin, "GOBIN=",
+		)
+		output, _ := cmd.CombinedOutput()
+		text := string(output)
+		if !strings.Contains(text, "setup: ok\n") || !strings.Contains(text, "setup.go_toolchain: not installed (optional)") || strings.Contains(text, "make install") {
+			t.Fatalf("home %s on a release build:\n%s", command, text)
 		}
 	}
 }
