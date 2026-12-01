@@ -468,6 +468,16 @@ Skill publication serializes the entire read/merge/rename for the canonical file
      The index holds at most 256 KiB; newer lessons rank first and a full index leaves the
      oldest out, so the write that filled it exits 1 and names the lessons no longer served
      (docs/architecture/hook-redesign.md, "Rank and capacity").
+   - **A lesson is shown once per context.** The main context of a session and each of its
+     subagents is a context of its own. A matched lesson that this context was already shown
+     is held back, and its place goes to the next match. It is shown again when its shown
+     text changes, after 6 hours, or after a compaction of the main context. The state is one
+     small file per context under `observed/lesson-sessions/`, named by hashes of the session
+     and subagent ids (raw ids never reach the disk); session end removes the session's files.
+     Any failure (no session id, a home this binary may not change, a broken state file, a
+     lock that is not free within the call's time budget) serves every match as before.
+     `COMPOUND_HOOK_LESSON_EVERY_CALL=1` serves every match and keeps no state. The spool line
+     names held-back lessons in `lessons_suppressed`.
 4. **The next consumer supersedes.** `compound work close --used <claim_id>`
    (or `lesson:<claim_id>`) records a use; when the used lesson is contested,
    the used lesson wins: a `supersedes` edge from it to each contesting lesson
@@ -739,16 +749,23 @@ Recall was measured only by hand-written must-see sets. It now also leaves a rec
   The brief does not parse its own text to get them. A failed write prints one stderr line and never changes
   the brief or its exit code.
 - **Opened record.** At `SessionEnd`, the hook scans the session transcript and appends one line to
-  `observed/note-opens/YYYY-MM-DD.ndjson` (`compound.note-opens.v1`). The line holds the note files the agent
-  read or searched inside the note folders the brief reads: Read, Grep and Glob targets, the files a folder
-  search listed, and reader shell commands (`cat`, `sed`, `grep`, `rg`, `head`, `tail`, `awk`, `less`) that
-  name a note. It also holds every `ctx_` pack id that appeared in a shell result. `MEMORY.md` and `index-*.md`
-  go in `index_opened`. Nothing else from the transcript is kept. Covered: Claude-format transcripts and Codex
-  rollouts, the harnesses that send `SessionEnd`.
-- **Join.** A session's briefs are the served lines whose pack id the session saw. A note opened but not served
-  is a miss. A note served and opened is a hit. A note served but never opened is unused. A session that saw no
+  `observed/note-opens/YYYY-MM-DD.ndjson` (`compound.note-opens.v2`). `opened` holds the notes the agent read
+  inside the note folders the brief reads: Read and View targets, single-file Grep targets, and reader shell
+  commands (`cat`, `sed`, `grep`, `rg`, `head`, `tail`, `awk`, `less`) that name a note. `listed` holds note
+  paths that a folder search printed and the session never read. The line also holds every `ctx_` pack id that
+  appeared in a shell result. `MEMORY.md` and `index-*.md` that were read go in `index_opened`. A path through
+  a symlinked alias of a note folder is recorded under the configured folder. Nothing else from the transcript
+  is kept. Covered: Claude-format transcripts and Codex rollouts, the harnesses that send `SessionEnd`. For a
+  Claude session the scan also reads the subagent records under `<session>/subagents/`: the main record is read
+  whole, then the subagent records smallest first, at most 64 of them, until 750 ms are used. A subagent record
+  not read to its end is counted in `subagents_skipped`; what it gave before is kept.
+- **Join.** A session's briefs are the served lines whose pack id the session saw. A note read but not served
+  is a miss. A note served and read is a hit. A note served but never read is unused. A session that saw no
   brief counts as `no_brief`, not as misses. `compound memory note-use [--since <RFC3339|Nd>] [--limit N]
-  [--json] [--export-must-see FILE]` prints the counts and the most-missed and most-unused notes.
+  [--json] [--export-must-see FILE]` prints the counts, the number of notes only listed by a search
+  (`listed`), and the most-missed and most-unused notes. It reads v1 and v2 records. A v1 record counted
+  search listings as opens, so a session with any v1 record is counted only in `sessions` and `v1_sessions`
+  and is left out of every other number, row and export; the text output says so when there is one.
   `--export-must-see` writes the misses as a must-see set that the existing recall measure can run: one entry
   per (task, missed note), with the task text taken from the stored pack. An entry whose pack is gone is
   skipped and counted.
