@@ -11,9 +11,10 @@ read the free-memory percentage, a simulator lock pool that refused a slot under
 guard that unloaded idle models, and an hourly disk guard. None of them saw the others, none of them
 counted CPU load, wired memory or swap growth, and nothing contained an overload once it started.
 
-A recorded overload showed the gap. Seven simulators, a model server with about 23 GB of wired
-memory, a virtual machine and three browser renderers each spinning one core for days pushed swap to
-about 85 GB. Swap files live on the internal disk, so internal free space fell to about 2.6 GB and the
+A recorded overload showed the gap. Several simulators, a local model server holding a large block
+of wired memory, a virtual machine and a few browser renderers each spinning one core for days
+pushed swap past the size of physical memory. Swap files live on the internal disk, so internal
+free space fell to about 2.6 GB and the
 disk guard read a memory problem as a disk problem. The window server could not get GPU memory, so
 screen capture and remote desktop froze. A one-off shutdown of every simulator freed space for
 minutes; other producers then booted simulators again because nothing told them to wait.

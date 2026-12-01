@@ -9,8 +9,9 @@
 
 Each project brought its own development database: a Postgres container started from the
 project's compose file on the agent workstation. Four of them ran idle in one container virtual
-machine that held about 8 GB on a 64 GB workstation that had just overloaded. A managed Postgres
-server already existed on the home network, with nightly dumps and per-application logins, but
+machine that held several gigabytes on a workstation with limited memory that had just overloaded.
+An existing Postgres server on the local network already had nightly dumps and per-application
+logins, but
 nothing told an agent of any harness to use it, and nothing kept a development login away from
 the live databases on the same server.
 
