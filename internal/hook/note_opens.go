@@ -23,6 +23,7 @@ const (
 
 	noteOpensMaxSubagentFiles = 64
 	noteOpensClockEveryLines  = 256
+	noteOpensClockEveryBytes  = 1 << 20
 
 	SessionEndWorkerTimeoutEnv = "COMPOUND_SESSION_END_WORKER_TIMEOUT"
 	sessionEndScanMargin       = 300 * time.Millisecond
@@ -246,11 +247,16 @@ func (s *noteOpenScan) scanFile(path string, deadline time.Time) error {
 	defer f.Close()
 	s.pending = map[string]pendingNoteResult{}
 	reader := bufio.NewReaderSize(f, 64*1024)
+	sinceCheck := 0
 	for lines := 0; ; lines++ {
-		if !deadline.IsZero() && lines%noteOpensClockEveryLines == 0 && !noteOpensClock().Before(deadline) {
-			return errNoteOpensOutOfTime
+		if !deadline.IsZero() && (lines%noteOpensClockEveryLines == 0 || sinceCheck >= noteOpensClockEveryBytes) {
+			if !noteOpensClock().Before(deadline) {
+				return errNoteOpensOutOfTime
+			}
+			sinceCheck = 0
 		}
 		line, readErr := reader.ReadBytes('\n')
+		sinceCheck += len(line)
 		if trimmed := strings.TrimSpace(string(line)); trimmed != "" {
 			s.applyLine([]byte(trimmed))
 		}

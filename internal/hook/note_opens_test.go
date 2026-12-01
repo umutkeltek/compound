@@ -380,3 +380,29 @@ func TestNoteOpensRedirectTargetIsAWriteNotARead(t *testing.T) {
 		t.Fatalf("opened = %v, want only the note that was read (%s), not the redirect targets", scan.Opened, read)
 	}
 }
+
+func TestNoteOpensScanChecksTheClockAfterAMegabyteOfLongLines(t *testing.T) {
+	home, notes := noteOpensFixtureHome(t)
+	early, late := filepath.Join(notes, "early.md"), filepath.Join(notes, "late.md")
+	dir := t.TempDir()
+	mainPath := filepath.Join(dir, "sess_parent.jsonl")
+	if err := os.WriteFile(mainPath, []byte(claudeToolUse(t, "m1", "Bash", map[string]any{"command": "ls"})+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	subagents := filepath.Join(dir, "sess_parent", "subagents")
+	if err := os.MkdirAll(subagents, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	body := subagentRead(t, "e1", early, noteOpensClockEveryBytes) + subagentRead(t, "l1", late, 10)
+	if err := os.WriteFile(filepath.Join(subagents, "agent-wide.jsonl"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stepNoteOpensClock(t, 2)
+	rec, err := BuildNoteOpensRecord(home, Fixture{Harness: "claude_code", SessionID: "sess_parent", Cwd: t.TempDir()}, mainPath, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(rec.Opened, ",") != early || rec.SubagentsSkipped != 1 {
+		t.Fatalf("a few lines of a megabyte or more must still reach the clock: opened %v, skipped %d", rec.Opened, rec.SubagentsSkipped)
+	}
+}
