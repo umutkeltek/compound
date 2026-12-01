@@ -2430,9 +2430,11 @@ func cmdFinding(args []string) {
 		"  show    show one finding by id (JSON or human; the body IS printed on retrieval)\n" +
 		"  doctor  read-only lifecycle hygiene: superseded + stale (older than --stale-days)\n" +
 		"\n" +
-		"Knowledge note: record with --kind objective|instruction|decision|idea|suggestion|assumption|observation|result\n" +
+		"Knowledge note: record with --kind objective|instruction|decision|idea|suggestion|assumption|observation|result|method\n" +
 		"  [--by operator --quote Q --source S] [--certainty C] [--facet d=v]... [--scope campaign:x] [--when D|D1..D2]\n" +
-		"  [--review-by D] [--outcome worked|failed|inconclusive] [--correction WHY] [--contradicts ID]... [--supports ID]...\n" +
+		"  [--review-by D] [--wrong-if W] [--outcome worked|failed|inconclusive] [--correction WHY] [--contradicts ID]... [--supports ID]...\n" +
+		"  A method (\"When <situation>: <move>\") needs --source, --certainty measured|observed, --review-by, --wrong-if and --facet area=<value>;\n" +
+		"  --wrong-if is only for a method or an assumption. A result that lists a note in --supports counts as held, in --contradicts as missed.\n" +
 		"  It is shown in task briefs as labelled evidence with its source and why; still never a Claim, never a ledger byte.\n" +
 		contract.FindingKnowledgeUsage + "\n" +
 		"\n" +

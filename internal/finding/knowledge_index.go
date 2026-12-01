@@ -508,7 +508,7 @@ func feedEntryProblem(e *KnowledgeEntry, cat FacetCatalog) string {
 	for _, field := range []*string{&e.Topic, &e.Body, &e.CreatedAt, &e.WorkID, &e.ProducedBy, &e.Due,
 		&e.Knowledge.Kind, &e.Knowledge.By, &e.Knowledge.Certainty, &e.Knowledge.Scope, &e.Knowledge.OccurredFrom,
 		&e.Knowledge.OccurredUntil, &e.Knowledge.ReviewBy, &e.Knowledge.Outcome, &e.Knowledge.Quote,
-		&e.Knowledge.Source, &e.Knowledge.Correction} {
+		&e.Knowledge.Source, &e.Knowledge.Correction, &e.Knowledge.WrongIf} {
 		*field = DisplayText(*field)
 	}
 	for _, list := range [][]string{e.EvidenceRefs, e.Knowledge.Contradicts, e.Knowledge.Supports} {

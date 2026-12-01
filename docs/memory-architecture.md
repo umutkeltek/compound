@@ -734,7 +734,8 @@ Recall was measured only by hand-written must-see sets. It now also leaves a rec
   `observed/brief-served/YYYY-MM-DD.ndjson` (`compound.brief-served.v1`). The line holds the pack id from the
   brief's footer, the harness, the checkout, a 16-hex hash of the task (never the task text), the note paths
   the printed brief holds, in printed order, the subset the note picker added, the decision and lesson refs it
-  printed, and the brief's size. The render path returns these items as data (`RenderOrientBriefServed`).
+  printed, the brief's size, and the task's knowledge facets (`task_facets`, `dim=value`; never the task text).
+  The render path returns these items as data (`RenderOrientBriefServed`).
   The brief does not parse its own text to get them. A failed write prints one stderr line and never changes
   the brief or its exit code.
 - **Opened record.** At `SessionEnd`, the hook scans the session transcript and appends one line to

@@ -72,3 +72,28 @@ a promoted Claim and never a ledger byte; promotion stays the governed memory
 door. A finding without the block behaves exactly as before and is never shown
 in a brief. The index is a projection: losing it costs one rebuild, and
 `compound finding doctor` reports parity between the home and the index.
+
+## Amendment 2026-12-01: methods, held and missed
+
+A ninth kind, `method`, holds a checked rule an agent can act on ("When
+<situation>: <move>"). A method is refused unless it has a visible source,
+certainty `measured` or `observed` (an untested claim is an `assumption`), a
+check-again date (`review_by`), a `wrong_if` line (the result that would show
+it wrong; only a method or an assumption may carry one) and at least one
+`area` facet. The embedded catalog maps the words an agent uses for an area of
+growth work (paywall, price change, store listing, churn) to the growth-catalog
+area ids; it leaves engineering words alone.
+
+A method never fades with age; only its check-again date marks it stale. Its
+line reads `Method, <certainty>: <body>`. With floors on, the brief keeps the
+first ranked method that shares an `area` tag with the work before every other
+floor; a method admitted only by meaning or by a hop gets no floor. With the mix
+on, a brief shows at most two methods.
+
+A current `result` that lists a note in `supports` counts as one test it held,
+in `contradicts` as one it missed; notes of other kinds count nothing. A line
+with tests carries `held in H of N own tests`, and its score gets one more
+factor, `1 + 0.1 x (held - missed)`, kept inside 0.7 to 1.3 (`x tests F` in
+`compound finding recall`). The served record logs the task's facets
+(`task_facets`, `dim=value`, never the task text), so a reader can find areas of
+work that had no method.

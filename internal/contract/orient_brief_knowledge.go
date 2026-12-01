@@ -20,6 +20,10 @@ const (
 	knowledgeOperatorShare        = 2
 	knowledgeCommitmentShare      = 2
 	knowledgeEvidenceFloor        = 2
+	knowledgeMethodShare          = 2
+	knowledgeTestsStep            = 0.1
+	knowledgeTestsMin             = 0.7
+	knowledgeTestsMax             = 1.3
 	knowledgeLineMax              = 240
 	knowledgeQuoteMin             = 40
 	knowledgeSourceMax            = 60
@@ -30,6 +34,7 @@ const (
 	knowledgeServedMaxBytes       = 16 << 10
 	knowledgeProblemsMax          = 5
 	knowledgeProblemMaxBytes      = 200
+	knowledgeServedFacetsMax      = 32
 	knowledgeHopSeeds             = 3
 	knowledgeHopShare             = 0.5
 	knowledgeTimeBonus            = 0.5
@@ -48,6 +53,7 @@ const (
 	knowledgeGroupOperator        = "operator"
 	knowledgeGroupCommitment      = "commitment"
 	knowledgeGroupEvidence        = "evidence"
+	knowledgeGroupMethod          = "method"
 	knowledgeWhyWords             = "words"
 	knowledgeWhyMeaning           = "meaning"
 	knowledgeRelatedThroughPrefix = "related through "
@@ -75,19 +81,21 @@ type KnowledgeScoreParts struct {
 	Time    float64 `json:"time"`
 	Kind    float64 `json:"kind"`
 	Stale   float64 `json:"stale"`
+	Tests   float64 `json:"tests"`
 }
 
 type KnowledgeHit struct {
-	ID    string                 `json:"id"`
-	Kind  string                 `json:"kind"`
-	Line  string                 `json:"line"`
-	Score float64                `json:"score"`
-	Parts KnowledgeScoreParts    `json:"parts"`
-	Why   []string               `json:"why"`
-	Flags []string               `json:"flags,omitempty"`
-	Entry finding.KnowledgeEntry `json:"-"`
-	group string
-	floor bool
+	ID      string                 `json:"id"`
+	Kind    string                 `json:"kind"`
+	Line    string                 `json:"line"`
+	Score   float64                `json:"score"`
+	Parts   KnowledgeScoreParts    `json:"parts"`
+	Why     []string               `json:"why"`
+	Flags   []string               `json:"flags,omitempty"`
+	Entry   finding.KnowledgeEntry `json:"-"`
+	group   string
+	floor   bool
+	areaTag bool
 }
 
 type KnowledgeRecall struct {
@@ -151,6 +159,11 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 		out.Problems = append(out.Problems, fmt.Sprintf("knowledge recall stopped at its %d ms deadline; no notes shown", q.Deadline.Milliseconds()))
 		return out
 	}
+	task, problems := knowledgeTaskFacets(entries, cat, q)
+	out.Problems = problems
+	for _, f := range task {
+		out.TaskFacets = append(out.TaskFacets, f.dim+"="+f.value)
+	}
 	if out.Candidates == 0 {
 		return out
 	}
@@ -159,11 +172,6 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 		now = time.Now()
 	}
 	states := finding.KnowledgeStates(entries, cat, now)
-	task, problems := knowledgeTaskFacets(entries, cat, q)
-	out.Problems = problems
-	for _, f := range task {
-		out.TaskFacets = append(out.TaskFacets, f.dim+"="+f.value)
-	}
 	if late() {
 		return stop()
 	}
@@ -230,7 +238,8 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 		if st.ReviewDue != "" {
 			p.Stale = knowledgeStalePenalty
 		}
-		s.hit.Score = finite(math.Round((p.Facet+p.Word+p.Meaning+p.Hop)*p.Time*p.Kind*p.Stale*1000) / 1000)
+		p.Tests = knowledgeTestsFactor(st.Held, st.Missed)
+		s.hit.Score = finite(math.Round((p.Facet+p.Word+p.Meaning+p.Hop)*p.Time*p.Kind*p.Stale*p.Tests*1000) / 1000)
 		s.hit.Flags = knowledgeFlags(e, st, taskProducts)
 	}
 	all := make([]scored, 0, len(live))
@@ -273,6 +282,7 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 			}
 		}
 		product := s.dims["product"]
+		s.hit.areaTag = s.dims["area"]
 		operator := finding.IsOperatorKind(e.Knowledge)
 		openCommitment := e.Knowledge.Kind == finding.KindCommitment && e.Open
 		_, wordPass := words[e.ID]
@@ -403,6 +413,8 @@ func selectKnowledge(ranked []KnowledgeHit, q KnowledgeQuery, limit int) []Knowl
 			return count[h.group] >= knowledgeOperatorShare
 		case knowledgeGroupCommitment:
 			return count[h.group] >= knowledgeCommitmentShare
+		case knowledgeGroupMethod:
+			return count[h.group] >= knowledgeMethodShare
 		}
 		return false
 	}
@@ -411,6 +423,12 @@ func selectKnowledge(ranked []KnowledgeHit, q KnowledgeQuery, limit int) []Knowl
 		count[ranked[i].group]++
 	}
 	if q.Floors {
+		for i, h := range ranked {
+			if len(picked) < limit && h.group == knowledgeGroupMethod && h.areaTag {
+				take(i, true)
+				break
+			}
+		}
 		for i, h := range ranked {
 			if len(picked) < limit && h.group == knowledgeGroupCommitment {
 				take(i, true)
@@ -471,6 +489,8 @@ func knowledgeGroup(e finding.KnowledgeEntry) string {
 		return knowledgeGroupOperator
 	case e.Knowledge.Kind == finding.KindCommitment:
 		return knowledgeGroupCommitment
+	case e.Knowledge.Kind == finding.KindMethod:
+		return knowledgeGroupMethod
 	}
 	return knowledgeGroupEvidence
 }
@@ -510,7 +530,7 @@ func taskHasScope(task []knowledgeFacet, dim, value string) bool {
 }
 
 func knowledgeFreshness(e finding.KnowledgeEntry, now time.Time) float64 {
-	if finding.IsOperatorKind(e.Knowledge) || e.Knowledge.Outcome == finding.OutcomeFailed {
+	if finding.IsOperatorKind(e.Knowledge) || e.Knowledge.Outcome == finding.OutcomeFailed || e.Knowledge.Kind == finding.KindMethod {
 		return 1
 	}
 	day := finding.EventDay(e)
@@ -528,6 +548,10 @@ func knowledgeFreshness(e finding.KnowledgeEntry, now time.Time) float64 {
 	return math.Pow(0.5, age/knowledgeHalfLifeDays)
 }
 
+func knowledgeTestsFactor(held, missed int) float64 {
+	return math.Max(knowledgeTestsMin, math.Min(knowledgeTestsMax, 1+knowledgeTestsStep*float64(held-missed)))
+}
+
 func idList(ids []string, more int) string {
 	text := strings.Join(ids, ", ")
 	if more > 0 {
@@ -543,6 +567,9 @@ func knowledgeFlags(e finding.KnowledgeEntry, st finding.KnowledgeState, taskPro
 	}
 	if st.ReviewDue != "" {
 		flags = append(flags, "may be out of date (review was due "+st.ReviewDue+")")
+	}
+	if n := st.Held + st.Missed; n > 0 {
+		flags = append(flags, fmt.Sprintf("held in %d of %d own tests", st.Held, n))
 	}
 	if len(st.DisputedBy) > 0 {
 		flags = append(flags, "disputed by "+idList(st.DisputedBy, st.DisputedMore))
@@ -860,6 +887,8 @@ func knowledgeLabel(e finding.KnowledgeEntry) (string, string, bool) {
 		return "Agent suggestion, " + knowledgeCertaintyWords(k.Certainty) + ", " + date + ": ", text, false
 	case k.Kind == finding.KindAssumption:
 		return "Assumption, not checked, " + date + ": ", text, false
+	case k.Kind == finding.KindMethod:
+		return "Method, " + knowledgeCertaintyWords(k.Certainty) + ": ", text, false
 	case k.Kind == finding.KindDecision:
 		return "Agent decision for " + k.Scope + ", " + date + ": ", text, false
 	case k.Kind == finding.KindCommitment:
@@ -1085,7 +1114,7 @@ func knowledgeHitsText(hits []KnowledgeHit, parts bool) string {
 		fmt.Fprintf(&b, "- %s\n", h.Line)
 		if parts {
 			p := h.Parts
-			fmt.Fprintf(&b, "  score %.3f = (facet %.3f + word %.3f + meaning %.3f + hop %.3f) x time %.3f x kind %.2f x stale %.2f\n", h.Score, p.Facet, p.Word, p.Meaning, p.Hop, p.Time, p.Kind, p.Stale)
+			fmt.Fprintf(&b, "  score %.3f = (facet %.3f + word %.3f + meaning %.3f + hop %.3f) x time %.3f x kind %.2f x stale %.2f x tests %.2f\n", h.Score, p.Facet, p.Word, p.Meaning, p.Hop, p.Time, p.Kind, p.Stale, p.Tests)
 		}
 	}
 	return b.String()

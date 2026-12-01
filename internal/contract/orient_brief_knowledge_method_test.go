@@ -1,0 +1,290 @@
+package contract
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"compound/internal/finding"
+)
+
+func knowledgeDay(years, days int) string {
+	return knowledgeTestNow.AddDate(years, 0, days).Format("2006-01-02")
+}
+
+func methodKnowledge(area string, edit func(*finding.Knowledge)) finding.Knowledge {
+	k := finding.Knowledge{
+		Kind: finding.KindMethod, Certainty: finding.CertaintyObserved, Source: "https://study.example/method",
+		ReviewBy: knowledgeDay(1, 0), WrongIf: "Our own test shows the opposite",
+		Facets: map[string][]string{"area": {area}},
+	}
+	if edit != nil {
+		edit(&k)
+	}
+	return k
+}
+
+func productEvidence(t *testing.T, home string, n int) []finding.Finding {
+	t.Helper()
+	var out []finding.Finding
+	for i := 0; i < n; i++ {
+		out = append(out, recordNote(t, home, fmt.Sprintf("lantern email %d", i), fmt.Sprintf("Lantern email open rate note number %d about the weekly letter.", i), finding.Knowledge{
+			Kind: finding.KindObservation, Certainty: finding.CertaintyObserved, Source: "https://metrics.example/lantern",
+			OccurredFrom: knowledgeDay(0, -i), Facets: lantern(map[string][]string{"channel": {"email"}, "audience": {"founders"}}),
+		}))
+	}
+	return out
+}
+
+func TestMethodFloorKeepsAreaTaggedMethodAboveFresherProductNotes(t *testing.T) {
+	home := t.TempDir()
+	productEvidence(t, home, 6)
+	method := recordNote(t, home, "paywall timing", "When a user finishes the first task: show the paywall then.", methodKnowledge("monetization_purchase_prompt", nil))
+	q := KnowledgeQuery{Task: "decide the paywall for the weekly email", Facets: []string{"product=example-lantern", "channel=email", "audience=founders"}, Limit: orientBriefKnowledgeLimit, Mix: true}
+	plain := recallFor(t, home, q)
+	if _, ok := hitByID(plain, method.ID); ok {
+		t.Fatalf("the fixture must let six product notes outrank the method without floors: %+v", plain.Hits)
+	}
+	q.Floors = true
+	floored := recallFor(t, home, q)
+	hit, ok := hitByID(floored, method.ID)
+	if !ok || !hit.floor || len(floored.Hits) != orientBriefKnowledgeLimit {
+		t.Fatalf("the area-tagged method must be kept by its floor: %+v", floored.Hits)
+	}
+	if !strings.HasPrefix(hit.Line, "Method, observed: When a user finishes") || !strings.Contains(hit.Line, "why: area") {
+		t.Fatalf("method line = %q", hit.Line)
+	}
+	brief, _ := briefWithKnowledge(t, home, "decide the paywall for the weekly email", "/work/example-lantern", "channel=email", "audience=founders")
+	if !strings.Contains(brief, "["+method.ID+"] why: area") {
+		t.Fatalf("the brief must show the method line:\n%s", brief)
+	}
+}
+
+func TestMethodAdmittedByHopGetsNoFloor(t *testing.T) {
+	home := t.TempDir()
+	productEvidence(t, home, 6)
+	method := recordNote(t, home, "offer timing", "When a buyer hesitates: offer the yearly plan.", methodKnowledge("monetization_offers", func(k *finding.Knowledge) {
+		k.Facets["audience"] = []string{"founders"}
+	}))
+	out := recallFor(t, home, KnowledgeQuery{Task: "plan the weekly email", Facets: []string{"product=example-lantern", "channel=email"}, Limit: orientBriefKnowledgeLimit, Mix: true, Floors: true})
+	if hit, ok := hitByID(out, method.ID); ok {
+		t.Fatalf("a method reached only through a hop must not take the floor: %+v", hit)
+	}
+	wide := recallFor(t, home, KnowledgeQuery{Task: "plan the weekly email", Facets: []string{"product=example-lantern", "channel=email"}, Limit: 20, Mix: true, Floors: true})
+	hit, ok := hitByID(wide, method.ID)
+	if !ok || hit.Parts.Hop <= 0 || hit.areaTag {
+		t.Fatalf("the fixture must admit the method by a hop only: %+v", wide.Hits)
+	}
+}
+
+func TestMethodAdmittedByMeaningOnlyGetsNoFloor(t *testing.T) {
+	home := t.TempDir()
+	evidence := productEvidence(t, home, 11)
+	method := recordNote(t, home, "retention move", "When a user goes quiet: send one plain note.", methodKnowledge("retention_churn", nil))
+	ix := &MeaningIndex{Dims: 1, pos: map[string]int{}}
+	for i, f := range append(append([]finding.Finding{}, evidence...), method) {
+		ix.pos[meaningKeyKnowledge+f.ID] = i
+		ix.hashes = append(ix.hashes, f.ID)
+		v := float32(0)
+		if f.ID == method.ID {
+			v = 1
+		}
+		ix.vecs = append(ix.vecs, v)
+	}
+	sem := briefSemantic{index: ix, query: []float32{1}}
+	q := KnowledgeQuery{Task: "plan the weekly email", Facets: []string{"product=example-lantern", "channel=email"}, Now: knowledgeTestNow, Limit: 20, Mix: true, Floors: true}
+	wide := recallKnowledge(home, q, sem)
+	hit, ok := hitByID(wide, method.ID)
+	if !ok || hit.areaTag || !strings.Contains(strings.Join(hit.Why, ","), knowledgeWhyMeaning) {
+		t.Fatalf("the fixture must admit the method by meaning only: %+v", wide.Hits)
+	}
+	q.Limit = orientBriefKnowledgeLimit
+	if hit, ok := hitByID(recallKnowledge(home, q, sem), method.ID); ok {
+		t.Fatalf("a method admitted by meaning alone must not take the floor: %+v", hit)
+	}
+}
+
+func TestBriefShowsAtMostTwoMethods(t *testing.T) {
+	home := t.TempDir()
+	for i := 0; i < 4; i++ {
+		recordNote(t, home, fmt.Sprintf("price move %d", i), fmt.Sprintf("When the price changes: tell buyers first, variant %d.", i), methodKnowledge("monetization_pricing", nil))
+	}
+	out := recallFor(t, home, KnowledgeQuery{Task: "plan the price change", Limit: orientBriefKnowledgeLimit, Mix: true, Floors: true})
+	methods := 0
+	for _, h := range out.Hits {
+		if h.Kind == finding.KindMethod {
+			methods++
+		}
+	}
+	if methods != knowledgeMethodShare {
+		t.Fatalf("with the mix on a brief keeps at most %d methods, got %d: %+v", knowledgeMethodShare, methods, out.Hits)
+	}
+}
+
+func TestMethodTimeFactorNeverFadesAndStaleFlagComesFromItsReviewDate(t *testing.T) {
+	home := t.TempDir()
+	old := recordNote(t, home, "old method", "When a page has one goal: put one button on it.", methodKnowledge("acquisition_landing", func(k *finding.Knowledge) {
+		k.OccurredFrom = knowledgeDay(-10, 0)
+	}))
+	oldObs := recordNote(t, home, "old observation", "A landing page with one button converted better.", finding.Knowledge{
+		Kind: finding.KindObservation, Certainty: finding.CertaintyObserved, Source: "https://study.example/old", OccurredFrom: knowledgeDay(-10, 0),
+		ReviewBy: knowledgeDay(1, 0), Facets: map[string][]string{"area": {"acquisition_landing"}},
+	})
+	stale := recordNote(t, home, "stale method", "When a page loads slowly: cut the hero picture.", methodKnowledge("acquisition_landing", func(k *finding.Knowledge) {
+		k.ReviewBy = knowledgeDay(0, -1)
+	}))
+	out := recallFor(t, home, KnowledgeQuery{Task: "rewrite the landing page", Limit: 20})
+	h, ok := hitByID(out, old.ID)
+	if !ok || h.Parts.Time != 1+knowledgeTimeBonus || len(h.Flags) != 0 {
+		t.Fatalf("a 10-year-old method keeps its top time factor and no flag: %+v", out.Hits)
+	}
+	if o, ok := hitByID(out, oldObs.ID); !ok || o.Parts.Time >= h.Parts.Time {
+		t.Fatalf("an observation of the same age still fades: %+v", o)
+	}
+	s, ok := hitByID(out, stale.ID)
+	if !ok || s.Parts.Stale != knowledgeStalePenalty || !strings.Contains(strings.Join(s.Flags, ";"), "may be out of date (review was due "+knowledgeDay(0, -1)+")") {
+		t.Fatalf("a method past its check-again date must carry the stale flag: %+v", s)
+	}
+}
+
+func TestHeldAndMissedShowInTheLineAndScore(t *testing.T) {
+	home := t.TempDir()
+	method := recordNote(t, home, "trial length", "When a trial is too short to reach value: make it seven days.", methodKnowledge("monetization_free_tier", nil))
+	result := func(outcome string, link func(*finding.Knowledge)) {
+		k := finding.Knowledge{Kind: finding.KindResult, Outcome: outcome, Certainty: finding.CertaintyMeasured, Facets: map[string][]string{"experiment": {"trial-" + outcome}}}
+		link(&k)
+		recordNote(t, home, "trial "+outcome, "Seven-day trial test ended "+outcome+".", k)
+	}
+	result(finding.OutcomeWorked, func(k *finding.Knowledge) { k.Supports = []string{method.ID} })
+	result(finding.OutcomeWorked+"-again", func(k *finding.Knowledge) {
+		k.Outcome, k.Supports = finding.OutcomeWorked, []string{method.ID}
+	})
+	result(finding.OutcomeFailed, func(k *finding.Knowledge) { k.Contradicts = []string{method.ID} })
+	recordNote(t, home, "comment", "I agree with the trial method.", finding.Knowledge{Kind: finding.KindSuggestion, Supports: []string{method.ID}})
+	out := recallFor(t, home, KnowledgeQuery{Task: "set the free trial length", Limit: 20})
+	h, ok := hitByID(out, method.ID)
+	if !ok || !strings.Contains(h.Line, "held in 2 of 3 own tests") || h.Parts.Tests != knowledgeTestsFactor(2, 1) {
+		t.Fatalf("held/missed must come from results only: %+v", h)
+	}
+	var b bytes.Buffer
+	if code := FindingKnowledgeCLI(home, []string{"recall", "--task", "set the free trial length"}, &b, &b, knowledgeTestNow); code != 0 || !strings.Contains(b.String(), " x tests 1.10") {
+		t.Fatalf("finding recall must print the tests factor: %d\n%s", code, b.String())
+	}
+}
+
+func TestTestsFactorStaysInsideItsBounds(t *testing.T) {
+	cases := []struct {
+		held, missed int
+		want         float64
+	}{{0, 0, 1}, {2, 1, 1.1}, {1, 3, 0.8}, {10, 0, knowledgeTestsMax}, {0, 10, knowledgeTestsMin}}
+	for _, c := range cases {
+		if got := knowledgeTestsFactor(c.held, c.missed); fmt.Sprintf("%.3f", got) != fmt.Sprintf("%.3f", c.want) {
+			t.Fatalf("factor(%d, %d) = %v, want %v", c.held, c.missed, got, c.want)
+		}
+	}
+}
+
+func TestServedRecordCarriesTaskFacetsNotTaskText(t *testing.T) {
+	home := t.TempDir()
+	task := "decide the paywall and the free trial length"
+	in := briefInputFor(home, task)
+	brief, served := RenderOrientBriefServed(in)
+	rec := NewBriefServedRecord(in, served, brief)
+	if err := AppendBriefServed(home, rec); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(home, filepath.FromSlash(BriefServedRelDir), knowledgeTestNow.Format("2006-01-02")+".ndjson"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		TaskFacets []string `json:"task_facets"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(raw), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"area=monetization_purchase_prompt": true, "area=monetization_free_tier": true}
+	for _, f := range got.TaskFacets {
+		delete(want, f)
+	}
+	if len(want) != 0 || bytes.Contains(raw, []byte("paywall and the free")) {
+		t.Fatalf("the served record must hold the task's facets and never its text: %s", raw)
+	}
+	engineering := briefInputFor(home, "fix the failing Go test")
+	b2, s2 := RenderOrientBriefServed(engineering)
+	if rec := NewBriefServedRecord(engineering, s2, b2); rec.TaskFacets == nil || len(rec.TaskFacets) != 0 {
+		t.Fatalf("an engineering task logs an empty facet list: %+v", rec.TaskFacets)
+	}
+}
+
+func briefInputFor(home, task string) OrientBriefInput {
+	return OrientBriefInput{HomePath: home, Input: Input{Harness: "codex", Cwd: "/work/example-quill", Task: task, RepoKind: "product"}, FullCommand: "compound orient --harness codex", Now: knowledgeTestNow}
+}
+
+func TestAreaAliasesMapGrowthTasksAndLeaveEngineeringTasksAlone(t *testing.T) {
+	cat, err := finding.LoadFacetCatalog("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	areas := func(task string) []string {
+		facets, _ := knowledgeTaskFacets(nil, cat, KnowledgeQuery{Task: task})
+		var out []string
+		for _, f := range facets {
+			if f.dim == "area" {
+				out = append(out, f.value)
+			}
+		}
+		return out
+	}
+	cases := map[string]string{
+		"decide the paywall":                     "monetization_purchase_prompt",
+		"plan a price increase":                  "monetization_pricing",
+		"run a price test in two stores":         "monetization_price_tests",
+		"pick the trial length":                  "monetization_free_tier",
+		"add an upsell after export":             "monetization_triggers",
+		"write the money-back guarantee":         "monetization_offers",
+		"fix dunning for failed payments":        "monetization_billing_recovery",
+		"set a regional price for one store":     "monetization_regional",
+		"shorten onboarding":                     "activation_onboarding",
+		"cut time to value":                      "activation_time_to_value",
+		"improve seo for the help pages":         "acquisition_search",
+		"update the app store listing":           "acquisition_listing",
+		"tune the aso keywords":                  "acquisition_listing",
+		"rewrite the website copy":               "acquisition_landing",
+		"cap the ad spend":                       "acquisition_paid",
+		"draft a reddit post":                    "acquisition_community",
+		"prepare the product hunt launch":        "acquisition_launches",
+		"find an influencer":                     "acquisition_partnerships",
+		"reduce churn":                           "retention_churn",
+		"write a win-back message":               "retention_winback",
+		"draft the onboarding email":             "retention_lifecycle_messages",
+		"write a support reply":                  "customer_support",
+		"answer with a review reply":             "customer_ratings",
+		"pick a tagline":                         "brand_messaging",
+		"write the experiment design":            "analytics_experiment_design",
+		"set up an a/b test":                     "analytics_ab_tests",
+		"plan a split test for the landing page": "analytics_ab_tests",
+	}
+	for task, want := range cases {
+		if got := strings.Join(areas(task), ","); !strings.Contains(","+got+",", ","+want+",") {
+			t.Fatalf("%q -> %q, want it to include %s", task, got, want)
+		}
+	}
+	for _, task := range []string{
+		"fix the failing Go test in internal/work",
+		"rebase the branch and push it to main with git",
+		"handle context cancellation in the bundle loader",
+		"launch the simulator and run the release build",
+		"search the code for the test page helper",
+		"add the creator harness flag to work create",
+		"run the first run of the migration test",
+	} {
+		if got := areas(task); len(got) != 0 {
+			t.Fatalf("engineering task %q must get no area, got %v", task, got)
+		}
+	}
+}

@@ -25,6 +25,7 @@ const (
 	KindAssumption  = "assumption"
 	KindObservation = "observation"
 	KindResult      = "result"
+	KindMethod      = "method"
 	KindCommitment  = "commitment"
 
 	ByOperator = "operator"
@@ -45,6 +46,8 @@ const (
 	maxRefBytes            = 128
 	maxFacetWeight         = 10
 	maxFacetValuesPerDim   = 8
+	maxWrongIfBytes        = 512
+	kindList               = "objective, instruction, decision, idea, suggestion, assumption, observation, result, method"
 	facetCatalogMaxBytes   = 64 << 10
 	knowledgeDayLayout     = "2006-01-02"
 	knowledgeAgentFallback = "agent"
@@ -59,6 +62,7 @@ type Knowledge struct {
 	OccurredFrom  string              `json:"occurred_from,omitempty"`
 	OccurredUntil string              `json:"occurred_until,omitempty"`
 	ReviewBy      string              `json:"review_by,omitempty"`
+	WrongIf       string              `json:"wrong_if,omitempty"`
 	Outcome       string              `json:"outcome,omitempty"`
 	Quote         string              `json:"quote,omitempty"`
 	Source        string              `json:"source,omitempty"`
@@ -80,7 +84,7 @@ func refuse(format string, args ...any) error {
 }
 
 var (
-	recordKinds    = map[string]bool{KindObjective: true, KindInstruction: true, KindDecision: true, KindIdea: true, KindSuggestion: true, KindAssumption: true, KindObservation: true, KindResult: true}
+	recordKinds    = map[string]bool{KindObjective: true, KindInstruction: true, KindDecision: true, KindIdea: true, KindSuggestion: true, KindAssumption: true, KindObservation: true, KindResult: true, KindMethod: true}
 	operatorOnly   = map[string]bool{KindObjective: true, KindInstruction: true, KindIdea: true}
 	certainties    = map[string]bool{CertaintyMeasured: true, CertaintyObserved: true, CertaintyInferred: true, CertaintyAssumed: true, CertaintyUnknown: true}
 	outcomes       = map[string]bool{OutcomeWorked: true, OutcomeFailed: true, OutcomeInconclusive: true}
@@ -181,10 +185,10 @@ func prepareKnowledge(homePath string, f *Finding, cat FacetCatalog) error {
 func checkKnowledge(k Knowledge, cat FacetCatalog, in knowledgeCheck) (Knowledge, error) {
 	k.Kind = strings.ToLower(strings.TrimSpace(k.Kind))
 	if k.Kind == "" {
-		return k, refuse("kind is required (one of objective, instruction, decision, idea, suggestion, assumption, observation, result)")
+		return k, refuse("kind is required (one of " + kindList + ")")
 	}
 	if !recordKinds[k.Kind] && !(in.feed && k.Kind == KindCommitment) {
-		return k, refuse("kind %q is unknown (one of objective, instruction, decision, idea, suggestion, assumption, observation, result)", clipUTF8(k.Kind, 40))
+		return k, refuse("kind %q is unknown (one of "+kindList+")", clipUTF8(k.Kind, 40))
 	}
 	k.By = strings.TrimSpace(k.By)
 	switch {
@@ -200,6 +204,7 @@ func checkKnowledge(k Knowledge, cat FacetCatalog, in knowledgeCheck) (Knowledge
 		return k, refuse("by must be operator or agent:<name>")
 	}
 	k.Quote, k.Source, k.Correction = strings.TrimSpace(k.Quote), strings.TrimSpace(k.Source), strings.TrimSpace(k.Correction)
+	k.WrongIf = strings.TrimSpace(k.WrongIf)
 	operator := k.By == ByOperator
 	if k.Kind != KindCommitment {
 		if operator && (!Visible(k.Quote) || !Visible(k.Source)) {
@@ -260,6 +265,14 @@ func checkKnowledge(k Knowledge, cat FacetCatalog, in knowledgeCheck) (Knowledge
 	} else if k.Outcome != "" {
 		return k, refuse("--outcome is only for a result")
 	}
+	if err := checkWrongIf(k); err != nil {
+		return k, err
+	}
+	if k.Kind == KindMethod {
+		if err := checkMethod(k); err != nil {
+			return k, err
+		}
+	}
 	if k.Kind == KindObservation && (k.Certainty == CertaintyMeasured || k.Certainty == CertaintyObserved) && DisplayText(k.Source) == "" && in.evidence == 0 {
 		return k, refuse("an observation with certainty %s needs --source or at least one --evidence ref", k.Certainty)
 	}
@@ -284,6 +297,35 @@ func checkKnowledge(k Knowledge, cat FacetCatalog, in knowledgeCheck) (Knowledge
 		}
 	}
 	return k, nil
+}
+
+func checkWrongIf(k Knowledge) error {
+	if k.WrongIf == "" {
+		return nil
+	}
+	if k.Kind != KindMethod && k.Kind != KindAssumption {
+		return refuse("--wrong-if is only for a method or an assumption")
+	}
+	if len(k.WrongIf) > maxWrongIfBytes {
+		return refuse("--wrong-if is longer than %d bytes; say the result that would show it wrong in one short sentence", maxWrongIfBytes)
+	}
+	return nil
+}
+
+func checkMethod(k Knowledge) error {
+	switch {
+	case !Visible(k.Source):
+		return refuse("a method needs --source: add where the rule comes from (a study, a dataset or your own tests)")
+	case k.Certainty != CertaintyMeasured && k.Certainty != CertaintyObserved:
+		return refuse("a method needs --certainty measured or observed; record a claim nobody has tested yet with --kind assumption")
+	case k.ReviewBy == "":
+		return refuse("a method needs --review-by: add the day it must be checked again (YYYY-MM-DD)")
+	case !Visible(k.WrongIf):
+		return refuse("a method needs --wrong-if: add the result that would show the rule wrong")
+	case len(k.Facets["area"]) == 0:
+		return refuse("a method needs at least one --facet area=<value>: add the area of work it is for")
+	}
+	return nil
 }
 
 func findingExists(homePath, id string) error {
@@ -369,7 +411,7 @@ func contains(list []string, value string) bool {
 
 var KnowledgeValueFlags = []string{
 	"--kind", "--by", "--quote", "--source", "--certainty", "--facet", "--scope",
-	"--when", "--review-by", "--outcome", "--correction", "--contradicts", "--supports",
+	"--when", "--review-by", "--wrong-if", "--outcome", "--correction", "--contradicts", "--supports",
 }
 
 func KnowledgeFromFlags(values func(name string) []string) (*Knowledge, error) {
@@ -392,7 +434,7 @@ func KnowledgeFromFlags(values func(name string) []string) (*Knowledge, error) {
 	}
 	k := &Knowledge{
 		Kind: last("--kind"), By: last("--by"), Quote: last("--quote"), Source: last("--source"),
-		Certainty: last("--certainty"), Scope: last("--scope"), ReviewBy: last("--review-by"),
+		Certainty: last("--certainty"), Scope: last("--scope"), ReviewBy: last("--review-by"), WrongIf: last("--wrong-if"),
 		Outcome: last("--outcome"), Correction: last("--correction"),
 		Contradicts: splitRefs(values("--contradicts")), Supports: splitRefs(values("--supports")),
 	}
@@ -572,7 +614,7 @@ func KnowledgeJSONSchema() map[string]any {
 	return map[string]any{
 		"type": "object", "additionalProperties": false, "required": []string{"kind"},
 		"properties": map[string]any{
-			"kind":           map[string]any{"type": "string", "enum": []string{KindObjective, KindInstruction, KindDecision, KindIdea, KindSuggestion, KindAssumption, KindObservation, KindResult}},
+			"kind":           map[string]any{"type": "string", "enum": []string{KindObjective, KindInstruction, KindDecision, KindIdea, KindSuggestion, KindAssumption, KindObservation, KindResult, KindMethod}},
 			"by":             str(128),
 			"certainty":      map[string]any{"type": "string", "enum": []string{CertaintyMeasured, CertaintyObserved, CertaintyInferred, CertaintyAssumed, CertaintyUnknown}},
 			"facets":         map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "array", "maxItems": maxFacetValuesPerDim, "items": str(maxFacetValueBytes)}},
@@ -580,6 +622,7 @@ func KnowledgeJSONSchema() map[string]any {
 			"occurred_from":  day,
 			"occurred_until": day,
 			"review_by":      day,
+			"wrong_if":       str(maxWrongIfBytes),
 			"outcome":        map[string]any{"type": "string", "enum": []string{OutcomeWorked, OutcomeFailed, OutcomeInconclusive}},
 			"quote":          str(4096),
 			"source":         str(1024),

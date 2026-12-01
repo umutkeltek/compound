@@ -26,6 +26,8 @@ type KnowledgeState struct {
 	ConflictsMore int      `json:"conflicts_more,omitempty"`
 	ReviewDue     string   `json:"review_due,omitempty"`
 	OverdueSince  string   `json:"overdue_since,omitempty"`
+	Held          int      `json:"held,omitempty"`
+	Missed        int      `json:"missed,omitempty"`
 }
 
 func (s KnowledgeState) Current() bool {
@@ -115,6 +117,7 @@ func KnowledgeStates(entries []KnowledgeEntry, cat FacetCatalog, now time.Time) 
 		}
 		states[e.ID] = st
 	}
+	countTests(entries, states)
 	disputes := map[string]map[string]bool{}
 	link := func(a, b string) {
 		if disputes[a] == nil {
@@ -187,6 +190,31 @@ func KnowledgeStates(entries []KnowledgeEntry, cat FacetCatalog, now time.Time) 
 		states[id] = st
 	}
 	return states
+}
+
+func countTests(entries []KnowledgeEntry, states map[string]KnowledgeState) {
+	for _, e := range entries {
+		if e.Edge || e.Knowledge.Kind != KindResult || !states[e.ID].Current() {
+			continue
+		}
+		for _, link := range []struct {
+			ids  []string
+			held bool
+		}{{e.Knowledge.Supports, true}, {e.Knowledge.Contradicts, false}} {
+			for _, id := range link.ids {
+				st, ok := states[id]
+				if !ok || id == e.ID || !st.Current() {
+					continue
+				}
+				if link.held {
+					st.Held++
+				} else {
+					st.Missed++
+				}
+				states[id] = st
+			}
+		}
+	}
 }
 
 type HistoryStep struct {
