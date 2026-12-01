@@ -30,6 +30,7 @@ type PhoneQuestion struct {
 	No        string `json:"no"`
 	Deadline  string `json:"deadline"`
 	Phone     bool   `json:"deliver_to_phone"`
+	Reason    string `json:"reason,omitempty"`
 	Actor     string `json:"actor,omitempty"`
 	IssuedAt  string `json:"issued_at,omitempty"`
 	Answer    string `json:"answer,omitempty"`
@@ -37,6 +38,24 @@ type PhoneQuestion struct {
 	MessageID string `json:"message_id,omitempty"`
 	Withdrawn string `json:"withdrawn_at,omitempty"`
 }
+
+var PhoneReasons = map[string]string{
+	"money":       "money past an approved budget",
+	"cannot-undo": "a step that cannot be undone",
+	"his-name":    "the operator's name or signature",
+	"his-hands":   "the operator's hands: a code, a device or a login only the operator has",
+}
+
+const phoneReasonRefusal = `a question to the operator needs "reason": one of
+  money        money past an approved budget
+  cannot-undo  a step that cannot be undone
+  his-name     the operator's name or signature
+  his-hands    a code, a device or a login only the operator has
+Anything else an agent decides, without asking:
+  - take the default you would have named;
+  - for a pick between two versions, take a blind pick by a second model family;
+  - write the reason and the undo in the row;
+  - the operator reads it in the daily report.`
 
 func (q PhoneQuestion) line(id string) string {
 	deadline, _ := time.Parse(time.RFC3339, q.Deadline)
@@ -107,6 +126,9 @@ func ReadPhoneQuestions(homePath string, now time.Time) ([]PhoneView, error) {
 }
 
 func phoneStage(homePath, workID, actor string, q PhoneQuestion, now time.Time) (PhoneView, error) {
+	if _, ok := PhoneReasons[q.Reason]; !ok {
+		return PhoneView{}, fmt.Errorf("%s", phoneReasonRefusal)
+	}
 	if err := q.validate(now); err != nil {
 		return PhoneView{}, err
 	}

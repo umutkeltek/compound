@@ -25,7 +25,7 @@ func TestTelegramGrantAuthorizesOnlyExactRecipientListAndAdapter(t *testing.T) {
 	if _, err := store.Claim(parent.ID, "agent", fixedNow); err != nil {
 		t.Fatal(err)
 	}
-	question := PhoneQuestion{ItemID: "inbox_one", Question: "Issue the fixture?", Yes: "Issue it.", No: "Do nothing.", Deadline: fixedNow.Add(time.Hour).Format(time.RFC3339)}
+	question := PhoneQuestion{ItemID: "inbox_one", Question: "Issue the fixture?", Yes: "Issue it.", No: "Do nothing.", Reason: "cannot-undo", Deadline: fixedNow.Add(time.Hour).Format(time.RFC3339)}
 	listed, err := phoneStage(h, parent.ID, "agent", question, fixedNow)
 	if err != nil {
 		t.Fatal(err)
@@ -106,7 +106,7 @@ func TestTelegramStagedScopeCoversAnyStagedQuestionUntilItsEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The question outlives the grant so only the grant end can refuse it.
-	question := PhoneQuestion{ItemID: "staged_later", Question: "Issue the fixture?", Yes: "Issue it.", No: "Do nothing.", Deadline: "2027-01-02T00:00:00Z"}
+	question := PhoneQuestion{ItemID: "staged_later", Question: "Issue the fixture?", Yes: "Issue it.", No: "Do nothing.", Reason: "cannot-undo", Deadline: "2027-01-02T00:00:00Z"}
 	staged, err := phoneStage(h, parent.ID, "agent", question, fixedNow)
 	if err != nil {
 		t.Fatal(err)
@@ -202,7 +202,7 @@ func TestTelegramNudgeSendsOneReminderUnderTheSameGrant(t *testing.T) {
 	if _, err := store.Claim(parent.ID, "agent", fixedNow); err != nil {
 		t.Fatal(err)
 	}
-	staged, err := phoneStage(h, parent.ID, "agent", PhoneQuestion{ItemID: "nudge_item", Question: "Issue the fixture?", Yes: "Issue it.", No: "Do nothing.", Deadline: fixedNow.Add(time.Hour).Format(time.RFC3339)}, fixedNow)
+	staged, err := phoneStage(h, parent.ID, "agent", PhoneQuestion{ItemID: "nudge_item", Question: "Issue the fixture?", Yes: "Issue it.", No: "Do nothing.", Reason: "cannot-undo", Deadline: fixedNow.Add(time.Hour).Format(time.RFC3339)}, fixedNow)
 	if err != nil {
 		t.Fatal(err)
 	}

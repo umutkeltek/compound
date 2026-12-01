@@ -27,7 +27,7 @@ func TestPhoneQueueEnforcesAuthorityAndReadsBackOneAnswer(t *testing.T) {
 	}
 	q := PhoneQuestion{
 		ItemID: "review_first", Question: "Run the test again?", Yes: "Run one more test.", No: "Leave it as is.",
-		Deadline: fixedNow.Add(time.Hour).Format(time.RFC3339), Phone: true,
+		Deadline: fixedNow.Add(time.Hour).Format(time.RFC3339), Phone: true, Reason: "his-hands",
 	}
 	first, err := phoneStage(homePath, parent.ID, "agent", q, fixedNow)
 	if err != nil {
