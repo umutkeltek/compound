@@ -645,7 +645,7 @@ func sessionStart(name string, fx Fixture, deps Deps, now time.Time) (Result, er
 		// already runs. It is a cached observation, served as a visible notice when
 		// missing or stale, never as silence. The operator model, when one exists,
 		// follows it on the same seam.
-		ContextOutput: sessionStartDoorMap(fx, deps, now),
+		ContextOutput: fullSessionStartOutput(fx, deps, now, built.Pack.SummaryMD),
 		Context: &ContextObservation{
 			Input:            built.Input,
 			Pack:             built.Pack,

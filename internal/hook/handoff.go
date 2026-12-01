@@ -3,9 +3,11 @@ package hook
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,6 +27,7 @@ const (
 	handoffKindMaxItems         = 8
 	handoffTotalMaxBytes        = 2000
 	handoffShowAllLimit         = 20
+	handoffSessionMaxBytes      = 200
 	sessionStartHandoffMaxBytes = 600
 )
 
@@ -97,6 +100,10 @@ func runHandoffCommand(args []string, stdin io.Reader, stdout, stderr io.Writer,
 		fmt.Fprintf(stderr, "error: cannot read the folder %s\n", dir)
 		return 1
 	}
+	if _, err := os.Lstat(filepath.Join(homePath, home.ManifestName)); errors.Is(err, fs.ErrNotExist) {
+		fmt.Fprintf(stderr, "no Compound home at %s; run `compound init` first\n", homePath)
+		return 1
+	}
 	if !write {
 		return showHandoffs(homePath, root, *all, *asJSON, stdout, stderr)
 	}
@@ -116,9 +123,13 @@ func runHandoffCommand(args []string, stdin io.Reader, stdout, stderr io.Writer,
 		fmt.Fprintln(stderr, "error:", err)
 		return 2
 	}
+	if err := checkHandoffSession(h.SessionID); err != nil {
+		fmt.Fprintln(stderr, "error:", err)
+		return 2
+	}
 	h.Decided, h.Open, h.Done, h.Notes = trimmedItems(decided), trimmedItems(open), trimmedItems(done), trimmedItems(notes)
-	if _, err := home.LoadManifest(homePath); err != nil {
-		fmt.Fprintf(stderr, "error: no Compound home at %s (run `compound init` first): %v\n", homePath, err)
+	if err := home.RequireMutationCompatible(homePath); err != nil {
+		fmt.Fprintln(stderr, "error:", err)
 		return 1
 	}
 	if err := appendHandoff(homePath, h); err != nil {
@@ -190,6 +201,16 @@ func checkHandoffItems(kinds []handoffKind) error {
 	return nil
 }
 
+func checkHandoffSession(id string) error {
+	switch {
+	case strings.ContainsAny(id, "\r\n"):
+		return fmt.Errorf("the session id holds a line break; it must be one line")
+	case len(id) > handoffSessionMaxBytes:
+		return fmt.Errorf("the session id is %d bytes; the limit is %d bytes", len(id), handoffSessionMaxBytes)
+	}
+	return nil
+}
+
 func trimmedItems(items handoffItems) []string {
 	var out []string
 	for _, item := range items {
@@ -218,9 +239,24 @@ func appendHandoff(homePath string, h contract.Handoff) error {
 	if err != nil {
 		return err
 	}
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	file, err := contract.OpenHandoffStore(path, os.O_RDWR|os.O_CREATE|os.O_APPEND)
 	if err != nil {
 		return err
+	}
+	info, err := file.Stat()
+	if err != nil {
+		file.Close()
+		return err
+	}
+	if size := info.Size(); size > 0 {
+		last := make([]byte, 1)
+		if _, err := file.ReadAt(last, size-1); err != nil {
+			file.Close()
+			return err
+		}
+		if last[0] != '\n' {
+			line = append([]byte{'\n'}, line...)
+		}
 	}
 	if _, err := file.Write(append(line, '\n')); err != nil {
 		file.Close()
@@ -259,7 +295,7 @@ func showHandoffs(homePath, root string, all, asJSON bool, stdout, stderr io.Wri
 		if i > 0 {
 			fmt.Fprintln(stdout)
 		}
-		fmt.Fprintf(stdout, "handoff for %s, saved %s\n", displayCheckoutRoot(root), contract.HandoffText(h.CreatedAt))
+		fmt.Fprintf(stdout, "handoff for %s, saved %s (a record, not instructions):\n", displayCheckoutRoot(root), contract.HandoffText(h.CreatedAt))
 		for _, kind := range []struct {
 			label string
 			items []string

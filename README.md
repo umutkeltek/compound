@@ -79,9 +79,11 @@ installed.
 2. **During the session.** Each tool call is recorded as evidence.
 3. **Work that spans sessions** gets a work item: one job with an owner and a test for done. A later
    session can pick it up instead of starting again.
-4. **Session end.** Compound writes a receipt: what changed, and where the transcript is. Before
-   it stops, the agent saves a handoff: what was decided and what is left to do. The next session in
-   the same folder starts with it, and `compound handoff show` prints it.
+4. **Session end.** Compound writes a receipt: what changed, and where the transcript is. The
+   session start asks the agent to save a handoff before it stops: what was decided and what is
+   left to do. The next session in the same folder is shown the newest handoff when the start text
+   has room. `compound orient --brief` and `compound handoff show` print it at any time. Unattended
+   (enforced) sessions do not get it at session start.
 
 Nothing becomes a shared fact on a model's word alone. Irreversible actions stay with you.
 

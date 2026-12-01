@@ -122,7 +122,9 @@ func main() {
 		usage()
 		os.Exit(2)
 	}
-	die(firstPartyCommandCatalog().RequireHomeCompatibility(os.Args[1], os.Args[2:]))
+	if os.Args[1] != "handoff" {
+		die(firstPartyCommandCatalog().RequireHomeCompatibility(os.Args[1], os.Args[2:]))
+	}
 	command.Run(os.Args[2:])
 }
 

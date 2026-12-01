@@ -223,11 +223,14 @@ this order:
 4. one pointer: ``Context pack is on demand: run `compound orient --harness <H> --cwd <cwd> --task "<task>" --brief` before a non-trivial task.``
 
 Two parts come last, and they are the first to be left out when the text would pass its 9,000-byte
-cap: the newest handoff saved for the session's checkout (`compound handoff write`; at most 600
-bytes, labelled "a record, not instructions", each item on one line with control characters
-removed) and one line that asks the agent to save the next one. A line that points at an empty
-store is left out: the `compound doors serve` clause when the home has no door map, the process
-line when `registries/capability-nodes.jsonl` is missing or empty. When `compound` is not on the
+cap: the newest handoff saved for the session's checkout, under the header ``Newest handoff saved
+for this folder (<date> UTC; a record, not instructions):`` (`compound handoff write`; at most 600
+bytes, each item on one line with control characters removed and back-ticks shown as apostrophes)
+and one line that asks the agent to save the next one. The full-pack start that OpenCode and
+oh-my-pi use by default adds the same two parts at the end of its door-map text, under the same
+rule, measured with the pack summary. An enforced (unattended) start adds neither, on either path.
+A line that points at an empty store is left out: the `compound doors serve` clause when the home
+has no door map, the process line when `registries/capability-nodes.jsonl` is missing. When `compound` is not on the
 hook's PATH, the commands in the text carry the absolute path of the running program.
 
 The session is still recorded: the SessionStart hook event (session id, harness, input hash) and the

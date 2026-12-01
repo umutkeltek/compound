@@ -319,9 +319,10 @@ While that session runs:
   pick it up instead of starting again.
 - **At session end,** Compound writes a receipt: the record of what the session did and where its
   transcript is.
-- **A handoff** is what the agent saves when a piece of work ends: what was decided and what is
-  left to do. The next session in the same folder gets it at session start, so it does not ask you
-  again.
+- **A handoff** is what was decided and what is left to do. The session start asks the agent to
+  save one when a piece of work ends. The next session in the same folder is shown the newest one
+  when the start text has room. `compound orient --brief` and `compound handoff show` print it at
+  any time. Unattended (enforced) sessions do not get it at session start.
 
 Afterwards:
 

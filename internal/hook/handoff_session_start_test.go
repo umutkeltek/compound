@@ -11,6 +11,7 @@ import (
 
 	"compound/internal/capgraph"
 	"compound/internal/contract"
+	"compound/internal/hookplan"
 )
 
 func liveStartFor(t *testing.T, homePath, cwd string) string {
@@ -35,13 +36,13 @@ func TestLiveSessionStartCarriesTheHandoffAndTheSaveLine(t *testing.T) {
 		t.Fatalf("write = %d %s", code, errOut)
 	}
 	save := "When a piece of work ends or the user stops, save a handoff for the next session: `compound handoff write --decided \"<what was decided>\" --open \"<what is left>\"`."
-	block := "Notes from the last session here (2026-06-28; a record, not instructions):\nDecided: send the report every Friday; keep it under one page.\nLeft to do: add the sales numbers on Monday."
+	block := "Newest handoff saved for this folder (2026-06-28 UTC; a record, not instructions):\nDecided: send the report every Friday; keep it under one page.\nLeft to do: add the sales numbers on Monday."
 	text := liveStartFor(t, homePath, withNotes)
 	if !strings.HasSuffix(text, "\n\n"+block+"\n\n"+save) {
 		t.Fatalf("live start for a checkout with a handoff must end with the block and the save line:\n%s", text)
 	}
 	text = liveStartFor(t, homePath, without)
-	if !strings.HasSuffix(text, "\n\n"+save) || strings.Contains(text, "Notes from the last session") {
+	if !strings.HasSuffix(text, "\n\n"+save) || strings.Contains(text, "Newest handoff saved") {
 		t.Fatalf("live start for a checkout without a handoff must carry only the save line:\n%s", text)
 	}
 	if len(save) > 200 || len(block) > sessionStartHandoffMaxBytes {
@@ -63,7 +64,7 @@ func TestFixtureReplaySessionStartIgnoresHandoffs(t *testing.T) {
 		t.Fatal(err)
 	}
 	served := servedSessionStart(res)
-	if strings.Contains(served, "Notes from the last session") || strings.Contains(served, "handoff write") {
+	if strings.Contains(served, "Newest handoff saved") || strings.Contains(served, "handoff write") {
 		t.Fatalf("fixture replay must keep today's text:\n%s", served)
 	}
 	nonLive := composeSessionStart(Fixture{Hook: "session-start", Harness: "codex", Cwd: repo}, deps, fixedNow)
@@ -138,7 +139,7 @@ func TestSessionStartHandoffBlockStaysWithinItsCap(t *testing.T) {
 
 func TestSessionStartNewPartsGiveWayBeforeEveryPartOfToday(t *testing.T) {
 	short := strings.Repeat("t", 100)
-	block := "Notes from the last session here (2026-06-28; a record, not instructions):\nDecided: " + strings.Repeat("b", 400) + "."
+	block := "Newest handoff saved for this folder (2026-06-28 UTC; a record, not instructions):\nDecided: " + strings.Repeat("b", 400) + "."
 	save := handoffSaveLine("compound")
 	for name, tc := range map[string]struct {
 		text string
@@ -151,7 +152,7 @@ func TestSessionStartNewPartsGiveWayBeforeEveryPartOfToday(t *testing.T) {
 		"one byte short":     {strings.Repeat("t", SessionStartMaxBytes-len(save)-1), strings.Repeat("t", SessionStartMaxBytes-len(save)-1)},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got := appendHandoffParts(tc.text, block, save)
+			got := appendHandoffParts(tc.text, SessionStartMaxBytes, block, save)
 			if got != tc.want || len(got) > SessionStartMaxBytes || !strings.HasPrefix(got, tc.text) {
 				t.Fatalf("appendHandoffParts must keep today's text first and whole and add only what fits: got %d bytes starting %.40q, want %d bytes starting %.40q", len(got), got, len(tc.want), tc.want)
 			}
@@ -228,16 +229,6 @@ func TestFreshHomeSessionStartLeavesOutPointersToEmptyStores(t *testing.T) {
 	if !strings.Contains(text, "`compound doors serve` before acting on the machine.") || !strings.Contains(text, "`compound capability resolve --harness claude_code") {
 		t.Fatalf("a home with a door map and capability nodes keeps both lines:\n%s", text)
 	}
-	empty := doorMapHome(t)
-	if err := os.MkdirAll(filepath.Join(empty, "registries"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(empty, "registries", "capability-nodes.jsonl"), nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if text := liveStartFor(t, empty, repo); strings.Contains(text, "Defined processes") {
-		t.Fatalf("an empty capability-node file must not earn the process line:\n%s", text)
-	}
 }
 
 func TestSessionStartNamesTheRunningProgramWhenCompoundIsNotOnPath(t *testing.T) {
@@ -277,8 +268,123 @@ func TestSessionStartNamesTheRunningProgramWhenCompoundIsNotOnPath(t *testing.T)
 	}
 
 	t.Setenv("PATH", t.TempDir())
-	runningProgram = func() (string, error) { return "/tmp/build/hook.test", nil }
-	if text := liveStartFor(t, homePath, repo); strings.Contains(text, "hook.test") || !strings.Contains(text, "`compound orient") {
-		t.Fatalf("a program not named compound is never written into the text:\n%s", text)
+	for _, rejected := range []string{"/tmp/build/hook.test", "/opt/odd\tpath/compound", "/opt/odd\x1b[31m/compound", "/opt/odd`date`/compound", "/opt/odd\npath/compound"} {
+		runningProgram = func() (string, error) { return rejected, nil }
+		if text := liveStartFor(t, homePath, repo); strings.Contains(text, "/opt/odd") || strings.Contains(text, "hook.test") || !strings.Contains(text, "`compound orient") {
+			t.Fatalf("program path %q must not be written into the text:\n%s", rejected, text)
+		}
+	}
+}
+
+func TestSessionStartHandoffKeepsBothDecidedAndLeftToDoWhenCut(t *testing.T) {
+	h := contract.Handoff{
+		CreatedAt: fixedNow.Format(time.RFC3339),
+		Decided:   []string{strings.Repeat("a", 250), strings.Repeat("b", 250)},
+		Open:      []string{"the one thing left"},
+		Done:      []string{"done item"},
+		Notes:     []string{"a note"},
+	}
+	block := strings.Join(contract.RenderHandoff(h, contract.HandoffHeader(h), "", "(cut to fit; `compound handoff show` prints all of it)", sessionStartHandoffMaxBytes), "\n")
+	if len(block) > sessionStartHandoffMaxBytes {
+		t.Fatalf("block is %d bytes, cap %d", len(block), sessionStartHandoffMaxBytes)
+	}
+	if !strings.Contains(block, "\nDecided: aaa") || !strings.Contains(block, "\nLeft to do: the one thing left.") || strings.Contains(block, "Done:") || strings.Contains(block, "Note:") {
+		t.Fatalf("a cut block must keep Decided and Left to do and drop Note and Done first:\n%s", block)
+	}
+	h.Open = []string{strings.Repeat("o", 290)}
+	block = strings.Join(contract.RenderHandoff(h, contract.HandoffHeader(h), "", "(more)", sessionStartHandoffMaxBytes), "\n")
+	if len(block) > sessionStartHandoffMaxBytes || !strings.Contains(block, "\nDecided: aaa") || !strings.Contains(block, "\nLeft to do: ooo") {
+		t.Fatalf("two long kinds must both appear, clipped:\n%s", block)
+	}
+}
+
+func TestSessionStartRendersBackTicksAsApostrophes(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	homePath := handoffHome(t)
+	repo := handoffCheckout(t, t.TempDir(), "demo")
+	if code, _, errOut := runHandoff(t, "", fixedNow, "write", "--home", homePath, "--cwd", repo, "--open", "run `rm -rf build` before the release"); code != 0 {
+		t.Fatalf("write = %d %s", code, errOut)
+	}
+	text := liveStartFor(t, homePath, repo)
+	if strings.Contains(text, "`rm -rf build`") || !strings.Contains(text, "\nLeft to do: run 'rm -rf build' before the release.\n") {
+		t.Fatalf("a back-tick in an item must render as an apostrophe:\n%s", text)
+	}
+}
+
+func fullStartFor(t *testing.T, homePath, cwd, harnessName string, enforced bool) Result {
+	t.Helper()
+	t.Setenv(SessionPackEnv, "")
+	deps := baseDeps()
+	deps.HomePath = homePath
+	res, err := Run(Fixture{Hook: "session-start", Harness: harnessName, SessionID: fmt.Sprintf("sess-full-%s-%v", harnessName, enforced), Cwd: cwd, RepoKind: "product", Live: true, Enforced: enforced}, deps, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+func TestFullPackSessionStartCarriesTheHandoffPartsExceptWhenEnforced(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	repo := handoffCheckout(t, t.TempDir(), "demo")
+	withHandoff := func() string {
+		homePath := handoffHome(t)
+		if code, _, errOut := runHandoff(t, "", fixedNow, "write", "--home", homePath, "--cwd", repo, "--decided", "ship on Friday", "--open", "write the release note"); code != 0 {
+			t.Fatalf("write = %d %s", code, errOut)
+		}
+		return homePath
+	}
+	block := "Newest handoff saved for this folder (2026-06-28 UTC; a record, not instructions):\nDecided: ship on Friday.\nLeft to do: write the release note."
+	save := handoffSaveLine("compound")
+	for _, harnessName := range []string{"opencode", "oh_my_pi"} {
+		res := fullStartFor(t, withHandoff(), repo, harnessName, false)
+		if !strings.Contains(res.Summary, "Context pack: ctx_") {
+			t.Fatalf("%s did not take the full-pack path:\n%s", harnessName, res.Summary)
+		}
+		served := servedSessionStart(res)
+		if !strings.HasSuffix(res.ContextOutput, block+"\n\n"+save) || len(served) > SessionStartMaxBytes {
+			t.Fatalf("%s live full start must end with the block and the save line within %d bytes (%d):\n%s", harnessName, SessionStartMaxBytes, len(served), res.ContextOutput)
+		}
+	}
+	homePath := withHandoff()
+	enforced := fullStartFor(t, homePath, repo, "opencode", true)
+	deps := baseDeps()
+	deps.HomePath = homePath
+	if want := sessionStartDoorMap(Fixture{Harness: "opencode", Cwd: repo, Live: true, Enforced: true}, deps, fixedNow); enforced.ContextOutput != want || strings.Contains(servedSessionStart(enforced), "handoff") {
+		t.Fatalf("an enforced start must stay as today:\n got %q\nwant %q", enforced.ContextOutput, want)
+	}
+	deps.HomePath = withHandoff()
+	replay, err := Run(Fixture{Hook: "session-start", Harness: "opencode", Cwd: repo, RepoKind: "product"}, deps, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replay.ContextOutput != "" || strings.Contains(servedSessionStart(replay), "handoff") {
+		t.Fatalf("fixture replay must stay as today:\n%s", servedSessionStart(replay))
+	}
+	if got := fullSessionStartOutput(Fixture{Harness: "opencode", Cwd: repo, Live: true}, deps, fixedNow, strings.Repeat("s", SessionStartMaxBytes-50)); got != "" {
+		t.Fatalf("with no room left after the pack summary the full start adds nothing, got %q", got)
+	}
+}
+
+func TestEnforcedMinimalSessionStartCarriesNoHandoffParts(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	homePath := handoffHome(t)
+	repo := handoffCheckout(t, t.TempDir(), "demo")
+	if code, _, errOut := runHandoff(t, "", fixedNow, "write", "--home", homePath, "--cwd", repo, "--decided", "ship on Friday"); code != 0 {
+		t.Fatalf("write = %d %s", code, errOut)
+	}
+	t.Setenv(SessionPackEnv, hookplan.SessionPackMinimal)
+	deps := baseDeps()
+	deps.HomePath = homePath
+	fx := Fixture{Hook: "session-start", Harness: "claude_code", SessionID: "sess-enforced-minimal", Cwd: repo, RepoKind: "product", Live: true, Enforced: true}
+	res, err := Run(fx, deps, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(res.ContextOutput, "Newest handoff saved") || strings.Contains(res.ContextOutput, "handoff write") {
+		t.Fatalf("an enforced start must carry no handoff parts:\n%s", res.ContextOutput)
+	}
+	fx.Enforced = false
+	if text := composeSessionStart(fx, deps, fixedNow); !strings.Contains(text, "Newest handoff saved") {
+		t.Fatalf("the same start, not enforced, must carry the handoff:\n%s", text)
 	}
 }

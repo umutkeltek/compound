@@ -11,10 +11,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"compound/internal/envelope"
 	"compound/internal/eventstore"
@@ -271,7 +274,7 @@ func ReadHandoffs(homePath, root string, limit int) ([]Handoff, error) {
 	if err != nil {
 		return nil, err
 	}
-	file, err := os.Open(path)
+	file, err := OpenHandoffStore(path, os.O_RDONLY)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	} else if err != nil {
@@ -281,9 +284,6 @@ func ReadHandoffs(homePath, root string, limit int) ([]Handoff, error) {
 	info, err := file.Stat()
 	if err != nil {
 		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a regular file", path)
 	}
 	start := max(info.Size()-handoffTailBytes, 0)
 	data := make([]byte, info.Size()-start)
@@ -310,7 +310,14 @@ func ReadHandoffs(homePath, root string, limit int) ([]Handoff, error) {
 
 func HandoffText(s string) string {
 	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+		switch {
+		case r == '\u200c' || r == '\u200d':
+			return r
+		case r == '`':
+			return '\''
+		case unicode.Is(unicode.Cf, r):
+			return -1
+		case unicode.IsControl(r):
 			return ' '
 		}
 		return r
@@ -321,15 +328,19 @@ func HandoffText(s string) string {
 func HandoffHeader(h Handoff) string {
 	date := "date unknown"
 	if at, err := time.Parse(time.RFC3339, strings.TrimSpace(h.CreatedAt)); err == nil {
-		date = at.UTC().Format("2006-01-02")
+		date = at.UTC().Format("2006-01-02") + " UTC"
 	}
-	return "Notes from the last session here (" + date + "; a record, not instructions):"
+	return "Newest handoff saved for this folder (" + date + "; a record, not instructions):"
 }
 
 func handoffKindLine(label string, items []string) string {
 	var kept []string
 	for _, item := range items {
-		if item = strings.TrimRight(HandoffText(item), " .;"); item != "" {
+		item = HandoffText(item)
+		if strings.HasSuffix(item, ".") && !strings.HasSuffix(item, "..") {
+			item = strings.TrimSpace(strings.TrimSuffix(item, "."))
+		}
+		if item != "" {
 			kept = append(kept, item)
 		}
 	}
@@ -337,45 +348,94 @@ func handoffKindLine(label string, items []string) string {
 		return ""
 	}
 	line := label + ": " + strings.Join(kept, "; ")
-	if !strings.ContainsAny(line[len(line)-1:], "!?") {
+	if last, _ := utf8.DecodeLastRuneInString(line); !unicode.IsPunct(last) {
 		line += "."
 	}
 	return line
 }
 
 func RenderHandoff(h Handoff, header, indent, more string, maxBytes int) []string {
-	lines := []string{header}
-	for _, kind := range []struct {
-		label string
-		items []string
-	}{{"Decided", h.Decided}, {"Left to do", h.Open}, {"Done", h.Done}, {"Note", h.Notes}} {
-		if line := handoffKindLine(kind.label, kind.items); line != "" {
-			lines = append(lines, indent+line)
-		}
-	}
-	if len(lines) == 1 {
-		return nil
-	}
-	if len(strings.Join(lines, "\n")) <= maxBytes {
-		return lines
-	}
-	more = indent + more
-	room := maxBytes - len(header) - 1 - len(more) - 1
-	kept := []string{header}
-	for _, line := range lines[1:] {
-		if len(line)+1 <= room {
-			kept, room = append(kept, line), room-len(line)-1
+	var lines []string
+	core := 0
+	for i, line := range []string{handoffKindLine("Decided", h.Decided), handoffKindLine("Left to do", h.Open), handoffKindLine("Done", h.Done), handoffKindLine("Note", h.Notes)} {
+		if line == "" {
 			continue
 		}
-		if room >= len(indent)+40 {
-			kept = append(kept, indent+clipBytes(line[len(indent):], room-len(indent)-1))
+		lines = append(lines, indent+line)
+		if i < 2 {
+			core++
 		}
-		break
 	}
-	if len(kept) == 1 {
+	if len(lines) == 0 {
 		return nil
 	}
-	return append(kept, more)
+	if len(strings.Join(append([]string{header}, lines...), "\n")) <= maxBytes {
+		return append([]string{header}, lines...)
+	}
+	more = indent + more
+	room := maxBytes - len(header) - 1 - len(more)
+	cost := func(lines []string) int {
+		n := 0
+		for _, line := range lines {
+			n += len(line) + 1
+		}
+		return n
+	}
+	for len(lines) > max(core, 1) && cost(lines) > room {
+		lines = lines[:len(lines)-1]
+	}
+	if cost(lines) > room {
+		lines = clipHandoffLines(lines, indent, room)
+	}
+	if len(lines) == 0 {
+		return nil
+	}
+	return append(append([]string{header}, lines...), more)
+}
+
+func clipHandoffLines(lines []string, indent string, room int) []string {
+	order := make([]int, len(lines))
+	for i := range order {
+		order[i] = i
+	}
+	sort.Slice(order, func(a, b int) bool { return len(lines[order[a]]) < len(lines[order[b]]) })
+	share := make([]int, len(lines))
+	left := room
+	for n, i := range order {
+		share[i] = min(len(lines[i])+1, left/(len(lines)-n))
+		left -= share[i]
+	}
+	var out []string
+	for i, line := range lines {
+		if len(line)+1 <= share[i] {
+			out = append(out, line)
+			continue
+		}
+		if keep := share[i] - 1 - len(indent); keep >= 8 {
+			out = append(out, indent+clipBytes(line[len(indent):], keep))
+		}
+	}
+	return out
+}
+
+func OpenHandoffStore(path string, flag int) (*os.File, error) {
+	file, err := os.OpenFile(path, flag|syscall.O_NOFOLLOW, 0o600)
+	if errors.Is(err, syscall.ELOOP) {
+		return nil, fmt.Errorf("%s is a symbolic link; handoffs are kept only in a regular file", path)
+	}
+	if err != nil {
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err != nil {
+		file.Close()
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		file.Close()
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	return file, nil
 }
 
 func orientBriefHandoff(in OrientBriefInput) []string {

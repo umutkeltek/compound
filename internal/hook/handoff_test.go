@@ -74,7 +74,7 @@ func TestHandoffWriteThenShowRoundTripsPerCheckout(t *testing.T) {
 		t.Fatalf("write = %d %q %q", code, out, errOut)
 	}
 	code, out, _ = runHandoff(t, "", fixedNow, "show", "--home", homePath, "--cwd", repoA)
-	want := "handoff for ~/alpha, saved 2026-06-28T12:00:00Z\nDecided: send the report every Friday\nDecided: keep it under one page\nLeft to do: add the sales numbers on Monday\n"
+	want := "handoff for ~/alpha, saved 2026-06-28T12:00:00Z (a record, not instructions):\nDecided: send the report every Friday\nDecided: keep it under one page\nLeft to do: add the sales numbers on Monday\n"
 	if code != 0 || out != want {
 		t.Fatalf("show = %d\n got %q\nwant %q", code, out, want)
 	}
@@ -87,7 +87,7 @@ func TestHandoffWriteThenShowRoundTripsPerCheckout(t *testing.T) {
 		t.Fatalf("second write = %d %s", code, errOut)
 	}
 	code, out, _ = runHandoff(t, "", later, "show", "--home", homePath, "--cwd", repoA)
-	if code != 0 || out != "handoff for ~/alpha, saved 2026-06-28T13:00:00Z\nDone: sales numbers added\n" {
+	if code != 0 || out != "handoff for ~/alpha, saved 2026-06-28T13:00:00Z (a record, not instructions):\nDone: sales numbers added\n" {
 		t.Fatalf("the newest handoff must win: %d %q", code, out)
 	}
 	code, out, _ = runHandoff(t, "", later, "show", "--home", homePath, "--cwd", repoA, "--all")
@@ -189,9 +189,14 @@ func TestHandoffWriteNeedsAnInitializedHomeAndCreatesItsFolder(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	repo := handoffCheckout(t, t.TempDir(), "demo")
 	missing := filepath.Join(t.TempDir(), "no-home")
-	code, _, errOut := runHandoff(t, "", fixedNow, "write", "--home", missing, "--cwd", repo, "--decided", "x")
-	if code != 1 || !strings.Contains(errOut, "run `compound init` first") {
-		t.Fatalf("write without a home = %d %q", code, errOut)
+	for _, args := range [][]string{{"write", "--home", missing, "--cwd", repo, "--decided", "x"}, {"show", "--home", missing, "--cwd", repo}} {
+		code, out, errOut := runHandoff(t, "", fixedNow, args...)
+		if code != 1 || out != "" || errOut != "no Compound home at "+missing+"; run `compound init` first\n" {
+			t.Fatalf("%s without a home = %d %q %q", args[0], code, out, errOut)
+		}
+	}
+	if code, out, _ := runHandoff(t, "", fixedNow, "--help"); code != 0 || !strings.Contains(out, "compound handoff show") {
+		t.Fatalf("help without a home = %d %q", code, out)
 	}
 	if _, err := os.Stat(missing); !os.IsNotExist(err) {
 		t.Fatalf("a refused write created the home: %v", err)
@@ -210,5 +215,165 @@ func TestHandoffWriteNeedsAnInitializedHomeAndCreatesItsFolder(t *testing.T) {
 	info, err := os.Stat(dir)
 	if err != nil || info.Mode().Perm() != 0o700 {
 		t.Fatalf("handoff folder = %v %v, want a 0700 directory", info, err)
+	}
+}
+
+func handoffStoreFile(t *testing.T, homePath, dir string) string {
+	t.Helper()
+	root, ok := contract.CheckoutRoot(dir)
+	if !ok {
+		t.Fatalf("no checkout root for %s", dir)
+	}
+	path, err := contract.HandoffStorePath(homePath, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestHandoffSessionIDRoundTripsAndIsBounded(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	homePath := handoffHome(t)
+	repo := handoffCheckout(t, t.TempDir(), "demo")
+	if code, _, errOut := runHandoff(t, "", fixedNow, "write", "--home", homePath, "--cwd", repo, "--session", "sess-42", "--decided", "keep the good one"); code != 0 {
+		t.Fatalf("write = %d %s", code, errOut)
+	}
+	code, out, _ := runHandoff(t, "", fixedNow, "show", "--home", homePath, "--cwd", repo, "--json")
+	var shown struct {
+		Handoffs []contract.Handoff `json:"handoffs"`
+	}
+	if code != 0 || json.Unmarshal([]byte(out), &shown) != nil || len(shown.Handoffs) != 1 || shown.Handoffs[0].SessionID != "sess-42" {
+		t.Fatalf("show --json = %d %q", code, out)
+	}
+	for name, tc := range map[string]struct{ session, want string }{
+		"too long":   {strings.Repeat("s", 300*1024), "the session id is 307200 bytes; the limit is 200 bytes"},
+		"line break": {"one\ntwo", "the session id holds a line break; it must be one line"},
+	} {
+		code, _, errOut := runHandoff(t, "", fixedNow, "write", "--home", homePath, "--cwd", repo, "--session", tc.session, "--decided", "should not be saved")
+		if code != 2 || !strings.Contains(errOut, tc.want) {
+			t.Fatalf("%s: exit %d %q", name, code, errOut)
+		}
+	}
+	if code, _, errOut := runHandoff(t, "", fixedNow, "write", "--home", homePath, "--cwd", repo, "--session", strings.Repeat("s", 200), "--decided", "two hundred bytes is fine"); code != 0 {
+		t.Fatalf("a 200-byte session id must be saved: %d %s", code, errOut)
+	}
+	if n := handoffLineCount(t, homePath, repo); n != 2 {
+		t.Fatalf("store has %d lines, want 2", n)
+	}
+}
+
+func TestHandoffWriteRepairsATornLastLine(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	homePath := handoffHome(t)
+	repo := handoffCheckout(t, t.TempDir(), "demo")
+	if code, _, errOut := runHandoff(t, "", fixedNow, "write", "--home", homePath, "--cwd", repo, "--decided", "first"); code != 0 {
+		t.Fatalf("write = %d %s", code, errOut)
+	}
+	path := handoffStoreFile(t, homePath, repo)
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.WriteString(`{"schema_version":"compound.handoff.v1","created_at":"2026-06-28T12:30:00Z","decid`); err != nil {
+		t.Fatal(err)
+	}
+	file.Close()
+	if code, _, errOut := runHandoff(t, "", fixedNow.Add(time.Hour), "write", "--home", homePath, "--cwd", repo, "--decided", "after the torn line"); code != 0 {
+		t.Fatalf("write after a torn line = %d %s", code, errOut)
+	}
+	code, out, _ := runHandoff(t, "", fixedNow, "show", "--home", homePath, "--cwd", repo)
+	if code != 0 || !strings.Contains(out, "Decided: after the torn line") {
+		t.Fatalf("the handoff written after a torn line must be found: %d %q", code, out)
+	}
+}
+
+func TestHandoffStoreRefusesASymlinkedFile(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	homePath := handoffHome(t)
+	repo := handoffCheckout(t, t.TempDir(), "demo")
+	path := handoffStoreFile(t, homePath, repo)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "elsewhere.jsonl")
+	if err := os.WriteFile(target, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errOut := runHandoff(t, "", fixedNow, "write", "--home", homePath, "--cwd", repo, "--decided", "must not land elsewhere")
+	if code != 1 || !strings.Contains(errOut, "is a symbolic link") {
+		t.Fatalf("write through a symlink = %d %q", code, errOut)
+	}
+	if data, _ := os.ReadFile(target); len(data) != 0 {
+		t.Fatalf("the link target was written: %q", data)
+	}
+	if code, _, errOut := runHandoff(t, "", fixedNow, "show", "--home", homePath, "--cwd", repo); code != 1 || !strings.Contains(errOut, "is a symbolic link") {
+		t.Fatalf("show through a symlink = %d %q", code, errOut)
+	}
+}
+
+func TestHandoffStoreKeepsOnlyLinesOfItsOwnCheckout(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	homePath := handoffHome(t)
+	parent := t.TempDir()
+	alpha := handoffCheckout(t, parent, "alpha")
+	beta := handoffCheckout(t, parent, "beta")
+	if code, _, errOut := runHandoff(t, "", fixedNow, "write", "--home", homePath, "--cwd", alpha, "--decided", "alpha decision"); code != 0 {
+		t.Fatalf("write = %d %s", code, errOut)
+	}
+	alphaFile, betaFile := handoffStoreFile(t, homePath, alpha), handoffStoreFile(t, homePath, beta)
+	data, err := os.ReadFile(alphaFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(betaFile, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, _ := runHandoff(t, "", fixedNow, "show", "--home", homePath, "--cwd", beta)
+	if code != 0 || strings.Contains(out, "alpha decision") || !strings.HasPrefix(out, "no handoff saved for ") {
+		t.Fatalf("a line of another checkout in the same file name must be skipped: %d %q", code, out)
+	}
+	if code, _, errOut := runHandoff(t, "", fixedNow, "write", "--home", homePath, "--cwd", beta, "--decided", "beta decision"); code != 0 {
+		t.Fatalf("write = %d %s", code, errOut)
+	}
+	code, out, _ = runHandoff(t, "", fixedNow, "show", "--home", homePath, "--cwd", beta, "--all")
+	if code != 0 || strings.Contains(out, "alpha decision") || !strings.Contains(out, "Decided: beta decision") {
+		t.Fatalf("show --all for beta = %d %q", code, out)
+	}
+}
+
+func TestHandoffShowRendersBackTicksAsApostrophes(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	homePath := handoffHome(t)
+	repo := handoffCheckout(t, t.TempDir(), "demo")
+	if code, _, errOut := runHandoff(t, "", fixedNow, "write", "--home", homePath, "--cwd", repo, "--open", "run `rm -rf build` before the release"); code != 0 {
+		t.Fatalf("write = %d %s", code, errOut)
+	}
+	code, out, _ := runHandoff(t, "", fixedNow, "show", "--home", homePath, "--cwd", repo)
+	if code != 0 || strings.Contains(out, "`") || !strings.Contains(out, "Left to do: run 'rm -rf build' before the release\n") {
+		t.Fatalf("show = %d %q", code, out)
+	}
+}
+
+func TestHandoffWriteRefusesAnIncompatibleHomeItself(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	homePath := handoffHome(t)
+	repo := handoffCheckout(t, t.TempDir(), "demo")
+	manifest := filepath.Join(homePath, home.ManifestName)
+	data, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifest, []byte(strings.Replace(string(data), home.SchemaVersion, "compound.home.v9", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errOut := runHandoff(t, "", fixedNow, "write", "--home", homePath, "--cwd", repo, "--decided", "must not be saved")
+	if code != 1 || !strings.Contains(errOut, "unsupported home schema") {
+		t.Fatalf("write into an incompatible home = %d %q", code, errOut)
+	}
+	if n := handoffLineCount(t, homePath, repo); n != 0 {
+		t.Fatalf("store has %d lines, want 0", n)
 	}
 }

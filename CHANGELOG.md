@@ -16,11 +16,12 @@ for tagged releases, subject to the public-alpha compatibility policy in
   `finding show` prints a note's knowledge block and current status, also for an outside feed line. ADR-0018.
 - A knowledge note is shown only when it shares a tag with the work, is one hop from such a note, or meaning admits
   it; shared words alone no longer show a note in a brief or prompt-check.
-- `compound handoff write|show`: before it stops, an agent saves what was decided and what is left to do, and the
-  next session in the same folder gets it at session start and in `compound orient --brief`. Handoffs are kept per
-  checkout under `observed/handoffs` in the Compound home and are part of `compound home backup`. A fresh home's
-  session start no longer points at an empty door map or capability graph, and it names the full path of
-  `compound` when the program is not on the PATH.
+- `compound handoff write|show`: a handoff is what a session decided and what is left to do. The session start asks
+  the agent to save one. The next session in the same folder is shown the newest one when the start text has room;
+  `compound orient --brief` and `compound handoff show` print it at any time. Unattended (enforced) sessions do not
+  get it at session start. Handoffs are kept per checkout under `observed/handoffs` in the Compound home and are
+  part of `compound home backup`. A fresh home's session start no longer points at an empty door map or
+  capability graph, and it names the full path of `compound` when the program is not on the PATH.
 
 ## [0.1.2] - 2026-11-29
 

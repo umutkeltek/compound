@@ -7,8 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
+	"compound/internal/capgraph"
 	"compound/internal/contract"
 	"compound/internal/hookplan"
 	"compound/internal/tooltopology"
@@ -144,7 +146,7 @@ func composeSessionStart(fx Fixture, deps Deps, now time.Time) string {
 	program := sessionStartProgram()
 	doors := tooltopology.LoadSessionDoorMap(deps.HomePath, now, tooltopology.DefaultDoorMapTTL)
 	head := sessionPointer(fx, program, doors.Full() != "")
-	if capabilityNodesRecorded(deps.HomePath) {
+	if capgraph.Exists(deps.HomePath) {
 		head += "\n" + processPointerFor(fx, program)
 	}
 	if tree := memoryTreeAtStart(deps.HomePath, memoryTreeStartBudget, program); tree != "" {
@@ -155,12 +157,25 @@ func composeSessionStart(fx Fixture, deps Deps, now time.Time) string {
 		lawsShort = lawsPointer(fx, program)
 	}
 	text := fitSessionStart(head, laws, lawsShort, doors, deps.HomePath)
-	return appendHandoffParts(text, sessionStartHandoff(deps.HomePath, fx.Cwd, program), handoffSaveLine(program))
+	if fx.Enforced {
+		return text
+	}
+	return appendHandoffParts(text, SessionStartMaxBytes, sessionStartHandoff(deps.HomePath, fx.Cwd, program), handoffSaveLine(program))
 }
 
-func appendHandoffParts(text, handoff, save string) string {
+func fullSessionStartOutput(fx Fixture, deps Deps, now time.Time, summary string) string {
+	text := sessionStartDoorMap(fx, deps, now)
+	if !fx.Live || fx.Enforced || strings.TrimSpace(deps.HomePath) == "" {
+		return text
+	}
+	program := sessionStartProgram()
+	limit := SessionStartMaxBytes - partBytes(len(strings.TrimSpace(summary)))
+	return appendHandoffParts(text, limit, sessionStartHandoff(deps.HomePath, fx.Cwd, program), handoffSaveLine(program))
+}
+
+func appendHandoffParts(text string, limit int, handoff, save string) string {
 	for _, extra := range [][]string{{handoff, save}, {handoff}, {save}} {
-		if more := joinSessionStartParts(append([]string{text}, extra...)...); more != text && len(more) <= SessionStartMaxBytes {
+		if more := joinSessionStartParts(append([]string{text}, extra...)...); more != text && len(more) <= limit {
 			return more
 		}
 	}
@@ -268,13 +283,8 @@ func sessionStartProgram() string {
 		return "compound"
 	}
 	exe, err := runningProgram()
-	if err != nil || filepath.Base(exe) != "compound" || strings.ContainsAny(exe, "`\r\n") {
+	if err != nil || filepath.Base(exe) != "compound" || strings.ContainsRune(exe, '`') || strings.IndexFunc(exe, unicode.IsControl) >= 0 {
 		return "compound"
 	}
 	return pointerShellWord(exe)
-}
-
-func capabilityNodesRecorded(homePath string) bool {
-	info, err := os.Stat(filepath.Join(homePath, "registries", "capability-nodes.jsonl"))
-	return err == nil && info.Mode().IsRegular() && info.Size() > 0
 }

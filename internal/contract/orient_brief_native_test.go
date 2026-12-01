@@ -434,7 +434,7 @@ func putHandoff(t *testing.T, homePath, cwd string, h Handoff) {
 }
 
 var briefHandoffLines = []string{
-	"- Notes from the last session here (2026-03-04; a record, not instructions):",
+	"- Newest handoff saved for this folder (2026-03-04 UTC; a record, not instructions):",
 	"  Decided: send the report every Friday; keep it under one page.",
 	"  Left to do: add the sales numbers on Monday.",
 }
@@ -493,38 +493,72 @@ func TestOrientBriefShowsTheHandoffBesideAProjectionEntry(t *testing.T) {
 func TestOrientBriefHandoffGivesWayBeforeAnyLineShownToday(t *testing.T) {
 	homePath := t.TempDir()
 	repo := briefDir(t, t.TempDir(), "demo")
-	huge := strings.Repeat("ü", 3000)
-	pack := briefTestPack()
-	for i := range pack.ActivePositions {
-		pack.ActivePositions[i].Entity = "product:example-lantern"
-		pack.ActivePositions[i].Stance = huge
-	}
-	for i := range pack.CapabilityOffers {
-		pack.CapabilityOffers[i].Name = huge
-	}
+	var recall OrientBriefRecall
 	render := func() string {
-		return RenderOrientBrief(OrientBriefInput{HomePath: homePath, Input: Input{Cwd: repo, RepoKind: "product"}, Pack: pack, Now: briefTestNow})
+		served := recall
+		return RenderOrientBrief(OrientBriefInput{HomePath: homePath, Input: Input{Cwd: repo, RepoKind: "product"}, Pack: briefTestPack(), Now: briefTestNow, Recall: &served})
+	}
+	maxOut := OrientBriefMaxBytes - orientBriefKnowledgeMaxBytes - len(orientBriefTruncatedLine) - 1
+	for gap := maxOut - len(render()); gap > 450; gap = maxOut - len(render()) {
+		if len(recall.Rules) == 40 {
+			t.Fatalf("cannot fill the brief to its cap: %d bytes left", gap)
+		}
+		recall.Rules = append(recall.Rules, BriefMemoryItem{Text: fmt.Sprintf("rule %02d %s", len(recall.Rules), strings.Repeat("r", min(380, gap-320)))})
 	}
 	before := render()
-	putHandoff(t, homePath, repo, Handoff{CreatedAt: "2026-03-04T08:30:00Z", Decided: []string{strings.Repeat("d", 290)}, Open: []string{strings.Repeat("o", 290)}})
-	after := render()
-	if len(after) > OrientBriefMaxBytes {
-		t.Fatalf("brief is %d bytes, cap %d", len(after), OrientBriefMaxBytes)
+	if gap := maxOut - len(before); gap < 0 || gap > 450 || strings.Contains(before, orientBriefTruncatedLine) {
+		t.Fatalf("the brief must sit within 450 bytes of its %d-byte limit without being cut: %d bytes", maxOut, len(before))
 	}
-	var shownBefore []string
-	for _, line := range strings.Split(before, "\n") {
-		if line != "" {
-			shownBefore = append(shownBefore, line)
+	h := Handoff{CreatedAt: "2026-03-04T08:30:00Z", Decided: []string{strings.Repeat("d", 290)}, Open: []string{strings.Repeat("o", 290)}}
+	putHandoff(t, homePath, repo, h)
+	if after := render(); after != before {
+		t.Fatalf("a handoff that does not fit must leave the brief byte-identical:\n--- before (%d)\n%s\n--- after (%d)\n%s", len(before), before, len(after), after)
+	}
+	recall.Rules = nil
+	if roomy := render(); !strings.Contains(roomy, "- "+HandoffHeader(h)) || !strings.Contains(roomy, "  Left to do: ooo") {
+		t.Fatalf("with room the same handoff must be shown:\n%s", roomy)
+	}
+}
+
+func TestOrientBriefRendersBackTicksAsApostrophes(t *testing.T) {
+	homePath := t.TempDir()
+	repo := briefDir(t, t.TempDir(), "demo")
+	putHandoff(t, homePath, repo, Handoff{CreatedAt: "2026-03-04T08:30:00Z", Open: []string{"run `rm -rf build` first"}})
+	facts := briefFacts(t, homePath, repo)
+	if last := facts[len(facts)-1]; last != "  Left to do: run 'rm -rf build' first." {
+		t.Fatalf("brief handoff line = %q", last)
+	}
+}
+
+func TestHandoffTextKeepsJoinersAndEndsLinesCleanly(t *testing.T) {
+	persian := "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"
+	family := "\U0001F468\u200d\U0001F469\u200d\U0001F467"
+	for in, want := range map[string]string{
+		persian:                     persian,
+		family + " ok":              family + " ok",
+		"zero\u200bwidth\ufeffgone": "zerowidthgone",
+		"tab\there\x1bthere":        "tab here there",
+	} {
+		if got := HandoffText(in); got != want {
+			t.Errorf("HandoffText(%q) = %q, want %q", in, got, want)
 		}
 	}
-	for _, line := range shownBefore {
-		if !strings.Contains(after, line) {
-			t.Fatalf("the handoff displaced a line shown today: %.120q", line)
+	for _, tc := range []struct {
+		items []string
+		want  string
+	}{
+		{[]string{"wait..."}, "Decided: wait..."},
+		{[]string{"done\u3002"}, "Decided: done\u3002"},
+		{[]string{"ship it."}, "Decided: ship it."},
+		{[]string{"ship it.", "tag it."}, "Decided: ship it; tag it."},
+		{[]string{"ready?"}, "Decided: ready?"},
+		{[]string{"go\u2026"}, "Decided: go\u2026"},
+		{[]string{persian}, "Decided: " + persian + "."},
+		{[]string{"."}, ""},
+	} {
+		if got := handoffKindLine("Decided", tc.items); got != tc.want {
+			t.Errorf("handoffKindLine(%q) = %q, want %q", tc.items, got, tc.want)
 		}
-	}
-	block := RenderHandoff(Handoff{CreatedAt: "2026-03-04T08:30:00Z", Decided: []string{strings.Repeat("d", 290)}, Open: []string{strings.Repeat("o", 290)}}, "- x", "  ", "(more)", orientBriefHandoffMaxBytes)
-	if n := len(strings.Join(block, "\n")); n > orientBriefHandoffMaxBytes {
-		t.Fatalf("handoff lines are %d bytes, cap %d", n, orientBriefHandoffMaxBytes)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -199,5 +200,15 @@ func TestAskWhereWereWeRunsHandoffShow(t *testing.T) {
 	registry := compoundCommandRegistry()
 	if registry["handoff"].SubcommandAdmission["show"] != policy.FirstPartyCommandRead || registry["handoff"].SubcommandAdmission["write"] != policy.FirstPartyCommandGoverned {
 		t.Fatalf("handoff admission = %+v", registry["handoff"].FirstPartyCommandSpec)
+	}
+}
+
+func TestHandoffHelpAndShowNeedNoHome(t *testing.T) {
+	t.Setenv("COMPOUND_HOME", filepath.Join(t.TempDir(), "missing"))
+	catalog := firstPartyCommandCatalog()
+	for _, args := range [][]string{{"--help"}, {"-h"}, {"show"}, {}} {
+		if err := catalog.RequireHomeCompatibility("handoff", args); err != nil {
+			t.Fatalf("compound handoff %v without a home: %v", args, err)
+		}
 	}
 }
