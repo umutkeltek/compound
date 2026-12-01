@@ -91,13 +91,14 @@ func TestActEntriesNeedAClassACapabilityAndAReason(t *testing.T) {
 		`{"server":"s","tools":["*"],"mutation_class":"local_reversible","capability":"c.d"}`,
 		`{"server":"s","tools":["*"],"mutation_class":"local_reversible","capability":"c.d","reason":"r","reversibility":"maybe"}`,
 		`{"server":"s","tools":["*"],"mutation_class":"local_reversible","capability":"c.d","reason":"r","timeout_seconds":100000}`,
+		`{"server":"s","tools":["*"],"mutation_class":"local_reversible","capability":"c.d","reason":"r","timeout_seconds":1801}`,
 		`{"server":"s","tools":[],"mutation_class":"local_reversible","capability":"c.d","reason":"r"}`,
 	} {
 		if _, err := ParsePolicy([]byte(strings.Replace(base, "%s", bad, 1))); err == nil {
 			t.Fatalf("ParsePolicy accepted act entry %s", bad)
 		}
 	}
-	good := `{"server":"s","tools":["*"],"except":["wipe"],"mutation_class":"local_reversible","capability":"sim.control","reason":"r","timeout_seconds":120}`
+	good := `{"server":"s","tools":["*"],"except":["wipe"],"mutation_class":"local_reversible","capability":"sim.control","reason":"r","timeout_seconds":1800}`
 	if _, err := ParsePolicy([]byte(strings.Replace(base, "%s", good, 1))); err != nil {
 		t.Fatalf("valid act entry refused: %v", err)
 	}

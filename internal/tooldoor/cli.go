@@ -287,7 +287,7 @@ func cliPolicyImport(homePath, source string, asJSON bool, stdout, stderr io.Wri
 	if asJSON {
 		return writeJSON(stdout, stderr, record)
 	}
-	fmt.Fprintf(stdout, "Imported %d read-only entries (%s); previous %s\n", record.EntryCount, record.SourceRevision, emptyAs(record.PreviousRevision, "none"))
+	fmt.Fprintf(stdout, "Imported %d read-only and %d act entries (%s); previous %s\n", record.EntryCount, record.ActCount, record.SourceRevision, emptyAs(record.PreviousRevision, "none"))
 	return 0
 }
 

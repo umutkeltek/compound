@@ -23,6 +23,7 @@ const (
 	DefaultMaxCalls             = 40
 	DefaultRunTimeout           = 60 * time.Second
 	MaxRunTimeout               = 5 * time.Minute
+	MaxActCallTimeout           = 30 * time.Minute
 	DefaultMaxOutputBytes       = 64 << 10
 	maxPolicyBytes              = 1 << 20
 )
@@ -85,6 +86,7 @@ type PolicySourceAuthorityRecord struct {
 	AuthorityRef     string `json:"authority_ref"`
 	PreviousRevision string `json:"previous_revision,omitempty"`
 	EntryCount       int    `json:"entry_count"`
+	ActCount         int    `json:"act_count"`
 	Rollback         string `json:"rollback"`
 }
 
@@ -175,8 +177,8 @@ func validateAct(entry ActEntry) error {
 	if strings.ContainsAny(entry.DestinationPre, " \t\n") || len(entry.DestinationPre) > 64 || (entry.DestinationPre != "" && entry.DestinationArg == "") {
 		return errors.New("destination_prefix needs destination_arg and no spaces, at most 64 characters")
 	}
-	if entry.TimeoutSeconds < 0 || time.Duration(entry.TimeoutSeconds)*time.Second > MaxRunTimeout {
-		return fmt.Errorf("timeout_seconds must be between 0 and %d", int(MaxRunTimeout.Seconds()))
+	if entry.TimeoutSeconds < 0 || time.Duration(entry.TimeoutSeconds)*time.Second > MaxActCallTimeout {
+		return fmt.Errorf("timeout_seconds must be between 0 and %d", int(MaxActCallTimeout.Seconds()))
 	}
 	for _, pattern := range append(append([]string{}, entry.Tools...), entry.Except...) {
 		if pattern == "*" {
@@ -314,6 +316,7 @@ func ImportPolicy(homePath, sourcePath string, now time.Time) (PolicySourceAutho
 		AuthorityRef:     PolicyAuthorityRef,
 		PreviousRevision: previous.Revision,
 		EntryCount:       len(policy.ReadOnly),
+		ActCount:         len(policy.Act),
 		Rollback:         "re-import the previous source file, or remove registries/" + policyFile + " to refuse every tool",
 	}
 	if err := writeFileAtomic(PolicyPath(homePath), data); err != nil {
