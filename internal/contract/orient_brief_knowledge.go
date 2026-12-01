@@ -34,7 +34,7 @@ const (
 	knowledgeServedMaxBytes       = 16 << 10
 	knowledgeProblemsMax          = 5
 	knowledgeProblemMaxBytes      = 200
-	knowledgeServedFacetsMax      = 32
+	knowledgeServedFacetsMax      = 64
 	knowledgeHopSeeds             = 3
 	knowledgeHopShare             = 0.5
 	knowledgeTimeBonus            = 0.5
@@ -548,11 +548,11 @@ func knowledgeFreshness(e finding.KnowledgeEntry, now time.Time) float64 {
 	return math.Pow(0.5, age/knowledgeHalfLifeDays)
 }
 
-func knowledgeTestsFactor(held, missed int) float64 {
+func knowledgeTestsFactor(held, missed int32) float64 {
 	return math.Max(knowledgeTestsMin, math.Min(knowledgeTestsMax, 1+knowledgeTestsStep*float64(held-missed)))
 }
 
-func idList(ids []string, more int) string {
+func idList(ids []string, more int32) string {
 	text := strings.Join(ids, ", ")
 	if more > 0 {
 		text += fmt.Sprintf(" (+%d more)", more)
@@ -567,9 +567,6 @@ func knowledgeFlags(e finding.KnowledgeEntry, st finding.KnowledgeState, taskPro
 	}
 	if st.ReviewDue != "" {
 		flags = append(flags, "may be out of date (review was due "+st.ReviewDue+")")
-	}
-	if n := st.Held + st.Missed; n > 0 {
-		flags = append(flags, fmt.Sprintf("held in %d of %d own tests", st.Held, n))
 	}
 	if len(st.DisputedBy) > 0 {
 		flags = append(flags, "disputed by "+idList(st.DisputedBy, st.DisputedMore))
@@ -591,8 +588,11 @@ func knowledgeFlags(e finding.KnowledgeEntry, st finding.KnowledgeState, taskPro
 			if len(shown) > finding.MaxFlagIDs {
 				shown, more = products[:finding.MaxFlagIDs], len(products)-finding.MaxFlagIDs
 			}
-			flags = append(flags, "from another product ("+idList(shown, more)+")")
+			flags = append(flags, "from another product ("+idList(shown, int32(more))+")")
 		}
+	}
+	if n := st.Held + st.Missed; n > 0 {
+		flags = append(flags, fmt.Sprintf("held in %d of %d own tests", st.Held, n))
 	}
 	if len(flags) > knowledgeMaxFlags {
 		flags = flags[:knowledgeMaxFlags]
@@ -1102,6 +1102,18 @@ func boundServedKnowledge(list []BriefServedKnowledge) []BriefServedKnowledge {
 		list = list[:len(list)-1]
 	}
 	return list
+}
+
+func servedTaskFacets(facets []string) []string {
+	ordered := make([]string, 0, len(facets))
+	for _, area := range []bool{true, false} {
+		for _, f := range facets {
+			if strings.HasPrefix(f, "area=") == area {
+				ordered = append(ordered, f)
+			}
+		}
+	}
+	return boundStrings(ordered, knowledgeServedFacetsMax, knowledgeWhyMax)
 }
 
 func boundProblems(problems []string) []string {

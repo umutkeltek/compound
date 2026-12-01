@@ -47,6 +47,7 @@ const (
 	maxFacetWeight         = 10
 	maxFacetValuesPerDim   = 8
 	maxWrongIfBytes        = 512
+	methodCertaintyRefusal = "a method needs --certainty measured or observed; record a claim nobody has tested yet with --kind assumption"
 	kindList               = "objective, instruction, decision, idea, suggestion, assumption, observation, result, method"
 	facetCatalogMaxBytes   = 64 << 10
 	knowledgeDayLayout     = "2006-01-02"
@@ -221,6 +222,9 @@ func checkKnowledge(k Knowledge, cat FacetCatalog, in knowledgeCheck) (Knowledge
 	if k.Certainty == "" {
 		k.Certainty = CertaintyUnknown
 	}
+	if k.Kind == KindMethod && k.Certainty != CertaintyMeasured && k.Certainty != CertaintyObserved && Visible(k.Source) {
+		return k, refuse(methodCertaintyRefusal)
+	}
 	if !certainties[k.Certainty] {
 		return k, refuse("certainty must be one of measured, observed, inferred, assumed, unknown")
 	}
@@ -280,6 +284,13 @@ func checkKnowledge(k Knowledge, cat FacetCatalog, in knowledgeCheck) (Knowledge
 		return k, refuse("--correction needs --supersedes <the id it replaces>")
 	}
 	k.Contradicts, k.Supports = dedupe(k.Contradicts), dedupe(k.Supports)
+	if in.refExists != nil {
+		for _, id := range k.Supports {
+			if contains(k.Contradicts, id) {
+				return k, refuse("%s is listed in both --supports and --contradicts; a note either supports it or contradicts it", clipUTF8(id, maxRefBytes))
+			}
+		}
+	}
 	for _, id := range append(append([]string(nil), k.Contradicts...), k.Supports...) {
 		switch {
 		case len(id) > maxRefBytes:
@@ -317,7 +328,7 @@ func checkMethod(k Knowledge) error {
 	case !Visible(k.Source):
 		return refuse("a method needs --source: add where the rule comes from (a study, a dataset or your own tests)")
 	case k.Certainty != CertaintyMeasured && k.Certainty != CertaintyObserved:
-		return refuse("a method needs --certainty measured or observed; record a claim nobody has tested yet with --kind assumption")
+		return refuse(methodCertaintyRefusal)
 	case k.ReviewBy == "":
 		return refuse("a method needs --review-by: add the day it must be checked again (YYYY-MM-DD)")
 	case !Visible(k.WrongIf):
@@ -440,6 +451,9 @@ func KnowledgeFromFlags(values func(name string) []string) (*Knowledge, error) {
 	}
 	if strings.TrimSpace(k.Kind) == "" {
 		return nil, refuse("--kind is required with any knowledge flag")
+	}
+	if len(values("--wrong-if")) > 0 && strings.TrimSpace(k.WrongIf) == "" {
+		return nil, refuse("--wrong-if is empty; say the result that would show the note wrong")
 	}
 	if when := strings.TrimSpace(last("--when")); when != "" {
 		from, until, _ := strings.Cut(when, "..")

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -120,7 +121,7 @@ func TestBriefShowsAtMostTwoMethods(t *testing.T) {
 			methods++
 		}
 	}
-	if methods != knowledgeMethodShare {
+	if methods != 2 {
 		t.Fatalf("with the mix on a brief keeps at most %d methods, got %d: %+v", knowledgeMethodShare, methods, out.Hits)
 	}
 }
@@ -167,8 +168,12 @@ func TestHeldAndMissedShowInTheLineAndScore(t *testing.T) {
 	recordNote(t, home, "comment", "I agree with the trial method.", finding.Knowledge{Kind: finding.KindSuggestion, Supports: []string{method.ID}})
 	out := recallFor(t, home, KnowledgeQuery{Task: "set the free trial length", Limit: 20})
 	h, ok := hitByID(out, method.ID)
-	if !ok || !strings.Contains(h.Line, "held in 2 of 3 own tests") || h.Parts.Tests != knowledgeTestsFactor(2, 1) {
+	if !ok || !strings.Contains(h.Line, "held in 2 of 3 own tests") || fmt.Sprintf("%.2f", h.Parts.Tests) != "1.10" {
 		t.Fatalf("held/missed must come from results only: %+v", h)
+	}
+	p := h.Parts
+	if want := math.Round((p.Facet+p.Word+p.Meaning+p.Hop)*p.Time*p.Kind*p.Stale*1.1*1000) / 1000; h.Score != want {
+		t.Fatalf("the score must include the tests factor: %v, want %v (%+v)", h.Score, want, p)
 	}
 	var b bytes.Buffer
 	if code := FindingKnowledgeCLI(home, []string{"recall", "--task", "set the free trial length"}, &b, &b, knowledgeTestNow); code != 0 || !strings.Contains(b.String(), " x tests 1.10") {
@@ -178,9 +183,9 @@ func TestHeldAndMissedShowInTheLineAndScore(t *testing.T) {
 
 func TestTestsFactorStaysInsideItsBounds(t *testing.T) {
 	cases := []struct {
-		held, missed int
+		held, missed int32
 		want         float64
-	}{{0, 0, 1}, {2, 1, 1.1}, {1, 3, 0.8}, {10, 0, knowledgeTestsMax}, {0, 10, knowledgeTestsMin}}
+	}{{0, 0, 1}, {2, 1, 1.1}, {1, 3, 0.8}, {10, 0, 1.3}, {0, 10, 0.7}}
 	for _, c := range cases {
 		if got := knowledgeTestsFactor(c.held, c.missed); fmt.Sprintf("%.3f", got) != fmt.Sprintf("%.3f", c.want) {
 			t.Fatalf("factor(%d, %d) = %v, want %v", c.held, c.missed, got, c.want)
@@ -251,6 +256,13 @@ func TestAreaAliasesMapGrowthTasksAndLeaveEngineeringTasksAlone(t *testing.T) {
 		"set a regional price for one store":     "monetization_regional",
 		"shorten onboarding":                     "activation_onboarding",
 		"cut time to value":                      "activation_time_to_value",
+		"reduce subscriber churn":                "retention_churn",
+		"add a cancellation survey":              "retention_churn",
+		"plan the annual bundle":                 "monetization_offers",
+		"refresh screenshots and keywords":       "acquisition_listing",
+		"write the launch day post":              "acquisition_launches",
+		"set up a creator deal":                  "acquisition_partnerships",
+		"improve the first-run experience":       "activation_onboarding",
 		"improve seo for the help pages":         "acquisition_search",
 		"update the app store listing":           "acquisition_listing",
 		"tune the aso keywords":                  "acquisition_listing",
@@ -259,7 +271,6 @@ func TestAreaAliasesMapGrowthTasksAndLeaveEngineeringTasksAlone(t *testing.T) {
 		"draft a reddit post":                    "acquisition_community",
 		"prepare the product hunt launch":        "acquisition_launches",
 		"find an influencer":                     "acquisition_partnerships",
-		"reduce churn":                           "retention_churn",
 		"write a win-back message":               "retention_winback",
 		"draft the onboarding email":             "retention_lifecycle_messages",
 		"write a support reply":                  "customer_support",
@@ -282,6 +293,11 @@ func TestAreaAliasesMapGrowthTasksAndLeaveEngineeringTasksAlone(t *testing.T) {
 		"search the code for the test page helper",
 		"add the creator harness flag to work create",
 		"run the first run of the migration test",
+		"reduce allocation churn in the Go decoder",
+		"restore the first session after a restart",
+		"refresh the simulator screenshots in the ui test",
+		"index the search keywords for the memory tree",
+		"promote the claim through the promotion door",
 	} {
 		if got := areas(task); len(got) != 0 {
 			t.Fatalf("engineering task %q must get no area, got %v", task, got)

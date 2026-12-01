@@ -42,19 +42,19 @@ dimensions:
       monetization_triggers:
         aliases: [upsell, upsells, upgrade prompt]
       monetization_offers:
-        aliases: [discount, discounts, promo code, promotional offer, bundle offer, money-back guarantee, money-back]
+        aliases: [discount, discounts, promo code, promotional offer, promotional price, bundle offer, bundle price, annual bundle, money-back guarantee, money-back]
       monetization_billing_recovery:
         aliases: [failed payment, failed payments, billing retry, dunning]
       monetization_regional:
         aliases: [regional price, regional pricing, price by country]
       activation_onboarding:
-        aliases: [onboarding, first-run experience]
+        aliases: [onboarding, first-run experience, first run experience]
       activation_time_to_value:
-        aliases: [first session, time to value]
+        aliases: [time to value, first-session experience, first session experience]
       acquisition_search:
         aliases: [seo, search page, answer engine, ai search]
       acquisition_listing:
-        aliases: [store listing, store page, store screenshots, app store listing, app store screenshots, store keywords, aso]
+        aliases: [store listing, store page, store screenshots, app store listing, app store screenshots, listing screenshots, screenshots and keywords, store keywords, app keywords, keyword field, aso]
       acquisition_landing:
         aliases: [landing page, home page copy, website copy]
       acquisition_paid:
@@ -62,11 +62,11 @@ dimensions:
       acquisition_community:
         aliases: [reddit, community post, forum post]
       acquisition_launches:
-        aliases: [product launch, launch post, product hunt]
+        aliases: [product launch, launch post, launch day, launch plan, product hunt]
       acquisition_partnerships:
-        aliases: [influencer, influencers, creator partnership, partnership, partnerships]
+        aliases: [influencer, influencers, creator partnership, creator deal, creator outreach, partnership, partnerships]
       retention_churn:
-        aliases: [churn, subscription cancellation, cancel flow]
+        aliases: [churn rate, user churn, subscriber churn, customer churn, subscription churn, subscription cancellation, cancellation flow, cancellation survey, cancel flow]
       retention_winback:
         aliases: [win-back, winback]
       retention_lifecycle_messages:

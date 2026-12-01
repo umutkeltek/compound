@@ -21,13 +21,13 @@ type KnowledgeState struct {
 	Status        string   `json:"status"`
 	SupersededBy  string   `json:"superseded_by,omitempty"`
 	DisputedBy    []string `json:"disputed_by,omitempty"`
-	DisputedMore  int      `json:"disputed_more,omitempty"`
+	DisputedMore  int32    `json:"disputed_more,omitempty"`
+	Held          int32    `json:"held,omitempty"`
 	ConflictsWith []string `json:"conflicts_with,omitempty"`
-	ConflictsMore int      `json:"conflicts_more,omitempty"`
+	ConflictsMore int32    `json:"conflicts_more,omitempty"`
+	Missed        int32    `json:"missed,omitempty"`
 	ReviewDue     string   `json:"review_due,omitempty"`
 	OverdueSince  string   `json:"overdue_since,omitempty"`
-	Held          int      `json:"held,omitempty"`
-	Missed        int      `json:"missed,omitempty"`
 }
 
 func (s KnowledgeState) Current() bool {
@@ -60,14 +60,14 @@ func reviewDue(e KnowledgeEntry, cat FacetCatalog) string {
 	return at.AddDate(0, 0, days).Format(knowledgeDayLayout)
 }
 
-func firstIDs(set map[string]bool) ([]string, int) {
+func firstIDs(set map[string]bool) ([]string, int32) {
 	ids := make([]string, 0, len(set))
 	for id := range set {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
 	if len(ids) > MaxFlagIDs {
-		return ids[:MaxFlagIDs], len(ids) - MaxFlagIDs
+		return ids[:MaxFlagIDs], int32(len(ids) - MaxFlagIDs)
 	}
 	return ids, 0
 }
@@ -173,7 +173,7 @@ func KnowledgeStates(entries []KnowledgeEntry, cat FacetCatalog, now time.Time) 
 			}
 			for _, id := range ids {
 				st := states[id]
-				st.ConflictsWith, st.ConflictsMore = first, more
+				st.ConflictsWith, st.ConflictsMore = first, int32(more)
 				states[id] = st
 			}
 		}
@@ -198,12 +198,12 @@ func countTests(entries []KnowledgeEntry, states map[string]KnowledgeState) {
 			continue
 		}
 		for _, link := range []struct {
-			ids  []string
-			held bool
-		}{{e.Knowledge.Supports, true}, {e.Knowledge.Contradicts, false}} {
+			ids, other []string
+			held       bool
+		}{{e.Knowledge.Supports, e.Knowledge.Contradicts, true}, {e.Knowledge.Contradicts, e.Knowledge.Supports, false}} {
 			for _, id := range link.ids {
 				st, ok := states[id]
-				if !ok || id == e.ID || !st.Current() {
+				if !ok || id == e.ID || !st.Current() || contains(link.other, id) {
 					continue
 				}
 				if link.held {

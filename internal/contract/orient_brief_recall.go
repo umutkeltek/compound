@@ -198,7 +198,7 @@ func loadOrientBriefRecall(homePath string, in Input, pack envelope.ContextPack,
 	knowledge := recallKnowledge(homePath, KnowledgeQuery{Task: in.Task, Cwd: in.Cwd, Facets: facets, Now: now, Limit: orientBriefKnowledgeLimit, Mix: true, Floors: true, Deadline: orientBriefKnowledgeDeadline}, sem)
 	out.Knowledge, out.KnowledgeMS, out.KnowledgeCandidates = knowledge.Hits, knowledge.Millis, knowledge.Candidates
 	out.KnowledgeProblems, out.KnowledgeTimedOut = boundProblems(knowledge.Problems), knowledge.TimedOut
-	out.KnowledgeTaskFacets = boundStrings(knowledge.TaskFacets, knowledgeServedFacetsMax, knowledgeWhyMax)
+	out.KnowledgeTaskFacets = servedTaskFacets(knowledge.TaskFacets)
 	return out
 }
 

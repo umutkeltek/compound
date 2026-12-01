@@ -3,6 +3,7 @@ package finding
 import (
 	"strings"
 	"testing"
+	"unsafe"
 )
 
 func methodNote(edit func(*Knowledge)) Finding {
@@ -31,6 +32,8 @@ func TestMethodNeedsSourceCertaintyReviewWrongIfAndArea(t *testing.T) {
 		{"no wrong-if", methodNote(func(k *Knowledge) { k.WrongIf = "" }), "a method needs --wrong-if"},
 		{"no area", methodNote(func(k *Knowledge) { k.Facets = map[string][]string{"channel": {"email"}} }), "--facet area=<value>"},
 		{"wrong-if on an observation", knowledgeNote("o", "b", Knowledge{Kind: KindObservation, Certainty: CertaintyObserved, Source: "s", WrongIf: "x"}), "--wrong-if is only for a method or an assumption"},
+		{"method with an unknown certainty", methodNote(func(k *Knowledge) { k.Certainty = "estimated" }), "--kind assumption"},
+		{"result both supports and contradicts", knowledgeNote("r", "b", Knowledge{Kind: KindResult, Outcome: OutcomeWorked, Facets: map[string][]string{"channel": {"email"}}, Supports: []string{"try:x"}, Contradicts: []string{"try:x"}}), "both --supports and --contradicts"},
 		{"wrong-if too long", methodNote(func(k *Knowledge) { k.WrongIf = strings.Repeat("w", maxWrongIfBytes+1) }), "longer than 512 bytes"},
 	}
 	for _, c := range cases {
@@ -72,6 +75,11 @@ func TestMethodFlagsAndSchema(t *testing.T) {
 	if err != nil || k == nil || k.Kind != KindMethod || k.WrongIf != "conversion falls" {
 		t.Fatalf("--wrong-if must be read from the flags: %+v %v", k, err)
 	}
+	if _, err := KnowledgeFromFlags(func(name string) []string {
+		return map[string][]string{"--kind": {"observation"}, "--wrong-if": {"  "}}[name]
+	}); err == nil || !strings.Contains(err.Error(), "--wrong-if is empty") {
+		t.Fatalf("an empty --wrong-if must be refused, got %v", err)
+	}
 	props := KnowledgeJSONSchema()["properties"].(map[string]any)
 	if _, ok := props["wrong_if"]; !ok {
 		t.Fatalf("the schema must carry wrong_if: %v", props)
@@ -98,6 +106,10 @@ func TestHeldAndMissedCountOnlyCurrentResults(t *testing.T) {
 		note("find_eeeeeeeeeeee", KindObservation, "", []string{target}, nil),
 		note("find_ffffffffffff", KindResult, OutcomeWorked, []string{target}, nil),
 		{ID: "find_999999999999", Supersedes: "find_ffffffffffff", Edge: true},
+	}
+	entries = append(entries, KnowledgeEntry{ID: "try:both", CreatedAt: day + "T00:00:00Z", Knowledge: Knowledge{Kind: KindResult, Outcome: OutcomeWorked, Supports: []string{target}, Contradicts: []string{target}, Facets: map[string][]string{"experiment": {"both"}}}})
+	if size := unsafe.Sizeof(KnowledgeState{}); size > 128 {
+		t.Fatalf("KnowledgeState is %d bytes; above 128 a map stores each state on the heap", size)
 	}
 	st := KnowledgeStates(entries, cat, fixedNow)[target]
 	if st.Held != 2 || st.Missed != 1 {
