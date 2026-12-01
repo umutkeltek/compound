@@ -43,7 +43,7 @@ func (s commentScan) pure() int {
 type commentLexer func([]byte) commentScan
 
 var (
-	commentExemptPath = regexp.MustCompile(`(^|/)(testdata|fixtures|node_modules|vendor)/`)
+	commentExemptPath = regexp.MustCompile(`^operator/|(^|/)(testdata|fixtures|node_modules|vendor)/`)
 	generatedSource   = regexp.MustCompile(`(?m)^(//|#) Code generated .* DO NOT EDIT\.?\s*$`)
 	heredocStart      = regexp.MustCompile(`^<<-?\s*(?:'([A-Za-z_][A-Za-z0-9_]*)'|"([A-Za-z_][A-Za-z0-9_]*)"|\\?([A-Za-z_][A-Za-z0-9_]*))`)
 )
@@ -802,6 +802,10 @@ func TestCommentRatchetExemptions(t *testing.T) {
 		"internal/x/a.yaml":             false,
 		"adapters/opencode/plugin.mjs":  true,
 		"internal/x/fixtures/sample.sh": false,
+		"operator/samplekit/tool.sh":    false,
+		"operator/samplekit/main.go":    false,
+		"x/operator/a.go":               true,
+		"internal/operator/a.sh":        true,
 	} {
 		lex, _ := commentRatchetTarget(rel)
 		if got := lex != nil; got != want {
