@@ -25,6 +25,8 @@ func TestValidatePublicArchiveRejectsPrivateRuntimePaths(t *testing.T) {
 		"compound-public/compound",
 		"compound-public/docs/decision.private.md",
 		"compound-public/.DS_Store",
+		"compound-public/operator/",
+		"compound-public/operator/samplekit/tool.sh",
 	}
 	for _, name := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -42,6 +44,8 @@ func TestValidatePublicArchiveAllowsPublicTrackedShapes(t *testing.T) {
 		"compound-public/README.md",
 		"compound-public/cmd/compound/main.go",
 		"compound-public/docs/memory-architecture.md",
+		"compound-public/docs/operator-guide.md",
+		"compound-public/internal/operatornotice/notice.go",
 	), "compound-public/")
 	if err != nil {
 		t.Fatalf("ValidatePublicArchive rejected public paths: %v", err)
@@ -116,6 +120,34 @@ func TestExportPublicRejectsTrackedPrivatePath(t *testing.T) {
 	}
 	if _, statErr := os.Stat(target); !os.IsNotExist(statErr) {
 		t.Fatalf("failed export should not leave target archive, stat err=%v", statErr)
+	}
+}
+
+func TestExportPublicRejectsTrackedOperatorTree(t *testing.T) {
+	requireGit(t)
+	repo := initGitRepo(t)
+	writeFile(t, filepath.Join(repo, "README.md"), "# public\n")
+	writeFile(t, filepath.Join(repo, "operator", "samplekit", "tool.sh"), "echo maintainer\n")
+	git(t, repo, "add", "README.md", "operator/samplekit/tool.sh")
+	git(t, repo, "commit", "-m", "tracked maintainer tree")
+
+	target := filepath.Join(t.TempDir(), "compound-public.tar.gz")
+	_, err := ExportPublic(context.Background(), PublicExportOptions{RepoPath: repo, TargetPath: target}, time.Now())
+	if err == nil {
+		t.Fatal("ExportPublic succeeded with a tracked operator/ tree, want rejection")
+	}
+	if !strings.Contains(err.Error(), "operator/") {
+		t.Fatalf("rejection does not name operator/: %v", err)
+	}
+	if _, statErr := os.Stat(target); !os.IsNotExist(statErr) {
+		t.Fatalf("failed export should not leave target archive, stat err=%v", statErr)
+	}
+
+	git(t, repo, "rm", "-r", "-q", "operator")
+	git(t, repo, "commit", "-m", "maintainer tree left")
+	report, err := ExportPublic(context.Background(), PublicExportOptions{RepoPath: repo, TargetPath: target}, time.Now())
+	if err != nil || report.Status != "ok" || report.Files != 1 {
+		t.Fatalf("export without operator/ = %+v, %v; want ok with one file", report, err)
 	}
 }
 

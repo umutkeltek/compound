@@ -148,6 +148,8 @@ func ValidatePublicExportPath(name, prefix string) error {
 	switch parts[0] {
 	case "docs_private", ".compound-private", ".claude", "Plans", "memory", "bin":
 		return fmt.Errorf("public export contains private/runtime path %q", payload)
+	case "operator":
+		return fmt.Errorf("public export contains maintainer-only path %q: operator/ stays in the private repository", payload)
 	}
 	if len(parts) == 1 && parts[0] == "compound" {
 		return fmt.Errorf("public export contains built binary %q", payload)
