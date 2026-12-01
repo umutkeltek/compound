@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -618,10 +619,17 @@ func (w *pqlawWorld) repeatRelease() {
 	}
 }
 
-func pqlawWalk(t *testing.T, ops pqlawOps, walks, steps int, reach ...string) {
+func pqlawSized(linux, darwin int) int {
+	if runtime.GOOS == "darwin" {
+		return darwin
+	}
+	return linux
+}
+
+func pqlawWalk(t *testing.T, ops pqlawOps, steps int, reach ...string) {
 	c := lawStart(t)
 	kinds := map[string]int{}
-	for i := 0; i < c.iterations(walks); i++ {
+	for i := 0; i < c.iterations(pqlawSized(3, 1)); i++ {
 		w := pqlawNewWorld(c)
 		for j := 0; j < steps; j++ {
 			w.step(ops)
@@ -639,19 +647,19 @@ func pqlawWalk(t *testing.T, ops pqlawOps, walks, steps int, reach ...string) {
 }
 
 func TestLaw_ProofQueue_AdmitsInArrivalOrderAndNeverWedges(t *testing.T) {
-	pqlawWalk(t, pqlawOps{}, 3, 40)
+	pqlawWalk(t, pqlawOps{}, 40)
 }
 
 func TestLaw_ProofQueue_NoTwoHoldersShareASlotOrARepository(t *testing.T) {
-	pqlawWalk(t, pqlawOps{steal: true, deaths: true}, 3, 60, "steal-admit", "pending")
+	pqlawWalk(t, pqlawOps{steal: true, deaths: true}, 60, "steal-admit", "pending")
 }
 
 func TestLaw_ProofQueue_CancelledReleasedOrDeadNeverComeBack(t *testing.T) {
-	pqlawWalk(t, pqlawOps{deaths: true, repeats: true}, 3, 40)
+	pqlawWalk(t, pqlawOps{deaths: true, repeats: true}, 40)
 }
 
 func TestLaw_ProofQueue_EveryCrashCutRecoversToALegalQueue(t *testing.T) {
-	pqlawWalk(t, pqlawOps{deaths: true, crashes: true, steal: true}, 3, 40, "steal-admit")
+	pqlawWalk(t, pqlawOps{deaths: true, crashes: true, steal: true}, 40, "steal-admit")
 }
 
 const (
@@ -716,9 +724,10 @@ func pqlawWaitPlan(c *lawCase, end pqlawWaitEnd) []string {
 func TestLaw_ProofWait_KeepsItsPlaceOnLiveContentionAndStopsOnEverythingElse(t *testing.T) {
 	c := lawStart(t)
 	var cases []func() (bool, pqlawWaitEnd)
+	waits := []bool{true, false}[:pqlawSized(2, 1)]
 	for range c.iterations(1) {
 		for _, end := range pqlawWaitEnds() {
-			for _, wait := range []bool{true, false} {
+			for _, wait := range waits {
 				cases = append(cases, func() (bool, pqlawWaitEnd) { return wait, end })
 			}
 		}

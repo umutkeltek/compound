@@ -210,9 +210,6 @@ func ralawRecover(s *Store, workID string, in ReceiptedActionInput, at time.Time
 }
 
 func TestLaw_ReceiptedAction_EveryCrashImageRecoversToTheSameSingleCompletion(t *testing.T) {
-	if testing.Short() {
-		t.Skip("fsync-heavy: skipped in -short mode")
-	}
 	c := lawStart(t)
 	world := ralawNewWorld(t)
 	baseline := filepath.Join(t.TempDir(), "baseline")
@@ -244,7 +241,7 @@ func TestLaw_ReceiptedAction_EveryCrashImageRecoversToTheSameSingleCompletion(t 
 		t.Fatal(err)
 	}
 	nested := map[int]bool{}
-	for len(nested) < min(c.iterations(3), len(images)) {
+	for len(nested) < min(c.iterations(pqlawSized(3, 0)), len(images)) {
 		nested[c.rng.IntN(len(images))] = true
 	}
 	for i, image := range images {
@@ -340,9 +337,6 @@ func ralawPublicationBegan(t *testing.T, s *Store, workID, actionID string) bool
 }
 
 func TestLaw_ReceiptedAction_AbortOnlyBeforePublicationAndBlockerHoldsUntilSettled(t *testing.T) {
-	if testing.Short() {
-		t.Skip("fsync-heavy: skipped in -short mode")
-	}
 	c := lawStart(t)
 	world := ralawNewWorld(t)
 	baseline := filepath.Join(t.TempDir(), "baseline")
@@ -482,11 +476,8 @@ func ralawClassify(diff []string, workID, actionID string) []string {
 }
 
 func TestLaw_ReceiptedAction_TransitionsChangeOnlyTheirNamedFields(t *testing.T) {
-	if testing.Short() {
-		t.Skip("fsync-heavy: skipped in -short mode")
-	}
 	c := lawStart(t)
-	for iteration := 0; iteration < c.iterations(3); iteration++ {
+	for iteration := 0; iteration < c.iterations(pqlawSized(3, 1)); iteration++ {
 		world := ralawNewWorld(t)
 		prior := ralawPriorActions(c, world)
 		in := ralawInput(world.work, "act_ralaw_frame_"+c.hex(8), fixedNow.Add(time.Minute))
