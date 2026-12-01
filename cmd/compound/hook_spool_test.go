@@ -306,10 +306,10 @@ func TestHookSpoolPathStaysUnderTheBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	input := bashHookInput("sess_budget", "/repo", "asc screenshots upload --replace ./shots")
 	const runs = 50
 	samples := make([]time.Duration, 0, runs)
 	for i := 0; i < runs; i++ {
+		input := bashHookInput("sess_budget_"+strconv.Itoa(i), "/repo", "asc screenshots upload --replace ./shots")
 		var stdout, stderr bytes.Buffer
 		start := time.Now()
 		runHookSpool(parsed, strings.NewReader(input), &stdout, &stderr, time.Now())
@@ -441,6 +441,7 @@ func TestHookDoctorFailsASpoolRouteThatNeverRecords(t *testing.T) {
 
 func TestLessonCorrectionReachesRealSpoolHook(t *testing.T) {
 	homePath := initSpoolTestHome(t)
+	t.Setenv(hook.LessonEveryCallEnv, "1")
 	store, err := mem.Open(homePath)
 	if err != nil {
 		t.Fatal(err)
