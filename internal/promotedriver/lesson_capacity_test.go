@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"compound/internal/hook"
 	"compound/internal/mem"
@@ -54,6 +57,9 @@ func fillHookIndex(t *testing.T, homePath string, store *mem.Store) (int, hook.L
 // once and lets the next lesson in.
 func TestRetireStopsServingWhenTheIndexIsFull(t *testing.T) {
 	homePath, store := servingTestHome(t)
+	timer := mem.LessonMatchTimer
+	t.Cleanup(func() { mem.LessonMatchTimer = timer })
+	mem.LessonMatchTimer = func(*regexp.Regexp, string) time.Duration { return time.Microsecond }
 	n, _ := fillHookIndex(t, homePath, store)
 
 	why, how, trigger := capacityLessonArgs(n)
@@ -68,8 +74,8 @@ func TestRetireStopsServingWhenTheIndexIsFull(t *testing.T) {
 	if !receipt.Index.Indexed || receipt.Index.Rank != 1 || len(receipt.Index.Unserved) == 0 {
 		t.Fatalf("the newest lesson ranks first; the receipt names the unserved ones: %+v", receipt.Index)
 	}
-	if got := served(t, "claude_code", capacityCommand(n)); !strings.Contains(got, receipt.Claim.ID) {
-		t.Fatalf("newest lesson not served in a full index: %q", got)
+	if got := loadTestsMatchCapacityLesson(t, homePath, capacityCommand(n)); len(got) != 1 || got[0].ID != receipt.Claim.ID {
+		t.Fatalf("newest lesson not served in a full index: %+v", got)
 	}
 	nextIn := receipt.Index.Unserved[0]
 
@@ -77,13 +83,40 @@ func TestRetireStopsServingWhenTheIndexIsFull(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("retire in a full index: %d %s %s", code, out, errOut)
 	}
-	if got := served(t, "codex", capacityCommand(n)); got != "" {
-		t.Fatalf("a retired lesson is still served in a full index: %q", got)
+	if got := loadTestsMatchCapacityLesson(t, homePath, capacityCommand(n)); len(got) != 0 {
+		t.Fatalf("a retired lesson is still served in a full index: %+v", got)
 	}
-	build, err := hook.RebuildLessonIndex(homePath, servingTestNow)
-	if err != nil || !build.Serves(nextIn) || len(build.Unserved) != len(receipt.Index.Unserved)-1 {
-		t.Fatalf("the room a retire frees goes to the next lesson in rank order (%s): unserved %d -> %d (%v)", nextIn, len(receipt.Index.Unserved), len(build.Unserved), err)
+	var retired LessonChangeReceipt
+	if err := json.Unmarshal([]byte(out), &retired); err != nil {
+		t.Fatal(err)
 	}
+	if !retired.Index.Rebuilt || !slices.Equal(retired.Index.Unserved, receipt.Index.Unserved[1:]) {
+		t.Fatalf("the room a retire frees goes to the next lesson in rank order (%s): unserved %v -> %v", nextIn, receipt.Index.Unserved, retired.Index.Unserved)
+	}
+	published, err := os.ReadFile(hook.LessonIndexPath(homePath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var index hook.LessonIndex
+	if err := json.Unmarshal(published, &index); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(index.Lessons, func(lesson hook.Lesson) bool { return lesson.ID == nextIn }) {
+		t.Fatalf("next-ranked lesson %s is missing from the published index", nextIn)
+	}
+}
+
+func loadTestsMatchCapacityLesson(t *testing.T, homePath, command string) []hook.LessonMatch {
+	t.Helper()
+	input, err := json.Marshal(map[string]string{"command": command})
+	if err != nil {
+		t.Fatal(err)
+	}
+	matches, state := hook.MatchLessonsFileWithState(hook.LessonIndexPath(homePath), "Bash", input)
+	if state != "" {
+		t.Fatalf("read published lesson index: %s", state)
+	}
+	return matches
 }
 
 // When the full rebuild fails for any reason, a retire still takes the
