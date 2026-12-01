@@ -110,10 +110,6 @@ func TestRenderIndependenceLine(t *testing.T) {
 	}
 }
 
-// --- disallowedTools for Claude roles without a tools list ---
-
-// frontmatterLines returns the lines between the first two "---" lines of a
-// rendered profile, so a test can tell the front matter apart from the body.
 func frontmatterLines(t *testing.T, out string) []string {
 	t.Helper()
 	lines := strings.Split(out, "\n")
@@ -173,9 +169,6 @@ func TestRenderCodexRoleHasNoDisallowedTools(t *testing.T) {
 	}
 }
 
-// TestCheckReportsClaudeFileWithoutDisallowedToolsAsDrift proves the checker
-// and the generator agree: a generated Claude file written before the line
-// existed is drift, and a freshly synced tree is in sync.
 func TestCheckReportsClaudeFileWithoutDisallowedToolsAsDrift(t *testing.T) {
 	targets, _ := newSyncTargets(t)
 	roles := []Role{lonelyRole("older-file", bothHarnesses...)}
