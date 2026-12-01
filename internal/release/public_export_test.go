@@ -38,6 +38,24 @@ func TestValidatePublicArchiveRejectsPrivateRuntimePaths(t *testing.T) {
 	}
 }
 
+func TestValidatePublicExportPathOperatorTreeIgnoresLetterCase(t *testing.T) {
+	for name, wantRefused := range map[string]bool{
+		"compound-public/operator/a":             true,
+		"compound-public/Operator/a":             true,
+		"compound-public/OPERATOR/a":             true,
+		"compound-public/oPeRaToR":               true,
+		"compound-public/x/operator/a":           false,
+		"compound-public/internal/operator/a.go": false,
+		"compound-public/operator.md":            false,
+		"compound-public/operators/x":            false,
+	} {
+		err := ValidatePublicExportPath(name, "compound-public/")
+		if got := err != nil; got != wantRefused {
+			t.Errorf("ValidatePublicExportPath(%q) refused = %v (%v), want %v", name, got, err, wantRefused)
+		}
+	}
+}
+
 func TestValidatePublicArchiveAllowsPublicTrackedShapes(t *testing.T) {
 	_, err := ValidatePublicArchive(tarWithEntries(t,
 		"compound-public/.gitignore",
@@ -156,6 +174,12 @@ func tarWithEntries(t *testing.T, names ...string) io.Reader {
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
 	for _, name := range names {
+		if strings.HasSuffix(name, "/") {
+			if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Typeflag: tar.TypeDir}); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
 		body := []byte("x")
 		hdr := &tar.Header{Name: name, Mode: 0o644, Size: int64(len(body))}
 		if err := tw.WriteHeader(hdr); err != nil {
