@@ -123,6 +123,7 @@ The full boundary, with the gaps that are still open, is in
   your agent, with the run that changed how Compound starts a session.
 - [Where were we?](docs/where-were-we/README.md): what a brand-new session knows after the last one,
   tested with two agents, and the prompt that makes the answer the same for both.
+- [Repository map](docs/overview.md#what-is-in-this-repository): what each top-level folder holds and who it is for.
 - [Support policy](SUPPORT.md), [security policy](SECURITY.md) and [changelog](CHANGELOG.md).
 
 **For contributors:** build and test rules are in [CONTRIBUTING.md](CONTRIBUTING.md). How Compound

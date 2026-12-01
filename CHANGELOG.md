@@ -22,6 +22,10 @@ for tagged releases, subject to the public-alpha compatibility policy in
   get it at session start. Handoffs are kept per checkout under `observed/handoffs` in the Compound home and are
   part of `compound home backup`. A fresh home's session start no longer points at an empty door map or
   capability graph, and it names the full path of `compound` when the program is not on the PATH.
+- A repository map in `docs/overview.md` (one line per top-level folder, with who it is for). The maintainer's
+  own operations code and internal history (a disk watchdog, a vault-session bridge, an activity sensor, old release
+  run records, dated journals and internal notes) left the public tree, and `compound release export-public` refuses
+  a tree that contains the private `operator/` folder.
 
 ## [0.1.2] - 2026-11-29
 
