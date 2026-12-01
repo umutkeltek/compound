@@ -244,7 +244,7 @@ func TestMatchLessonsFileStaysFarUnderTheHookBudget(t *testing.T) {
 	}
 	input := toolInput(t, map[string]any{"command": "asc screenshots upload --app 1 --replace ./shots"})
 	const runs = 50
-	cpu := promptScalePerPromptCPUTime(func() {
+	cpu := loadTestsProcessTreeCPUTime(t, func() {
 		for range runs {
 			if got := MatchLessonsFile(path, "Bash", input); len(got) != 1 || got[0].ID != "lesson_replace_deletes_first" {
 				t.Fatalf("unexpected lesson match: %+v", got)

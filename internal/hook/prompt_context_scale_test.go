@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -77,7 +78,14 @@ func TestLiveUserPromptScaleStaysInsideNativeBudget(t *testing.T) {
 		deadlineSignal = timer.C
 	}
 	deps.Now = func() time.Time { return fixedNow }
-	deps.After = func(time.Duration) <-chan time.Time { return deadlineSignal }
+	var armedMu sync.Mutex
+	var armed []time.Duration
+	deps.After = func(budget time.Duration) <-chan time.Time {
+		armedMu.Lock()
+		defer armedMu.Unlock()
+		armed = append(armed, budget)
+		return deadlineSignal
+	}
 
 	cpuTimes := make([]time.Duration, 0, promptScaleRuns)
 	for i := 0; i < promptScaleRuns; i++ {
@@ -88,7 +96,10 @@ func TestLiveUserPromptScaleStaysInsideNativeBudget(t *testing.T) {
 		raw := fmt.Sprintf("PROMPT_SCALE_QUERY_%02d accelerate worldwide shipping", i)
 		var res Result
 		var err error
-		cpuTimes = append(cpuTimes, promptScalePerPromptCPUTime(func() {
+		armedMu.Lock()
+		armed = nil
+		armedMu.Unlock()
+		cpuTimes = append(cpuTimes, loadTestsProcessTreeCPUTime(t, func() {
 			res, err = Run(Fixture{
 				Hook: "user-prompt-submit", Harness: harness, Live: true,
 				Cwd: "/repo/compound", RepoKind: "control-plane", Task: raw, Prompt: raw,
@@ -96,6 +107,13 @@ func TestLiveUserPromptScaleStaysInsideNativeBudget(t *testing.T) {
 		}))
 		if err != nil {
 			t.Fatalf("prompt %d (%s): %v", i, harness, err)
+		}
+		nativeBudget := time.Duration(deps.Registry.InjectionBudgetMS(harness)) * time.Millisecond
+		armedMu.Lock()
+		armedBudgets := append([]time.Duration(nil), armed...)
+		armedMu.Unlock()
+		if len(armedBudgets) != 1 || armedBudgets[0] != nativeBudget {
+			t.Fatalf("prompt %d (%s) armed breaker budgets %v, want exactly [%s]", i, harness, armedBudgets, nativeBudget)
 		}
 		if res.BreakerTripped || res.Event.Status == "fail_open" {
 			t.Fatalf("prompt %d (%s) tripped breaker: %+v", i, harness, res)
@@ -484,4 +502,22 @@ func promptScaleCacheTimes(t *testing.T, homePath string) map[string]time.Time {
 		t.Fatalf("semantic cache/projection files = %d, want 5: %v", len(times), times)
 	}
 	return times
+}
+
+func loadTestsProcessTreeCPUTime(t *testing.T, work func()) time.Duration {
+	t.Helper()
+	sample := func() (syscall.Rusage, syscall.Rusage) {
+		var self, children syscall.Rusage
+		if err := syscall.Getrusage(syscall.RUSAGE_SELF, &self); err != nil {
+			t.Fatalf("getrusage self: %v", err)
+		}
+		if err := syscall.Getrusage(syscall.RUSAGE_CHILDREN, &children); err != nil {
+			t.Fatalf("getrusage children: %v", err)
+		}
+		return self, children
+	}
+	selfBefore, childrenBefore := sample()
+	work()
+	selfAfter, childrenAfter := sample()
+	return rusageDelta(selfBefore, selfAfter) + rusageDelta(childrenBefore, childrenAfter)
 }
