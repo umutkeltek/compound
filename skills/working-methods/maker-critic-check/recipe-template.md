@@ -1,49 +1,55 @@
-# Recipe: <kind of work>
+# Recipe: <name of the repeated job>
 
-<!-- Copy this file once per repeated kind of work. Fill every part. Then add or update
-the kind's row in the registry. -->
+How to use this page: copy it once per repeated job, answer every line, then add the
+job's row to the registry or bring that row up to date.
 
-## 1. Trigger
-- The event that starts the work:
-- Where the event is seen, and what turns it into a job:
-- Safety-net timer (optional), for events that were missed:
+## 1. Starts when
+- The event that begins a run:
+- Where that event shows up, and what turns it into work:
+- Backup timer for events that slip through (optional):
 
-## 2. Inputs
-- Files and facts the maker gets every time:
-- What a person writes by hand for each run (context, limits):
+## 2. Given to the maker
+- Files and facts provided on every run:
+- What a person adds by hand each time (background, limits):
 - The lessons file from part 8:
 
-## 3. Maker
-- Instructions file:
-- Model and effort (and who may stand in):
-- Output (one file) and its shape:
+## 3. Made by
+- Instructions (file):
+- Which assistant, and which one may stand in:
+- What it hands back (one file) and its layout:
 
-## 4. Critic
-- Model (from a different company than the maker):
-- Faults to hunt for (a list a stranger can check):
+## 4. Second look
+- Which assistant (from another company than the maker):
+- What it looks for (items a stranger could verify):
   -
-- The critic returns: faults (where, what, why, fix).
-- The maker revises once and accepts or rejects each fault with a reason.
+- Its answer: for each problem, where it is, what is wrong, a suggested change.
+- The maker revises one time and answers each point: taken, or not taken and why.
+- Runs without a second look? Only if the registry row says so:
 
-## 5. Check
-- Script, formula or yes/no checklist:
+## 5. The check
+- Script, formula or yes/no list (ticked by a person or a program, never by a model):
+- Written by (not the maker):
 - What it tests without judgment:
   -
-- The bar (what must pass, which parts need 100%):
-- It records a fingerprint of the result it judged:
+- The bar (what must pass; which parts must pass in full):
+- The fingerprint it keeps of the version it judged:
+- Runs again on the final version after the last revision: yes
 
-## 6. Ship step
+## 6. Release
 - The one action that sends the result out:
-- How it refuses without a fresh PASS for this exact result:
+- How it refuses when there is no fresh PASS for this exact version:
 
-## 7. Outside read
-- What confirms it worked, seen from outside:
-- Who reads it, and when:
+## 7. Did it work?
+- The sign from outside that shows it worked:
+- Who looks, and when:
 
 ## 8. Lessons
 - Lessons file:
-- Rule: when the same reason fails in two runs, add one line; the maker reads the file.
+- Trigger: when the check fails twice for the same reason, add one line; the maker reads
+  the file on every run.
 
 ## Proof
+This part shows the check can say no: one real run that passed, and one planted mistake
+it refused.
 - Last real run with a PASS:
-- A planted fault the check refused:
+- Planted mistake the check refused:

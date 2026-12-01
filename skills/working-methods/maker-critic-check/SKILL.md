@@ -1,84 +1,103 @@
 ---
 name: maker-critic-check
-description: "Use when a kind of work repeats and its result goes to customers, the public or other people (a newsletter, translations, reports, product text, support replies, code changes), and you want it to come out right every time. Also use when an agent-made result went out wrong, or when a review loop never ends."
+description: "Use when a kind of work repeats and its result reaches customers, the public or colleagues (a newsletter, translations, reports, office letters and forms, product text, support replies, code changes), and you want it right every time. Also use when an agent-made result went out wrong, or when a review loop never ends."
 license: Apache-2.0
 ---
 
 # Maker, critic, check
 
-One agent doing a repeated job alone will sometimes get it wrong in the same way twice.
-This method gives every repeated kind of work three roles and one rule:
+Give a repeated job to one agent and sooner or later it makes the same mistake twice.
+This method splits every repeated job into three roles and adds one rule:
 
-- **Maker:** does the work. Free to use any tool.
-- **Critic:** reviews the maker's result. A model from a **different AI company** than
-  the maker, because models from the same family tend to share blind spots.
-- **Check:** a fixed test that does not use judgment and can say no. A small script, a
-  spreadsheet formula, or a checklist with yes/no items.
-- **The rule:** nothing goes out without a PASS from the check for that exact result.
+- **Maker:** produces the result, with any tools it likes.
+- **Critic:** reads the result and lists problems. Best taken from a **different AI
+  company** than the maker, because models of one family tend to miss the same things.
+- **Check:** a fixed test that uses no judgment and can say no: a small script, a
+  spreadsheet formula, or a yes/no list that a person ticks. A list ticked by a model is
+  a second critic, not a check.
+- **The rule:** nothing goes out unless the check said PASS on that exact, final version.
 
-## The recipe: one page per kind of work
+The check is written by the job's owner, or by a helper who is not the maker, before the
+first run. The maker never writes or edits its own check.
 
-Write one page for each repeated kind of work, with the same eight parts. Use the
-[recipe template](recipe-template.md).
+A critic may be left out only for a job whose registry row says it runs without one (a
+low-stakes job the team chose to run with maker and check alone). The check is never
+left out.
 
-1. **Trigger.** The event that starts the work (a new order, a new month's data, a
-   customer message). A timer is only a safety net for missed events.
-2. **Inputs.** The exact files and facts the maker gets every time, and what earlier
-   runs taught (see part 8).
-3. **Maker.** Its instructions, its model, and the one output it returns.
-4. **Critic.** Its model (a different company), the list of faults to hunt for, and its
-   answer: a list of faults (where, what, why, fix). The maker then revises **once**,
-   accepting or rejecting each fault with a reason.
-5. **Check.** What it tests, how it answers PASS or FAIL with a reason for each FAIL, and
-   the bar (which parts must pass 100%).
-6. **Ship step.** The one action that sends the result out, and how it refuses without a
-   fresh PASS.
-7. **Outside read.** What later confirms it worked, seen from outside: the page read back
-   after publishing, a reply from the customer, a number a week later.
-8. **Lessons.** When the same reason fails twice, add one line to a lessons file that
-   the next maker reads.
+## The recipe: one page per repeated job
 
-## Rules that keep the loop finite
+Use the [recipe template](recipe-template.md). Its parts, in running order:
 
-- **Decide the bar before the first review.** Word it as a count or a check's answer
-  ("all links open", "no sentence over 30 words", "every price matches the price list").
-  "The critic is happy" is not a bar: a careful critic always finds something.
-- **Cap the rounds.** One critic round, one revision, then the check. If the check
-  fails, fix and re-run the check. If you need more critic rounds, allow at most two
-  more, then ask the critic one narrow question: "Is anything still wrong that would
-  change a decision?" If the answer is no, the remaining small remarks go into the
-  result notes, and the work is done.
-- **Bind the pass to the result.** The check records a fingerprint of what it judged (a
-  hash, or simply the file's date and size plus a copy). The ship step compares it.
-  Edits after the pass need a new pass.
-- **The maker never writes or changes its own check** in the same sitting.
+1. **Starts when.** The event that begins a run: a new order, a month's figures, a
+   customer message. A timer only catches events that were missed.
+2. **Given to the maker.** What the maker receives on every run, including the lessons
+   file of part 8.
+3. **Made by.** The maker's instructions, which assistant, and the one file it hands back.
+4. **Second look.** The critic: which assistant, what it hunts for, and its answer (for
+   each problem: where, what is wrong, a suggested change). The maker makes one revision
+   and answers each point: taken, or not taken and why.
+5. **The check.** What it tests, its verdict (PASS, or FAIL plus why each failed item
+   failed), the bar, and who wrote it.
+6. **Release.** The single action that sends the result out; it must stop when no new
+   PASS exists for this exact version.
+7. **Did it work?** A sign from outside, some time later: the published page read back, a
+   customer's answer, a figure a week on.
+8. **Lessons.** When the check fails twice for the same reason, one line goes into a
+   lessons file that every later maker reads.
 
-## The registry: every repeated job in one table
+The template ends with **Proof**: one real run that passed and one planted mistake that
+the check refused, so anyone can see the check is able to say no.
 
-Keep one [registry](registry-template.md) with a row per kind of work: where it goes,
-who makes it, who criticizes it, what checks it, and whether the ship step really
-refuses without a pass. Look at the rows where results go to customers or the public and
-there is no check, or the check does not block the ship step. Those are the gaps to
-close first.
+## Keeping the loop short
+
+- **Set the bar before the first review**, as a number or a check result: "every link
+  opens", "no sentence over 30 words", "each price equals the price list". "The critic is
+  satisfied" is not a bar; a thorough critic always finds one more thing.
+- **Limit the rounds.** One critic round, one revision, then the check on the revised
+  version. On FAIL, fix and run the check again. Extra critic rounds only when needed, two
+  at most; then put one narrow question to the critic: "Would anything you still see
+  change what we decide?"
+  - **No:** leftover small points are written in the run notes; the job is done once the
+    check passes.
+  - **Yes:** fix exactly that point, run the check again, and release on PASS. If the
+    critic still says yes after that fix, the job's owner decides.
+- **Check again after the last change.** The PASS must belong to the final text. Any edit
+  after a PASS, even one comma, needs a new PASS.
+- **Tie the PASS to the result.** The check records a fingerprint of what it judged (a
+  hash, or the file's size and time plus a saved copy), and the release step compares it.
+
+## The registry: all repeated jobs in one table
+
+Keep one [registry](registry-template.md) with a row per repeated job: who makes it, who
+reviews it, what checks it, how it is released, whether release truly refuses without a
+PASS, and who sees the result. Start with the rows whose results reach customers or the
+public with no check, or with a check that does not block release.
+
+## No tools? A spreadsheet works
+
+With only a spreadsheet, keep one sheet per job: a column per yes/no check item, a PASS
+cell that is a formula over those items, and the agreement that nothing is sent while
+that cell says FAIL.
 
 ## Example (made up)
 
-A small accounting office sends a monthly newsletter to clients.
+A small accounting office sends its clients a newsletter every month.
 
-- **Trigger:** the first working day of the month.
-- **Maker:** an assistant drafts the newsletter from the month's tax-date list.
-- **Critic:** a model from another company checks every date against the official list
-  and flags unclear sentences.
-- **Check:** a short script confirms every date in the text appears in the official
-  list, every link opens, no "TODO" or "[name]" placeholder is left, and the text is
-  under 600 words.
-- **Ship step:** the mailing tool sends only the file whose fingerprint matches the
-  latest PASS.
-- **Outside read:** a week later, count replies that ask about a date. More than two
-  means the text was unclear; add a lesson.
+- **Starts when:** the first working day of the month.
+- **Made by:** an assistant drafts it from the month's list of tax dates.
+- **Second look:** an assistant from another company compares every date with the
+  official list and marks unclear sentences.
+- **The check:** a short script, written by the office manager before the first issue,
+  confirms that each date in the text is on the official list, each link opens, no
+  placeholder such as "TODO" or "[name]" is left, and the whole text is shorter than 600
+  words.
+- **Release:** the mailing tool sends only the file whose fingerprint matches the latest
+  PASS.
+- **Did it work?** A week later, someone counts the client replies that ask about a date.
+- **Lessons:** when the check fails twice for the same reason (say, a date missing from
+  the official list), one line goes into the lessons file.
 
 ## When not to use it
 
-A one-off task, or a small change in work that already has a check, does not need a
-recipe. Start a recipe when a kind of work has gone out more than twice, or once with a
-costly mistake.
+A one-off task, or a small change to work that already has a check, needs no recipe.
+Write one when a kind of work has gone out more than twice, or once with a costly mistake.
