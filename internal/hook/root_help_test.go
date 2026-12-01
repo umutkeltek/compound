@@ -17,6 +17,7 @@ func TestRootShortHelpFitsOneScreenAndNamesTheFirstCommands(t *testing.T) {
 	}
 	for _, want := range []string{
 		"compound init ", "compound init --check", "compound doctor", "compound receipt last",
+		"compound handoff show",
 		"compound help --all", "compound version",
 	} {
 		if !strings.Contains(RootShortHelp, want) {

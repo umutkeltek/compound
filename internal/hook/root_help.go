@@ -9,6 +9,7 @@ Set up
 
 Day to day (your agent runs most commands for you)
   compound receipt last         what the last session did
+  compound handoff show         what the last session here decided and left to do
   compound workbench            open and finished jobs
   compound ask "<question>"     find the command that answers a question
   compound home backup          save everything Compound keeps into one file
