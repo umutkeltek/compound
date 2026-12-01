@@ -308,6 +308,7 @@ func Build(in Inputs, now time.Time) Report {
 	}
 	if in.Workbench != nil {
 		report.Groups = append(report.Groups, groupsFromWorkbench(*in.Workbench, in.OperatorQuestionItems, now)...)
+		report.SetAside = append(report.SetAside, workbenchReplacedSetAside(*in.Workbench, in.OperatorQuestionItems)...)
 	}
 	if in.Executors != nil {
 		report.Groups = append(report.Groups, groupsFromExecutors(*in.Executors, now)...)
@@ -381,6 +382,9 @@ func buildTotals(report Report, readFromInputs map[string]int, unchecked int) To
 		totals.SetAside += entry.Count
 		totals.SetAsideByReason[entry.Reason] += entry.Count
 		at(entry.Source).SetAside += entry.Count
+		if _, counted := readFromInputs[entry.Source]; !counted {
+			at(entry.Source).Read += entry.Count
+		}
 	}
 	for _, entry := range report.CoveredByRule {
 		totals.CoveredByRule += entry.Count
@@ -548,8 +552,12 @@ func groupsFromWorkbench(report work.WorkbenchReport, operatorQuestionItems []st
 	// It is listed under watching with the owning task named, unless he was
 	// asked about it directly (an open phone question keeps it with him).
 	agentNext := workbenchHeldAgentNext(report.Open, operatorQuestionItems)
+	replaced := workbenchHeldReplaced(report.Open, operatorQuestionItems)
 	blocked := filterWorkbenchItems(report.Open, func(item work.WorkbenchItem) bool {
 		if workbenchItemWaitsOnOthers(item) {
+			return false
+		}
+		if replaced[item.WorkID] {
 			return false
 		}
 		if _, ok := agentNext[item.WorkID]; ok {
@@ -1316,6 +1324,58 @@ func workbenchHeldAgentNext(open []work.WorkbenchItem, operatorQuestionItems []s
 		}
 	}
 	return out
+}
+
+func workbenchHeldReplaced(open []work.WorkbenchItem, operatorQuestionItems []string) map[string]bool {
+	asked := map[string]bool{}
+	for _, id := range operatorQuestionItems {
+		asked[id] = true
+	}
+	agentNext := workbenchHeldAgentNext(open, operatorQuestionItems)
+	out := map[string]bool{}
+	for _, item := range open {
+		if item.State != "held" || strings.TrimSpace(item.ReplacedBy) == "" || asked[item.WorkID] {
+			continue
+		}
+		if _, ok := agentNext[item.WorkID]; ok {
+			continue
+		}
+		out[item.WorkID] = true
+	}
+	return out
+}
+
+func workbenchReplacedSetAside(report work.WorkbenchReport, operatorQuestionItems []string) []SetAside {
+	replaced := workbenchHeldReplaced(report.Open, operatorQuestionItems)
+	if len(replaced) == 0 {
+		return nil
+	}
+	ids := []string{}
+	records := []SetAsideRecord{}
+	for _, item := range report.Open {
+		if replaced[item.WorkID] {
+			ids = append(ids, item.WorkID)
+			records = append(records, SetAsideRecord{ID: item.WorkID, Path: "work:" + item.WorkID, Status: "replaced by " + item.ReplacedBy})
+		}
+	}
+	return []SetAside{{
+		Key:             "workbench:held-replaced#" + SetAsideFinishedChange,
+		Band:            BandWatching,
+		Reason:          SetAsideFinishedChange,
+		ReasonText:      setAsideReasonText[SetAsideFinishedChange],
+		Area:            "workbench-held-replaced",
+		Source:          SourceWorkbench,
+		Kind:            KindWaitingOnOthers,
+		Count:           len(ids),
+		OperatorSummary: plural(len(ids), "held work item was replaced by finished work.", "held work items were replaced by finished work."),
+		Reversibility:   Reversible,
+		RiskGrade:       "tidy",
+		SourceGroupKey:  "workbench:held-replaced",
+		ItemIDs:         ids,
+		Closed:          true,
+		NextStep:        setAsideNextStep[SetAsideFinishedChange],
+		Records:         records,
+	}}
 }
 
 // namesWorkID reports whether text contains id as a whole token, so

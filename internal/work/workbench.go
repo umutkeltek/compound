@@ -218,6 +218,7 @@ type WorkbenchItem struct {
 	RunObservations    []RunObservationSummary `json:"run_observations,omitempty"`
 	RunArtifacts       []WorkbenchRunArtifact  `json:"run_artifacts,omitempty"`
 	RouteOutcomes      []RouteOutcomeSummary   `json:"route_outcomes,omitempty"`
+	ReplacedBy         string                  `json:"replaced_by,omitempty"`
 	recentAt           string
 }
 
@@ -455,6 +456,7 @@ func (s *Store) workbench(now time.Time, opts WorkbenchOptions, mode workbenchBu
 		report.Open = append(report.Open, item)
 	}
 	wbLogStage("item_loop", time.Now())
+	markReplacedHolds(report.Open, works, eventsByWork)
 	runs, warnings := s.workbenchDispatchStepRuns(opts.RecentLimit, archiveIndex, mode)
 	wbLogStage("dispatch_step_runs", time.Now())
 	report.DispatchStepRuns = runs
