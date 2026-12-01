@@ -97,8 +97,8 @@ func TestImportStandingGrantsValidatesActivationWindow(t *testing.T) {
 	}{
 		{
 			name: "not_before after expires_at",
-			grant: `    not_before: "2026-12-10T00:00:00Z"
-    expires_at: "2026-12-01T00:00:00Z"`,
+			grant: `    not_before: "2099-12-10T00:00:00Z"
+    expires_at: "2099-12-01T00:00:00Z"`,
 			wantErr: "not_before",
 		},
 		{
