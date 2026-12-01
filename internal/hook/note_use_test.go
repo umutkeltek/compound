@@ -194,7 +194,7 @@ func TestNoteUseCountsReadsAndKeepsV1SessionsOutOfTheExport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Sessions != 2 || report.SessionsWithBrief != 2 || report.V1Sessions != 1 || report.Listed != 2 || len(report.Problems) != 0 {
+	if report.Sessions != 2 || report.SessionsWithBrief != 1 || report.V1Sessions != 1 || report.Listed != 2 || len(report.Problems) != 0 {
 		t.Fatalf("report = %+v", report)
 	}
 	for _, row := range report.MostMissed {
@@ -207,7 +207,7 @@ func TestNoteUseCountsReadsAndKeepsV1SessionsOutOfTheExport(t *testing.T) {
 	if code := RunNoteUse([]string{"--export-must-see", out}, home, time.Now(), &stdout, &stderr); code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr.String())
 	}
-	if !strings.Contains(stdout.String(), "1 sessions were recorded under compound.note-opens.v1") || !strings.Contains(stdout.String(), "notes only listed by a search, never read: 2") {
+	if !strings.Contains(stdout.String(), "1 sessions were recorded under compound.note-opens.v1: they count search listings as opens, so they are left out of these numbers") || !strings.Contains(stdout.String(), "notes only listed by a search, never read: 2") {
 		t.Fatalf("stdout = %s", stdout.String())
 	}
 	data, err := os.ReadFile(out)
@@ -226,5 +226,44 @@ func TestNoteUseCountsReadsAndKeepsV1SessionsOutOfTheExport(t *testing.T) {
 	}
 	if strings.Join(markers, ",") != "e.md" {
 		t.Fatalf("export markers = %v, want only the v2 read e.md", markers)
+	}
+}
+
+func TestNoteUseNumbersLeaveV1SessionsOut(t *testing.T) {
+	at := "2026-03-04T10:00:00Z"
+	build := func(withV1 bool) NoteUseReport {
+		t.Helper()
+		home := t.TempDir()
+		writeNDJSON(t, filepath.Join(home, "observed", "brief-served"), "2026-03-04",
+			contract.BriefServedRecord{Schema: contract.BriefServedSchema, At: at, PackID: "ctx_00000000000000c1", Cwd: "/work/example", Notes: []string{"/n/a.md", "/n/b.md"}},
+			contract.BriefServedRecord{Schema: contract.BriefServedSchema, At: at, PackID: "ctx_00000000000000c2", Cwd: "/work/example", Notes: []string{"/n/x.md", "/n/y.md"}},
+		)
+		rows := []any{
+			map[string]any{"schema": NoteOpensSchema, "at": at, "session_id": "s_new", "harness": "claude_code", "pack_ids": []string{"ctx_00000000000000c1"},
+				"opened": []string{"/n/a.md", "/n/c.md"}, "listed": []string{"/n/d.md"}},
+		}
+		if withV1 {
+			rows = append(rows,
+				map[string]any{"schema": NoteOpensSchemaV1, "at": at, "session_id": "s_old", "harness": "claude_code", "pack_ids": []string{"ctx_00000000000000c2"}, "opened": []string{"/n/x.md", "/n/z.md"}},
+				map[string]any{"schema": NoteOpensSchemaV1, "at": at, "session_id": "s_mixed", "harness": "codex", "pack_ids": []string{"ctx_00000000000000c1"}, "opened": []string{"/n/c.md"}},
+				map[string]any{"schema": NoteOpensSchema, "at": at, "session_id": "s_mixed", "harness": "codex", "pack_ids": []string{}, "opened": []string{"/n/b.md"}, "listed": []string{"/n/e.md"}},
+			)
+		}
+		writeNDJSON(t, filepath.Join(home, "observed", "note-opens"), "2026-03-04", rows...)
+		report, err := BuildNoteUseReport(home, time.Time{}, 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return report
+	}
+	mixed, v2only := build(true), build(false)
+	if mixed.Sessions != 3 || mixed.V1Sessions != 2 || v2only.Sessions != 1 || v2only.V1Sessions != 0 {
+		t.Fatalf("session counts: mixed %d (v1 %d), v2 only %d (v1 %d)", mixed.Sessions, mixed.V1Sessions, v2only.Sessions, v2only.V1Sessions)
+	}
+	mixed.Sessions, mixed.V1Sessions = v2only.Sessions, v2only.V1Sessions
+	got, _ := json.Marshal(mixed)
+	want, _ := json.Marshal(v2only)
+	if string(got) != string(want) || len(mixed.misses) != len(v2only.misses) {
+		t.Fatalf("numbers with v1 sessions must equal the v2-only numbers:\n mixed  %s\n v2only %s", got, want)
 	}
 }

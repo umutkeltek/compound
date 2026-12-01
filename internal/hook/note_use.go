@@ -191,7 +191,10 @@ func BuildNoteUseReport(homePath string, since time.Time, limit int) (NoteUseRep
 		acc := sessions[key]
 		report.Sessions++
 		if acc.v1 {
+			// v1 counted search listings as opens; its reads cannot be
+			// told apart, so it stays out of every number but the counts.
 			report.V1Sessions++
+			continue
 		}
 		for _, n := range acc.listed {
 			if !acc.seen["n\x00"+n] {
@@ -217,9 +220,6 @@ func BuildNoteUseReport(homePath string, since time.Time, limit int) (NoteUseRep
 		report.Unused += len(j.Unused)
 		for _, n := range j.Misses {
 			missed[n]++
-			if acc.v1 {
-				continue
-			}
 			for _, b := range s.Briefs {
 				report.misses = append(report.misses, noteUseMiss{packID: b.PackID, cwd: b.Cwd, note: n})
 			}
@@ -462,7 +462,7 @@ func RunNoteUse(args []string, homePath string, now time.Time, stdout, stderr io
 	fmt.Fprintf(stdout, "briefs %d, notes served %d, hits %d, misses %d, unused %d\n", report.Briefs, report.NotesServed, report.Hits, report.Misses, report.Unused)
 	fmt.Fprintf(stdout, "notes only listed by a search, never read: %d\n", report.Listed)
 	if report.V1Sessions > 0 {
-		fmt.Fprintf(stdout, "%d sessions were recorded under %s: they still count search listings as opens, and --export-must-see leaves them out\n", report.V1Sessions, NoteOpensSchemaV1)
+		fmt.Fprintf(stdout, "%d sessions were recorded under %s: they count search listings as opens, so they are left out of these numbers and of --export-must-see\n", report.V1Sessions, NoteOpensSchemaV1)
 	}
 	printNoteUseRows(stdout, "most missed notes (opened, not served)", report.MostMissed)
 	printNoteUseRows(stdout, "most served, never opened", report.ServedNeverOpened)
