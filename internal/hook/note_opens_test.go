@@ -268,10 +268,6 @@ func TestNoteOpensAcceptsASymlinkedFolderAliasUnderTheCanonicalPath(t *testing.T
 	}
 }
 
-// stepNoteOpensClock makes the scan clock read "now" for its first calls
-// and an hour later after that. The scan reads the clock once for its
-// deadline, once before each subagent file, and every
-// noteOpensClockEveryLines lines inside a file.
 func stepNoteOpensClock(t *testing.T, calls int) {
 	t.Helper()
 	clock, budget := noteOpensClock, noteOpensSubagentBudget

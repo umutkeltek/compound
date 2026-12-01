@@ -20,9 +20,6 @@ import (
 // replace it to prove the fallback without depending on the machine.
 var spoolMatchDeadline = func() <-chan time.Time { return time.After(LessonMatchBudget) }
 
-// spoolLessonBudget bounds all lesson work of one spooled call, counted from
-// the start of matching: the wait for the session-state lock gets only what
-// matching left of it. Tests replace it.
 var spoolLessonBudget = LessonMatchBudget
 
 // RunSpoolCommand is the zero-wait PreToolUse path for watch-only harnesses.

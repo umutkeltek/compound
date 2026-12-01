@@ -78,8 +78,6 @@ type SpoolLine struct {
 type SpoolInput struct {
 	Fields    map[string]json.RawMessage
 	SessionID string
-	// AgentID names a subagent context inside the session; empty for the
-	// main context.
 	AgentID   string
 	ToolName  string
 	ToolInput json.RawMessage

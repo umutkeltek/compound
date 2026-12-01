@@ -191,8 +191,6 @@ func BuildNoteUseReport(homePath string, since time.Time, limit int) (NoteUseRep
 		acc := sessions[key]
 		report.Sessions++
 		if acc.v1 {
-			// v1 counted search listings as opens; its reads cannot be
-			// told apart, so it stays out of every number but the counts.
 			report.V1Sessions++
 			continue
 		}

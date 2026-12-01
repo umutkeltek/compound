@@ -25,9 +25,6 @@ const (
 	noteOpensClockEveryLines  = 256
 )
 
-// noteOpensSubagentBudget bounds the subagent part of the session-end scan:
-// the main record is read whole, then subagent records smallest first until
-// this much wall-clock time is used. Tests replace it and noteOpensClock.
 var (
 	noteOpensSubagentBudget = 750 * time.Millisecond
 	noteOpensClock          = time.Now
@@ -35,18 +32,16 @@ var (
 )
 
 type NoteOpensRecord struct {
-	Schema      string   `json:"schema"`
-	At          string   `json:"at"`
-	SessionID   string   `json:"session_id"`
-	Harness     string   `json:"harness"`
-	Cwd         string   `json:"cwd"`
-	PackIDs     []string `json:"pack_ids"`
-	Opened      []string `json:"opened"`
-	IndexOpened []string `json:"index_opened"`
-	Listed      []string `json:"listed"`
-	// SubagentsSkipped counts subagent records not read to their end (time
-	// budget, file cap or read error); what they gave before is kept.
-	SubagentsSkipped int `json:"subagents_skipped,omitempty"`
+	Schema           string   `json:"schema"`
+	At               string   `json:"at"`
+	SessionID        string   `json:"session_id"`
+	Harness          string   `json:"harness"`
+	Cwd              string   `json:"cwd"`
+	PackIDs          []string `json:"pack_ids"`
+	Opened           []string `json:"opened"`
+	IndexOpened      []string `json:"index_opened"`
+	Listed           []string `json:"listed"`
+	SubagentsSkipped int      `json:"subagents_skipped,omitempty"`
 }
 
 type noteOpenResult struct {
@@ -181,8 +176,6 @@ func scanNoteOpens(path string, dirs []string) (noteOpenResult, error) {
 	return res, nil
 }
 
-// subagentTranscripts lists a Claude session's subagent records smallest
-// first, at most noteOpensMaxSubagentFiles of them, and how many it left out.
 func subagentTranscripts(path string) ([]string, int) {
 	if !strings.HasSuffix(path, ".jsonl") {
 		return nil, 0
@@ -214,8 +207,6 @@ func subagentTranscripts(path string) ([]string, int) {
 	return files, skipped
 }
 
-// scanFile applies one record. A non-zero deadline is checked every
-// noteOpensClockEveryLines lines; past it the scan stops with what it found.
 func (s *noteOpenScan) scanFile(path string, deadline time.Time) error {
 	f, err := os.Open(path)
 	if err != nil {
