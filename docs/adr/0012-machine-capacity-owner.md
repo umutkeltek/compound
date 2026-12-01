@@ -14,7 +14,7 @@ counted CPU load, wired memory or swap growth, and nothing contained an overload
 A recorded overload showed the gap. Several simulators, a local model server holding a large block
 of wired memory, a virtual machine and a few browser renderers each spinning one core for days
 pushed swap past the size of physical memory. Swap files live on the internal disk, so internal
-free space fell to about 2.6 GB and the
+free space fell to a few gigabytes and the
 disk guard read a memory problem as a disk problem. The window server could not get GPU memory, so
 screen capture and remote desktop froze. A one-off shutdown of every simulator freed space for
 minutes; other producers then booted simulators again because nothing told them to wait.

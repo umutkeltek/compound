@@ -59,6 +59,7 @@ git worktree list | grep prunable | awk '{print $1}' | xargs -I{} git worktree r
 ```bash
 # 1. Run the import rewrite script (generated per the merge list in ADR-0007)
 ./scripts/consolidate-imports.sh
+# This is the maintainer's own script. It is not part of this tree.
 
 # 2. Verify compilation
 go build ./...

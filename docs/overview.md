@@ -235,7 +235,7 @@ One line per top-level folder: what it holds and who it is for. "Users" run Comp
 
 | Folder | What it holds | For |
 |---|---|---|
-| `cmd/compound/` | The `compound` command, the one program you install. | users, contributors |
+| `cmd/` | The `compound` command, the one program you install, and a few small helper programs built with it. | users, contributors |
 | `internal/` | The engine: every package behind the command. [status](architecture/status.md) lists them. | contributors |
 | `docs/` | Guides, architecture, decision records (`adr/`) and the recovery runbook. | users, contributors |
 | `skills/` | Plain-text procedures agents follow to take, land and verify work in this repository. | contributors |
@@ -249,8 +249,9 @@ One line per top-level folder: what it holds and who it is for. "Users" run Comp
 | `.github/` | Inactive reference workflows, kept for tests; CI runs from `.woodpecker.yml`. | contributors |
 
 At the top level, `install.sh` and `Makefile` build and install Compound; `AGENTS.md` and `CLAUDE.md`
-are the build contract for agents that change this repository; `CONTRIBUTING.md`, `SECURITY.md`,
-`SUPPORT.md` and `CHANGELOG.md` are what their names say.
+are the build contract for agents that change this repository; `CONTEXT.md` explains the words the
+project uses; `LICENSE` is the license; `CONTRIBUTING.md`, `SECURITY.md`, `SUPPORT.md` and `CHANGELOG.md`
+are what their names say.
 
 ## Architecture reading list
 

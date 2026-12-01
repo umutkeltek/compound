@@ -42,7 +42,8 @@ inside a coordinated window, never a gradual migration.
    subcommand split (`cmd/compound/<verb>/` packages behind a thin
    dispatcher) depends on the final package layout.
 4. **Single mechanical commit.** Import rewrites are script-generated
-   (`scripts/consolidate-imports.sh`, produced per the merge list),
+   (`scripts/consolidate-imports.sh`, produced per the merge list; it is
+   the maintainer's own script and is not part of this tree),
    landed as one commit inside the freeze window, with the arch doctor
    (`compound architecture doctor --strict`) and the full battery at
    the boundary.
