@@ -1,0 +1,7 @@
+{
+  "currency": "EUR",
+  "month_limit": 80,
+  "project_limit": 30,
+  "kinds": ["once", "monthly"],
+  "never_for": ["yearly", "annual", "lifetime"]
+}

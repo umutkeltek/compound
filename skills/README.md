@@ -16,6 +16,16 @@ overlay.
 | **memory-injection-rules** | Compiling ambient memory-injection rules from receipt evidence — what to inject, when, and never ambient by default. Default for general users: pull-only. | [`memory-injection-rules/SKILL.md`](./memory-injection-rules/SKILL.md) |
 | **delete-comment** | Clearing comments out of a slice of code under ADR-0008: classify each comment, delete, file issues for shortcuts, move decision records into ADRs, lower the comment ratchet. | [`delete-comment/SKILL.md`](./delete-comment/SKILL.md) |
 
+## For your own work (optional bundles)
+
+These bundles are for the work you do with agents, not ceremonies for building Compound.
+Nothing loads them automatically: copy or import the skills you want.
+
+| Bundle | For | Start here |
+|---|---|---|
+| **working-methods** | Anyone who hands work to an AI assistant or agent: one rules file for every agent, plain answers, what may interrupt you, maker-critic-check, a spending gate, saving lessons, when to add a second agent, judgment rules. | [`working-methods/README.md`](working-methods/README.md) |
+| **product-pipeline** | Building and growing a product: a lifecycle router and fifteen branch contracts (below). | [`product-pipeline/README.md`](product-pipeline/README.md) |
+
 ## Optional product lifecycle bundle
 
 The [public product-pipeline bundle](product-pipeline/README.md) supplies an original
