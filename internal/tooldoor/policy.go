@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -29,7 +30,25 @@ const (
 type Policy struct {
 	Schema   string       `json:"schema"`
 	ReadOnly []ReadEntry  `json:"read_only"`
+	Act      []ActEntry   `json:"act,omitempty"`
 	Limits   PolicyLimits `json:"limits,omitempty"`
+}
+
+type ActEntry struct {
+	Server         string   `json:"server"`
+	Tools          []string `json:"tools"`
+	Except         []string `json:"except,omitempty"`
+	MutationClass  string   `json:"mutation_class"`
+	Capability     string   `json:"capability"`
+	Reversibility  string   `json:"reversibility,omitempty"`
+	TimeoutSeconds int      `json:"timeout_seconds,omitempty"`
+	Reason         string   `json:"reason"`
+}
+
+type CallDecision struct {
+	Kind   string    `json:"kind"`
+	Reason string    `json:"reason"`
+	Act    *ActEntry `json:"act,omitempty"`
 }
 
 type ReadEntry struct {
@@ -108,6 +127,11 @@ func ValidatePolicy(policy Policy) error {
 			}
 		}
 	}
+	for i, entry := range policy.Act {
+		if err := validateAct(entry); err != nil {
+			return fmt.Errorf("act[%d] %s: %w", i, entry.Server, err)
+		}
+	}
 	if policy.Limits.MaxCalls < 0 || policy.Limits.TimeoutSeconds < 0 || policy.Limits.MaxOutputBytes < 0 {
 		return errors.New("limits must not be negative")
 	}
@@ -115,6 +139,62 @@ func ValidatePolicy(policy Policy) error {
 		return fmt.Errorf("limits.timeout_seconds above %d", int(MaxRunTimeout.Seconds()))
 	}
 	return nil
+}
+
+var (
+	actClasses        = map[string]bool{"local_reversible": true, "external_side_effect": true, "public": true, "destructive": true, "financial": true}
+	actReversibility  = map[string]bool{"": true, "easy": true, "moderate": true, "hard": true, "irreversible": true}
+	capabilityPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,127}$`)
+)
+
+func validateAct(entry ActEntry) error {
+	if !ValidName(entry.Server) {
+		return fmt.Errorf("invalid server %q", entry.Server)
+	}
+	if len(entry.Tools) == 0 {
+		return errors.New("tools required")
+	}
+	if strings.TrimSpace(entry.Reason) == "" {
+		return errors.New("reason required")
+	}
+	if !actClasses[entry.MutationClass] {
+		return fmt.Errorf("mutation_class %q is not one of local_reversible, external_side_effect, public, destructive, financial", entry.MutationClass)
+	}
+	if !capabilityPattern.MatchString(entry.Capability) {
+		return fmt.Errorf("capability %q must name the policy capability a standing grant covers", entry.Capability)
+	}
+	if !actReversibility[entry.Reversibility] {
+		return fmt.Errorf("reversibility %q is not one of easy, moderate, hard, irreversible", entry.Reversibility)
+	}
+	if entry.TimeoutSeconds < 0 || time.Duration(entry.TimeoutSeconds)*time.Second > MaxRunTimeout {
+		return fmt.Errorf("timeout_seconds must be between 0 and %d", int(MaxRunTimeout.Seconds()))
+	}
+	for _, pattern := range append(append([]string{}, entry.Tools...), entry.Except...) {
+		if pattern == "*" {
+			continue
+		}
+		if err := validPattern(pattern); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p Policy) DecideCall(server, tool string) CallDecision {
+	read := p.Decide(server, tool)
+	if read.Allowed {
+		return CallDecision{Kind: "read", Reason: read.Reason}
+	}
+	for i := range p.Act {
+		entry := p.Act[i]
+		if entry.Server != server || matchAny(entry.Except, tool) {
+			continue
+		}
+		if matchAny(entry.Tools, tool) {
+			return CallDecision{Kind: "act", Reason: entry.Reason, Act: &entry}
+		}
+	}
+	return CallDecision{Kind: "refused", Reason: "not in the read-only or act list of the tool door policy"}
 }
 
 func validPattern(pattern string) error {

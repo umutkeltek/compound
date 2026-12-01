@@ -320,7 +320,7 @@ func TestMCPTransportPingReturnsEmptyResult(t *testing.T) {
 
 // ---------- tools/list ----------
 
-func TestMCPTransportToolsListReturnsExactlyFourTools(t *testing.T) {
+func TestMCPTransportToolsListReturnsEveryDoorTool(t *testing.T) {
 	homePath := initMCPTestHome(t)
 	req := `{"jsonrpc":"2.0","id":7,"method":"tools/list"}` + "\n"
 	lines := runReadyMCPTransport(t, nil, []string{req}, homePath)
@@ -330,8 +330,8 @@ func TestMCPTransportToolsListReturnsExactlyFourTools(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing tools array: %+v", res)
 	}
-	if len(tools) != 4 {
-		t.Fatalf("tools/list returned %d tools, want exactly 4", len(tools))
+	if len(tools) != 5 {
+		t.Fatalf("tools/list returned %d tools, want exactly 5", len(tools))
 	}
 	names := map[string]bool{}
 	for _, raw := range tools {
@@ -348,7 +348,7 @@ func TestMCPTransportToolsListReturnsExactlyFourTools(t *testing.T) {
 	if !names[mcpFindingToolName] {
 		t.Fatalf("missing tool %q in %v", mcpFindingToolName, names)
 	}
-	for _, name := range []string{mcpOrientToolName, tooldoor.MCPFindToolName, tooldoor.MCPRunToolName} {
+	for _, name := range []string{mcpOrientToolName, tooldoor.MCPFindToolName, tooldoor.MCPRunToolName, tooldoor.MCPCallToolName} {
 		if !names[name] {
 			t.Fatalf("missing tool %q in %v", name, names)
 		}
@@ -375,7 +375,13 @@ func TestMCPTransportToolDoorAnswersAndRefusesWithoutCatalogOrPolicy(t *testing.
 		t.Fatal(err)
 	}
 	run := `{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"compound_tools_run","arguments":{"code":"console.log(await tools.web.search({q:1}))"}}}` + "\n"
-	lines = runReadyMCPTransport(t, nil, []string{find, run}, homePath)
+	call := `{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"compound_tools_call","arguments":{"server":"web","tool":"search","args":{"q":"x"}}}}` + "\n"
+	lines = runReadyMCPTransport(t, nil, []string{find, run, call}, homePath)
+	callRes := rawResp(t, lines, 14)["result"].(map[string]interface{})
+	callText := callRes["content"].([]interface{})[0].(map[string]interface{})["text"].(string)
+	if isError, _ := callRes["isError"].(bool); !isError || !strings.Contains(callText, "no tool door policy imported") {
+		t.Fatalf("call without policy = %+v", callRes)
+	}
 	findText := rawResp(t, lines, 11)["result"].(map[string]interface{})["content"].([]interface{})[0].(map[string]interface{})["text"].(string)
 	if !strings.Contains(findText, "tools.web.search(args?: {})") || !strings.Contains(findText, "refused") {
 		t.Fatalf("find text = %q", findText)
@@ -407,7 +413,7 @@ func TestMCPTransportModern_ToolsListStatelessWithCachingHints(t *testing.T) {
 		t.Fatalf("resultType = %v, want complete", result["resultType"])
 	}
 	tools, ok := result["tools"].([]interface{})
-	want := []string{mcpFindingToolName, mcpOrientToolName, tooldoor.MCPFindToolName, tooldoor.MCPRunToolName}
+	want := []string{mcpFindingToolName, mcpOrientToolName, tooldoor.MCPFindToolName, tooldoor.MCPCallToolName, tooldoor.MCPRunToolName}
 	if !ok || len(tools) != len(want) {
 		t.Fatalf("tools = %v, want exactly %d descriptors", result["tools"], len(want))
 	}

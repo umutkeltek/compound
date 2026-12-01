@@ -25,6 +25,7 @@ type Door struct {
 	Policy   LoadedPolicy
 	Caller   Caller
 	Sandbox  Sandbox
+	Evaluate PolicyEvaluator
 	Now      func() time.Time
 }
 

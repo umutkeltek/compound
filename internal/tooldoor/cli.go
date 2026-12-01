@@ -22,6 +22,8 @@ const usage = `usage:
   compound tools run (<script.ts>|-) [--timeout DUR] [--json] [--home P]
       run a short script in a sandbox: no files, no settings, no network except the tool gateway;
       call tools as await tools.<server>.<tool>({...}) and print results with console.log
+  compound tools call <server> <tool> [--args JSON] [--work WORK_ID] [--json] [--home P]
+      call one tool directly: read-only tools at once, acting tools only when Compound policy allows the action
   compound tools refresh [--json] [--home P]
       re-read every tool server's tool list through mcporter into the catalog
   compound tools policy [--json] [--home P]
@@ -48,6 +50,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	limit := fs.Int("limit", DefaultFindLimit, "")
 	recent := fs.Int("recent", 10, "")
 	timeout := fs.Duration("timeout", 0, "")
+	callArgs := fs.String("args", "", "")
+	workID := fs.String("work", "", "")
 	positional, err := parseInterspersed(fs, rest)
 	if err != nil {
 		fmt.Fprintln(stderr, usage)
@@ -67,6 +71,12 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 2
 		}
 		return cliRun(homePath, positional[0], *timeout, *asJSON, stdin, stdout, stderr)
+	case "call":
+		if len(positional) != 2 {
+			fmt.Fprintln(stderr, "usage: compound tools call <server> <tool> [--args JSON] [--work WORK_ID] [--json]")
+			return 2
+		}
+		return cliCall(homePath, positional[0], positional[1], *callArgs, *workID, *asJSON, stdout, stderr)
 	case "refresh":
 		return cliRefresh(homePath, *asJSON, stdout, stderr)
 	case "policy":
@@ -139,13 +149,16 @@ func FindText(homePath, query string, limit int) (string, []FindResult, error) {
 		fmt.Fprintf(&b, "Note: the tool list is %d days old; `compound tools refresh` re-reads it.\n", int(age.Hours()/24))
 	}
 	for _, result := range results {
-		state := "allowed"
-		if !result.Allowed {
+		state := "allowed, read-only"
+		switch {
+		case !result.Allowed:
 			state = "refused: " + result.Reason
+		case result.Mode == "act":
+			state = result.Reason
 		}
 		fmt.Fprintf(&b, "%s\n  %s\n  [%s]\n", result.Signature, result.Description, state)
 	}
-	b.WriteString("Run allowed tools with tools_run / `compound tools run`: const r = await tools.<server>.<tool>({...}); console.log(JSON.stringify(r));\n")
+	b.WriteString("Read tools: chain them in compound_tools_run (const r = await tools.<server>.<tool>({...}); console.log(JSON.stringify(r));). Acting tools and pictures: compound_tools_call {server, tool, args}.\n")
 	return b.String(), results, nil
 }
 
@@ -317,6 +330,33 @@ func writeJSON(stdout, stderr io.Writer, value any) int {
 	encoder.SetIndent("", "  ")
 	if err := encoder.Encode(value); err != nil {
 		fmt.Fprintln(stderr, "error:", err)
+		return 1
+	}
+	return 0
+}
+
+func cliCall(homePath, server, tool, args, workID string, asJSON bool, stdout, stderr io.Writer) int {
+	door, err := OpenDoor(homePath)
+	if err != nil {
+		fmt.Fprintln(stderr, "error:", err)
+		return 1
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	outcome, callErr := door.Call(ctx, CallOptions{Server: server, Tool: tool, Args: json.RawMessage(args), WorkID: workID, Caller: "cli"})
+	if asJSON {
+		payload := struct {
+			CallOutcome
+			Refusal string `json:"refusal,omitempty"`
+		}{CallOutcome: outcome}
+		if callErr != nil {
+			payload.Refusal = callErr.Error()
+		}
+		writeJSON(stdout, stderr, payload)
+	} else {
+		fmt.Fprintln(stdout, CallContent(outcome, callErr)[0].Text)
+	}
+	if callErr != nil {
 		return 1
 	}
 	return 0

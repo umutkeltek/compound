@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
 	"strconv"
 	"sync"
@@ -40,6 +41,10 @@ type MCPorterCaller struct {
 }
 
 func (c MCPorterCaller) Call(ctx context.Context, server, tool string, args json.RawMessage) (json.RawMessage, error) {
+	return c.CallWithImages(ctx, server, tool, args, "")
+}
+
+func (c MCPorterCaller) CallWithImages(ctx context.Context, server, tool string, args json.RawMessage, imageDir string) (json.RawMessage, error) {
 	if c.Binary == "" {
 		return nil, errors.New("mcporter not found")
 	}
@@ -50,10 +55,17 @@ func (c MCPorterCaller) Call(ctx context.Context, server, tool string, args json
 	if deadline, ok := ctx.Deadline(); ok {
 		timeout = time.Until(deadline)
 	}
-	cmd := exec.CommandContext(ctx, c.Binary, "call",
+	argv := []string{"call",
 		"--server", server, "--tool", tool,
 		"--args", string(args), "--output", "json", "--no-oauth",
-		"--timeout", strconv.FormatInt(timeout.Milliseconds(), 10))
+		"--timeout", strconv.FormatInt(timeout.Milliseconds(), 10)}
+	if imageDir != "" {
+		if err := os.MkdirAll(imageDir, 0o700); err != nil {
+			return nil, err
+		}
+		argv = append(argv, "--save-images", imageDir)
+	}
+	cmd := exec.CommandContext(ctx, c.Binary, argv...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &limitedWriter{buf: &stdout, max: maxResultBytes}
 	cmd.Stderr = &limitedWriter{buf: &stderr, max: 4 << 10}

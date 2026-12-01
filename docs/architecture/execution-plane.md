@@ -186,7 +186,9 @@ The exact credential-slot lock spans read, replacement, and proof publication. B
 Harnesses each keep their own MCP server list, so the same agent sees a different
 set of tools in each harness. The tool door gives every harness one way in that it
 already has: the `compound` MCP server (`compound mcp-transport`) now also serves
-`compound_tools_find` and `compound_tools_run`, and the CLI serves `compound tools`.
+`compound_tools_find`, `compound_tools_run` and `compound_tools_call`, and the CLI serves
+`compound tools`. Per-harness MCP lists keep only what must be native (the `compound`
+server and a harness's own app-bound tools); every other server lives once in mcporter.
 
 The idea follows Cloudflare's Code Mode: instead of loading hundreds of tool
 definitions into context, the agent asks for the few it needs as TypeScript
@@ -215,6 +217,16 @@ the tool servers stay rented and keep their own credentials.
   server or tool absent from the catalog (so no ad hoc URLs reach mcporter),
   refuses anything the policy does not allow, caps the calls per run, and calls
   mcporter by argv with `--no-oauth`, so no sign-in window opens.
+- **Acting tools, one call at a time.** `compound_tools_call` (CLI `compound tools call`)
+  runs one tool directly. A read-only tool runs at once. A tool on the policy's `act`
+  list carries a mutation class and the capability name a standing grant covers; the
+  door builds an ActionIntent for that call and asks `policy.Evaluate` with the home's
+  policy and standing grants, so a local action is allowed with obligations and an
+  outward or money action runs only under a matching grant. Anything else is refused.
+  Scripts stay read-only even for tools on the `act` list. Pictures a tool returns are
+  saved under `observed/tool-door/images/<call>/` and returned as MCP image blocks.
+  Each call appends one content-free line under `observed/tool-door/calls/` with the
+  decision, the PolicyDecision id and outcome, and an optional work id.
 - **Record.** Each run appends one line under `observed/tool-door/runs/`:
   script digest, per-call decision, argument digest and size, duration and
   result size. Arguments and results are never stored.

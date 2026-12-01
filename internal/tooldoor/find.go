@@ -14,6 +14,7 @@ type FindResult struct {
 	Signature   string `json:"signature"`
 	Description string `json:"description,omitempty"`
 	Allowed     bool   `json:"allowed"`
+	Mode        string `json:"mode"`
 	Reason      string `json:"reason"`
 	Score       int    `json:"score"`
 }
@@ -56,14 +57,19 @@ func Find(catalog Catalog, policy Policy, query string, limit int) []FindResult 
 				continue
 			}
 			score += hits * 2
-			decision := policy.Decide(server.Name, tool.Name)
+			decision := policy.DecideCall(server.Name, tool.Name)
+			reason := decision.Reason
+			if decision.Act != nil {
+				reason = "acts (" + decision.Act.MutationClass + ", " + decision.Act.Capability + "): call it alone with compound_tools_call; " + decision.Reason
+			}
 			results = append(results, FindResult{
 				Server:      server.Name,
 				Tool:        tool.Name,
 				Signature:   Signature(server.Name, tool),
 				Description: ShortDescription(tool.Description),
-				Allowed:     decision.Allowed,
-				Reason:      decision.Reason,
+				Allowed:     decision.Kind != "refused",
+				Mode:        decision.Kind,
+				Reason:      reason,
 				Score:       score,
 			})
 		}

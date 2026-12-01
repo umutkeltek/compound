@@ -1,6 +1,6 @@
 // mcp_transport.go owns the local stdio JSON-RPC MCP transport for compound.
 // It is a THIN framing layer: it routes JSON-RPC 2.0 envelopes over stdio and
-// dispatches four prefixed tools back onto the same governed libraries
+// dispatches five prefixed tools back onto the same governed libraries
 // the CLI already uses.
 //
 // Boundary:
@@ -114,6 +114,7 @@ var toolSet = map[string]struct{}{
 	mcpOrientToolName:        {},
 	tooldoor.MCPFindToolName: {},
 	tooldoor.MCPRunToolName:  {},
+	tooldoor.MCPCallToolName: {},
 }
 
 // ioIn/ioOut are test seams for newline-delimited framing. Production wires
@@ -243,8 +244,10 @@ type mcpModernToolCallResult struct {
 }
 
 type mcpToolContent struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
+	Type     string `json:"type"`
+	Text     string `json:"text,omitempty"`
+	Data     string `json:"data,omitempty"`
+	MimeType string `json:"mimeType,omitempty"`
 }
 
 // mcpFindingRecordInput is the typed input for compound_finding_record. All
@@ -663,8 +666,12 @@ func mcpHandleToolsList() interface{} {
 }
 
 func mcpCallToolDoor(name string, rawArgs json.RawMessage) interface{} {
-	text, isError := tooldoor.MCPCall(name, rawArgs)
-	return mcpToolCallResult{Content: []mcpToolContent{{Type: "text", Text: text}}, IsError: isError}
+	blocks, isError := tooldoor.MCPCallContent(name, rawArgs)
+	content := make([]mcpToolContent, 0, len(blocks))
+	for _, block := range blocks {
+		content = append(content, mcpToolContent{Type: block.Type, Text: block.Text, Data: block.Data, MimeType: block.MimeType})
+	}
+	return mcpToolCallResult{Content: content, IsError: isError}
 }
 
 func mcpHandleToolsCall(rawParams json.RawMessage) interface{} {
@@ -683,7 +690,7 @@ func mcpHandleToolsCall(rawParams json.RawMessage) interface{} {
 		return mcpCallFindingRecord(params.Arguments)
 	case mcpOrientToolName:
 		return mcpCallOrientRecall(params.Arguments)
-	case tooldoor.MCPFindToolName, tooldoor.MCPRunToolName:
+	case tooldoor.MCPFindToolName, tooldoor.MCPRunToolName, tooldoor.MCPCallToolName:
 		return mcpCallToolDoor(params.Name, params.Arguments)
 	default:
 		return &jsonRPCError{Code: rpcToolUnavailable, Message: "tool dispatch unreachable"}
@@ -707,7 +714,7 @@ func mcpHandleModernToolsCall(rawParams json.RawMessage) interface{} {
 		rawResult = mcpCallFindingRecord(params.Arguments)
 	case mcpOrientToolName:
 		rawResult = mcpCallOrientRecall(params.Arguments)
-	case tooldoor.MCPFindToolName, tooldoor.MCPRunToolName:
+	case tooldoor.MCPFindToolName, tooldoor.MCPRunToolName, tooldoor.MCPCallToolName:
 		rawResult = mcpCallToolDoor(params.Name, params.Arguments)
 	default:
 		return &jsonRPCError{Code: rpcInternalError, Message: "internal error"}
