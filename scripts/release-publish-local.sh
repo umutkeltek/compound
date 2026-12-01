@@ -151,12 +151,15 @@ assert.deepEqual(report.external_effects, []);
 NODE
 
 allowed_signers="$source/release/allowed_signers"
-fingerprint=$(awk '{print $3, $4}' "$allowed_signers" | ssh-keygen -lf - | awk '{print $2}')
+signing_key=$(awk 'NF { n++; k = $3 " " $4 } END { if (n == 1) print k }' "$allowed_signers")
+[[ -n "$signing_key" ]] || fail 'tracked allowed_signers must hold exactly one key line'
+fingerprint=$(printf '%s\n' "$signing_key" | ssh-keygen -lf - | awk '{print $2}')
 [[ "$fingerprint" == SHA256:iAb0Eaq9vv9CrfNRy/YbitZVbaSpwqE0wY8uf5jftRE ]] || fail 'tracked release signing fingerprint changed; review the publisher and trust anchor together'
+printf 'compound-release namespaces="compound-release" %s\n' "$signing_key" > "$root/signers.checked"
 (
   cd "$staged"
   ssh-keygen -Y sign -f "${COMPOUND_RELEASE_SIGNING_KEY:-$HOME/.ssh/compound_release_ed25519}" -n compound-release SHA256SUMS
-  ssh-keygen -Y verify -f "$allowed_signers" -I compound-release -n compound-release -s SHA256SUMS.sig < SHA256SUMS
+  ssh-keygen -Y verify -f "$root/signers.checked" -I compound-release -n compound-release -s SHA256SUMS.sig < SHA256SUMS
 )
 git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
 [[ "$commit" == "$(git rev-parse refs/remotes/origin/main)" ]] || fail 'main moved during validation; stage a new candidate'
@@ -183,8 +186,10 @@ for name in "${names[@]}" SHA256SUMS.sig; do
 done
 cat <<EOF
   curl --fail --location --output allowed_signers "https://raw.githubusercontent.com/\$REPOSITORY/\$TAG/release/allowed_signers"
-  test "\$(awk '{print \$3, \$4}' allowed_signers | ssh-keygen -lf - | awk '{print \$2}')" = '$fingerprint'
-  ssh-keygen -Y verify -f allowed_signers -I compound-release -n compound-release -s SHA256SUMS.sig < SHA256SUMS
+  KEY=\$(awk 'NF { n++; k = \$3 " " \$4 } END { if (n == 1) print k }' allowed_signers)
+  test "\$(printf '%s\n' "\$KEY" | ssh-keygen -lf - | awk '{print \$2}')" = '$fingerprint' &&
+    printf 'compound-release namespaces="compound-release" %s\n' "\$KEY" > signers.checked
+  ssh-keygen -Y verify -f signers.checked -I compound-release -n compound-release -s SHA256SUMS.sig < SHA256SUMS
   shasum -a 256 --check SHA256SUMS # Linux: sha256sum --check SHA256SUMS
 The fingerprint must also match SECURITY.md. This proves signing by the key the
 repository publishes; it does not independently establish who controls that key.

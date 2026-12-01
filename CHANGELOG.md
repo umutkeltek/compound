@@ -41,6 +41,13 @@ for tagged releases, subject to the public-alpha compatibility policy in
 - Release notes are the version's section of this changelog, the one-line install command and the verification
   facts. The publisher stops before it transfers or creates anything when the section is missing.
 
+### Security
+- The documented download check could be passed by a crafted `allowed_signers` file: the fingerprint was taken
+  from the file one way and `ssh-keygen -Y verify` read it another way, so a file with the right fingerprint could
+  still let a different key's signature pass. The installer and the documented steps now take the one key from
+  the file, check its fingerprint, and verify the signature against that pinned key itself. Releases 0.1.1 and
+  0.1.2 are not changed, and their files were not affected.
+
 ## [0.1.2] - 2026-11-29
 
 Four harnesses from one `compound init` (Claude Code, Codex, OpenCode and oh-my-pi), a memory that

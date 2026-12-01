@@ -81,9 +81,11 @@ sh get.sh
 The script looks up the newest release and downloads it into a new temporary folder. Before it
 installs anything, it checks three things:
 
-1. The key in the release tag's `release/allowed_signers` has the fingerprint published in
-   [SECURITY.md](../SECURITY.md).
-2. `SHA256SUMS.sig` verifies with `ssh-keygen` under identity and namespace `compound-release`.
+1. The release tag's `release/allowed_signers` holds exactly one key, and that key has the
+   fingerprint published in [SECURITY.md](../SECURITY.md).
+2. `SHA256SUMS.sig` verifies against that same key, under identity and namespace
+   `compound-release`. The script writes the key to a file of its own for this check; it never
+   verifies against the downloaded file as it is.
 3. `RELEASE`, `install-release.sh` and the archive for this machine match the signed `SHA256SUMS`.
 
 If a check fails, it installs nothing, says which check failed, and keeps the downloaded files in the
@@ -172,10 +174,14 @@ curl --fail --location --output allowed_signers \
   "https://raw.githubusercontent.com/${REPOSITORY}/${TAG}/release/allowed_signers"
 
 # 2. Check the signing key, the signature and the checksum of RELEASE.
-FINGERPRINT=$(awk '{print $3, $4}' allowed_signers | ssh-keygen -lf - | awk '{print $2}')
+#    allowed_signers must hold one key line; the signature is checked against
+#    that one key, written to a file of our own, never against the download.
+KEY=$(awk 'NF { n++; k = $3 " " $4 } END { if (n == 1) print k }' allowed_signers)
+FINGERPRINT=$(printf '%s\n' "$KEY" | ssh-keygen -lf - | awk '{print $2}')
 test "$FINGERPRINT" = 'SHA256:iAb0Eaq9vv9CrfNRy/YbitZVbaSpwqE0wY8uf5jftRE' ||
   { echo "Signing key does not match SECURITY.md. Stop." >&2; exit 1; }
-ssh-keygen -Y verify -f allowed_signers -I compound-release -n compound-release \
+printf 'compound-release namespaces="compound-release" %s\n' "$KEY" > signers.checked
+ssh-keygen -Y verify -f signers.checked -I compound-release -n compound-release \
   -s SHA256SUMS.sig < SHA256SUMS
 awk '$2 == "RELEASE" { print; n++ } END { if (n != 1) exit 1 }' SHA256SUMS > RELEASE.sha256
 if command -v sha256sum >/dev/null 2>&1; then sha256sum --check RELEASE.sha256

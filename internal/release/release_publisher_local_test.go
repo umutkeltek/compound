@@ -27,14 +27,17 @@ func TestLocalPublisherKeepsSigningAndPublicationGates(t *testing.T) {
 		`cmp "$root/local/SHA256SUMS" "$staged/SHA256SUMS"`,
 		`installed-release-acceptance.mjs`, `"$root/prior" "$prior_commit"`,
 		`allowed_signers="$source/release/allowed_signers"`,
-		`ssh-keygen -Y sign`, `ssh-keygen -Y verify -f "$allowed_signers" -I compound-release -n compound-release -s SHA256SUMS.sig < SHA256SUMS`,
+		`signing_key=$(awk 'NF { n++; k = $3 " " $4 } END { if (n == 1) print k }' "$allowed_signers")`,
+		`printf 'compound-release namespaces="compound-release" %s\n' "$signing_key" > "$root/signers.checked"`,
+		`ssh-keygen -Y sign`, `ssh-keygen -Y verify -f "$root/signers.checked" -I compound-release -n compound-release -s SHA256SUMS.sig < SHA256SUMS`,
+		`  ssh-keygen -Y verify -f signers.checked -I compound-release -n compound-release -s SHA256SUMS.sig < SHA256SUMS`,
 		`--draft --verify-tag`, `--notes-file`, `--jq .draft`, `== true`,
 	} {
 		if !strings.Contains(script, want) {
 			t.Errorf("publisher lacks %q", want)
 		}
 	}
-	for _, forbidden := range []string{"--draft=false", "gh release edit", "git push", "--clobber"} {
+	for _, forbidden := range []string{"--draft=false", "gh release edit", "git push", "--clobber", "-Y verify -f allowed_signers", `-Y verify -f "$allowed_signers"`, `{print \$3, \$4}`, `{print $3, $4}`} {
 		if strings.Contains(script, forbidden) {
 			t.Errorf("publisher contains forbidden mutation %q", forbidden)
 		}

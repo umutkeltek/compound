@@ -258,6 +258,8 @@ func TestGettingStartedSourceInstallIsBoundToSignedTagAndCommit(t *testing.T) {
 		`for ASSET in RELEASE SHA256SUMS SHA256SUMS.sig`,
 		`https://raw.githubusercontent.com/${REPOSITORY}/${TAG}/release/allowed_signers`,
 		`ssh-keygen -Y verify`,
+		`KEY=$(awk 'NF { n++; k = $3 " " $4 } END { if (n == 1) print k }' allowed_signers)`,
+		`ssh-keygen -Y verify -f signers.checked -I compound-release -n compound-release`,
 		`-I compound-release`,
 		`-n compound-release`,
 		`SHA256:iAb0Eaq9vv9CrfNRy/YbitZVbaSpwqE0wY8uf5jftRE`,
@@ -279,6 +281,8 @@ func TestGettingStartedSourceInstallIsBoundToSignedTagAndCommit(t *testing.T) {
 		`gh attestation verify`,
 		`/${REPOSITORY}/main/`,
 		`git clone `,
+		`-Y verify -f allowed_signers`,
+		`{print $3, $4}`,
 	} {
 		if strings.Contains(text, forbidden) {
 			t.Errorf("source-install instructions retain mutable selector %q", forbidden)
@@ -294,7 +298,7 @@ func TestGettingStartedSourceInstallIsBoundToSignedTagAndCommit(t *testing.T) {
 	}
 	for _, required := range []string{
 		`https://raw.githubusercontent.com/$repo/v$version/release/allowed_signers`,
-		`ssh-keygen -Y verify -f allowed_signers -I compound-release -n compound-release`,
+		`ssh-keygen -Y verify -f signers.checked -I compound-release -n compound-release`,
 		`VERSION must be strict stable SemVer`,
 	} {
 		if !strings.Contains(string(prebuilt), required) {

@@ -119,11 +119,14 @@ func requireSSHKeygen(t *testing.T) {
 	}
 }
 
-func otherSigningKey(t *testing.T, sums string) (signers, signature string) {
+type testReleaseKey struct {
+	path, public, signers, fingerprint string
+}
+
+func newTestReleaseKey(t *testing.T, comment string) testReleaseKey {
 	t.Helper()
-	dir := t.TempDir()
-	key := filepath.Join(dir, "other")
-	if output, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "other@example.invalid", "-f", key).CombinedOutput(); err != nil {
+	key := filepath.Join(t.TempDir(), "key")
+	if output, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", comment, "-f", key).CombinedOutput(); err != nil {
 		t.Fatalf("generate key: %v\n%s", err, output)
 	}
 	public, err := os.ReadFile(key + ".pub")
@@ -131,18 +134,157 @@ func otherSigningKey(t *testing.T, sums string) (signers, signature string) {
 		t.Fatal(err)
 	}
 	fields := strings.Fields(string(public))
-	sumsPath := filepath.Join(dir, "SHA256SUMS")
+	listed, err := exec.Command("ssh-keygen", "-lf", key+".pub").Output()
+	if err != nil {
+		t.Fatalf("fingerprint: %v", err)
+	}
+	return testReleaseKey{
+		path:        key,
+		public:      fields[0] + " " + fields[1],
+		signers:     "compound-release namespaces=\"compound-release\" " + fields[0] + " " + fields[1] + "\n",
+		fingerprint: strings.Fields(string(listed))[1],
+	}
+}
+
+func (key testReleaseKey) sign(t *testing.T, sums string) string {
+	t.Helper()
+	sumsPath := filepath.Join(t.TempDir(), "SHA256SUMS")
 	if err := os.WriteFile(sumsPath, []byte(sums), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if output, err := exec.Command("ssh-keygen", "-q", "-Y", "sign", "-f", key, "-n", "compound-release", sumsPath).CombinedOutput(); err != nil {
+	if output, err := exec.Command("ssh-keygen", "-q", "-Y", "sign", "-f", key.path, "-n", "compound-release", sumsPath).CombinedOutput(); err != nil {
 		t.Fatalf("sign: %v\n%s", err, output)
 	}
 	sig, err := os.ReadFile(sumsPath + ".sig")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return "compound-release namespaces=\"compound-release\" " + fields[0] + " " + fields[1] + "\n", string(sig)
+	return string(sig)
+}
+
+func otherSigningKey(t *testing.T, sums string) (signers, signature string) {
+	t.Helper()
+	key := newTestReleaseKey(t, "other@example.invalid")
+	return key.signers, key.sign(t, sums)
+}
+
+const fixtureArchive = "compound_0.1.2_linux_amd64.tar.gz"
+
+func signedGetDir(t *testing.T, key testReleaseKey, signers, installer string, listed ...string) string {
+	t.Helper()
+	files := map[string]string{"RELEASE": signedRelease012, "install-release.sh": installer, fixtureArchive: "fixture archive\n"}
+	if len(listed) == 0 {
+		listed = []string{"RELEASE", "install-release.sh", fixtureArchive}
+	}
+	var sums strings.Builder
+	for _, name := range listed {
+		sums.WriteString(testSHA256String(files[name]) + "  " + name + "\n")
+	}
+	files["SHA256SUMS"] = sums.String()
+	files["SHA256SUMS.sig"] = key.sign(t, sums.String())
+	files["allowed_signers"] = signers
+	return writeGetDir(t, files)
+}
+
+func compoundReleasePublicKey(t *testing.T) string {
+	t.Helper()
+	body, err := os.ReadFile("../../release/allowed_signers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := strings.Fields(string(body))
+	if len(fields) != 4 {
+		t.Fatalf("release/allowed_signers is not one key line: %q", body)
+	}
+	return fields[2] + " " + fields[3]
+}
+
+func craftedAllowedSigners(real, attacker string) map[string]string {
+	return map[string]string{
+		"decoy line first":     "decoy namespaces=\"x\" " + real + "\ncompound-release " + attacker + "\n",
+		"key inside an option": "compound-release namespaces=\"compound-release,x " + real + " y\" " + attacker + "\n",
+	}
+}
+
+const markerInstaller = "#!/bin/sh\ntouch \"$INSTALLER_MARKER\"\n"
+
+func TestGetScriptRefusesCraftedAllowedSignersThatHideAnotherKey(t *testing.T) {
+	requireSSHKeygen(t)
+	attacker := newTestReleaseKey(t, "attacker@example.invalid")
+	for name, signers := range craftedAllowedSigners(compoundReleasePublicKey(t), attacker.public) {
+		t.Run(name, func(t *testing.T) {
+			dir := signedGetDir(t, attacker, signers, markerInstaller)
+			run := runGetScript(t, getScriptPath, getScriptStubs(t, "Linux", "x86_64"), "COMPOUND_GET_DIR="+dir)
+			assertNothingInstalled(t, run)
+			if !strings.Contains(run.output, "the signing key does not match: ") || strings.Contains(run.output, "Signature and checksums are good") || strings.Contains(run.output, "do not match the signed checksums") {
+				t.Fatalf("crafted allowed_signers was not refused at the key check:\n%s", run.output)
+			}
+		})
+	}
+}
+
+func signatureCheckBlock(t *testing.T, path, start, end string) string {
+	t.Helper()
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(body)
+	from := strings.Index(text, start)
+	if from < 0 {
+		t.Fatalf("%s lacks %q", path, start)
+	}
+	to := strings.Index(text[from:], end)
+	if to < 0 {
+		t.Fatalf("%s lacks %q after %q", path, end, start)
+	}
+	return text[from : from+to+len(end)]
+}
+
+func runSignatureCheckBlock(t *testing.T, block string, files map[string]string) error {
+	t.Helper()
+	dir := t.TempDir()
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("sh", "-c", block)
+	cmd.Dir = dir
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Logf("block refused: %v\n%s", err, output)
+	}
+	return err
+}
+
+func TestDocumentedSignatureChecksVerifyAgainstThePinnedKeyOnly(t *testing.T) {
+	requireSSHKeygen(t)
+	const pinned = "SHA256:iAb0Eaq9vv9CrfNRy/YbitZVbaSpwqE0wY8uf5jftRE"
+	sums := "0000  RELEASE\n"
+	attacker := newTestReleaseKey(t, "attacker@example.invalid")
+	genuine := newTestReleaseKey(t, "genuine@example.invalid")
+	docs := "set -eu\n" + signatureCheckBlock(t, "../../docs/getting-started.md", "KEY=$(awk", "-s SHA256SUMS.sig < SHA256SUMS\n")
+	printed := signatureCheckBlock(t, "../../scripts/release-publish-local.sh", "  KEY=\\$(awk", "-s SHA256SUMS.sig < SHA256SUMS\n")
+	printed = strings.ReplaceAll(printed, `\$`, `$`)
+	for label, block := range map[string]string{"getting-started": docs, "publisher": printed} {
+		withPin := func(fingerprint string) string {
+			return strings.ReplaceAll(strings.ReplaceAll(block, pinned, fingerprint), "'$fingerprint'", "'"+fingerprint+"'")
+		}
+		if strings.Count(withPin(pinned), pinned) != 1 {
+			t.Fatalf("%s block does not name the pinned fingerprint once:\n%s", label, block)
+		}
+		for name, signers := range craftedAllowedSigners(compoundReleasePublicKey(t), attacker.public) {
+			files := map[string]string{"allowed_signers": signers, "SHA256SUMS": sums, "SHA256SUMS.sig": attacker.sign(t, sums)}
+			if runSignatureCheckBlock(t, withPin(pinned), files) == nil {
+				t.Errorf("%s block accepted a foreign signature with the %s allowed_signers", label, name)
+			}
+		}
+		files := map[string]string{"allowed_signers": genuine.signers, "SHA256SUMS": sums, "SHA256SUMS.sig": genuine.sign(t, sums)}
+		if err := runSignatureCheckBlock(t, withPin(genuine.fingerprint), files); err != nil {
+			t.Errorf("%s block refused a genuine signature: %v", label, err)
+		}
+	}
 }
 
 func TestGetScriptRefusesAllowedSignersWithAnotherKey(t *testing.T) {
@@ -246,8 +388,10 @@ func TestGetScriptPinsTheTrustAnchorAndAllChecks(t *testing.T) {
 	for _, required := range []string{
 		`https://raw.githubusercontent.com/$repo/v$version/release/allowed_signers`,
 		`https://github.com/$repo/releases/download/v$version`,
-		`ssh-keygen -lf -`,
-		`ssh-keygen -Y verify -f allowed_signers -I compound-release -n compound-release -s SHA256SUMS.sig < SHA256SUMS`,
+		`key=$(awk 'NF { n++; k = $3 " " $4 } END { if (n == 1) print k }' "$work/allowed_signers")`,
+		`fingerprint=$(printf '%s\n' "$key" | ssh-keygen -lf - 2>/dev/null | awk '{print $2}')`,
+		`printf 'compound-release namespaces="compound-release" %s\n' "$key" >"$work/signers.checked"`,
+		`ssh-keygen -Y verify -f signers.checked -I compound-release -n compound-release -s SHA256SUMS.sig < SHA256SUMS`,
 		`$2 == "RELEASE" || $2 == "install-release.sh" || $2 == a { print; n++ }`,
 		`END { if (n != 3) exit 1 }`,
 		`sha256sum --check SHA256SUMS.used`,
@@ -264,7 +408,7 @@ func TestGetScriptPinsTheTrustAnchorAndAllChecks(t *testing.T) {
 	if !(strings.Index(main, "fetch_release_files") < strings.Index(main, "check_release_files") && strings.Index(main, "check_release_files") < strings.Index(main, "run_installer")) {
 		t.Fatal("get.sh must check the signature and checksums before it runs the installer")
 	}
-	for _, forbidden := range []string{"sudo", ".bashrc", ".zshrc", ".profile", "api.github.com", "jq "} {
+	for _, forbidden := range []string{"sudo", ".bashrc", ".zshrc", ".profile", "api.github.com", "jq ", "-f allowed_signers", "{print $3, $4}"} {
 		if strings.Contains(script, forbidden) {
 			t.Errorf("get.sh contains %q", forbidden)
 		}

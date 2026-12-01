@@ -57,8 +57,10 @@ The trust anchor is [`release/allowed_signers`](release/allowed_signers). Rotati
 replacing that file in a reviewed commit and updating the fingerprint and the publisher together.
 The private key stays on the maintainer's machine.
 
-Before you run release files, check three things. The key in the tag's `allowed_signers` must have
-the fingerprint above. `SHA256SUMS.sig` must verify with `ssh-keygen` under identity and namespace
-`compound-release`. The downloads must match the signed `SHA256SUMS`. This proves the files were
-signed by the key the repository publishes. It does not prove who controls that key.
+Before you run release files, check three things. The tag's `allowed_signers` must hold exactly one
+key, and that key must have the fingerprint above. `SHA256SUMS.sig` must verify against that same
+key, under identity and namespace `compound-release`: write the checked key to a file of your own
+and pass that file to `ssh-keygen -Y verify`, never the downloaded `allowed_signers` as it is. The
+downloads must match the signed `SHA256SUMS`. This proves the files were signed by the key the
+repository publishes. It does not prove who controls that key.
 [Getting started](docs/getting-started.md#option-a-prebuilt-binary) has the exact commands.

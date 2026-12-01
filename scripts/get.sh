@@ -122,11 +122,16 @@ fetch_release_files() {
 }
 
 check_release_files() {
-  fingerprint=$(awk '{print $3, $4}' "$work/allowed_signers" | ssh-keygen -lf - 2>/dev/null | awk '{print $2}')
+  key=$(awk 'NF { n++; k = $3 " " $4 } END { if (n == 1) print k }' "$work/allowed_signers")
+  if [ -z "$key" ]; then
+    stop_keep "the signing key does not match: allowed_signers must hold exactly one key line, and this one does not. Compound releases are signed by $compound_release_fingerprint (see SECURITY.md)."
+  fi
+  fingerprint=$(printf '%s\n' "$key" | ssh-keygen -lf - 2>/dev/null | awk '{print $2}')
   if [ "$fingerprint" != "$compound_release_fingerprint" ]; then
     stop_keep "the signing key does not match: allowed_signers holds ${fingerprint:-no readable key}, but Compound releases are signed by $compound_release_fingerprint (see SECURITY.md)."
   fi
-  if ! (cd "$work" && ssh-keygen -Y verify -f allowed_signers -I compound-release -n compound-release -s SHA256SUMS.sig < SHA256SUMS) >"$work/signature-check.log" 2>&1; then
+  printf 'compound-release namespaces="compound-release" %s\n' "$key" >"$work/signers.checked"
+  if ! (cd "$work" && ssh-keygen -Y verify -f signers.checked -I compound-release -n compound-release -s SHA256SUMS.sig < SHA256SUMS) >"$work/signature-check.log" 2>&1; then
     stop_keep "the signing key does not match: SHA256SUMS.sig is not a valid signature of SHA256SUMS by the Compound release key. Details: $work/signature-check.log"
   fi
   if ! awk -v a="$archive" '$2 == "RELEASE" || $2 == "install-release.sh" || $2 == a { print; n++ }

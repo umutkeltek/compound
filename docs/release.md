@@ -150,8 +150,9 @@ prior bundle and acceptance reports are CI workspace evidence, not release asset
 ## Consumer verification
 
 Follow [Getting Started](getting-started.md) to fetch the tag's `allowed_signers`,
-compare its key fingerprint with [SECURITY.md](../SECURITY.md), verify the detached
-SSH signature with identity and namespace `compound-release`, and check the
+check that it holds one key and compare that key's fingerprint with
+[SECURITY.md](../SECURITY.md), verify the detached SSH signature against that same
+key with identity and namespace `compound-release`, and check the
 signed checksums before running the installer or trusting the source manifest.
 This proves signing by the key the repository publishes. It does not independently
 establish who controls the key beyond the repository, nor replace repository
