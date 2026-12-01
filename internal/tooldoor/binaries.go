@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 )
 
 const (
@@ -29,9 +28,6 @@ func ResolveBinaries() Binaries {
 }
 
 func sandboxExec() string {
-	if runtime.GOOS != "darwin" {
-		return ""
-	}
 	if info, err := os.Stat("/usr/bin/sandbox-exec"); err == nil && !info.IsDir() {
 		return "/usr/bin/sandbox-exec"
 	}
