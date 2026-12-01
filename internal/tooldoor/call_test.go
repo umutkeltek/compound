@@ -227,3 +227,25 @@ func TestCallRefusesWithoutPolicyAndWhenPolicyIsUnreadable(t *testing.T) {
 		t.Fatal("refused call reached the server")
 	}
 }
+
+func TestCallFillsTheGrantDestinationFromTheNamedArgument(t *testing.T) {
+	caller := &imageCaller{}
+	var seen []string
+	capture := func(homePath string, intent envelope.ActionIntent, now time.Time) (envelope.PolicyDecision, error) {
+		seen = append(seen, intent.Destination)
+		return holdAll(homePath, intent, now)
+	}
+	door := callDoor(t, caller, capture)
+	door.Policy.Policy.Act[0].DestinationArg = "site"
+	door.Policy.Policy.Act[0].DestinationPre = "gsc-property:"
+	door.Call(context.Background(), CallOptions{Server: "analytics", Tool: "delete_site", Args: json.RawMessage(`{"site":" sc-domain:a.example "}`)})
+	door.Call(context.Background(), CallOptions{Server: "analytics", Tool: "delete_site", Args: json.RawMessage(`{"site":7}`)})
+	door.Call(context.Background(), CallOptions{Server: "analytics", Tool: "delete_site"})
+	if len(seen) != 3 || seen[0] != "gsc-property:sc-domain:a.example" || seen[1] != "" || seen[2] != "" {
+		t.Fatalf("destinations = %q", seen)
+	}
+	bad := `{"schema":"compound.tool-door.policy.v1","read_only":[],"act":[{"server":"s","tools":["x"],"mutation_class":"local_reversible","capability":"c.d","reason":"r","destination_prefix":"p:"}]}`
+	if _, err := ParsePolicy([]byte(bad)); err == nil {
+		t.Fatal("destination_prefix without destination_arg accepted")
+	}
+}

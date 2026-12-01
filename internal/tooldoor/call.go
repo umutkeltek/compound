@@ -220,6 +220,14 @@ func toolIntent(callID string, opts CallOptions, act ActEntry, now time.Time) en
 		blast = "local"
 	}
 	target := opts.Server + "." + opts.Tool
+	destination := ""
+	if act.DestinationArg != "" {
+		var fields map[string]json.RawMessage
+		var value string
+		if json.Unmarshal(opts.Args, &fields) == nil && json.Unmarshal(fields[act.DestinationArg], &value) == nil && strings.TrimSpace(value) != "" {
+			destination = act.DestinationPre + strings.TrimSpace(value)
+		}
+	}
 	return envelope.ActionIntent{
 		Header: envelope.Header{
 			SchemaVersion: envelope.SVActionIntent,
@@ -237,6 +245,7 @@ func toolIntent(callID string, opts CallOptions, act ActEntry, now time.Time) en
 		Capability:    act.Capability,
 		Action:        "call_tool",
 		Target:        envelope.ActionTarget{Kind: "tool", ID: target},
+		Destination:   destination,
 		MutationClass: act.MutationClass,
 		Reversibility: reversibility,
 		BlastRadius:   blast,
