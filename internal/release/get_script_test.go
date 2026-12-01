@@ -50,10 +50,18 @@ func getScriptStubs(t *testing.T, unameOS, unameArch string) string {
 	return stubs
 }
 
+func newGetScriptRun(t *testing.T) getScriptRun {
+	t.Helper()
+	return getScriptRun{home: t.TempDir(), tmp: t.TempDir(), dir: t.TempDir(), marker: filepath.Join(t.TempDir(), "installer-ran")}
+}
+
 func runGetScript(t *testing.T, script, stubs string, env ...string) getScriptRun {
 	t.Helper()
-	run := getScriptRun{home: t.TempDir(), tmp: t.TempDir(), dir: t.TempDir()}
-	run.marker = filepath.Join(run.tmp, "installer-ran")
+	return newGetScriptRun(t).exec(t, script, stubs, env...)
+}
+
+func (run getScriptRun) exec(t *testing.T, script, stubs string, env ...string) getScriptRun {
+	t.Helper()
 	script, err := filepath.Abs(script)
 	if err != nil {
 		t.Fatal(err)
@@ -347,23 +355,63 @@ func TestGetScriptCutOffDownloadRunsNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lastLine := "main \"$@\"\n"
-	if !strings.HasSuffix(string(body), "\n}\n\n"+lastLine) {
-		t.Fatal("get.sh must end with the main function and call it only on its last line")
+	text := string(body)
+	const opening = "#!/bin/sh\n{\n"
+	if !strings.HasPrefix(text, opening) || !strings.HasSuffix(text, "\n}\n\nmain \"$@\"\n}\n") {
+		t.Fatal("get.sh must be one brace group after the shebang that ends with the call to main")
 	}
-	stubs := getScriptStubs(t, "Linux", "x86_64")
-	writeExecutable(t, filepath.Join(stubs, "curl"), "#!/bin/sh\ntouch \"$INSTALLER_MARKER\"\nexit 1\n")
-	for _, cut := range []int{len(body) / 4, len(body) / 2, 3 * len(body) / 4, len(body) - len(lastLine)} {
-		partial := filepath.Join(t.TempDir(), "get.sh")
+	shell, err := exec.LookPath("sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	onlyShell := t.TempDir()
+	if err := os.Symlink(shell, filepath.Join(onlyShell, "sh")); err != nil {
+		t.Fatal(err)
+	}
+	complete := len(body) - 1
+	offsets := map[int]bool{}
+	for cut := 53; cut < complete; cut += 53 {
+		offsets[cut] = true
+	}
+	for _, match := range regexp.MustCompile(`(?m)^([a-z_]+)\(\) \{$`).FindAllStringSubmatch(text, -1) {
+		for from := 0; ; {
+			at := strings.Index(text[from:], match[1])
+			if at < 0 {
+				break
+			}
+			from += at + len(match[1])
+			if from < complete {
+				offsets[from] = true
+			}
+		}
+	}
+	if len(offsets) < 100 {
+		t.Fatalf("only %d cut offsets", len(offsets))
+	}
+	run := newGetScriptRun(t)
+	partial := filepath.Join(t.TempDir(), "get.sh")
+	for cut := range offsets {
 		if err := os.WriteFile(partial, body[:cut], 0o600); err != nil {
 			t.Fatal(err)
 		}
-		run := runGetScript(t, partial, stubs)
+		cmd := exec.Command(shell, partial)
+		cmd.Dir = run.dir
+		cmd.Env = []string{"HOME=" + run.home, "TMPDIR=" + run.tmp, "PATH=" + onlyShell, "INSTALLER_MARKER=" + run.marker}
+		output, err := cmd.CombinedOutput()
+		if cut >= len(opening)-1 && (err == nil || !strings.Contains(strings.ToLower(string(output)), "syntax error")) {
+			t.Fatalf("cut at %d of %d bytes is not a syntax error: %v\n%s", cut, len(body), err, output)
+		}
+		if strings.Contains(string(output), "not found") {
+			t.Fatalf("cut at %d of %d bytes tried to run a program:\n%s", cut, len(body), output)
+		}
 		for _, dir := range []string{run.home, run.tmp, run.dir} {
 			entries, err := os.ReadDir(dir)
 			if err != nil || len(entries) != 0 {
-				t.Fatalf("cut at %d of %d bytes created files in %s: %v %v\n%s", cut, len(body), dir, entries, err, run.output)
+				t.Fatalf("cut at %d of %d bytes created files in %s: %v %v\n%s", cut, len(body), dir, entries, err, output)
 			}
+		}
+		if _, err := os.Lstat(run.marker); !os.IsNotExist(err) {
+			t.Fatalf("cut at %d of %d bytes ran the installer", cut, len(body))
 		}
 	}
 }
@@ -392,11 +440,11 @@ func TestGetScriptPinsTheTrustAnchorAndAllChecks(t *testing.T) {
 		`fingerprint=$(printf '%s\n' "$key" | ssh-keygen -lf - 2>/dev/null | awk '{print $2}')`,
 		`printf 'compound-release namespaces="compound-release" %s\n' "$key" >"$work/signers.checked"`,
 		`ssh-keygen -Y verify -f signers.checked -I compound-release -n compound-release -s SHA256SUMS.sig < SHA256SUMS`,
-		`$2 == "RELEASE" || $2 == "install-release.sh" || $2 == a { print; n++ }`,
-		`END { if (n != 3) exit 1 }`,
-		`sha256sum --check SHA256SUMS.used`,
-		`shasum -a 256 --check SHA256SUMS.used`,
-		`VERSION must be strict stable SemVer`,
+		`$2 == "RELEASE" || $2 == "install-release.sh" || $2 == a { print; n[$2]++ }`,
+		`END { if (n["RELEASE"] != 1 || n["install-release.sh"] != 1 || n[a] != 1) exit 1 }`,
+		`sha256sum -c SHA256SUMS.used`,
+		`shasum -a 256 -c SHA256SUMS.used`,
+		`must be strict stable SemVer, such as $compound_first_get_version (got: $version).`,
 		`sh "$work/install-release.sh" </dev/null`,
 		`"$binary" init </dev/null`,
 	} {
@@ -404,11 +452,20 @@ func TestGetScriptPinsTheTrustAnchorAndAllChecks(t *testing.T) {
 			t.Errorf("get.sh lacks %q", required)
 		}
 	}
+	var curlCommands []string
+	for _, line := range strings.Split(script, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "curl ") {
+			curlCommands = append(curlCommands, strings.TrimSpace(line))
+		}
+	}
+	if len(curlCommands) != 1 || curlCommands[0] != `curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 20 --speed-limit 1024 --speed-time 60 "$@"` {
+		t.Errorf("get.sh must run curl in one place, with https only and time limits: %q", curlCommands)
+	}
 	main := script[strings.Index(script, "\nmain() {"):]
 	if !(strings.Index(main, "fetch_release_files") < strings.Index(main, "check_release_files") && strings.Index(main, "check_release_files") < strings.Index(main, "run_installer")) {
 		t.Fatal("get.sh must check the signature and checksums before it runs the installer")
 	}
-	for _, forbidden := range []string{"sudo", ".bashrc", ".zshrc", ".profile", "api.github.com", "jq ", "-f allowed_signers", "{print $3, $4}"} {
+	for _, forbidden := range []string{"sudo", ".bashrc", ".zshrc", ".profile", "api.github.com", "jq ", "-f allowed_signers", "{print $3, $4}", "--check", "say "} {
 		if strings.Contains(script, forbidden) {
 			t.Errorf("get.sh contains %q", forbidden)
 		}
@@ -440,6 +497,89 @@ func TestGetScriptRefusesVersionsBeforeTheFirstSupportedRelease(t *testing.T) {
 		}
 		if !strings.Contains(run.output, want) {
 			t.Errorf("version %s message lacks %q:\n%s", version, want, run.output)
+		}
+	}
+}
+
+func getScriptForKey(t *testing.T, fingerprint string) string {
+	t.Helper()
+	body, err := os.ReadFile(getScriptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin := regexp.MustCompile(`(?m)^compound_release_fingerprint='SHA256:[A-Za-z0-9+/]+'$`)
+	if n := len(pin.FindAllIndex(body, -1)); n != 1 {
+		t.Fatalf("get.sh has %d fingerprint constants, want 1", n)
+	}
+	path := filepath.Join(t.TempDir(), "get.sh")
+	if err := os.WriteFile(path, pin.ReplaceAllLiteral(body, []byte("compound_release_fingerprint='"+fingerprint+"'")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestGetScriptRefusesChecksumsThatDoNotListEachFileOnce(t *testing.T) {
+	requireSSHKeygen(t)
+	key := newTestReleaseKey(t, "release@example.invalid")
+	script := getScriptForKey(t, key.fingerprint)
+	for _, listed := range [][]string{
+		{"RELEASE", "RELEASE", "install-release.sh"},
+		{"RELEASE", "install-release.sh", fixtureArchive, fixtureArchive},
+		{"RELEASE", "install-release.sh"},
+	} {
+		run := runGetScript(t, script, getScriptStubs(t, "Linux", "x86_64"), "COMPOUND_GET_DIR="+signedGetDir(t, key, key.signers, markerInstaller, listed...))
+		assertNothingInstalled(t, run)
+		if !strings.Contains(run.output, "does not list RELEASE, install-release.sh and "+fixtureArchive+" exactly once each") {
+			t.Fatalf("checksums listing %v were not refused plainly:\n%s", listed, run.output)
+		}
+	}
+}
+
+func TestGetScriptNamesWhereABadVersionCameFrom(t *testing.T) {
+	stubs := getScriptStubs(t, "Linux", "x86_64")
+	writeExecutable(t, filepath.Join(stubs, "curl"), "#!/bin/sh\nprintf 'https://github.com/example-owner/example-repo/releases/tag/v0.1.2\\n9.9.9'\n")
+	badRelease := writeGetDir(t, map[string]string{"RELEASE": "schema compound.release.v0.2\nversion 0.1.2x\n"})
+	for _, tc := range []struct {
+		env  []string
+		want string
+	}{
+		{[]string{"COMPOUND_VERSION=0.1.2\n9.9.9"}, "the version from COMPOUND_VERSION must be strict stable SemVer"},
+		{[]string{"COMPOUND_GET_DIR=" + badRelease}, "the version from the RELEASE file in " + badRelease + " must be strict stable SemVer"},
+		{nil, "the version from the newest-release lookup (https://github.com/example-owner/example-repo/releases/latest) must be strict stable SemVer"},
+	} {
+		run := runGetScript(t, getScriptPath, stubs, append(tc.env, "COMPOUND_RELEASE_REPOSITORY=example-owner/example-repo")...)
+		if run.err == nil || !strings.Contains(run.output, tc.want) {
+			t.Errorf("%v: want refusal %q, got %v:\n%s", tc.env, tc.want, run.err, run.output)
+		}
+		if entries, err := os.ReadDir(run.tmp); err != nil || len(entries) != 0 {
+			t.Errorf("%v: created temporary files: %v %v", tc.env, entries, err)
+		}
+	}
+}
+
+func TestGetScriptBoundsEveryDownload(t *testing.T) {
+	stubs := getScriptStubs(t, "Linux", "x86_64")
+	log := filepath.Join(t.TempDir(), "curl.log")
+	writeExecutable(t, filepath.Join(stubs, "curl"), "#!/bin/sh\nprintf '%s\\n' \"$*\" >>\"$CURL_LOG\"\nexit 22\n")
+	lookup := runGetScript(t, getScriptPath, stubs, "CURL_LOG="+log, "COMPOUND_RELEASE_REPOSITORY=example-owner/example-repo")
+	if lookup.err == nil || !strings.Contains(lookup.output, "could not find the newest release") {
+		t.Fatalf("failed lookup: %v\n%s", lookup.err, lookup.output)
+	}
+	pinned := runGetScript(t, getScriptPath, stubs, "CURL_LOG="+log, "COMPOUND_RELEASE_REPOSITORY=example-owner/example-repo", "COMPOUND_VERSION=0.1.2")
+	if pinned.err == nil || !strings.Contains(pinned.output, "could not download RELEASE") {
+		t.Fatalf("failed download: %v\n%s", pinned.err, pinned.output)
+	}
+	body, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := strings.Split(strings.TrimSuffix(string(body), "\n"), "\n")
+	if len(calls) != 2 || !strings.HasSuffix(calls[0], " https://github.com/example-owner/example-repo/releases/latest") || !strings.HasSuffix(calls[1], " https://github.com/example-owner/example-repo/releases/download/v0.1.2/RELEASE") {
+		t.Fatalf("curl calls: %q", calls)
+	}
+	for _, call := range calls {
+		if !strings.HasPrefix(call, "-fsSL --proto =https --proto-redir =https --connect-timeout 20 --speed-limit 1024 --speed-time 60 ") {
+			t.Errorf("curl call lacks https-only and time limits: %q", call)
 		}
 	}
 }

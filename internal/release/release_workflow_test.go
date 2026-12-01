@@ -299,7 +299,7 @@ func TestGettingStartedSourceInstallIsBoundToSignedTagAndCommit(t *testing.T) {
 	for _, required := range []string{
 		`https://raw.githubusercontent.com/$repo/v$version/release/allowed_signers`,
 		`ssh-keygen -Y verify -f signers.checked -I compound-release -n compound-release`,
-		`VERSION must be strict stable SemVer`,
+		`must be strict stable SemVer`,
 	} {
 		if !strings.Contains(string(prebuilt), required) {
 			t.Errorf("the prebuilt installation script lacks the release tag's trust anchor check %q", required)
