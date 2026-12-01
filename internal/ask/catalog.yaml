@@ -100,6 +100,26 @@ entries:
       - is the linux worker up
     aliases: [door, door map, recipe, door recipe, how to use, disk free, simulator, browser door, gui, applescript, devices, worker, test runner]
     fresh: {file: observed/door-map/snapshot.json, key: doors_observed_at, what: door checks}
+  - id: tools.find
+    command: tools
+    line: compound tools find {thing}
+    run: true
+    summary: which tool-server tools can do a job, as call signatures, and whether each is allowed (read-only) or refused
+    questions:
+      - which tool can read search console clicks
+      - is there a tool for <thing>
+      - what can agents call through the tool door
+    aliases: [tool door, code mode, mcp tool, tool server, mcporter, tools run, tool signature, read-only tools]
+    fresh: {file: observed/tool-door/catalog.json, key: observed_at, what: tool catalog}
+  - id: tools.runs
+    command: tools
+    line: compound tools runs
+    run: true
+    summary: recent tool door scripts and every tool each one called, allowed or refused, without arguments or results
+    questions:
+      - which tools did agents call through the tool door
+      - was a tool call refused
+    aliases: [tool door runs, tool calls, refused tool]
   - id: browser.list
     command: browser
     line: compound browser list
