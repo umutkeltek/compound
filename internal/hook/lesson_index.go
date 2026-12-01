@@ -21,12 +21,12 @@ import (
 	"compound/internal/mem"
 )
 
-// The lesson index is the pre-tool-use hook's only read: a small JSON file that
+// The lesson index is the pre-tool-use hook's main read: a small JSON file that
 // maps a trigger (tool name + regular expression over the tool input) to one
 // short "how to apply" line. It is derived state built by
 // `compound hook lessons-index`; the hook never builds, repairs or validates it
-// beyond what matching needs. A missing, oversized or unreadable index means no
-// injection, never a block.
+// beyond what matching needs; a match also reads the session's lesson state. A
+// missing, oversized or unreadable index means no injection, never a block.
 const (
 	LessonIndexSchemaVersion = "compound.hook_lesson_index.v0.1"
 	// LessonIndexRelPath sits in the rebuildable indexes/ family so a lost

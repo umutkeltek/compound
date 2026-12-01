@@ -23,10 +23,10 @@ var spoolMatchDeadline = func() <-chan time.Time { return time.After(LessonMatch
 var spoolLessonBudget = LessonMatchBudget
 
 // RunSpoolCommand is the zero-wait PreToolUse path for watch-only harnesses.
-// It reads stdin, matches the lesson index (one small file read), appends one
-// spool line, and answers through respond, which owns the native response
-// shape. It never classifies policy, never writes the event store, and always
-// exits 0: a recording failure must not become a gate.
+// It reads stdin, matches the lesson index (a match also reads and rewrites the
+// context's lesson state), appends one spool line, and answers through respond,
+// which owns the native response shape. It never classifies policy, never writes
+// the event store, and always exits 0: a recording failure must not become a gate.
 func RunSpoolCommand(harnessName, hookName string, stdin io.Reader, stdout, stderr io.Writer, now time.Time, respond func(lessonContext string) any) int {
 	data, err := io.ReadAll(stdin)
 	if err != nil {

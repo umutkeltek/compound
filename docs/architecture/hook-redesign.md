@@ -63,7 +63,9 @@ What this costs, stated plainly:
 **Spool.** `compound hook pre-tool-use --live --harness H --spool` reads stdin and appends one JSON
 line to `COMPOUND_HOME/observed/hook-spool/<UTC day>.ndjson` (an existing evidence family, so
 `home doctor` stays green). The line holds the schema version, hook, harness, call time, session id,
-tool name, matched lesson ids, and the compacted input. The append takes an advisory file lock. The
+tool name, the lesson ids shown on this call (`lessons`), the matched lesson ids held back because this
+context was already shown them (`lessons_suppressed`), and the compacted input. The append takes an
+advisory file lock. The
 spool never creates a home and never writes into one this binary cannot mutate: a missing or
 incompatible manifest means it answers and records nothing. It always
 exits 0. `--spool` is refused with `--enforce`, with `--parity-log`, and on any hook other than
@@ -73,7 +75,8 @@ pre-tool-use.
 non-blocking drain lock, reads complete lines from each day file from a saved cursor, and replays
 each line in observation mode at its call time. It skips a trailing partial line (a writer is still
 appending). A line that fails to replay goes to `rejected.ndjson` with its error, and the queue moves
-on. A drained file from a past day is removed after a one-minute grace.
+on. A drained file from a past day is removed after a one-minute grace. The drain report's
+`lessons_seen` counts lessons shown (the `lessons` field), not lessons held back.
 
 **Lesson index.** `COMPOUND_HOME/indexes/hook-lessons.json` (rebuildable family). Its first source
 is the memory ledger: every current lesson claim with a trigger becomes an entry, in ledger order.
@@ -183,7 +186,9 @@ command.
 
 **Lesson hit.** An injection is a hit when, later in the same session, the agent does not make a
 call that matches the same trigger again. It is a miss when it does. Counted from transcripts: the
-injected line carries its lesson id, and the spool line records which lesson ids fired. Compare the
+injected line carries its lesson id, and a lesson fired on a call when its id is in the spool line's
+`lessons` (shown) or `lessons_suppressed` (matched, but this context was already shown it); count
+both fields. Compare the
 repeat rate against the same triggers in transcripts from before injection existed.
 
 A watch-only injection does not stop the call it fires on. The harness delivers PreToolUse
