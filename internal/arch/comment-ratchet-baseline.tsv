@@ -2663,6 +2663,7 @@ operator/scripts/ssd-guardian/report_only.ts	2
 operator/scripts/ssd-guardian/sweep_build_caches.ts	17
 operator/scripts/ssd-guardian/test-fixtures/report_only_preload.ts	1
 operator/scripts/ssd-guardian/weekly_reclaim.ts	3
+operator/sensors/macos-activity/main.swift	24
 operator/tools/ssd_guardian_report_only.test.ts	1
 scripts/_lib/heartbeat-end-to-end.test.sh	42
 scripts/_lib/heartbeat-promote-stage.sh	75
@@ -2714,7 +2715,6 @@ scripts/upstream-learning/review_tick.py	23
 scripts/upstream-learning/test_review_tick.py	3
 scripts/upstream-learning/test_upstream_scout.py	1
 scripts/upstream-learning/upstream_scout.py	3
-sensors/macos-activity/main.swift	24
 tools/app_store_reviews.test.ts	12
 tools/app_store_reviews.ts	38
 tools/apple_ads_daily.test.ts	7
