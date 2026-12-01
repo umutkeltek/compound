@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -17,9 +18,9 @@ func TestLaw_ArchiveBudget_AcceptsExactlyTheBoundedPrefix(t *testing.T) {
 		cases := []struct {
 			name  string
 			depth int
-		}{{"a", 1}, {"a/b", 2}, {"a/b/c", 3}, {"four", 1}, {"a/", 1}, {ArchiveManifestName, 1}}
+		}{{"a", 1}, {"a/b", 2}, {"a/b/c", 3}, {"four", 1}, {"a/", 1}, {"a/b/", 2}, {"a/b/c/", 3}, {ArchiveManifestName, 1}}
 		limits := archiveReadLimits{
-			MaxEntries: 3 + rng.IntN(4), MaxExpandedBytes: 3 * limit,
+			MaxEntries: 3 + rng.IntN(4), MaxExpandedBytes: limit + rng.Int64N(2*limit+1),
 			MaxPathBytes: len(ArchiveManifestName), MaxPathDepth: 2,
 			MaxEntryBytes: limit, MaxManifestBytes: limit / 2,
 		}
@@ -31,9 +32,10 @@ func TestLaw_ArchiveBudget_AcceptsExactlyTheBoundedPrefix(t *testing.T) {
 		budget := archiveEntryBudget{limits: limits}
 		for step := range 20 {
 			item := cases[(step+i)%len(cases)]
-			sizes := []int64{-1, 0, 1, limit - 1, limit, limit + 1, limit / 2, limit/2 + 1}
+			sizes := []int64{-1, 0, 1, limit - 1, limit, limit + 1, limit / 2, limit/2 + 1,
+				limits.MaxExpandedBytes - used, limits.MaxExpandedBytes - used + 1}
 			size := sizes[rng.IntN(len(sizes))]
-			if item.name == "a/" {
+			if strings.HasSuffix(item.name, "/") {
 				size = 0
 			}
 			want := accepted+1 <= limits.MaxEntries && used+size <= limits.MaxExpandedBytes &&
@@ -103,9 +105,13 @@ func TestLaw_RestoreSpace_ChargesExpandedBodiesAndPerFileAllowance(t *testing.T)
 				}
 			}
 		}
-		restoreFreeBytes = func(*os.File) (int64, bool, error) { return want + 1, true, probeError }
-		if err := requireRestoreRoom(dir, path, report); !errors.Is(err, probeError) {
-			hmlawFail(t, i, "space probe failure was lost: %v", err)
+		for _, known := range []bool{true, false} {
+			for _, available := range []int64{0, want + 1} {
+				restoreFreeBytes = func(*os.File) (int64, bool, error) { return available, known, probeError }
+				if err := requireRestoreRoom(dir, path, report); !errors.Is(err, probeError) {
+					hmlawFail(t, i, "space probe failure was lost: free=%d known=%t: %v", available, known, err)
+				}
+			}
 		}
 	}
 }

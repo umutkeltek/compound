@@ -72,18 +72,22 @@ func TestLaw_HomeManifest_IncompatibleIdentityRefusesMutationWithoutWrites(t *te
 	schema := []string{"compound.home.v0.1", "", " ", "compound.home.v0.1 ", "COMPOUND.home.v0.1", "compound.home.v0.2"}
 	kind := []string{"compound_home", "", " ", "compound_home ", "Compound_home"}
 	profiles := []string{"local", " test ", "", " \t", "new-profile"}
+	extras := []string{"", "created_at: x\n", "future_identity: x\n", "---\nschema_version: compound.home.v0.1\n", "Kind: compound_home\n"}
 	for i := range trials {
-		version, identity, profile := rng.IntN(len(schema)), rng.IntN(len(kind)), rng.IntN(len(profiles))
+		version, identity, profile, extra := rng.IntN(len(schema)), rng.IntN(len(kind)), rng.IntN(len(profiles)), rng.IntN(len(extras))
+		base := len(schema) + len(kind) + len(profiles)
 		switch {
 		case i < len(schema):
-			version, identity, profile = i, 0, 0
+			version, identity, profile, extra = i, 0, 0, 0
 		case i < len(schema)+len(kind):
-			version, identity, profile = 0, i-len(schema), 0
-		case i < len(schema)+len(kind)+len(profiles):
-			version, identity, profile = 0, 0, i-len(schema)-len(kind)
+			version, identity, profile, extra = 0, i-len(schema), 0, 0
+		case i < base:
+			version, identity, profile, extra = 0, 0, i-len(schema)-len(kind), 0
+		case i < base+len(extras):
+			version, identity, profile, extra = 0, 0, 0, i-base
 		}
 		missing := i == trials-1
-		body := fmt.Sprintf("schema_version: %q\nkind: %q\nhome_kind: %q\n", schema[version], kind[identity], profiles[profile])
+		body := fmt.Sprintf("schema_version: %q\nkind: %q\nhome_kind: %q\n%s", schema[version], kind[identity], profiles[profile], extras[extra])
 		if i == 6 {
 			body = "schema_version: compound.home.v0.1\nhome_kind: local\n"
 		}
@@ -92,7 +96,7 @@ func TestLaw_HomeManifest_IncompatibleIdentityRefusesMutationWithoutWrites(t *te
 		} else {
 			hmlawOK(t, os.WriteFile(path, []byte(body), 0o640))
 		}
-		want := !missing && (i == 6 || (version == 0 && identity <= 1 && strings.TrimSpace(profiles[profile]) != ""))
+		want := !missing && (i == 6 || (version == 0 && identity <= 1 && strings.TrimSpace(profiles[profile]) != "" && extra <= 1))
 		for range 2 {
 			err := RequireMutationCompatible(homePath)
 			if (err == nil) != want {

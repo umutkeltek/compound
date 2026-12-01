@@ -18,6 +18,7 @@ func TestLaw_ArtifactCustody_RetriesKeepOneExactObjectInEachClass(t *testing.T) 
 	hmlawOK(t, err)
 	inventories := [2]map[string][]byte{make(map[string][]byte), make(map[string][]byte)}
 	roots := []string{store.dir, store.privateDir}
+	getters := []func(string) ([]byte, error){store.Get, store.GetPrivate}
 	fixture := [][]byte{nil, []byte(" "), []byte("a"), []byte("A"), []byte("a/"), make([]byte, 8)}
 	for i := range fixture[5] {
 		fixture[5][i] = byte(rng.Uint32())
@@ -37,6 +38,13 @@ func TestLaw_ArtifactCustody_RetriesKeepOneExactObjectInEachClass(t *testing.T) 
 				put, get, mode = store.PutPrivate, store.GetPrivate, 0o600
 			}
 			leaf := filepath.Join(roots[class], digest)
+			for cls, absent := range getters {
+				if _, held := inventories[cls][digest]; !held {
+					if got, err := absent(wantRef); err == nil {
+						hmlawFail(t, i, "class=%d served %q for an object it never stored", cls, got)
+					}
+				}
+			}
 			for repeat := range 2 {
 				ref, err := put(body)
 				if err != nil || ref != wantRef {

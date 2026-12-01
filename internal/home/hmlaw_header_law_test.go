@@ -22,13 +22,19 @@ func TestLaw_ArchiveHeader_KeepsNumericMetadataWithoutAccountNames(t *testing.T)
 			Uid: uid, Gid: gid, Uname: "fixture-user", Gname: "fixture-group",
 			ModTime: stamp, AccessTime: stamp.Add(time.Second), ChangeTime: stamp.Add(2 * time.Second),
 		}
-		want := input
-		want.Uname, want.Gname = "", ""
-		for _, names := range [][2]string{{"", ""}, {"fixture-user", "fixture-group"}, {" A ", " a/ "}} {
-			input.Uname, input.Gname = names[0], names[1]
-			got, err := archiveFileInfoHeader(input.FileInfo(), "")
-			if err != nil || !reflect.DeepEqual(got, &want) {
-				hmlawFail(t, i, "names=%q header=%+v err=%v, want %+v", names, got, err, want)
+		for _, link := range []string{"", "target", "../t/ x/"} {
+			want := input
+			want.Uname, want.Gname = "", ""
+			if link != "" {
+				input.Typeflag, want.Typeflag = tar.TypeSymlink, tar.TypeSymlink
+				want.Size, want.Linkname = 0, link
+			}
+			for _, names := range [][2]string{{"", ""}, {"fixture-user", "fixture-group"}, {" A ", " a/ "}} {
+				input.Uname, input.Gname = names[0], names[1]
+				got, err := archiveFileInfoHeader(input.FileInfo(), link)
+				if err != nil || !reflect.DeepEqual(got, &want) {
+					hmlawFail(t, i, "link=%q names=%q header=%+v err=%v, want %+v", link, names, got, err, want)
+				}
 			}
 		}
 	}

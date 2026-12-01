@@ -49,8 +49,12 @@ func TestLaw_PackAge_OnlyMovedArchiveMembersCountInodeAge(t *testing.T) {
 				if effective.Before(cutoff) {
 					want = 1
 				}
+				exact := packCandidate{
+					rel: class.Root + "/" + name, abs: leaf, size: info.Size(), mode: info.Mode().Perm(),
+					mtime: info.ModTime(), dev: uint64(info.Sys().(*syscall.Stat_t).Dev), ino: uint64(info.Sys().(*syscall.Stat_t).Ino),
+				}
 				if loose != 1 || recent != 1-want || other != 0 || len(candidates) != want ||
-					(want == 1 && candidates[0].rel != class.Root+"/"+name) {
+					(want == 1 && candidates[0] != exact) {
 					hmlawFail(t, i, "class=%s cutoff offset from effective age=%v: loose=%d recent=%d other=%d candidates=%v, want %d candidate(s)", id, cutoff.Sub(effective), loose, recent, other, candidates, want)
 				}
 			}

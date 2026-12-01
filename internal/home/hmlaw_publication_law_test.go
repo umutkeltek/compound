@@ -89,7 +89,7 @@ func TestLaw_AtomicWrite_SyncsCompleteBodyBeforeAndDirectoryAfterPublication(t *
 }
 
 func TestLaw_RootedCAS_FinalizationRequiresBothExactGenerations(t *testing.T) {
-	rng, trials := hmlawTrials(t, 36)
+	rng, trials := hmlawTrials(t, 42)
 	dir := hmlawTemp(t)
 	oldSync := syncRootedCASDirectoryFile
 	syncRootedCASDirectoryFile = func(*os.File) error { return nil }
@@ -114,7 +114,7 @@ func TestLaw_RootedCAS_FinalizationRequiresBothExactGenerations(t *testing.T) {
 			hmlawOK(t, root.WriteFile(staged, after, 0o600))
 			prepared, err := root.Lstat(staged)
 			hmlawOK(t, err)
-			scenario := (i / 6) % 6
+			scenario := (i / 6) % 7
 			check := func(name string, want []byte, wantInfo os.FileInfo) {
 				t.Helper()
 				got, err := root.ReadFile(name)
@@ -135,13 +135,22 @@ func TestLaw_RootedCAS_FinalizationRequiresBothExactGenerations(t *testing.T) {
 				return info
 			}
 			switch scenario {
-			case 1:
-				current := replace(canonical, before)
+			case 1, 6:
+				stale := before
+				var current os.FileInfo
+				if scenario == 1 {
+					current = replace(canonical, before)
+				} else {
+					stale = []byte(fmt.Sprintf("rewritten-in-place-%d", rng.Uint32()))
+					hmlawOK(t, root.WriteFile(canonical, stale, 0o600))
+					current, err = root.Lstat(canonical)
+					hmlawOK(t, err)
+				}
 				pub, err := BeginRootedFileCAS(root, canonical, staged, before, identity, after, prepared)
 				if err == nil || pub.State() != RootedFileCASNotPublished {
-					hmlawFail(t, i, "begin accepted a stale preimage: state=%s err=%v", pub.State(), err)
+					hmlawFail(t, i, "begin accepted a stale preimage: scenario=%d state=%s err=%v", scenario, pub.State(), err)
 				}
-				check(canonical, before, current)
+				check(canonical, stale, current)
 				if hasBefore {
 					check(staged, nil, nil)
 				} else {
