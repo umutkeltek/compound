@@ -414,20 +414,36 @@ func TestLaw_ReceiptedAction_AbortOnlyBeforePublicationAndBlockerHoldsUntilSettl
 	}
 }
 
-func ralawPriorActions(c *lawCase, w *ralawWorld) int {
-	n := c.rng.IntN(3)
-	for i := 0; i < n; i++ {
+type ralawPrior struct {
+	in     ReceiptedActionInput
+	direct bool
+}
+
+func (w *ralawWorld) record(p ralawPrior) (ReceiptedActionResult, error) {
+	if p.direct {
+		return w.s.RecordReceiptedAction(w.work.ID, p.in, w.at)
+	}
+	return w.s.RecordReservedReceiptedAction(w.work.ID, p.in, w.at)
+}
+
+func ralawPriorActions(c *lawCase, w *ralawWorld) []ralawPrior {
+	var priors []ralawPrior
+	for i := range c.rng.IntN(3) {
 		in := ralawInput(w.work, fmt.Sprintf("act_ralaw_prior_%d_%s", i, c.hex(6)), fixedNow.Add(time.Minute))
 		in.Summary = "prior " + c.token(1, 24)
 		in.Changed = c.coin()
-		if err := w.s.ReserveReceiptedAction(w.work.ID, in, w.at, func() error { return nil }); err != nil {
-			c.fatalf("prior reserve %d: %v", i, err)
+		prior := ralawPrior{in: in, direct: c.coin()}
+		if !prior.direct {
+			if err := w.s.ReserveReceiptedAction(w.work.ID, in, w.at, func() error { return nil }); err != nil {
+				c.fatalf("prior reserve %d: %v", i, err)
+			}
 		}
-		if _, err := w.s.RecordReservedReceiptedAction(w.work.ID, in, w.at); err != nil {
-			c.fatalf("prior record %d: %v", i, err)
+		if _, err := w.record(prior); err != nil {
+			c.fatalf("prior record %d direct=%v: %v", i, prior.direct, err)
 		}
+		priors = append(priors, prior)
 	}
-	return n
+	return priors
 }
 
 func ralawWorkFields(t *testing.T, s *Store, workID string) map[string]json.RawMessage {
@@ -479,7 +495,8 @@ func TestLaw_ReceiptedAction_TransitionsChangeOnlyTheirNamedFields(t *testing.T)
 	c := lawStart(t)
 	for iteration := 0; iteration < c.iterations(pqlawSized(3, 1)); iteration++ {
 		world := ralawNewWorld(t)
-		prior := ralawPriorActions(c, world)
+		priors := ralawPriorActions(c, world)
+		prior := len(priors)
 		in := ralawInput(world.work, "act_ralaw_frame_"+c.hex(8), fixedNow.Add(time.Minute))
 		in.Summary = c.token(1, 40)
 		in.Changed = c.coin()
@@ -541,8 +558,18 @@ func TestLaw_ReceiptedAction_TransitionsChangeOnlyTheirNamedFields(t *testing.T)
 		if result.Work.State != "running" || string(endWork["state"]) != `"running"` {
 			c.fatalf("prior=%d record moved the work to %s", prior, result.Work.State)
 		}
-		abortIn := ralawInput(world.work, "act_ralaw_abort_"+c.hex(8), fixedNow.Add(time.Minute))
 		settled := lawTreeBytes(t, home)
+		if prior > 0 {
+			old := priors[c.rng.IntN(prior)]
+			replayed, err := world.record(old)
+			if err != nil || !replayed.Replayed || replayed.Work.PolicyDecisionID != result.Decision.ID {
+				c.fatalf("prior=%d replay of older action %s direct=%v: replayed=%v decision=%q err=%v", prior, old.in.Action.ID, old.direct, replayed.Replayed, replayed.Work.PolicyDecisionID, err)
+			}
+			if diff := lawNonAppendChanges(settled, lawTreeBytes(t, home), "\x00"); len(diff) != 0 {
+				c.fatalf("prior=%d replay of older action %s direct=%v changed %v", prior, old.in.Action.ID, old.direct, diff)
+			}
+		}
+		abortIn := ralawInput(world.work, "act_ralaw_abort_"+c.hex(8), fixedNow.Add(time.Minute))
 		if err := world.s.ReserveReceiptedAction(world.work.ID, abortIn, world.at, func() error { return nil }); err != nil {
 			c.fatalf("prior=%d second reserve: %v", prior, err)
 		}
