@@ -20,6 +20,11 @@ import (
 // replace it to prove the fallback without depending on the machine.
 var spoolMatchDeadline = func() <-chan time.Time { return time.After(LessonMatchBudget) }
 
+// spoolLessonBudget bounds all lesson work of one spooled call, counted from
+// the start of matching: the wait for the session-state lock gets only what
+// matching left of it. Tests replace it.
+var spoolLessonBudget = LessonMatchBudget
+
 // RunSpoolCommand is the zero-wait PreToolUse path for watch-only harnesses.
 // It reads stdin, matches the lesson index (one small file read), appends one
 // spool line, and answers through respond, which owns the native response
@@ -46,10 +51,11 @@ func RunSpoolCommand(harnessName, hookName string, stdin io.Reader, stdout, stde
 		if in.Err == nil && homeErr == nil {
 			indexPath := LessonIndexPath(homePath)
 			tool := NormalizeNativeTool(harnessName, in.ToolName)
+			lessonBudgetEnd := time.Now().Add(spoolLessonBudget)
 			ranked, state, running := matchLessonsFileWithin(indexPath, tool, in.ToolInput, spoolMatchDeadline(), -1)
 			matches := capLessonMatches(ranked)
 			if writeErr == nil {
-				matches, suppressedIDs = ServeLessonsOncePerSession(homePath, in.SessionID, ranked, now, os.Getenv)
+				matches, suppressedIDs = ServeLessonsOncePerSession(homePath, LessonSessionContext{SessionID: in.SessionID, AgentID: in.AgentID}, ranked, now, os.Getenv, lessonBudgetEnd)
 			}
 			for _, match := range matches {
 				lessonIDs = append(lessonIDs, match.ID)

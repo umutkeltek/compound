@@ -78,6 +78,9 @@ type SpoolLine struct {
 type SpoolInput struct {
 	Fields    map[string]json.RawMessage
 	SessionID string
+	// AgentID names a subagent context inside the session; empty for the
+	// main context.
+	AgentID   string
 	ToolName  string
 	ToolInput json.RawMessage
 	Err       error
@@ -93,6 +96,7 @@ func DecodeSpoolInput(data []byte) SpoolInput {
 		return in
 	}
 	in.SessionID = rawJSONString(in.Fields["session_id"])
+	in.AgentID = rawJSONString(in.Fields["agent_id"])
 	in.ToolName = rawJSONString(in.Fields["tool_name"])
 	in.ToolInput = in.Fields["tool_input"]
 	return in

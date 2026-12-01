@@ -201,6 +201,7 @@ func LiveIngressSourcesForHome(
 		}
 		return append(active, source), []string{ref}, nil
 	case "session-start":
+		ForgetLessonSession(homePath, in.SessionID, in.Source)
 		active, err := store.Active(in.SessionID)
 		if err != nil {
 			return nil, nil, fmt.Errorf("load session-start source lineage: %w", err)

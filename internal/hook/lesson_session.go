@@ -54,21 +54,42 @@ func lessonServedText(match LessonMatch) string {
 	return hashStr(LessonContext([]LessonMatch{match}))
 }
 
-func ServeLessonsOncePerSession(homePath, sessionID string, matches []LessonMatch, now time.Time, getenv func(string) string) ([]LessonMatch, []string) {
+// LessonSessionContext names one context whose lessons are tracked apart: the
+// main context of a session, or one subagent of it (AgentID set).
+type LessonSessionContext struct {
+	SessionID string
+	AgentID   string
+}
+
+// lessonSessionKey is the on-disk name of a context's state: the hashed
+// session id, plus "." and the hashed agent id for a subagent. Raw ids never
+// reach the disk, and every file of a session starts with its hash and ".".
+func lessonSessionKey(ctx LessonSessionContext) string {
+	key := hashStr(strings.TrimSpace(ctx.SessionID))
+	if agent := strings.TrimSpace(ctx.AgentID); agent != "" {
+		key += "." + hashStr(agent)
+	}
+	return key
+}
+
+// ServeLessonsOncePerSession serves each matched lesson once per context.
+// lockBy is the end of the call's own time budget: the wait for the state
+// lock never runs past it (zero time means only lessonSessionLockWait bounds
+// the wait).
+func ServeLessonsOncePerSession(homePath string, ctx LessonSessionContext, matches []LessonMatch, now time.Time, getenv func(string) string, lockBy time.Time) ([]LessonMatch, []string) {
 	if len(matches) == 0 {
 		return nil, nil
 	}
 	everyCall := capLessonMatches(matches)
-	sessionID = strings.TrimSpace(sessionID)
-	if strings.TrimSpace(homePath) == "" || sessionID == "" || lessonEveryCall(getenv) {
+	if strings.TrimSpace(homePath) == "" || strings.TrimSpace(ctx.SessionID) == "" || lessonEveryCall(getenv) {
 		return everyCall, nil
 	}
 	dir := filepath.Join(homePath, filepath.FromSlash(lessonSessionDir))
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return everyCall, nil
 	}
-	key := hashStr(sessionID)
-	unlock, err := lockLessonSession(filepath.Join(dir, key+".lock"))
+	key := lessonSessionKey(ctx)
+	unlock, err := lockLessonSession(filepath.Join(dir, key+".lock"), lockBy)
 	if err != nil {
 		return everyCall, nil
 	}
@@ -84,6 +105,48 @@ func ServeLessonsOncePerSession(homePath, sessionID string, matches []LessonMatc
 		return everyCall, nil
 	}
 	return served, suppressed
+}
+
+// LessonSessionEnded is the trigger ForgetLessonSession takes at session end.
+const LessonSessionEnded = "session-end"
+
+// ForgetLessonSession drops what a session's lesson state remembers, so its
+// lessons are served again. trigger is a session-start source or
+// LessonSessionEnded. After a compaction (a source that contains "compact")
+// only the main context's state goes: the lesson text left that context,
+// while each subagent keeps its own. At session end every state and lock file
+// of the session goes. Any other trigger does nothing. Fail-soft: errors are
+// ignored and never change what a hook returns.
+func ForgetLessonSession(homePath, sessionID, trigger string) {
+	trigger = strings.ToLower(strings.TrimSpace(trigger))
+	ended := trigger == LessonSessionEnded
+	if strings.TrimSpace(homePath) == "" || strings.TrimSpace(sessionID) == "" || (!ended && !strings.Contains(trigger, "compact")) {
+		return
+	}
+	dir := filepath.Join(homePath, filepath.FromSlash(lessonSessionDir))
+	key := lessonSessionKey(LessonSessionContext{SessionID: sessionID})
+	if !ended {
+		lockPath := filepath.Join(dir, key+".lock")
+		if _, err := os.Stat(lockPath); err != nil {
+			return
+		}
+		unlock, err := lockLessonSession(lockPath, time.Time{})
+		if err != nil {
+			return
+		}
+		defer unlock()
+		_ = os.Remove(filepath.Join(dir, key+".json"))
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), key+".") {
+			_ = os.Remove(filepath.Join(dir, entry.Name()))
+		}
+	}
 }
 
 func decideSessionLessons(prior lessonSessionState, matches []LessonMatch, now time.Time) ([]LessonMatch, []string, lessonSessionState) {
@@ -110,12 +173,15 @@ func decideSessionLessons(prior lessonSessionState, matches []LessonMatch, now t
 	return served, suppressed, next
 }
 
-func lockLessonSession(path string) (func(), error) {
+func lockLessonSession(path string, lockBy time.Time) (func(), error) {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
 	deadline := time.Now().Add(lessonSessionLockWait)
+	if !lockBy.IsZero() && lockBy.Before(deadline) {
+		deadline = lockBy
+	}
 	for {
 		if lockSpoolFile(file, false) == nil {
 			return func() {

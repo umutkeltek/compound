@@ -2197,6 +2197,7 @@ func sessionEnd(name string, fx Fixture, deps Deps, now time.Time) (Result, erro
 	}
 	if name == "SessionEnd" {
 		_ = recordSessionNoteOpens(deps.HomePath, fx, now)
+		ForgetLessonSession(deps.HomePath, fx.SessionID, LessonSessionEnded)
 	}
 	if name == "Stop" && (fx.StopHookActive || fx.StopTriageHandled) {
 		parts := []string{name, fx.SessionID, fx.TurnID, fx.WorkID, fx.Cwd, fx.Summary, fx.Outcome, fx.MoveType}
