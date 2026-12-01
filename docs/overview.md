@@ -196,8 +196,7 @@ Unsupported: Postgres-backed storage, shared homes, server or multi-tenant use, 
 dashboard, and arbitrary private embedding endpoints. The full contract, including the gaps that
 are still open, is in [docs/security/supported-scope.md](security/supported-scope.md). See also the
 [support policy](../SUPPORT.md), [security policy](../SECURITY.md),
-[recovery procedure](operations/recovery.md),
-[second-opinion snapshots](operations/second-opinion-snapshot.md) and the
+[recovery procedure](operations/recovery.md) and the
 [changelog](../CHANGELOG.md).
 
 ## Release and CI

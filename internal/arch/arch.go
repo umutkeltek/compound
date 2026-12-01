@@ -959,7 +959,7 @@ func checkStatusHotPath(repoRoot string) []Finding {
 	}
 	narration, mandated := statusNarrationLineCount(b)
 	if narration > MaxStatusHotPathNarrationLines {
-		return []Finding{{"status-hot-path", Fail, "docs/architecture/status.md carries " + itoa(narration) + " narration lines (excluding " + itoa(mandated) + " mandated package-table rows); keep narration at or below " + itoa(MaxStatusHotPathNarrationLines) + " lines — subtract prose or move proof journal entries to docs/architecture/archive/, and never raise the budget to fit"}}
+		return []Finding{{"status-hot-path", Fail, "docs/architecture/status.md carries " + itoa(narration) + " narration lines (excluding " + itoa(mandated) + " mandated package-table rows); keep narration at or below " + itoa(MaxStatusHotPathNarrationLines) + " lines — subtract prose or move proof journal entries to WorkEnvelope receipts or the worklog, and never raise the budget to fit"}}
 	}
 	var journalLines []string
 	for i, line := range strings.Split(string(b), "\n") {
@@ -968,7 +968,7 @@ func checkStatusHotPath(repoRoot string) []Finding {
 		}
 	}
 	if len(journalLines) > 0 {
-		return []Finding{{"status-hot-path", Fail, "docs/architecture/status.md contains proof-journal shaped entries (" + strings.Join(journalLines, ", ") + "); keep status as current owner/surface map and move dated proof logs to docs/architecture/archive/"}}
+		return []Finding{{"status-hot-path", Fail, "docs/architecture/status.md contains proof-journal shaped entries (" + strings.Join(journalLines, ", ") + "); keep status as current owner/surface map and move dated proof logs to WorkEnvelope receipts or the worklog"}}
 	}
 	return []Finding{{"status-hot-path", Info, "docs/architecture/status.md narration is " + itoa(narration) + "/" + itoa(MaxStatusHotPathNarrationLines) + " lines (" + itoa(mandated) + " mandated package-table rows excluded) with no proof-journal entries"}}
 }

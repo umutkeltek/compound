@@ -544,7 +544,7 @@ views. It records `view_ref`, `source_refs[]`, `output_hash`, `source_hashes[]`,
 to. It may create `ProjectionFreshness`, evidence, or a parked/no_promote candidate.
 It cannot promote truth by itself.
 
-Capability graph imports add a source-authority handoff after successful topology or skill-manifest import: `compound capability import-topology` and `compound capability import-skills` write `registries/capability-source-authority.jsonl`, mark `compound://registries/capability-graph` authoritative, mark the imported source view `evidence_only_input`, and retire `source_view_authority:<source_path>`. The source file remains rollback/evidence input; the graph is the consumer authority.
+Capability graph imports add a source-authority handoff after successful topology or skill-manifest import: `compound capability import-topology` and `compound capability import-skills` write `registries/capability-source-authority.jsonl`, mark `compound://registries/capability-graph` authoritative, mark the imported source view `evidence_only_input`, and retire `source_view_authority:<source_path>`. The source file remains rollback/evidence input; the graph is the consumer authority. The generated OS tool-resolver view (source class `os-tool-resolver-json`) went through this handoff: it is `retired_as_authority`, `compound://registries/capability-graph` serves in its place, and the view stays an `evidence_only_input` for rollback, never serving authority.
 
 ### Capability-usage projection
 
