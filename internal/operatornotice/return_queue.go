@@ -79,7 +79,7 @@ type ReturnQueueEntry struct {
 	AckedAt         string         `json:"acked_at,omitempty"`
 	AckedBy         string         `json:"acked_by,omitempty"`
 	AckReason       string         `json:"ack_reason,omitempty"`
-	AbsentSince     string         `json:"absent_since,omitempty"`
+	LastAbsentAt    string         `json:"last_absent_at,omitempty"`
 	Hold            *WorkHold      `json:"work_hold,omitempty"`
 	Phone           *PhoneQuestion `json:"phone,omitempty"`
 }
@@ -160,6 +160,7 @@ func governedAwayHold(homePath, workID, through string, now time.Time) *WorkHold
 // keeps its existing row and acknowledgement.
 func queueAsksForReturn(homePath string, asks []attention.Group, through string, now time.Time) (int, error) {
 	stamp := now.UTC().Format(time.RFC3339)
+	observation := now.UTC().Format(time.RFC3339Nano)
 	queued := 0
 	err := withReturnQueueLock(homePath, func() error {
 		entries, err := readReturnQueue(homePath)
@@ -180,7 +181,10 @@ func queueAsksForReturn(homePath string, asks []attention.Group, through string,
 			present[id] = true
 			if i, ok := index[id]; ok {
 				entry := &entries[i]
-				if entry.Status == ReturnQueueAcked && queueObservationAfter(now, entry.AbsentSince) {
+				if !entry.acceptsObservation(now) {
+					continue
+				}
+				if entry.Status == ReturnQueueAcked && entry.LastAbsentAt != "" {
 					reopenReturnQueueEntry(entry)
 					entry.HoldID = HoldIDFor(g)
 					entry.Summary = askSummary(g)
@@ -188,14 +192,14 @@ func queueAsksForReturn(homePath string, asks []attention.Group, through string,
 					entry.Hold = holdFn(homePath, workID, through, now)
 					queued++
 				}
-				entry.LastSeen = stamp
+				entry.LastSeen = observation
 				entry.PresenceThrough = through
 				continue
 			}
 			entry := ReturnQueueEntry{
 				ID:              id,
 				At:              stamp,
-				LastSeen:        stamp,
+				LastSeen:        observation,
 				Kind:            g.Kind,
 				WorkID:          workID,
 				HoldID:          HoldIDFor(g),
@@ -212,9 +216,8 @@ func queueAsksForReturn(homePath string, asks []attention.Group, through string,
 		for i := range entries {
 			entry := &entries[i]
 			if entry.Status == ReturnQueueAcked && entry.Phone == nil && !present[entry.ID] &&
-				entry.AbsentSince == "" && queueObservationAfter(now, entry.AckedAt) &&
-				(entry.LastSeen == "" || queueObservationAfter(now, entry.LastSeen)) {
-				entry.AbsentSince = now.UTC().Format(time.RFC3339Nano)
+				entry.AckedAt != "" && entry.acceptsObservation(now) {
+				entry.LastAbsentAt = observation
 			}
 		}
 		return writeReturnQueue(homePath, entries)
@@ -222,9 +225,16 @@ func queueAsksForReturn(homePath string, asks []attention.Group, through string,
 	return queued, err
 }
 
-func queueObservationAfter(now time.Time, stamp string) bool {
-	at, err := time.Parse(time.RFC3339Nano, stamp)
-	return err == nil && now.After(at)
+func (e ReturnQueueEntry) acceptsObservation(now time.Time) bool {
+	for _, stamp := range []string{e.LastSeen, e.AckedAt, e.LastAbsentAt} {
+		if stamp == "" {
+			continue
+		}
+		if at, err := time.Parse(time.RFC3339Nano, stamp); err != nil || !now.After(at) {
+			return false
+		}
+	}
+	return true
 }
 
 func askSummary(g attention.Group) string {
@@ -457,7 +467,7 @@ func ackReturnQueue(homePath, id, by, reason string, now time.Time) (ReturnQueue
 		entry.AckedAt = now.UTC().Format(time.RFC3339Nano)
 		entry.AckedBy = by
 		entry.AckReason = reason
-		entry.AbsentSince = ""
+		entry.LastAbsentAt = ""
 		return true
 	})
 }
@@ -467,7 +477,7 @@ func reopenReturnQueueEntry(entry *ReturnQueueEntry) bool {
 		return false
 	}
 	entry.Status = ReturnQueueQueued
-	entry.AbsentSince = ""
+	entry.LastAbsentAt = ""
 	return true
 }
 

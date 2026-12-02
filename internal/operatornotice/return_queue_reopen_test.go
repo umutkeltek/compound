@@ -57,3 +57,46 @@ func TestAwayFlushReopensAnAcknowledgedAskAfterItReturns(t *testing.T) {
 		t.Fatalf("returning ask must reopen the same row once: %+v", entries)
 	}
 }
+
+func TestAwayFlushDoesNotReopenFromOutOfOrderObservations(t *testing.T) {
+	type observation struct {
+		after   time.Duration
+		present bool
+	}
+	for _, tc := range []struct {
+		name         string
+		observations []observation
+	}{
+		{name: "late absence in same second", observations: []observation{
+			{after: 3*time.Second + 900*time.Millisecond, present: true},
+			{after: 3*time.Second + 500*time.Millisecond, present: false},
+			{after: 4 * time.Second, present: true},
+		}},
+		{name: "late presence between two absences", observations: []observation{
+			{after: 2 * time.Second, present: false},
+			{after: 4 * time.Second, present: false},
+			{after: 3 * time.Second, present: true},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			homePath := seedHeldHome(t, "work_recurring_ask")
+			installPresence(t, homePath, awayFrom, awayWindowEnd)
+			frontier := reportWith(needsYouGroup("example-review", "work_recurring_ask", true))
+			captureCards(t, homePath, frontier, fixedNow)
+			entry := readQueue(t, homePath)[0]
+			if code, _, stderr := runRQ(t, homePath, fixedNow.Add(time.Second), "ack", entry.ID, "--by", "lane:test"); code != 0 {
+				t.Fatalf("ack exit %d: %s", code, stderr)
+			}
+			for _, obs := range tc.observations {
+				report := reportWith()
+				if obs.present {
+					report = frontier
+				}
+				captureCards(t, homePath, report, fixedNow.Add(obs.after))
+			}
+			if current := readQueue(t, homePath)[0]; current.Status != ReturnQueueAcked {
+				t.Fatalf("stale observation reopened the row: %+v", current)
+			}
+		})
+	}
+}
