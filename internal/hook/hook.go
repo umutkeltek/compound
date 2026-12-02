@@ -635,6 +635,7 @@ func sessionStart(name string, fx Fixture, deps Deps, now time.Time) (Result, er
 		ev.SideEffects = append(ev.SideEffects, injection.ContextRequestRef, injection.ContractRef, injection.ContextPackRef, injection.Ref)
 		ev.OutputRef = injection.Ref
 	}
+	output, summaryInOutput := fullSessionStartOutput(fx, deps, now, built.Pack.SummaryMD)
 	return Result{
 		Event:     ev,
 		Produced:  []envelope.Envelope{&req, &built.Contract, &built.Pack},
@@ -645,7 +646,8 @@ func sessionStart(name string, fx Fixture, deps Deps, now time.Time) (Result, er
 		// already runs. It is a cached observation, served as a visible notice when
 		// missing or stale, never as silence. The operator model, when one exists,
 		// follows it on the same seam.
-		ContextOutput: fullSessionStartOutput(fx, deps, now, built.Pack.SummaryMD),
+		ContextOutput:    output,
+		SummaryInContext: summaryInOutput,
 		Context: &ContextObservation{
 			Input:            built.Input,
 			Pack:             built.Pack,

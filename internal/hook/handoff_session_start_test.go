@@ -362,7 +362,7 @@ func TestFullPackSessionStartCarriesTheHandoffPartsExceptWhenEnforced(t *testing
 	if replay.ContextOutput != "" || strings.Contains(servedSessionStart(replay), "handoff") {
 		t.Fatalf("fixture replay must stay as today:\n%s", servedSessionStart(replay))
 	}
-	if got := fullSessionStartOutput(Fixture{Harness: "opencode", Cwd: repo, Live: true}, deps, fixedNow, strings.Repeat("s", SessionStartMaxBytes-50)); got != "" {
+	if got, _ := fullSessionStartOutput(Fixture{Harness: "opencode", Cwd: repo, Live: true}, deps, fixedNow, strings.Repeat("s", SessionStartMaxBytes-50)); got != "" {
 		t.Fatalf("with no room left after the pack summary the full start adds nothing, got %q", got)
 	}
 }

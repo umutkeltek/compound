@@ -143,9 +143,12 @@ func composeSessionStart(fx Fixture, deps Deps, now time.Time) string {
 	if !fx.Live || strings.TrimSpace(deps.HomePath) == "" {
 		return capSessionStart(joinSessionStartParts(onDemandPackPointer(fx)+"\n"+processPointer(fx), laws))
 	}
-	program := sessionStartProgram()
+	program, callBy := sessionStartCall()
 	doors := tooltopology.LoadSessionDoorMap(deps.HomePath, now, tooltopology.DefaultDoorMapTTL)
 	head := sessionPointer(fx, program, doors.Full() != "")
+	if callBy != "" && !fx.Enforced {
+		head += "\n" + callBy
+	}
 	if capgraph.Exists(deps.HomePath) {
 		head += "\n" + processPointerFor(fx, program)
 	}
@@ -163,14 +166,22 @@ func composeSessionStart(fx Fixture, deps Deps, now time.Time) string {
 	return appendHandoffParts(text, SessionStartMaxBytes, sessionStartHandoff(deps.HomePath, fx.Cwd, program), keepForNextTimeParts(fx, deps.HomePath, program)...)
 }
 
-func fullSessionStartOutput(fx Fixture, deps Deps, now time.Time, summary string) string {
+// fullSessionStartOutput is the start text of the full shape (OpenCode,
+// oh-my-pi). The pack summary leads it; when the bare name `compound` does not
+// reach this program, the sentence that says how to call it goes before the
+// summary, and the second result says the summary is already in the text.
+func fullSessionStartOutput(fx Fixture, deps Deps, now time.Time, summary string) (string, bool) {
 	text := sessionStartDoorMap(fx, deps, now)
 	if !fx.Live || fx.Enforced || strings.TrimSpace(deps.HomePath) == "" {
-		return text
+		return text, false
 	}
-	program := sessionStartProgram()
-	limit := SessionStartMaxBytes - partBytes(len(strings.TrimSpace(summary)))
-	return appendHandoffParts(text, limit, sessionStartHandoff(deps.HomePath, fx.Cwd, program), keepForNextTimeParts(fx, deps.HomePath, program)...)
+	program, callBy := sessionStartCall()
+	limit := SessionStartMaxBytes - partBytes(len(strings.TrimSpace(summary))) - partBytes(len(callBy))
+	text = appendHandoffParts(text, limit, sessionStartHandoff(deps.HomePath, fx.Cwd, program), keepForNextTimeParts(fx, deps.HomePath, program)...)
+	if callBy == "" {
+		return text, false
+	}
+	return joinSessionStartParts(callBy, summary, text), true
 }
 
 func appendHandoffParts(text string, limit int, handoff string, keeps ...string) string {
@@ -287,12 +298,41 @@ func memoryTreeAtStart(homePath string, budget time.Duration, program string) st
 var runningProgram = os.Executable
 
 func sessionStartProgram() string {
-	if _, err := exec.LookPath("compound"); err == nil {
-		return "compound"
-	}
+	program, _ := sessionStartCall()
+	return program
+}
+
+// sessionStartCall is how the start text names this program, and, when the
+// bare name `compound` does not reach it in a shell here, the one sentence
+// that says how to call it. A one-line installer puts the program in a folder
+// that is often not on the search path, and a desktop app never adds it; the
+// hooks still run (they name the full path), but every command an agent learns
+// later, from `compound ask` or from another command's output, names the bare
+// word. When the bare name reaches this program the sentence is empty and the
+// text is unchanged.
+func sessionStartCall() (string, string) {
 	exe, err := runningProgram()
 	if err != nil || filepath.Base(exe) != "compound" || strings.ContainsRune(exe, '`') || strings.IndexFunc(exe, unicode.IsControl) >= 0 {
-		return "compound"
+		return "compound", ""
 	}
-	return pointerShellWord(exe)
+	full := pointerShellWord(exe)
+	onPath, err := exec.LookPath("compound")
+	if err != nil {
+		return full, "Run Compound by its full path, `" + full + "`; the bare name `compound` is not on the search path here."
+	}
+	if sameProgramFile(onPath, exe) {
+		return "compound", ""
+	}
+	return full, "Run Compound by its full path, `" + full + "`; the bare name `compound` runs another copy here."
+}
+
+// sameProgramFile says whether two paths name one program file. When either
+// cannot be read it answers yes, which keeps the bare name as before.
+func sameProgramFile(a, b string) bool {
+	ai, errA := os.Stat(a)
+	bi, errB := os.Stat(b)
+	if errA != nil || errB != nil {
+		return true
+	}
+	return os.SameFile(ai, bi)
 }
