@@ -89,7 +89,7 @@ it2_set_badge() {
   unset _text _enc
 }
 
-it2_apply_lane() {
+it2_apply_lane() (
   [ "${TERM_PROGRAM:-}" = "iTerm.app" ] || return 0
   _lane="$1"
   _project="${2:-${PWD##*/}}"
@@ -116,7 +116,7 @@ it2_apply_lane() {
   unset _badge _lane _project _canonical LANE_ID LANE_LABEL LANE_ICON LANE_FAMILY LANE_MODEL \
                 LANE_ANSI_HEX LANE_TAB_R LANE_TAB_G LANE_TAB_B \
                 LANE_PROFILE_DIR_VAR LANE_TAP_BIND LANE_PROFILE_DEFAULT LANE_TITLE_SUFFIX
-}
+)
 
 it2_clear() {
   [ "${TERM_PROGRAM:-}" = "iTerm.app" ] || return 0

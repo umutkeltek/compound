@@ -93,6 +93,7 @@ _lane_tap_bind_is_valid() {
 #
 # `claude-zai`, `claude-minimax`, etc. are wrappers around this.
 _launch_claude_lane() {
+  local _lane profile_dir
   _lane="$1"; shift
   eval "$(lane_emit_sh "$_lane")"
   it2_apply_lane "$_lane" "${PWD##*/}"
@@ -124,7 +125,6 @@ _launch_claude_lane() {
     echo "claude binary not found in PATH" >&2
     return 127
   fi
-  unset _lane profile_dir
 }
 
 # codex-family launcher: keeps Codex's full TUI but applies the lane's color
@@ -140,6 +140,7 @@ _launch_claude_lane() {
 # launcher proceeds without isolation (worst case: weaker, but the lane
 # still runs).
 _launch_codex_lane() {
+  local _lane _codex_home
   _lane="$1"; shift
   eval "$(lane_emit_sh "$_lane")"
   it2_apply_lane "$_lane" "${PWD##*/}"
@@ -160,7 +161,6 @@ _launch_codex_lane() {
     echo "codex binary not found in PATH" >&2
     return 127
   fi
-  unset _lane
 }
 
 # Auto-generate per-lane functions. `claude-zai`, `claude-minimax`, etc.

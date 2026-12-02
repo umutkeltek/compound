@@ -345,6 +345,32 @@ for shell in bash zsh; do
   ' || exit 1
 done
 
+mkdir -p "$TMPDIR/launch-home/.local/bin"
+cat > "$TMPDIR/launch-home/.local/bin/claude" <<'PROBE'
+#!/bin/sh
+printf '%s\n' "${LANE_ID:-missing}" "${CLAUDE_CONFIG_DIR:-missing}" > "$LANE_PROBE"
+exit 37
+PROBE
+chmod +x "$TMPDIR/launch-home/.local/bin/claude"
+cp "$TMPDIR/launch-home/.local/bin/claude" "$FAKE_BIN/codex"
+for shell in bash zsh; do
+  for terminal in plain iTerm.app; do
+    LANE_LAUNCHER_FILE="$LIB_DIR/lane-launcher.sh" TERM_PROGRAM="$terminal" HOME="$TMPDIR/launch-home" \
+      LANE_PROBE="$TMPDIR/launch-result" PATH="$FAKE_BIN:$PATH" "$shell" -c '
+        . "$LANE_LAUNCHER_FILE" || exit 1
+        profile_var=$(lane_field zai profile_dir_var)
+        export "$profile_var=$HOME/isolated profile"
+        if claude-zai fixture >/dev/null; then rc=0; else rc=$?; fi
+        [ "$rc" = 37 ] || { echo "$TERM_PROGRAM Claude returned $rc, expected 37"; exit 1; }
+        [ "$(sed -n 1p "$LANE_PROBE")" = zai ] || exit 1
+        [ "$(sed -n 2p "$LANE_PROBE")" = "$HOME/isolated profile" ] || exit 1
+        if codex-native fixture >/dev/null; then rc=0; else rc=$?; fi
+        [ "$rc" = 37 ] || { echo "$TERM_PROGRAM Codex returned $rc, expected 37"; exit 1; }
+        [ "$(sed -n 1p "$LANE_PROBE")" = codex-native ] || exit 1
+      ' || exit 1
+  done
+done
+
 echo "==> lane-launcher.sh: profile expansion and tap bind validation (bash)"
 LANE_LAUNCHER_FILE="$LIB_DIR/lane-launcher.sh" \
   bash -c '
