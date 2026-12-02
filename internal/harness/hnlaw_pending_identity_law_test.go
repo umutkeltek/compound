@@ -124,7 +124,7 @@ func TestLaw_PermissionPending_CorruptRecordRefusedBeforeAnyMutation(t *testing.
 		}
 		before := hnlawStoredFiles(t, homePath, parent)
 		ledger := &hnlawLedger{state: map[string]string{}, finalized: map[string]PermissionApplyOutcome{}}
-		if _, err := ApplyPermissions(homePath, render, action, decision, allowPermissionApply, ledger.reserve(""), ledger.abort(""), ledger.finalize("")); err == nil {
+		if _, err := ApplyPermissions(homePath, render, action, decision, allowPermissionApply, ledger.reserve(""), ledger.abort(""), ledger.finalize(""), ledger.checkReservation); err == nil {
 			c.fatalf("iter %d: apply over a corrupt pending record (%v) succeeded", iter, applied)
 		}
 		if diff := hnlawTreeDiff(before, hnlawStoredFiles(t, homePath, parent)); len(diff) > 0 {

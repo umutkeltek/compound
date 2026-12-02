@@ -116,13 +116,6 @@ func TestLaw_PermissionApply_CrashCutRecoversToBeforeOrIntended(t *testing.T) {
 	var fault string
 	clock := time.Date(2026, 7, 15, 12, 0, 0, 0, time.UTC)
 	hnlawInstallPermissionFaults(t, &fault, &clock)
-	var ledger *hnlawLedger
-	previousReserved := permissionApplyNoOpWasReserved
-	permissionApplyNoOpWasReserved = func(_ string, outcome PermissionApplyOutcome) (bool, error) {
-		state := ledger.state[hnlawOutcomeKey(outcome)]
-		return state == "reserved" || state == "finalized", nil
-	}
-	t.Cleanup(func() { permissionApplyNoOpWasReserved = previousReserved })
 	extended := os.Getenv("COMPOUND_LAW_N") != ""
 	for iter := 0; iter < c.iterations(len(faults)); iter++ {
 		cut := faults[iter%len(faults)]
@@ -141,13 +134,13 @@ func TestLaw_PermissionApply_CrashCutRecoversToBeforeOrIntended(t *testing.T) {
 		}
 		before := append([]byte(nil), first.Preimage...)
 		intended := append([]byte(nil), first.Content...)
-		ledger = &hnlawLedger{state: map[string]string{}, finalized: map[string]PermissionApplyOutcome{}}
+		ledger := &hnlawLedger{state: map[string]string{}, finalized: map[string]PermissionApplyOutcome{}}
 		var history []string
 		attempt := func(step string) error {
 			approved, action, decision := governedPermissionApproval(t, homePath, "claude_code")
 			armed := fault
 			err := hnlawApplyUntilKilled(func() error {
-				_, err := ApplyPermissions(homePath, approved, action, decision, allowPermissionApply, ledger.reserve(armed), ledger.abort(armed), ledger.finalize(armed))
+				_, err := ApplyPermissions(homePath, approved, action, decision, allowPermissionApply, ledger.reserve(armed), ledger.abort(armed), ledger.finalize(armed), ledger.checkReservation)
 				return err
 			})
 			history = append(history, fmt.Sprintf("%s fault=%s err=%v", step, armed, err))

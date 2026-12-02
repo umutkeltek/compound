@@ -164,7 +164,7 @@ func TestLaw_PermissionApply_RefusalChangesNoStoredByte(t *testing.T) {
 		case "finalize":
 			finalize = nil
 		}
-		_, err := ApplyPermissions(homePath, call.approved, call.action, call.decision, authorize, reserve, abort, finalize)
+		_, err := ApplyPermissions(homePath, call.approved, call.action, call.decision, authorize, reserve, abort, finalize, unreservedPermissionApply)
 		if err == nil {
 			c.fatalf("iter %d: apply with %v succeeded, want a refusal", iter, applied)
 		}

@@ -138,12 +138,15 @@ func TestPermissionApplyRecoversLegacyNullFilesChanged(t *testing.T) {
 	abort := func(outcome PermissionApplyOutcome) error {
 		return store.AbortReceiptedActionReservation(w.ID, outcome.Action.ID)
 	}
+	checkReservation := func(outcome PermissionApplyOutcome) (bool, error) {
+		return store.CheckReceiptedActionReservationOrCompletion(w.ID, inputFor(outcome), mustPermissionAuthorizedAt(t, outcome))
+	}
 	injected := errors.New("interrupt no-op finalization")
 	var attempted PermissionApplyOutcome
 	_, err = ApplyPermissions(homePath, render, action, decision, allowPermissionApply, reserve, abort, func(outcome PermissionApplyOutcome) error {
 		attempted = outcome
 		return injected
-	})
+	}, checkReservation)
 	if !errors.Is(err, injected) || attempted.Changed {
 		t.Fatalf("no-op apply: changed=%v, err=%v", attempted.Changed, err)
 	}
@@ -174,6 +177,7 @@ func TestPermissionApplyRecoversLegacyNullFilesChanged(t *testing.T) {
 				completed = true
 				return nil
 			},
+			checkReservation,
 		)
 		if err != nil || !completed {
 			t.Fatalf("legacy no-op completion (%s): completed=%v, err=%v", phase, completed, err)
@@ -200,7 +204,7 @@ func TestPermissionApplyRecoversLegacyNullFilesChanged(t *testing.T) {
 	}, func(PermissionApplyOutcome) error {
 		t.Fatal("unreserved outcome reached the finalizer")
 		return nil
-	})
+	}, checkReservation)
 	if err != nil || recovered {
 		t.Fatalf("unreserved outcome recovery: recovered=%v, err=%v", recovered, err)
 	}

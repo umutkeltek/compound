@@ -306,7 +306,7 @@ func TestHarnessGenerateApplyFailureRecordsFailedReceiptWithoutFalseSuccess(t *t
 	installHarnessPermissionGrant(t, homePath, targetPath)
 	before, _ := os.ReadFile(targetPath)
 	previous := applyHarnessPermissions
-	applyHarnessPermissions = func(string, harness.PermissionRender, envelope.ActionIntent, envelope.PolicyDecision, harness.PermissionApplyAuthorization, harness.PermissionApplyReserve, harness.PermissionApplyAbort, harness.PermissionApplyFinalize) (harness.PermissionRender, error) {
+	applyHarnessPermissions = func(string, harness.PermissionRender, envelope.ActionIntent, envelope.PolicyDecision, harness.PermissionApplyAuthorization, harness.PermissionApplyReserve, harness.PermissionApplyAbort, harness.PermissionApplyFinalize, harness.PermissionApplyReservationCheck) (harness.PermissionRender, error) {
 		return harness.PermissionRender{}, errors.New("injected permission apply failure")
 	}
 	t.Cleanup(func() { applyHarnessPermissions = previous })
@@ -350,12 +350,12 @@ func TestHarnessGenerateApplyAuthorityChangeAfterApprovalIsReceiptedAsFailure(t 
 	installHarnessPermissionGrant(t, homePath, targetPath)
 	before, _ := os.ReadFile(targetPath)
 	previous := applyHarnessPermissions
-	applyHarnessPermissions = func(home string, approved harness.PermissionRender, action envelope.ActionIntent, decision envelope.PolicyDecision, authorize harness.PermissionApplyAuthorization, reserve harness.PermissionApplyReserve, abort harness.PermissionApplyAbort, finalize harness.PermissionApplyFinalize) (harness.PermissionRender, error) {
+	applyHarnessPermissions = func(home string, approved harness.PermissionRender, action envelope.ActionIntent, decision envelope.PolicyDecision, authorize harness.PermissionApplyAuthorization, reserve harness.PermissionApplyReserve, abort harness.PermissionApplyAbort, finalize harness.PermissionApplyFinalize, checkReservation harness.PermissionApplyReservationCheck) (harness.PermissionRender, error) {
 		writeHarnessApplyJSON(t, harness.PermissionAuthorityPath(home, "claude_code"), harness.PermissionAuthority{
 			SchemaVersion: harness.PermissionAuthoritySchemaVersion, Harness: "claude_code", AuthorityRef: harness.PermissionAuthorityRef("claude_code"), TargetPath: targetPath + ".changed",
 			Permissions: harness.PermissionRules{Allow: []string{"Write"}, DefaultMode: "auto"}, AutoMode: harness.AutoModePolicy{Allow: []string{"$defaults", "Write"}},
 		})
-		return harness.ApplyPermissions(home, approved, action, decision, authorize, reserve, abort, finalize)
+		return harness.ApplyPermissions(home, approved, action, decision, authorize, reserve, abort, finalize, checkReservation)
 	}
 	t.Cleanup(func() { applyHarnessPermissions = previous })
 	var stdout, stderr bytes.Buffer
@@ -433,9 +433,9 @@ func TestHarnessGenerateApplyRevalidatesWorkLeaseAndGrantInsideMutation(t *testi
 				t.Fatal(err)
 			}
 			previous := applyHarnessPermissions
-			applyHarnessPermissions = func(home string, approved harness.PermissionRender, action envelope.ActionIntent, decision envelope.PolicyDecision, authorize harness.PermissionApplyAuthorization, reserve harness.PermissionApplyReserve, abort harness.PermissionApplyAbort, finalize harness.PermissionApplyFinalize) (harness.PermissionRender, error) {
+			applyHarnessPermissions = func(home string, approved harness.PermissionRender, action envelope.ActionIntent, decision envelope.PolicyDecision, authorize harness.PermissionApplyAuthorization, reserve harness.PermissionApplyReserve, abort harness.PermissionApplyAbort, finalize harness.PermissionApplyFinalize, checkReservation harness.PermissionApplyReservationCheck) (harness.PermissionRender, error) {
 				tc.mutate(t, home, w.ID, targetPath)
-				return previous(home, approved, action, decision, authorize, reserve, abort, finalize)
+				return previous(home, approved, action, decision, authorize, reserve, abort, finalize, checkReservation)
 			}
 			t.Cleanup(func() { applyHarnessPermissions = previous })
 
@@ -475,7 +475,7 @@ func TestHarnessGenerateApplyRevalidatesDecisionExpiryInsideMutation(t *testing.
 		t.Fatal(err)
 	}
 	previous := applyHarnessPermissions
-	applyHarnessPermissions = func(_ string, _ harness.PermissionRender, action envelope.ActionIntent, decision envelope.PolicyDecision, authorize harness.PermissionApplyAuthorization, _ harness.PermissionApplyReserve, _ harness.PermissionApplyAbort, _ harness.PermissionApplyFinalize) (harness.PermissionRender, error) {
+	applyHarnessPermissions = func(_ string, _ harness.PermissionRender, action envelope.ActionIntent, decision envelope.PolicyDecision, authorize harness.PermissionApplyAuthorization, _ harness.PermissionApplyReserve, _ harness.PermissionApplyAbort, _ harness.PermissionApplyFinalize, _ harness.PermissionApplyReservationCheck) (harness.PermissionRender, error) {
 		return harness.PermissionRender{}, authorize(action, decision, runNow.Add(2*time.Hour))
 	}
 	t.Cleanup(func() { applyHarnessPermissions = previous })
@@ -669,7 +669,7 @@ func TestHarnessGenerateApplyFailedPostReadRecordsObservationFailure(t *testing.
 		t.Fatal(err)
 	}
 	previousApply := applyHarnessPermissions
-	applyHarnessPermissions = func(string, harness.PermissionRender, envelope.ActionIntent, envelope.PolicyDecision, harness.PermissionApplyAuthorization, harness.PermissionApplyReserve, harness.PermissionApplyAbort, harness.PermissionApplyFinalize) (harness.PermissionRender, error) {
+	applyHarnessPermissions = func(string, harness.PermissionRender, envelope.ActionIntent, envelope.PolicyDecision, harness.PermissionApplyAuthorization, harness.PermissionApplyReserve, harness.PermissionApplyAbort, harness.PermissionApplyFinalize, harness.PermissionApplyReservationCheck) (harness.PermissionRender, error) {
 		return harness.PermissionRender{}, errors.New("injected permission apply failure")
 	}
 	t.Cleanup(func() { applyHarnessPermissions = previousApply })

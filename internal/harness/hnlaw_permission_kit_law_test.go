@@ -138,3 +138,8 @@ func (l *hnlawLedger) finalizedCount() int {
 	}
 	return n
 }
+
+func (l *hnlawLedger) checkReservation(outcome PermissionApplyOutcome) (bool, error) {
+	state := l.state[hnlawOutcomeKey(outcome)]
+	return state == "reserved" || state == "finalized", nil
+}
