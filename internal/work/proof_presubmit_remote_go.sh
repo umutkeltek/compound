@@ -52,7 +52,12 @@ echo "presubmit-remote: start tree=$got_tree goos=$("$gobin" env GOOS) goarch=$(
 exec 8<&0
 timeout -k 15 "$limit" "$gobin" "$@" </dev/null 8<&- 9>&- &
 child=$!
-( cat <&8 >/dev/null 2>&1; kill -KILL -- "-$child" 2>/dev/null; kill -KILL "$child" 2>/dev/null ) 9>&- &
+heartbeat_limit=45
+(
+  while [ "$(timeout "$heartbeat_limit" head -c 1 <&8)" = . ]; do :; done
+  kill -KILL -- "-$child" 2>/dev/null
+  kill -KILL "$child" 2>/dev/null
+) 9>&- &
 watch=$!
 wait "$child"; rc=$?
 kill "$watch" 2>/dev/null
