@@ -199,13 +199,15 @@ func TestKnowledgeIndexConcurrentWritersLeaveOneLinePerNote(t *testing.T) {
 	const writers = 24
 	var wg sync.WaitGroup
 	errs := make(chan error, writers*2+1)
+	ids := make(chan string, writers*2)
 	for i := 0; i < writers; i++ {
 		for copy := 0; copy < 2; copy++ {
 			wg.Add(1)
 			go func(i int) {
 				defer wg.Done()
-				_, err := RecordWithStatus(home, knowledgeNote(fmt.Sprintf("topic-%02d", i), fmt.Sprintf("body %02d", i), Knowledge{Kind: KindSuggestion, Facets: map[string][]string{"channel": {"email"}}}), fixedNow)
+				res, err := RecordWithStatus(home, knowledgeNote(fmt.Sprintf("topic-%02d", i), fmt.Sprintf("body %02d", i), Knowledge{Kind: KindSuggestion, Facets: map[string][]string{"channel": {"email"}}}), fixedNow)
 				errs <- err
+				ids <- res.Finding.ID
 			}(i)
 		}
 		if i == writers/2 {
@@ -219,16 +221,56 @@ func TestKnowledgeIndexConcurrentWritersLeaveOneLinePerNote(t *testing.T) {
 	}
 	wg.Wait()
 	close(errs)
+	close(ids)
 	for err := range errs {
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
+	written := map[string]bool{}
+	for id := range ids {
+		written[id] = true
+	}
+	if len(written) != writers {
+		t.Fatalf("writers returned %d distinct notes, want %d", len(written), writers)
+	}
+	indexed := knowledgeIndexLinesForTest(t, home)
+	for id := range written {
+		if indexed[id] == 0 {
+			if _, err := os.Stat(knowledgeMarkerPath(home, id)); err != nil {
+				t.Fatalf("note %s is neither in the index nor marked pending: %v", id, err)
+			}
+		}
+	}
+	for id, n := range indexed {
+		if !written[id] || n != 1 {
+			t.Fatalf("index has %d lines for note %s (written: %v)", n, id, written[id])
+		}
+	}
+	if _, _, err := RebuildKnowledgeIndex(home); err != nil {
+		t.Fatal(err)
+	}
+	rebuilt := knowledgeIndexLinesForTest(t, home)
+	if len(rebuilt) != writers {
+		t.Fatalf("index holds %d notes after a rebuild, want %d", len(rebuilt), writers)
+	}
+	for id, n := range rebuilt {
+		if !written[id] || n != 1 {
+			t.Fatalf("after a rebuild the index has %d lines for note %s (written: %v)", n, id, written[id])
+		}
+	}
+}
+
+func knowledgeIndexLinesForTest(t *testing.T, home string) map[string]int {
+	t.Helper()
+	seen := map[string]int{}
 	data, err := os.ReadFile(knowledgeIndexPath(home))
+	if os.IsNotExist(err) {
+		return seen
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	seen := map[string]int{}
 	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
 		var e KnowledgeEntry
 		if err := json.Unmarshal([]byte(line), &e); err != nil {
@@ -236,14 +278,7 @@ func TestKnowledgeIndexConcurrentWritersLeaveOneLinePerNote(t *testing.T) {
 		}
 		seen[e.ID]++
 	}
-	if len(seen) != writers {
-		t.Fatalf("index holds %d notes, want %d", len(seen), writers)
-	}
-	for id, n := range seen {
-		if n != 1 {
-			t.Fatalf("note %s has %d lines", id, n)
-		}
-	}
+	return seen
 }
 
 func TestKnowledgeFeedSkipsBadLinesRefusesFindingIDsAndReadsUpToTheLimit(t *testing.T) {
