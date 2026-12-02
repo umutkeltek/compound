@@ -167,33 +167,24 @@ func queueAsksForReturn(homePath string, asks []attention.Group, through string,
 		if err != nil {
 			return err
 		}
-		index := make(map[string]int, len(entries))
-		for i, e := range entries {
-			index[e.ID] = i
+		index := make(map[string]bool, len(entries))
+		for _, e := range entries {
+			index[e.ID] = true
 		}
-		present := make(map[string]bool, len(asks))
+		present := make(map[string]attention.Group, len(asks))
 		for _, g := range asks {
+			for _, item := range g.ItemIDs {
+				id := ReturnQueueIDFor(strings.TrimSpace(item), g.Kind)
+				if _, exists := present[id]; !exists {
+					present[id] = g
+				}
+			}
 			workID := firstWorkID(g.ItemIDs)
 			if workID == "" {
 				continue
 			}
 			id := ReturnQueueIDFor(workID, g.Kind)
-			present[id] = true
-			if i, ok := index[id]; ok {
-				entry := &entries[i]
-				if !entry.acceptsObservation(now) {
-					continue
-				}
-				if entry.Status == ReturnQueueAcked && entry.LastAbsentAt != "" {
-					reopenReturnQueueEntry(entry)
-					entry.HoldID = HoldIDFor(g)
-					entry.Summary = askSummary(g)
-					entry.DecideCommand = decideCommand(g)
-					entry.Hold = holdFn(homePath, workID, through, now)
-					queued++
-				}
-				entry.LastSeen = observation
-				entry.PresenceThrough = through
+			if index[id] {
 				continue
 			}
 			entry := ReturnQueueEntry{
@@ -209,16 +200,31 @@ func queueAsksForReturn(homePath string, asks []attention.Group, through string,
 				Status:          ReturnQueueQueued,
 				Hold:            holdFn(homePath, workID, through, now),
 			}
-			index[id] = len(entries)
+			index[id] = true
 			entries = append(entries, entry)
 			queued++
 		}
 		for i := range entries {
 			entry := &entries[i]
-			if entry.Status == ReturnQueueAcked && entry.Phone == nil && !present[entry.ID] &&
-				entry.AckedAt != "" && entry.acceptsObservation(now) {
-				entry.LastAbsentAt = observation
+			if entry.Phone != nil || !entry.acceptsObservation(now) {
+				continue
 			}
+			g, seen := present[entry.ID]
+			if !seen {
+				entry.LastAbsentAt = observation
+				continue
+			}
+			if entry.Status == ReturnQueueAcked && entry.LastAbsentAt != "" {
+				reopenReturnQueueEntry(entry)
+				entry.HoldID = HoldIDFor(g)
+				entry.Summary = askSummary(g)
+				entry.DecideCommand = decideCommand(g)
+				entry.Hold = holdFn(homePath, entry.WorkID, through, now)
+				queued++
+			}
+			entry.LastSeen = observation
+			entry.PresenceThrough = through
+			entry.LastAbsentAt = ""
 		}
 		return writeReturnQueue(homePath, entries)
 	})
@@ -467,7 +473,6 @@ func ackReturnQueue(homePath, id, by, reason string, now time.Time) (ReturnQueue
 		entry.AckedAt = now.UTC().Format(time.RFC3339Nano)
 		entry.AckedBy = by
 		entry.AckReason = reason
-		entry.LastAbsentAt = ""
 		return true
 	})
 }

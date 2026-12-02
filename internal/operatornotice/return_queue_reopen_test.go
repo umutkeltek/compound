@@ -58,6 +58,48 @@ func TestAwayFlushReopensAnAcknowledgedAskAfterItReturns(t *testing.T) {
 	}
 }
 
+func TestAwayFlushReopensAskAcknowledgedAfterItDisappears(t *testing.T) {
+	homePath := seedHeldHome(t, "work_returning")
+	installPresence(t, homePath, awayFrom, awayWindowEnd)
+	report := reportWith(needsYouGroup("example-review", "work_returning", true))
+	captureCards(t, homePath, report, fixedNow)
+	entry := readQueue(t, homePath)[0]
+	captureCards(t, homePath, reportWith(), fixedNow.Add(time.Minute))
+	if code, _, stderr := runRQ(t, homePath, fixedNow.Add(2*time.Minute), "ack", entry.ID, "--by", "lane:test"); code != 0 {
+		t.Fatalf("ack exit %d: %s", code, stderr)
+	}
+	captureCards(t, homePath, report, fixedNow.Add(3*time.Minute))
+	if current := readQueue(t, homePath)[0]; current.ID != entry.ID || current.Status != ReturnQueueQueued {
+		t.Fatalf("returning ask should reopen its acknowledged row: %+v", current)
+	}
+}
+
+func TestAwayFlushKeepsContinuouslyPresentGroupMemberAcknowledged(t *testing.T) {
+	homePath := seedHeldHome(t, "work_first", "work_second")
+	installPresence(t, homePath, awayFrom, awayWindowEnd)
+	group := needsYouGroup("example-hold", "work_second", true)
+	captureCards(t, homePath, reportWith(group), fixedNow)
+	entry := readQueue(t, homePath)[0]
+	if code, _, stderr := runRQ(t, homePath, fixedNow.Add(time.Minute), "ack", entry.ID, "--by", "lane:test"); code != 0 {
+		t.Fatalf("ack exit %d: %s", code, stderr)
+	}
+	group.ItemIDs = []string{"work_first", "work_second"}
+	group.Count = 2
+	captureCards(t, homePath, reportWith(group), fixedNow.Add(2*time.Minute))
+	group.ItemIDs = []string{"work_second"}
+	group.Count = 1
+	captureCards(t, homePath, reportWith(group), fixedNow.Add(3*time.Minute))
+	for _, current := range readQueue(t, homePath) {
+		if current.ID == entry.ID {
+			if current.Status != ReturnQueueAcked {
+				t.Fatalf("continuously present group member reopened: %+v", current)
+			}
+			return
+		}
+	}
+	t.Fatalf("queue dropped %s", entry.ID)
+}
+
 func TestAwayFlushDoesNotReopenFromOutOfOrderObservations(t *testing.T) {
 	type observation struct {
 		after   time.Duration
