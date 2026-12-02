@@ -820,3 +820,28 @@ done-test shares at least three words with the message, so incidental words in l
 There is one per-message hook: the operator's private "said before" hook finds his earlier words and how that
 attempt ended, and when it speaks it calls this command for the matching open work and notes. Compound installs
 no second per-message hook for claude_code; Codex keeps its full per-message pack.
+
+## A message that names no task, in a new chat (2026-12-02)
+
+When the first message of a new chat names no task ("what about now?", "any update?", "ne oldu?"), word
+matching finds nothing, and before this change no entry point knew which ask the folder was last about: the
+ask was stored, but nothing joined it to the folder, so closing a chat lost it. `BareFollowUp` decides that a
+message names no task: at most 8 words and 80 characters, every word from a small follow-up vocabulary.
+
+`compound memory prompt-check --fresh [--cwd DIR]` (the caller says the message is the first of a new chat)
+and `compound orient --brief` with such a task then serve the asks from the optional
+`$COMPOUND_HOME/state/recent-asks.json` record (`{schema_version, generated_at, asks: [{roots[], asked_at,
+words, first_words, chat, chat_ref, owner, state, outcome, outcome_at, work_ids[], row}]}`). An ask is shown
+when one of its roots contains the cwd or, from a linked worktree, its main checkout (an ask made in the same
+worktree comes first). At most three asks from the last 14 days are shown, newest first: the first with his
+words, how the chat began, the latest owner, the state and the outcome so far; each work id is joined to the
+live work record (its state and its lease holder, or "no such work record here"). When two asks are less than
+an hour apart the agent is told to ask one short question naming both. A folder with no ask gets one short
+question and no guess; a missing record says so, so it never reads as "no ask here"; a record older than six
+hours says how old it is. The text is at most 2,000 bytes. Every other task gets the same brief as before.
+
+Compound only reads the record: a private writer builds it from the operator's own chat store (his typed
+messages only, top-level chats, last 14 days), and the operator's per-message hook refreshes it when it is
+older than two minutes before it asks `prompt-check --fresh`. A stored ask (ingestion) and a shown ask (recall)
+are separate facts: the record being fresh does not prove the right ask is served, and the tests check the
+served text, including that an ask from another folder never appears.

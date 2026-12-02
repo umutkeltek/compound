@@ -9,7 +9,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -80,7 +79,7 @@ func memoryUsage(sub string) string {
 	case "tree":
 		return memoryTreeUsage
 	case "prompt-check":
-		return memoryPromptCheckUsage
+		return contract.MemoryPromptCheckUsage
 	case "render-harness-digest":
 		return "usage: compound memory render-harness-digest --harness <name> --out <absolute path> [--json]"
 	case "digest-doctor":
@@ -1223,37 +1222,12 @@ func cmdMemoryTree(args []string) {
 	}
 }
 
-const memoryPromptCheckUsage = "usage: compound memory prompt-check [--words] [--json] < message\n" +
-	"  reads one operator message on stdin and prints the open work items, memory tree notes and typed knowledge notes (at most 3) that match it (at most 1,600 bytes; nothing for a short reply)\n" +
-	"  --words  also his earlier words from the his-words pages (words_dirs); off by default because the per-message hook already carries them"
-
 func cmdMemoryPromptCheck(args []string) {
 	if hasUsageFlag(args) {
-		fmt.Println(memoryPromptCheckUsage)
+		fmt.Println(contract.MemoryPromptCheckUsage)
 		return
 	}
-	asJSON, words := false, false
-	for _, a := range args {
-		switch a {
-		case "--json":
-			asJSON = true
-		case "--words":
-			words = true
-		default:
-			fmt.Fprintln(os.Stderr, memoryPromptCheckUsage)
-			os.Exit(2)
-		}
-	}
-	message, err := io.ReadAll(io.LimitReader(os.Stdin, 256<<10))
-	die(err)
 	homePath, err := home.Resolve("")
 	die(err)
-	r := contract.PromptRecallWith(homePath, string(message), contract.PromptRecallOptions{Words: words})
-	if asJSON {
-		printJSON(map[string]any{"recall": r, "text": r.Render()})
-		return
-	}
-	if text := r.Render(); text != "" {
-		fmt.Println(text)
-	}
+	os.Exit(contract.RunMemoryPromptCheckCLI(homePath, args, os.Stdin, os.Stdout, os.Stderr, time.Now()))
 }

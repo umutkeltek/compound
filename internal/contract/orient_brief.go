@@ -101,6 +101,7 @@ func RenderOrientBrief(in OrientBriefInput) string {
 
 func RenderOrientBriefServed(in OrientBriefInput) (string, OrientBriefServed) {
 	var body []string
+	body = append(body, followUpBriefLines(in)...)
 	body = append(body, orientBriefFacts(in)...)
 	factLines := len(body)
 	if line := machine.FleetLine(in.HomePath, in.Now); line != "" {
