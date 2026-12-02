@@ -477,6 +477,26 @@ entries:
       - how do I leave notes for the next session
       - record what we decided before stopping
     aliases: [save handoff, leave notes, write handoff]
+  - id: rules.show
+    command: rules
+    line: compound rules show
+    run: true
+    summary: your rules file, which every connected agent reads when a session starts
+    questions:
+      - what are my rules
+      - show my rules
+      - what did I tell agents about me
+    aliases: [rules, my rules, rules file]
+  - id: rules.questions
+    command: rules
+    line: compound rules questions
+    run: true
+    summary: five plain questions that fill your rules file, one per section
+    questions:
+      - how do I set my rules
+      - help me write my rules
+      - fill in my rules file
+    aliases: [set my rules, rules questions, change my rules]
   - id: transition
     command: transition
     line: compound transition show <id>
