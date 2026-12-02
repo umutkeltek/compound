@@ -851,3 +851,23 @@ func TestDuplicateRepairsSmallTruncationAndDefersInconclusiveLargeMiss(t *testin
 		t.Fatalf("inconclusive retry lost its recovery marker: %v", err)
 	}
 }
+
+func TestPendingCorrectionDisputesIndexedOriginalBeforeRebuild(t *testing.T) {
+	home := t.TempDir()
+	original := mustRecordKnowledge(t, home, knowledgeNote("count", "Earlier count.", Knowledge{Kind: KindSuggestion}))
+	unlock, err := lockKnowledge(home, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	correction, err := Record(home, Finding{Topic: "correct count", Body: "The count changed.", Supersedes: original.ID}, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat := mustCatalog(t, home)
+	entries, _ := LoadKnowledge(home, cat)
+	state := KnowledgeStates(entries, cat, fixedNow)[original.ID]
+	if state.Status != StatusSuperseded || state.SupersededBy != correction.ID {
+		t.Fatalf("a recorded correction left its indexed original current until rebuild: %+v", state)
+	}
+}
