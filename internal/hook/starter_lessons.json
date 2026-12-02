@@ -1,0 +1,52 @@
+{
+  "lessons": [
+    {
+      "id": "starter-quote-heredoc-word",
+      "tools": ["Bash"],
+      "pattern": "\\b(python3?|node|ruby|perl|php)\\b[^\\n]*<<-?[ \\t]*[A-Za-z_]",
+      "apply": "The shell expands $names and backticks inside an unquoted heredoc before the interpreter reads the script. Quote the end word (<<'EOF') so the script arrives exactly as written."
+    },
+    {
+      "id": "starter-piped-exit-code",
+      "tools": ["Bash"],
+      "pattern": "\\b(go (test|build|vet)|make|npm (run )?(test|build)|pytest|cargo (test|build)|mvn|gradle)\\b([^|;&\\n]|&[^&|])*\\|[ \\t]*(tail|head|grep)\\b",
+      "apply": "A pipeline exits with the status of its last command, so piping a test or build into tail, head or grep can hide a failure. Save the full output to a file, or set -o pipefail, and read the first command's exit code."
+    },
+    {
+      "id": "starter-recursive-delete",
+      "tools": ["Bash"],
+      "pattern": "\\brm\\s+(-[a-zA-Z]*([rR][a-zA-Z]*f|f[a-zA-Z]*[rR])|-[rR]\\s+-f|-f\\s+-[rR])",
+      "apply": "A forced recursive delete has no undo. First list what the path holds (ls, or find with the same path) and check that every variable in it is set, then delete exactly that."
+    },
+    {
+      "id": "starter-stash-shared-by-worktrees",
+      "tools": ["Bash"],
+      "pattern": "\\bgit\\s+stash(\\s*($|[;&|)])|\\s+(push|pop|save|apply|drop|clear|-))",
+      "apply": "All worktrees of a repository share one stash list, so a stash pop can take another session's changes. When more than one worktree is in use, set work aside with a temporary commit on your own branch instead."
+    },
+    {
+      "id": "starter-stage-files-by-name",
+      "tools": ["Bash"],
+      "pattern": "\\bgit\\s+(add\\s+(-A|--all|\\.)|commit\\s+-[a-zA-Z]*a[a-zA-Z]*)(\\s|$|[;&|])",
+      "apply": "git add -A, git add . and git commit -a take every change in the tree, scratch files, build output and secrets included. Stage the files you mean by name and read git status --short before the commit."
+    },
+    {
+      "id": "starter-force-push",
+      "tools": ["Bash"],
+      "pattern": "\\bgit\\s+push\\b[^\\n;&|]*\\s(--force|-f)(\\s|$)",
+      "apply": "A force push replaces history that others may already have pulled. Ask the user before you run it, and prefer --force-with-lease, which stops when the remote has commits you have not seen."
+    },
+    {
+      "id": "starter-read-before-running-a-download",
+      "tools": ["Bash"],
+      "pattern": "\\b(curl|wget)\\b[^|\\n]*\\|\\s*(sudo\\s+)?(ba|z|da)?sh\\b",
+      "apply": "Piping a download straight into a shell runs code nobody has read. Save it to a file, read it (or show it to the user), then run the file."
+    },
+    {
+      "id": "starter-keep-env-files-out-of-git",
+      "tools": ["Bash"],
+      "pattern": "\\bgit\\s+add\\b[^\\n;&|]*\\.env(\\.local|\\.production|\\.development)?(\\s|$)",
+      "apply": "A .env file usually holds passwords and keys. Keep it out of git (list it in .gitignore) and commit a .env.example with empty values instead."
+    }
+  ]
+}

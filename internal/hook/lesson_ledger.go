@@ -43,6 +43,7 @@ type LessonSources struct {
 	SchemaVersion string   `json:"schema_version"`
 	Skills        []string `json:"skills,omitempty"`
 	From          []string `json:"from,omitempty"`
+	Starter       bool     `json:"starter,omitempty"`
 }
 
 func (s LessonSources) empty() bool { return len(s.Skills) == 0 && len(s.From) == 0 }
@@ -119,7 +120,7 @@ func WriteLessonSources(homePath string, sources LessonSources) (LessonSources, 
 		return out, nil
 	}
 	var err error
-	recorded := LessonSources{SchemaVersion: LessonSourcesSchemaVersion}
+	recorded := LessonSources{SchemaVersion: LessonSourcesSchemaVersion, Starter: sources.Starter}
 	if recorded.Skills, err = abs(sources.Skills); err != nil {
 		return recorded, err
 	}
@@ -181,6 +182,13 @@ func compileLessonIndex(homePath, out string, sources LessonSources, now time.Ti
 		lessons = append(lessons, parsed...)
 		build.Problems = append(build.Problems, errs...)
 	}
+	if sources.Starter {
+		starters, err := StarterLessons()
+		if err != nil {
+			build.Problems = append(build.Problems, err)
+		}
+		lessons = append(lessons, starters...)
+	}
 	projection, err := currentLessonInstructions(homePath, lessons)
 	if err != nil {
 		return build, fmt.Errorf("resolve current lessons: %w", err)
@@ -225,7 +233,7 @@ func droppedSkillLines(previous LessonIndex, next LessonIndex, unserved []string
 	}
 	var problems []error
 	for _, lesson := range previous.Lessons {
-		if kept[lesson.ID] || strings.HasPrefix(lesson.Source, "lesson:") || strings.HasPrefix(lesson.ID, "claim_") {
+		if kept[lesson.ID] || lesson.Source == StarterLessonSource || strings.HasPrefix(lesson.Source, "lesson:") || strings.HasPrefix(lesson.ID, "claim_") {
 			continue
 		}
 		problems = append(problems, fmt.Errorf("lesson %s (from %s) was served but is in no recorded source now; record its folder with `%s --skills DIR` to keep it", lesson.ID, lesson.Source, LessonIndexRepairCommand))

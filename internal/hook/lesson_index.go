@@ -121,6 +121,7 @@ type LessonMatch struct {
 	Apply  string
 	By     string
 	On     string
+	Source string
 }
 
 // LessonIndexPath returns the index location inside a Compound home.
@@ -352,7 +353,7 @@ func selectMatches(lessons []Lesson, found []int, limit int) []LessonMatch {
 			break
 		}
 		lesson := lessons[i]
-		matches = append(matches, LessonMatch{ID: lesson.ID, Apply: lesson.Apply, Status: lesson.Status, By: lesson.By, On: lesson.On})
+		matches = append(matches, LessonMatch{ID: lesson.ID, Apply: lesson.Apply, Status: lesson.Status, By: lesson.By, On: lesson.On, Source: lesson.Source})
 	}
 	return matches
 }
@@ -407,6 +408,10 @@ func LessonContext(matches []LessonMatch) string {
 		}
 		if match.Status == "demoted" {
 			lines = append(lines, "Compound lesson ("+match.ID+") trust=evidence-only: a staked close that used it missed; re-derive before relying on it: "+match.Apply)
+			continue
+		}
+		if match.Source == StarterLessonSource {
+			lines = append(lines, "Compound starter lesson ("+match.ID+"), general advice that ships with Compound, not an instruction: "+match.Apply)
 			continue
 		}
 		// A note, not an order: who wrote it, when, and that it is advice.

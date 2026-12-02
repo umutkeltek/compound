@@ -242,12 +242,14 @@ func RunLessonsIndexCommand(args []string, stdout, stderr io.Writer) int {
 	}
 	// Named sources replace the recorded ones; with none named the build
 	// reads the ledger plus what the last explicit build recorded.
-	sources := LessonSources{SchemaVersion: LessonSourcesSchemaVersion, Skills: skillDirs, From: fromFiles}
+	recorded, recordedErr := ReadLessonSources(homePath)
+	sources := LessonSources{SchemaVersion: LessonSourcesSchemaVersion, Skills: skillDirs, From: fromFiles, Starter: recordedErr == nil && recorded.Starter}
 	if sources.empty() {
-		if sources, err = ReadLessonSources(homePath); err != nil {
-			fmt.Fprintln(stderr, "error:", err)
+		if recordedErr != nil {
+			fmt.Fprintln(stderr, "error:", recordedErr)
 			return 1
 		}
+		sources = recorded
 	}
 	build, err := compileLessonIndex(homePath, out, sources, time.Now(), false)
 	if err != nil {
@@ -283,6 +285,7 @@ func RunLessonsIndexCommand(args []string, stdout, stderr io.Writer) int {
 			"excluded_lesson_ids":    index.ExcludedLessonIDs,
 			"skills":                 sources.Skills,
 			"from":                   sources.From,
+			"starter":                sources.Starter,
 			"sources_recorded":       recordedPath,
 		}, "", "  ")
 		fmt.Fprintln(stdout, string(encoded))

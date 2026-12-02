@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"compound/internal/hook"
 	"compound/internal/mem"
 )
 
@@ -27,6 +28,7 @@ const SkillsDirsEnv = "COMPOUND_SKILLS_DIRS"
 // LessonUsage is the usage text for `compound memory lesson`.
 const LessonUsage = "usage: compound memory lesson --why TEXT --how TEXT --by ACTOR [--skill NAME] [--trigger TOOL:REGEX [--allow-broad-trigger]] [--evidence REF]... [--slot entity::predicate] [--harness H] [--work W] [--repo DIR] [--skills-dir DIR]... [--json]\n" +
 	"       compound memory lesson retire|amend|restore <claim_id> ... (see `compound memory lesson retire --help`)\n" +
+	"       compound memory lesson starter [list|on|off]   the general lessons that ship with Compound\n" +
 	"  Promotes on write (claim_type lesson) and rebuilds the hook index, so a lesson with --trigger is served on the next matching tool call.\n" +
 	"  A trigger is at most 256 bytes and must not fire on ordinary calls (ls, git status, ls -la, a long ordinary command, an empty input, a plain Read, Write or Edit) unless --allow-broad-trigger (it then ranks last), and must cost at most 400us per KiB on worst-case inputs.\n" +
 	"  --by may not be an owner name (operator..., human...): record yourself, for example agent:<name>.\n" +
@@ -275,6 +277,9 @@ func RunLessonCLIAt(store *mem.Store, args []string, stdout, stderr io.Writer, n
 	if len(args) > 0 {
 		if _, ok := lessonVerbs[args[0]]; ok {
 			return RunLessonChangeCLI(store, args[0], args[1:], stdout, stderr, now)
+		}
+		if args[0] == "starter" {
+			return hook.RunStarterLessonsCommand(store.HomePath(), args[1:], stdout, stderr, now)
 		}
 	}
 	parsed, err := parseLessonArgs(args)
