@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -511,6 +512,19 @@ func scanRulesHeadings(text string) ([]rulesHeading, error) {
 	var headings []rulesHeading
 	fence, fenceLen := byte(0), 0
 	inComment, previousText := false, false
+	htmlEnd, htmlUntilBlank := "", false
+	hiddenStart, hidden := 0, false
+	hide := func(line string) {
+		if rest := strings.TrimLeft(line, " "); len(line)-len(rest) <= 3 && rulesHeadingLevel(rest) > 0 {
+			hidden = true
+		}
+	}
+	closeHidden := func() {
+		if hidden {
+			headings = append(headings, rulesHeading{level: 0, title: "text that looks like a heading", start: hiddenStart, end: hiddenStart})
+		}
+		hidden = false
+	}
 	for offset := 0; offset < len(text); {
 		lineEnd := len(text)
 		if next := strings.IndexByte(text[offset:], '\n'); next >= 0 {
@@ -533,7 +547,27 @@ func scanRulesHeadings(text string) ([]rulesHeading, error) {
 			previousText = false
 			continue
 		case inComment:
-			inComment = !strings.Contains(line, "-->")
+			hide(line)
+			if inComment = commentOpenAfter(line, true); !inComment {
+				closeHidden()
+			}
+			previousText = false
+			continue
+		case htmlEnd != "":
+			hide(line)
+			if strings.Contains(strings.ToLower(line), htmlEnd) {
+				htmlEnd = ""
+				closeHidden()
+			}
+			previousText = false
+			continue
+		case htmlUntilBlank:
+			if blank {
+				htmlUntilBlank = false
+				closeHidden()
+			} else {
+				hide(line)
+			}
 			previousText = false
 			continue
 		}
@@ -550,16 +584,31 @@ func scanRulesHeadings(text string) ([]rulesHeading, error) {
 			continue
 		}
 		if strings.HasPrefix(rest, "<!--") {
-			inComment, previousText = !strings.Contains(rest[4:], "-->"), false
+			inComment, previousText = commentOpenAfter(rest, false), false
+			hiddenStart = start
+			continue
+		}
+		if end, untilBlank := htmlBlockStart(rest, previousText); end != "" || untilBlank {
+			hiddenStart, previousText = start, false
+			if end != "" && !strings.Contains(strings.ToLower(rest[1:]), end) {
+				htmlEnd = end
+			}
+			htmlUntilBlank = untilBlank
 			continue
 		}
 		if level := rulesHeadingLevel(rest); level > 0 {
 			headings = append(headings, rulesHeading{level: level, title: atxHeadingTitle(rest[level:]), start: start, end: lineEnd})
+			if inComment = commentOpenAfter(rest, false); inComment {
+				hiddenStart = lineEnd
+			}
 			previousText = false
 			continue
 		}
 		if previousText && isSetextUnderline(rest) {
 			return nil, errRulesUnclear("an underlined heading")
+		}
+		if inComment = commentOpenAfter(rest, false); inComment {
+			hiddenStart = start
 		}
 		previousText = !blank
 	}
@@ -569,7 +618,52 @@ func scanRulesHeadings(text string) ([]rulesHeading, error) {
 	if inComment {
 		return nil, errRulesUnclear("a comment that is never closed")
 	}
+	if htmlEnd != "" {
+		return nil, errRulesUnclear("an HTML block that is never closed")
+	}
+	closeHidden()
 	return headings, nil
+}
+
+func commentOpenAfter(line string, open bool) bool {
+	for {
+		marker := "<!--"
+		if open {
+			marker = "-->"
+		}
+		at := strings.Index(line, marker)
+		if at < 0 {
+			return open
+		}
+		line, open = line[at+len(marker):], !open
+	}
+}
+
+var (
+	htmlRawBlock    = regexp.MustCompile(`(?i)^<(pre|script|style|textarea)(?:[ \t>]|$)`)
+	htmlBlockTag    = regexp.MustCompile(`(?i)^</?(address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:[ \t>]|/>|$)`)
+	htmlLoneTag     = regexp.MustCompile(`^(?:<[A-Za-z][A-Za-z0-9-]*(?:[ \t][^<>]*)?/?>|</[A-Za-z][A-Za-z0-9-]*[ \t]*>)[ \t]*$`)
+	htmlDeclaration = regexp.MustCompile(`^<![A-Za-z]`)
+)
+
+func htmlBlockStart(rest string, previousText bool) (end string, untilBlank bool) {
+	switch {
+	case !strings.HasPrefix(rest, "<"):
+		return "", false
+	case htmlRawBlock.MatchString(rest):
+		return "</" + strings.ToLower(htmlRawBlock.FindStringSubmatch(rest)[1]) + ">", false
+	case strings.HasPrefix(rest, "<?"):
+		return "?>", false
+	case strings.HasPrefix(rest, "<![CDATA["):
+		return "]]>", false
+	case htmlDeclaration.MatchString(rest):
+		return ">", false
+	case htmlBlockTag.MatchString(rest):
+		return "", true
+	case !previousText && htmlLoneTag.MatchString(rest):
+		return "", true
+	}
+	return "", false
 }
 
 func fenceRun(s string, c byte) int {
