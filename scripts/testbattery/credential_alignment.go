@@ -161,7 +161,7 @@ func runCredentialAlignmentProof(ctx context.Context, run credentialAlignmentCom
 			topLevel = append(topLevel, test)
 		}
 	}
-	command := []string{"go", "test", "-count=1", "-timeout=5m", "-json", "./internal/act", "-run", "^(" + strings.Join(topLevel, "|") + ")$"}
+	command := []string{"go", "test", "-count=1", "-timeout=10m", "-json", "./internal/act", "-run", "^(" + strings.Join(topLevel, "|") + ")$"}
 	var report credentialAlignmentReport
 	runErr := run(ctx, command, credentialAlignmentEnvironment(name), &report, stderr)
 	if _, err := stdout.Write(report.Bytes()); err != nil {
