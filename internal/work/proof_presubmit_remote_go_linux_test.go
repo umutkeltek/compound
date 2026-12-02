@@ -123,6 +123,7 @@ func (f presubmitRemoteGoScriptFixture) run(run, tree string, body []byte, mode 
 	if err := cmd.Start(); err != nil {
 		f.t.Fatal(err)
 	}
+	_ = readEnd.Close()
 	transferred := make(chan error, 1)
 	go func() {
 		_, err := writeEnd.Write(body)
@@ -145,8 +146,15 @@ func (f presubmitRemoteGoScriptFixture) run(run, tree string, body []byte, mode 
 			}
 			closeAt = time.Now()
 			if heartbeatStall {
-				if _, err := writeEnd.Write([]byte{'.'}); err != nil {
-					f.t.Errorf("write heartbeat: %v", err)
+				for beat := range 11 {
+					if _, err := writeEnd.Write([]byte{'.'}); err != nil {
+						f.t.Errorf("remote stopped before heartbeat %d: %v", beat, err)
+						break
+					}
+					closeAt = time.Now()
+					if beat < 10 {
+						time.Sleep(250 * time.Millisecond)
+					}
 				}
 			} else {
 				_ = writeEnd.Close()
@@ -161,8 +169,11 @@ func (f presubmitRemoteGoScriptFixture) run(run, tree string, body []byte, mode 
 	if transferErr := <-transferred; transferErr != nil && !strings.Contains(output.String(), "every slot is busy") {
 		f.t.Error(transferErr)
 	}
-	if heartbeatStall && (closeAt.IsZero() || time.Since(closeAt) > 5*time.Second) {
-		f.t.Errorf("remote script did not stop promptly after the heartbeat stalled: %s", &output)
+	if heartbeatStall {
+		elapsed := time.Since(closeAt)
+		if closeAt.IsZero() || elapsed < 500*time.Millisecond || elapsed > 5*time.Second {
+			f.t.Errorf("remote exit %v after the final heartbeat is outside the expected window: %s", elapsed, &output)
+		}
 	}
 	if !heartbeatStall && !closeAt.IsZero() && time.Since(closeAt) > 10*time.Second {
 		f.t.Errorf("remote script took more than 10 seconds to exit after EOF")

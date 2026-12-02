@@ -23,25 +23,26 @@ import (
 )
 
 type presubmitRemoteGoFake struct {
-	t               *testing.T
-	commands        [][]string
-	gateArgs        [][]string
-	archives        []string
-	source          *gitrepository.Snapshot
-	diff            string
-	localVersion    string
-	probeOutput     string
-	probeExit       int
-	gateOutput      string
-	gateExit        int
-	localExit       int
-	localArgs       [][]string
-	localOutput     string
-	truncateArchive bool
-	gateBlock       bool
-	realArchive     bool
-	trackedTarBytes int64
-	tarEntries      map[string]presubmitRemoteGoTarEntry
+	t                *testing.T
+	commands         [][]string
+	gateArgs         [][]string
+	archives         []string
+	source           *gitrepository.Snapshot
+	diff             string
+	localVersion     string
+	probeOutput      string
+	probeExit        int
+	gateOutput       string
+	gateExit         int
+	localExit        int
+	localArgs        [][]string
+	localOutput      string
+	truncateArchive  bool
+	gateBlock        bool
+	waitForHeartbeat bool
+	realArchive      bool
+	trackedTarBytes  int64
+	tarEntries       map[string]presubmitRemoteGoTarEntry
 }
 
 func newPresubmitRemoteGoFake(t *testing.T) *presubmitRemoteGoFake {
@@ -160,6 +161,15 @@ func (f *presubmitRemoteGoFake) runGate(ctx context.Context, cmd *exec.Cmd) erro
 	}
 	if n, err := pipe.Read(make([]byte, 1)); n != 0 || !os.IsTimeout(err) {
 		f.t.Fatalf("lifeline did not stay open after transfer: read %d bytes, err %v", n, err)
+	}
+	if f.waitForHeartbeat {
+		if err := pipe.SetReadDeadline(time.Now().Add(20 * time.Second)); err != nil {
+			f.t.Fatal(err)
+		}
+		var beat [1]byte
+		if n, err := pipe.Read(beat[:]); err != nil || n != 1 || beat[0] != '.' {
+			f.t.Fatalf("Go sender heartbeat = %q, %d bytes, err %v", beat, n, err)
+		}
 	}
 	if f.gateBlock {
 		select {
@@ -439,6 +449,21 @@ func TestPresubmitRemoteGoRoutesAllAndOnlyGoTests(t *testing.T) {
 
 func presubmitRemoteGoCommandLabel(args []string) string {
 	return strings.Join(args[:min(len(args), 2)], " ")
+}
+
+func TestPresubmitRemoteGoSendsHeartbeatAfterArchive(t *testing.T) {
+	fake := newPresubmitRemoteGoFake(t)
+	fake.waitForHeartbeat = true
+	ctx, err := fake.context(presubmitRemoteGoJSON(t, presubmitRemoteGoFixtureRoute(t)), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := presubmitBudgetSteps()[3]
+	report := fake.report(ctx, t.TempDir(), []ProofCheckStep{step}, time.Minute)
+	if report.Status != "ok" || len(fake.gateArgs) != 1 {
+		t.Fatalf("remote heartbeat gate did not pass: %+v", report)
+	}
+	assertPresubmitRemoteGoVerdict(t, report, "remote")
 }
 
 func TestPresubmitRemoteGoShellQuoting(t *testing.T) {
