@@ -18,7 +18,7 @@ type SessionDoorMap struct {
 }
 
 // DoorMapShortenedLine replaces what a shortened door map leaves out.
-const DoorMapShortenedLine = "Door map shortened to fit the session start: passing door recipes, MCP servers, model routes and recent changes are left out; `compound doors show` prints them in full, `compound harness map` the wiring."
+const DoorMapShortenedLine = "Door map shortened to fit the session start: passing door detail, job options, MCP servers, model routes and recent changes may be left out; `compound doors show` prints them in full, `compound harness map` the wiring."
 
 // DoorMapMoreLinePrefix opens the line that counts failing or human-only
 // doors a very small budget could not hold.
@@ -40,7 +40,7 @@ func (d SessionDoorMap) Floor() int {
 	}
 	n := len(fleetHeader(d.m, d.now, d.observed)) + 1 + len(DoorMapShortenedLine)
 	for _, door := range d.m.Doors {
-		if door.Status != StatusPass {
+		if isDoorNotice(door) {
 			n += len(truncBytes(nonPassLine(door), badLineBytes)) + 1
 		}
 	}
@@ -60,7 +60,7 @@ func (d SessionDoorMap) Least() int {
 	n := len(fleetHeader(d.m, d.now, d.observed)) + 1 + len(DoorMapShortenedLine)
 	bad := 0
 	for _, door := range d.m.Doors {
-		if door.Status != StatusPass {
+		if isDoorNotice(door) {
 			bad++
 		}
 	}
@@ -118,7 +118,7 @@ func renderDoorMapShort(m DoorMap, now, observed time.Time, budget int) (string,
 	}
 	var bad, good []Door
 	for _, door := range m.Doors {
-		if door.Status == StatusPass {
+		if !isDoorNotice(door) {
 			good = append(good, door)
 		} else {
 			bad = append(bad, door)
@@ -146,7 +146,12 @@ func renderDoorMapShort(m DoorMap, now, observed time.Time, budget int) (string,
 	}
 	room -= linesBytes(badLines)
 	lines := append([]string{header}, badLines...)
-	lines = append(lines, shortPassLines(good, room)...)
+	var jobs []string
+	if room >= 240 {
+		jobs = renderDoorJobs(m.Doors, min(room/3, 240))
+	}
+	lines = append(lines, shortPassLines(good, room-linesBytes(jobs))...)
+	lines = append(lines, jobs...)
 	lines = append(lines, DoorMapShortenedLine)
 	return truncBytes(strings.Join(lines, "\n"), budget), complete
 }
@@ -192,8 +197,12 @@ func shortPassLines(good []Door, room int) []string {
 	whole := make([]string, 0, len(good))
 	names := make([]string, 0, len(good))
 	for _, door := range good {
-		whole = append(whole, "PASS "+door.Name+": "+door.Use)
-		names = append(names, door.Name)
+		whole = append(whole, strings.ToUpper(door.Status)+" "+doorLabel(door)+": "+door.Use)
+		name := door.Name
+		if door.Status == StatusListed {
+			name += " (listed)"
+		}
+		names = append(names, name)
 	}
 	if linesBytes(whole) <= room {
 		return whole
@@ -213,7 +222,7 @@ func shortPassLines(good []Door, room int) []string {
 	if room-1 < 40 {
 		return nil
 	}
-	return []string{truncBytes("PASS: "+strings.Join(names, " "), room-1)}
+	return []string{truncBytes(doorOptionsHeading(good)+strings.Join(names, " "), room-1)}
 }
 
 // linesBytes is the bytes lines take, one newline after each.

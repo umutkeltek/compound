@@ -52,16 +52,22 @@ const (
 	StatusPass        = "pass"
 	StatusFail        = "fail"
 	StatusHuman       = "human"
+	StatusListed      = "listed"
 	StatusUnknown     = "unknown"
 	servedRefreshHint = "compound doors refresh"
 )
 
 // Door is one standard way a harness acts on the machine, as last observed.
 type Door struct {
-	Name   string `json:"door"`
-	Status string `json:"status"`
-	Detail string `json:"detail,omitempty"`
-	Use    string `json:"use,omitempty"`
+	Name         string   `json:"door"`
+	Status       string   `json:"status"`
+	Detail       string   `json:"detail,omitempty"`
+	Use          string   `json:"use,omitempty"`
+	Version      string   `json:"version,omitempty"`
+	LastProofAt  string   `json:"last_proof_at,omitempty"`
+	ProofVersion string   `json:"proof_version,omitempty"`
+	ProofSource  string   `json:"proof_source,omitempty"`
+	Jobs         []string `json:"jobs,omitempty"`
 }
 
 // MCPSet is the MCP server NAMES one harness (or bridge) config declares.
@@ -115,12 +121,7 @@ type DoorMap struct {
 // rather than being guessed. An empty or malformed report is an error: a
 // snapshot must not claim "no doors" when the source simply failed.
 func ParseDoorDoctor(data []byte) ([]Door, error) {
-	var rows []struct {
-		Door   string `json:"door"`
-		Status string `json:"status"`
-		Detail string `json:"detail"`
-		Use    string `json:"use"`
-	}
+	var rows []Door
 	if err := json.Unmarshal(data, &rows); err != nil {
 		return nil, fmt.Errorf("parse door report: %w", err)
 	}
@@ -128,17 +129,33 @@ func ParseDoorDoctor(data []byte) ([]Door, error) {
 		return nil, fmt.Errorf("door report has no doors")
 	}
 	doors := make([]Door, 0, len(rows))
-	for _, r := range rows {
-		name := cleanField(r.Door, 48)
-		if name == "" {
+	for _, row := range rows {
+		row.Name = cleanField(row.Name, 48)
+		if row.Name == "" {
 			return nil, fmt.Errorf("door report row without a door name")
 		}
-		doors = append(doors, Door{
-			Name:   name,
-			Status: normalizeStatus(r.Status),
-			Detail: cleanField(r.Detail, maxFieldBytes),
-			Use:    cleanField(r.Use, maxFieldBytes),
-		})
+		row.Status = normalizeStatus(row.Status)
+		row.Detail = cleanField(row.Detail, maxFieldBytes)
+		row.Use = cleanField(row.Use, maxFieldBytes)
+		row.Version = cleanField(row.Version, 48)
+		proof, err := time.Parse(time.RFC3339, strings.TrimSpace(row.LastProofAt))
+		row.ProofVersion = cleanField(row.ProofVersion, 48)
+		row.ProofSource = cleanField(row.ProofSource, 160)
+		row.LastProofAt = ""
+		if err == nil && row.ProofVersion != "" && row.ProofSource != "" {
+			row.LastProofAt = proof.UTC().Format(time.RFC3339)
+		} else {
+			row.ProofVersion, row.ProofSource = "", ""
+		}
+		jobs := make([]string, 0, len(row.Jobs))
+		for _, job := range row.Jobs {
+			if label := cleanField(strings.ToLower(job), 40); label != "" {
+				jobs = append(jobs, label)
+			}
+		}
+		row.Jobs = uniqueStrings(jobs)
+		sort.Strings(row.Jobs)
+		doors = append(doors, row)
 	}
 	return doors, nil
 }
@@ -151,6 +168,8 @@ func normalizeStatus(s string) string {
 		return StatusFail
 	case "human":
 		return StatusHuman
+	case "listed":
+		return StatusListed
 	}
 	return StatusUnknown
 }
@@ -203,8 +222,19 @@ func Diff(prev *DoorMap, next DoorMap) []string {
 		nd[d.Name] = d
 		if old, ok := pd[d.Name]; !ok {
 			out = append(out, fmt.Sprintf("door %s appeared (%s)", d.Name, d.Status))
-		} else if old.Status != d.Status {
-			out = append(out, fmt.Sprintf("door %s %s->%s", d.Name, old.Status, d.Status))
+		} else {
+			if old.Status != d.Status {
+				out = append(out, fmt.Sprintf("door %s %s->%s", d.Name, old.Status, d.Status))
+			}
+			if old.Version != d.Version {
+				out = append(out, fmt.Sprintf("door %s version %s->%s", d.Name, firstNonEmpty(old.Version, "unknown"), firstNonEmpty(d.Version, "unknown")))
+			}
+			if old.LastProofAt != "" && d.LastProofAt == "" {
+				out = append(out, fmt.Sprintf("door %s proof no longer supplied", d.Name))
+			}
+			if strings.Join(old.Jobs, "\x00") != strings.Join(d.Jobs, "\x00") {
+				out = append(out, fmt.Sprintf("door %s job options changed", d.Name))
+			}
 		}
 	}
 	for _, d := range prev.Doors {
@@ -416,6 +446,23 @@ func Refresh(home string, in Inputs, now time.Time) (DoorMap, error) {
 	return result, err
 }
 
+func preserveDoorProofs(previous, current []Door, now time.Time) {
+	byName := make(map[string]Door, len(previous))
+	for _, door := range previous {
+		byName[door.Name] = door
+	}
+	for i := range current {
+		door := &current[i]
+		prior := byName[door.Name]
+		oldTime, oldErr := time.Parse(time.RFC3339, prior.LastProofAt)
+		newTime, newErr := time.Parse(time.RFC3339, door.LastProofAt)
+		if oldErr == nil && !oldTime.After(now) && prior.ProofVersion != "" && prior.ProofSource != "" &&
+			(newErr != nil || oldTime.After(newTime)) {
+			door.LastProofAt, door.ProofVersion, door.ProofSource = prior.LastProofAt, prior.ProofVersion, prior.ProofSource
+		}
+	}
+}
+
 func refreshDoorMap(home string, in Inputs, now time.Time) (DoorMap, error) {
 	var prev *DoorMap
 	if p, err := LoadDoorMap(home); err == nil {
@@ -436,11 +483,23 @@ func refreshDoorMap(home string, in Inputs, now time.Time) (DoorMap, error) {
 		if err != nil {
 			return DoorMap{}, err
 		}
-		m.Doors = doors
 		observed := in.DoorsObservedAt
 		if observed.IsZero() {
 			observed = now
 		}
+		for i, door := range doors {
+			if proof, err := time.Parse(time.RFC3339, door.LastProofAt); err == nil && (proof.After(observed) || proof.After(now)) {
+				doors[i].LastProofAt, doors[i].ProofVersion, doors[i].ProofSource = "", "", ""
+			}
+		}
+		if prev != nil {
+			proofCutoff := observed
+			if now.Before(proofCutoff) {
+				proofCutoff = now
+			}
+			preserveDoorProofs(prev.Doors, doors, proofCutoff)
+		}
+		m.Doors = doors
 		m.DoorsObservedAt = observed.UTC().Format(time.RFC3339)
 	case prev != nil && len(prev.Doors) > 0:
 		m.Doors, m.DoorsObservedAt = prev.Doors, prev.DoorsObservedAt
