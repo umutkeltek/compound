@@ -7,37 +7,8 @@ export const REVIEW_DECISIONS = [
 
 export type ReviewDecision = (typeof REVIEW_DECISIONS)[number];
 
-export type ReviewDraftFields = {
-  decision: string;
-  rationale: string;
-  confidence: string;
-};
-
 export function isReviewDecision(value: unknown): value is ReviewDecision {
   return typeof value === "string" && REVIEW_DECISIONS.includes(value as ReviewDecision);
-}
-
-function readScalar(source: string, field: keyof ReviewDraftFields): string {
-  const match = source.match(new RegExp(`^${field}:\\s*(.*)$`, "m"));
-  if (!match) return "";
-  const raw = match[1].trim();
-  if (raw.startsWith("\"") && raw.endsWith("\"")) {
-    try {
-      return JSON.parse(raw);
-    } catch {
-      return raw.slice(1, -1);
-    }
-  }
-  if (raw.startsWith("'") && raw.endsWith("'")) return raw.slice(1, -1).replace(/''/g, "'");
-  return raw;
-}
-
-export function parseReviewDraftYaml(source: string): ReviewDraftFields {
-  return {
-    decision: readScalar(source, "decision"),
-    rationale: readScalar(source, "rationale"),
-    confidence: readScalar(source, "confidence"),
-  };
 }
 
 function quoteYamlString(value: string): string {

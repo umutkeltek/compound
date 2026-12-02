@@ -1277,25 +1277,13 @@ export function reviewSentence(item: Json): string {
   const area = str(item.area) || str(item.review_area);
   const action = str(item.action) || str(item.next) || str(item.reason) || str(item.next_action);
   if (action) return action;
-  if (area === "external-repo-intake") {
-    if (!privateFallbacksEnabled()) return "External repo awaits a projected review action.";
-    return "External repo awaits decision: fill review YAML, then record it.";
-  }
+  if (area === "external-repo-intake") return "External repo awaits a projected review action.";
   return "Awaiting review.";
 }
 
 /** Exact command on generic review row: copied, never auto-run by card render. */
 export function reviewCommand(item: Json): string {
   const area = str(item.area) || str(item.review_area);
-  const id = str(item.id) || str(item.review_id);
-  const path = str(item.path) || str(item.review_path);
-  if (area === "external-repo-intake" && !privateFallbacksEnabled()) {
-    return "compound reviews --area external-repo-intake";
-  }
-  if (area === "external-repo-intake" && (path || id)) {
-    const yaml = path || `${COMPOUND_HOME}/reviews/external-repo-intake/${id}.review.yaml`;
-    return `compound capability external-intake-review ${yaml.replace(/\.json$/, ".review.yaml")}`;
-  }
   if (area) return `compound reviews --area ${area}`;
   return "compound reviews";
 }

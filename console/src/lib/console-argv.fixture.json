@@ -83,7 +83,6 @@
   ["route","promotion-record","--review","fixture-review.json","--rationale","Recorded fixture evidence","--json"],
   ["route","promotion-record","--review","fixture-review.json","--rationale","Recorded fixture evidence"],
   ["route","promotion-record","--review","fixture-review.json","--rationale","…","--json"],
-  ["run-attempt","list","--json"],
   ["source","connections","--json"],
   ["source","intake-work-plan","--card","sicard_fixture","--json"],
   ["source","intake-work-plan","--card","…","--json"],

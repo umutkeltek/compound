@@ -5,7 +5,7 @@ import {
   type ExecutorRow,
   type ExecutorWorkRef,
 } from "@/components/agents/executor-model";
-import { getRunAttempts, retryDepth, type RunAttempt } from "@/lib/run-attempts";
+import { retryDepth, type RunAttempt } from "@/lib/run-attempts";
 
 /*
  * Traffic projection — the real-time board's SEED/RECONCILE data plane.
@@ -14,10 +14,6 @@ import { getRunAttempts, retryDepth, type RunAttempt } from "@/lib/run-attempts"
  * transcript/retry depth). buildTraffic is PURE (synthetic inputs in the
  * selftest); getTraffic is the server I/O wrapper. The live push plane
  * (lib/stream/useLiveFleet.ts) overlays stream moves on top of this seed.
- *
- * Honesty: when the run-attempt door is unreachable (attempts === null,
- * e.g. an older binary without the verb), runAttemptsPresent is false and the
- * board renders "execution detail unavailable" — never an invented harness.
  */
 
 export type TrafficWork = {
@@ -180,9 +176,9 @@ export function newestInFlight(report: TrafficReport, limit: number): { report: 
 /** Never waits for compound: the executors read is the non-blocking
  * `readExecutors` (a cached copy, or `loading`). */
 export async function getTraffic(): Promise<TrafficReport> {
-  const [read, attempts] = await Promise.all([readExecutors(), getRunAttempts()]);
+  const read = await readExecutors();
   const projection = normalizeExecutorProjection(read.value);
-  return { ...buildTraffic(projection, attempts), read };
+  return { ...buildTraffic(projection, null), read };
 }
 
 /**

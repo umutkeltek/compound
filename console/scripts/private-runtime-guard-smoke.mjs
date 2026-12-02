@@ -30,10 +30,11 @@ for (const file of await sourceFiles(sourceRoot)) {
   const source = await readFile(file, "utf8");
   if (ownerExceptions.has(rel)) continue;
 
-  const reachesPrivateRuntime = source.includes("COMPOUND_HOME") || source.includes("docs_private");
-  const hasStandardProjectionGate = source.includes("privateFallbacksEnabled");
-  if (reachesPrivateRuntime && !hasStandardProjectionGate) {
-    violations.push(`${rel}: private runtime read must be gated by privateFallbacksEnabled()`);
+  const runtimeAccess = rel === "app/api/stream/route.ts"
+    ? source.replace("COMPOUND_BIN, COMPOUND_HOME, runJson", "").replace("consoleChildEnv({ COMPOUND_HOME })", "")
+    : source;
+  if (runtimeAccess.includes("COMPOUND_HOME") || runtimeAccess.includes("docs_private")) {
+    violations.push(`${rel}: read runtime data through a projection`);
   }
 
   if (rel === "app/api/document/route.ts") {

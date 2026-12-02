@@ -1,11 +1,6 @@
 import { consoleReadArgv } from "@/lib/console-read-argv";
-import { readdir, readFile } from "node:fs/promises";
-import path from "node:path";
 
-import { arr, COMPOUND_HOME, HEAVY_PROJECTION_TIMEOUT_MS, privateFallbacksEnabled, readProjection, runProjection, type Json, type ProjectionRead, str } from "@/lib/compound";
-
-const MEMORY_INBOX = path.resolve(COMPOUND_HOME, "inbox", "memory-candidates");
-const KNOWLEDGE_EXTRACTION_INBOX = path.resolve(COMPOUND_HOME, "inbox", "knowledge-extractions");
+import { arr, HEAVY_PROJECTION_TIMEOUT_MS, readProjection, runProjection, type Json, type ProjectionRead, str } from "@/lib/compound";
 
 export type MemoryCandidate = Json & {
   id: string;
@@ -31,11 +26,6 @@ export type MemoryCandidate = Json & {
 
 function asObject(value: unknown): Json {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Json) : {};
-}
-
-function evidenceRef(value: unknown): string {
-  const s = str(value).trim();
-  return /^ev_[a-z0-9]+$/.test(s) ? s : "";
 }
 
 function candidateWithId(item: Json): MemoryCandidate | null {
@@ -84,41 +74,6 @@ export function isStandingLawCandidate(candidate: Json): boolean {
   return str(candidate.claim_type).trim() === "decision" || entity.startsWith("decision:");
 }
 
-async function consoleSourceFor(candidate: Json): Promise<Json | null> {
-  const qualifiers = asObject(candidate.qualifiers);
-  const traceRef = str(candidate.source_trace_ref);
-  let extractionId = str(qualifiers.extraction_id);
-  let evidence = evidenceRef(traceRef) || evidenceRef(qualifiers.evidence_ref);
-
-  if (!extractionId && traceRef.startsWith("knowledge_extraction:")) {
-    extractionId = traceRef.slice("knowledge_extraction:".length);
-  }
-
-  const out: Json = {};
-  if (!privateFallbacksEnabled()) {
-    if (evidence) out.evidence_ref = evidence;
-    return Object.keys(out).length ? out : null;
-  }
-
-  if (extractionId && /^kx_[a-z0-9]+$/i.test(extractionId)) {
-    const extractionPath = path.resolve(KNOWLEDGE_EXTRACTION_INBOX, `${extractionId}.json`);
-    out.extraction_id = extractionId;
-    out.extraction_path = extractionPath;
-    try {
-      const extraction = JSON.parse(await readFile(extractionPath, "utf8")) as Json;
-      evidence = evidence || evidenceRef(extraction.evidence_ref);
-      if (str(extraction.item_ref)) out.item_ref = str(extraction.item_ref);
-      if (str(extraction.title)) out.title = str(extraction.title);
-      if (str(extraction.evidence_ref)) out.evidence_ref = str(extraction.evidence_ref);
-    } catch {
-      /* details panel can still show the candidate without extraction source */
-    }
-  }
-
-  if (evidence) out.evidence_ref = evidence;
-  return Object.keys(out).length ? out : null;
-}
-
 /*
  * Perf fix (measured 2026-07-08): `memory candidates --json --include-evidence`
  * does a per-candidate evidence-ledger lookup. Over the full unfiltered candidate
@@ -136,7 +91,7 @@ async function consoleSourceFor(candidate: Json): Promise<Json | null> {
  */
 export type MemoryCandidateRead = { candidates: MemoryCandidate[]; read: ProjectionRead };
 
-async function loadFromProjection(filterState?: string): Promise<MemoryCandidateRead> {
+export async function loadMemoryCandidatesRead(filterState?: string): Promise<MemoryCandidateRead> {
   const args = filterState ? consoleReadArgv.memoryCandidates(filterState) : consoleReadArgv.memoryCandidates();
 
   const read = await runProjection(args, { timeoutMs: HEAVY_PROJECTION_TIMEOUT_MS });
@@ -144,47 +99,8 @@ async function loadFromProjection(filterState?: string): Promise<MemoryCandidate
   const items = arr(read.value?.items)
     .map((item) => candidateWithId(asObject(item)))
     .filter((item): item is MemoryCandidate => Boolean(item));
+  items.sort((a, b) => str(b.created_at).localeCompare(str(a.created_at)));
   return { candidates: items, read };
-}
-
-async function loadFromInbox(filterState?: string): Promise<MemoryCandidate[]> {
-  if (!privateFallbacksEnabled()) return [];
-
-  let entries: string[];
-  try {
-    entries = await readdir(MEMORY_INBOX);
-  } catch {
-    return [];
-  }
-
-  const out: MemoryCandidate[] = [];
-  for (const entry of entries) {
-    if (!entry.endsWith(".json")) continue;
-    const candidatePath = path.resolve(MEMORY_INBOX, entry);
-    if (!candidatePath.startsWith(MEMORY_INBOX + path.sep)) continue;
-
-    try {
-      const data = JSON.parse(await readFile(candidatePath, "utf8")) as Json;
-      const id = str(data.id) || entry.replace(/\.json$/, "");
-      if (filterState && str(data.state) !== filterState) continue;
-
-      const candidate: MemoryCandidate = { ...data, id, json_path: candidatePath };
-      const consoleSource = await consoleSourceFor(candidate);
-      if (consoleSource) candidate.console_source = consoleSource;
-      out.push(candidate);
-    } catch {
-      /* skip unreadable candidate files */
-    }
-  }
-
-  return out;
-}
-
-export async function loadMemoryCandidatesRead(filterState?: string): Promise<MemoryCandidateRead> {
-  const projected = await loadFromProjection(filterState);
-  const out = projected.read.value ? projected.candidates : (await loadFromInbox(filterState));
-  out.sort((a, b) => str(b.created_at).localeCompare(str(a.created_at)));
-  return { candidates: out, read: projected.read };
 }
 
 export async function loadMemoryCandidates(filterState?: string): Promise<MemoryCandidate[]> {

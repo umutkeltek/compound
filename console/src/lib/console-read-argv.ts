@@ -37,7 +37,6 @@ export const consoleReadArgv = {
   reviews: (area?: string) => ["reviews", "--json", ...(area === undefined ? [] : ["--area", area])],
   routeEvidence: (recent?: number) => ["route", "evidence-authority", "--json", ...(recent === undefined ? [] : ["--recent", String(recent)])],
   routeModels: () => ["route", "model-capabilities", "--json"],
-  runAttempts: () => ["run-attempt", "list", "--json"],
   sourceConnections: () => ["source", "connections", "--json"],
   standingGrants: () => ["policy", "standing-grants-authority", "--json"],
   standingLaw: () => ["decisions", "standing-law", "--json"],

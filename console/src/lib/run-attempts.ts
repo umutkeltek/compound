@@ -1,21 +1,4 @@
-import { consoleReadArgv } from "@/lib/console-read-argv";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-
-import { COMPOUND_BIN, COMPOUND_HOME, privateFallbacksEnabled, str, type Json } from "@/lib/compound";
-import { consoleChildEnv } from "@/lib/console-child-env";
-
-/*
- * Run-attempt door — the "how was this work executed" evidence layer
- * (C1–C5, internal/runattempt). `compound run-attempt list --json` emits a
- * JSON ARRAY of RunAttempt (not an object), so this reads raw stdout via exec
- * rather than runJson's object parser. Fail-soft: a missing verb (older
- * binary) or unparseable output yields null, and the traffic board then shows
- * "execution detail unavailable" — never an invented harness/status. The pure
- * mapper (normalizeRunAttempts) is selftest-tested (run-attempts.selftest.ts).
- */
-
-const exec = promisify(execFile);
+import { str, type Json } from "@/lib/compound";
 
 export type RunAttempt = {
   id: string;
@@ -57,25 +40,6 @@ export function normalizeRunAttempts(raw: unknown): RunAttempt[] {
     });
   }
   return out;
-}
-
-export async function getRunAttempts(): Promise<RunAttempt[] | null> {
-  // Transcript-bearing execution evidence is a private runtime read; the door
-  // stays closed (same "detail unavailable" render as an absent verb) unless
-  // the operator opts in via privateFallbacksEnabled().
-  if (!privateFallbacksEnabled()) return null;
-  try {
-    const { stdout } = await exec(COMPOUND_BIN, consoleReadArgv.runAttempts(), {
-      env: consoleChildEnv({ COMPOUND_HOME }),
-      timeout: 15_000,
-      maxBuffer: 64 * 1024 * 1024,
-    });
-    const trimmed = stdout.trim();
-    if (!trimmed) return [];
-    return normalizeRunAttempts(JSON.parse(trimmed));
-  } catch {
-    return null; // door absent (older binary) / unparseable: honest fail-soft
-  }
 }
 
 /** Retry depth: predecessor-chain length ending at `attempt` (0 = first try). */
