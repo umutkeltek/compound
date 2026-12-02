@@ -172,7 +172,7 @@ func growthAreaMethods(homePath string, world *growthWorld, areaID string, now t
 			continue
 		}
 		if dim, scope := finding.ScopeParts(k.Scope); scope != "" {
-			group, _ := growthProductGroup(world.all, scope)
+			group, _ := growthProductGroup(world.all, scope, true)
 			if dim != "product" || group != world.groups[0] {
 				continue
 			}

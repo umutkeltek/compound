@@ -1189,10 +1189,10 @@ func TestGrowthAreaBriefShowsCurrentMethodsWithFeedTestCount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Apply(home, store, registryBundle("product:alpha_app", "Alpha App", "example-brand", "shared-brand"), "alpha.yaml", tProduct); err != nil {
+	if _, err := Apply(home, store, registryBundle("product:alpha_app", "Alpha App", "example-brand", "shared-brand", "First Choice", "Daily Choice"), "alpha.yaml", tProduct); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Apply(home, store, registryBundle("product:beta", "Beta", "shared-brand"), "beta.yaml", tProduct); err != nil {
+	if _, err := Apply(home, store, registryBundle("product:beta", "Beta", "shared-brand", "daily-choice"), "beta.yaml", tProduct); err != nil {
 		t.Fatal(err)
 	}
 	writeGrowthSignals(t, home, growthDaily("product:alpha-app", "app_store_connect_impressions", 5, 0, 10)...)
@@ -1219,6 +1219,8 @@ func TestGrowthAreaBriefShowsCurrentMethodsWithFeedTestCount(t *testing.T) {
 	unobservedSpelling := recordMethod("canonical scope spelling", "When checking the app: use its own result.", opts.Area, "product:alphaapp")
 	alias := recordMethod("unique registry alias", "When reviewing the trial: measure the outcome.", opts.Area, "product:example-brand")
 	ambiguous := recordMethod("shared registry alias", "When reviewing the trial: measure separately.", opts.Area, "product:shared-brand")
+	multiword := recordMethod("words in alias", "When reviewing: read the product results.", opts.Area, "product:First Choice")
+	collision := recordMethod("words overlap another alias", "When reviewing: compare the product results.", opts.Area, "product:Daily Choice")
 	objection, err := finding.Record(home, finding.Finding{Topic: "trial objection", Body: "A test disagreed.", Knowledge: &finding.Knowledge{
 		Kind: finding.KindObservation, Contradicts: []string{scoped.ID},
 	}}, opts.Now)
@@ -1268,6 +1270,21 @@ func TestGrowthAreaBriefShowsCurrentMethodsWithFeedTestCount(t *testing.T) {
 	}
 	if _, ok := methods[alias.ID]; !ok {
 		t.Fatal("the area command omitted a method scoped to a unique product alias")
+	}
+	if _, ok := methods[multiword.ID]; !ok {
+		t.Error("an alias accepted by the command lost its method after scope normalization")
+	}
+	for _, query := range []string{"Daily Choice", "daily-choice", "beta"} {
+		opts.ProductID = query
+		other, err := BuildGrowthArea(home, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, method := range other.Methods {
+			if method.ID == collision.ID || (other.ProductID == "product:beta" && method.ID == multiword.ID) {
+				t.Errorf("%s displays another product's or ambiguous method %s", query, method.ID)
+			}
+		}
 	}
 	if stale := methods[current.ID]; stale.Status != finding.StatusStale || stale.ReviewDue != growthDay(30) {
 		t.Errorf("structured overdue warning = %+v", stale)

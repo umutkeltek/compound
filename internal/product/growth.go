@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"compound/internal/finding"
 	"compound/internal/mem"
 )
 
@@ -384,14 +385,15 @@ type growthPV struct {
 }
 
 type growthGroup struct {
-	idx        int
-	ids        []string
-	idSet      map[string]bool
-	registered map[string]bool
-	rows       map[string]int
-	tokens     map[string]bool // lowercased aliases, identifiers, ids, identity keys
-	surfaces   string
-	essence    *GrowthEssence
+	idx         int
+	ids         []string
+	idSet       map[string]bool
+	registered  map[string]bool
+	rows        map[string]int
+	tokens      map[string]bool // lowercased aliases, identifiers, ids, identity keys
+	scopeTokens map[string]bool
+	surfaces    string
+	essence     *GrowthEssence
 
 	essenceRec      *Essence        // the full essence on file, when any
 	profile         ProductProfile  // declared profile facts
@@ -699,7 +701,7 @@ func loadGrowthWorld(homePath string, opts GrowthOptions) (*growthWorld, error) 
 
 	all := groups
 	if opts.ProductID != "" {
-		picked, err := growthProductGroup(groups, opts.ProductID)
+		picked, err := growthProductGroup(groups, opts.ProductID, false)
 		if err != nil {
 			return nil, err
 		}
@@ -713,11 +715,11 @@ func loadGrowthWorld(homePath string, opts GrowthOptions) (*growthWorld, error) 
 }
 
 // build turns what the home holds into the growth projection.
-func growthProductGroup(groups []*growthGroup, query string) (*growthGroup, error) {
+func growthProductGroup(groups []*growthGroup, query string, methodScope bool) (*growthGroup, error) {
 	token, key := strings.ToLower(query), identityKey(query)
 	var picked *growthGroup
 	for _, group := range groups {
-		if !group.tokens[token] && (key == "" || !group.tokens[key]) {
+		if !group.tokens[token] && (key == "" || !group.tokens[key]) && !(methodScope && group.scopeTokens[token]) {
 			continue
 		}
 		if picked != nil {
@@ -839,6 +841,17 @@ func (g *growthGroup) addID(id string) {
 	}
 }
 
+func (g *growthGroup) addRegistryToken(value string) {
+	token := strings.ToLower(strings.TrimSpace(value))
+	g.tokens[token] = true
+	if scope, err := finding.NormalizeFacetValue(token); err == nil && scope != token {
+		if g.scopeTokens == nil {
+			g.scopeTokens = map[string]bool{}
+		}
+		g.scopeTokens[scope] = true
+	}
+}
+
 func (g *growthGroup) addDaily(metric, date string, v float64) {
 	m := g.daily[metric]
 	if m == nil {
@@ -860,10 +873,10 @@ func growthGroups(idx *whereIndex) ([]*growthGroup, map[string]*growthGroup) {
 			g.addID(e.Slug)
 			byID[strings.ToLower(e.Slug)] = g
 			for _, a := range e.Aliases {
-				g.tokens[strings.ToLower(strings.TrimSpace(a))] = true
+				g.addRegistryToken(a)
 			}
 			for _, id := range e.Identifiers {
-				g.tokens[strings.ToLower(strings.TrimSpace(id))] = true
+				g.addRegistryToken(id)
 			}
 			if c, ok := idx.claim(e.Slug, "surfaces"); ok {
 				g.surfaces += " " + strings.ToLower(c.Object)
