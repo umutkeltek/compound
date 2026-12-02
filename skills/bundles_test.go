@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -30,24 +30,48 @@ func embeddedFileList(t *testing.T, bundle string) []string {
 	return files
 }
 
-func TestEmbeddedBundlesHoldEveryTrackedFile(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git is not installed")
-	}
-	for _, bundle := range OfferedBundles() {
-		out, err := exec.Command("git", "ls-files", "--", bundle).Output()
+// diskFileList walks the bundle folder on disk on its own, so a file the embed pattern misses shows up.
+func diskFileList(t *testing.T, bundle string) []string {
+	t.Helper()
+	var files []string
+	err := filepath.WalkDir(bundle, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
-			t.Skipf("not a git checkout: %v", err)
+			return err
 		}
-		tracked := strings.Fields(string(out))
-		sort.Strings(tracked)
-		if len(tracked) == 0 {
-			t.Fatalf("git tracks no file under skills/%s", bundle)
+		if !d.IsDir() {
+			files = append(files, filepath.ToSlash(path))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("cannot walk skills/%s on disk to compare it with the program's copy: %v", bundle, err)
+	}
+	sort.Strings(files)
+	return files
+}
+
+func TestEmbeddedBundlesHoldEveryFileOnDisk(t *testing.T) {
+	for _, bundle := range OfferedBundles() {
+		onDisk := diskFileList(t, bundle)
+		if len(onDisk) == 0 {
+			t.Fatalf("skills/%s has no file on disk", bundle)
 		}
 		embedded := embeddedFileList(t, bundle)
-		if strings.Join(embedded, "\n") != strings.Join(tracked, "\n") {
-			t.Fatalf("the program's copy of skills/%s differs from the tracked files.\nembedded:\n  %s\ntracked:\n  %s\nA file whose name starts with . or _ is left out by go:embed; rename it or change the pattern in skills/bundles.go.",
-				bundle, strings.Join(embedded, "\n  "), strings.Join(tracked, "\n  "))
+		if !slices.Equal(embedded, onDisk) {
+			t.Fatalf("the program's copy of skills/%s differs from the files on disk.\nembedded:\n  %s\non disk:\n  %s\nCheck the go:embed pattern in skills/bundles.go.",
+				bundle, strings.Join(embedded, "\n  "), strings.Join(onDisk, "\n  "))
+		}
+	}
+}
+
+func TestEmbedPatternKeepsDotAndUnderscoreNames(t *testing.T) {
+	source, err := os.ReadFile("bundles.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bundle := range OfferedBundles() {
+		if !strings.Contains(string(source), "all:"+bundle) {
+			t.Fatalf("the go:embed pattern for %s lacks all:, so a file named .x or _x would be left out", bundle)
 		}
 	}
 }
@@ -67,6 +91,27 @@ func TestEmbeddedBundlesMatchTheFilesOnDisk(t *testing.T) {
 				t.Fatalf("embedded %s differs from the file on disk", path)
 			}
 		}
+	}
+}
+
+func TestExecutableFilesMatchTheModesOnDisk(t *testing.T) {
+	var want []string
+	for _, bundle := range OfferedBundles() {
+		for _, path := range diskFileList(t, bundle) {
+			info, err := os.Stat(filepath.FromSlash(path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if info.Mode().Perm()&0o100 != 0 {
+				want = append(want, path)
+			}
+			if Executable(path) != (info.Mode().Perm()&0o100 != 0) {
+				t.Fatalf("Executable(%s) = %v, but its mode on disk is %v; update executableFiles in skills/bundles.go", path, Executable(path), info.Mode())
+			}
+		}
+	}
+	if len(want) != len(executableFiles) {
+		t.Fatalf("executableFiles = %v, files with an execute bit on disk = %v", executableFiles, want)
 	}
 }
 

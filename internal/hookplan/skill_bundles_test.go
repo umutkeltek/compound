@@ -2,6 +2,7 @@ package hookplan
 
 import (
 	"bytes"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -249,19 +250,37 @@ func TestSkillsRemoveDeletesOnlyItsOwnUnchangedFiles(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(target, "my-rules", "template.md")); !os.IsNotExist(err) {
 		t.Fatal("remove left an unchanged installed file")
 	}
-	if _, err := os.Stat(filepath.Join(target, skillsManifestName)); !os.IsNotExist(err) {
-		t.Fatal("an empty manifest must be deleted")
+	left := manifestForTest(t, target)
+	for rel, entry := range left.Files {
+		if rel != "plain-writing/SKILL.md" || entry.Skill != "plain-writing" {
+			t.Fatalf("after remove the manifest still claims %s; only the kept plain-writing/SKILL.md may stay", rel)
+		}
+	}
+	for rel := range left.Dirs {
+		if rel != "plain-writing" && rel != "my-rules" {
+			t.Fatalf("after remove the manifest still claims the folder %s", rel)
+		}
 	}
 	_, out, _ = runSkillsForTest(t, set, "remove", "working-methods")
-	if !strings.HasPrefix(lastLine(out), "Nothing removed") {
-		t.Fatalf("second remove: %q", lastLine(out))
+	if !strings.HasPrefix(lastLine(out), "Nothing removed") || !strings.Contains(out, "  kept       plain-writing: you changed SKILL.md after it was installed; left as it is\n") {
+		t.Fatalf("second remove:\n%s", out)
+	}
+	if err := errors.Join(os.Remove(edited), os.Remove(extra)); err != nil {
+		t.Fatal(err)
+	}
+	_, out, _ = runSkillsForTest(t, set, "remove", "working-methods")
+	if _, err := os.Stat(filepath.Join(target, skillsManifestName)); !os.IsNotExist(err) {
+		t.Fatalf("once nothing of the bundle is left the manifest must be deleted:\n%s", out)
+	}
+	if _, err := os.Stat(filepath.Join(target, skillsLockName)); !os.IsNotExist(err) {
+		t.Fatal("the lock file must go with the manifest")
 	}
 }
 
 func TestSkillsRemoveIgnoresAManifestPathOutsideTheSkill(t *testing.T) {
 	set := realSkillsSetting(t)
 	target := filepath.Join(set.userHome, ".claude", "skills")
-	outside := filepath.Join(set.userHome, "keep.md")
+	outside := filepath.Join(set.userHome, ".claude", "keep.md")
 	writeFileForTest(t, outside, "keep")
 	sum := sha256Hex([]byte("keep"))
 	writeFileForTest(t, filepath.Join(target, skillsManifestName), `{"schema":"`+skillsManifestSchema+`","files":{"my-rules/../../keep.md":{"bundle":"working-methods","skill":"my-rules","sha256":"`+sum+`"}}}`)
