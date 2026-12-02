@@ -16,8 +16,8 @@ one place.
 Rules go before background: an agent reads from the top, and a long file may be cut.
 
 1. **Done without asking.** Work that is safe and expected.
-2. **Ask me first.** Any payment outside a budget I set, anything that cannot be undone,
-   anything sent in my name, anything that needs my own hands (a signature, a sign-in).
+2. **Ask me first.** Payments (a budget is a limit, not a yes), anything that cannot be
+   undone, anything sent in my name, anything that needs my own hands (a signature, a sign-in).
 3. **Writing to me.** Length, tone, format, language.
 4. **Already decided.** Choices that are made, so nobody reopens them.
 5. **About me.** Role, hours, time zone, everyday tools. Background, not rules.
@@ -43,8 +43,8 @@ An agent that helps someone write the file asks these in turn, waits for each an
 and turns it into one or two short rules:
 
 1. "What would you like done without anyone checking with you first?"
-2. "What must wait for your yes: paying, sending, deleting, signing? Is there a budget
-   agents may spend from without asking, and for what?"
+2. "What must wait for your yes: paying, sending, deleting, signing? Is there a spending
+   limit agents must stay under, and for what?"
 3. "How should answers look: how long, lists or sentences, which language?"
 4. "Which questions are settled, so nobody should raise them again?"
 5. "What should an agent know about your work to guess well: your role, your hours,

@@ -26,7 +26,7 @@ func seedFirstRun(homePath string, now time.Time, stdout, stderr io.Writer) {
 		fmt.Fprintf(stderr, "warning: the starter lessons were not added (%v); `compound memory lesson starter on` adds them later\n", err)
 	case seeded:
 		lessons, _ := StarterLessons()
-		fmt.Fprintf(stdout, "Starter lessons: on (%d general tips shown before risky shell and git commands; `compound memory lesson starter list` shows them, `compound memory lesson starter off` turns them off)\n", len(lessons))
+		fmt.Fprintf(stdout, "Starter lessons: on (%d general tips your assistant sees before matching shell and git commands; `compound memory lesson starter list` shows them, `compound memory lesson starter off` turns them off)\n", len(lessons))
 	default:
 		if _, err := RepairStarterLessons(homePath, now); err != nil {
 			fmt.Fprintf(stderr, "warning: the starter lessons setting could not be checked (%v)\n", err)
