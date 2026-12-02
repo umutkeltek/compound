@@ -62,6 +62,7 @@ type GrowthAreaBrief struct {
 }
 
 type GrowthAreaMethod struct {
+	Products     []string `json:"products,omitempty"`
 	ID           string   `json:"id"`
 	Rule         string   `json:"rule"`
 	Grade        string   `json:"grade"`
@@ -173,7 +174,7 @@ func growthAreaMethods(homePath string, app GrowthApp, areaID string, now time.T
 		}
 		rule, _, _ := strings.Cut(finding.DisplayText(note.Body), " Evidence:")
 		methods = append(methods, GrowthAreaMethod{
-			ID: note.ID, Rule: rule, Grade: growthMethodGrade(k.Source), Held: state.Held, Missed: state.Missed,
+			Products: k.Facets["product"], ID: note.ID, Rule: rule, Grade: growthMethodGrade(k.Source), Held: state.Held, Missed: state.Missed,
 			Status: state.Status, ReviewDue: state.ReviewDue, DisputedBy: state.DisputedBy, DisputedMore: state.DisputedMore,
 		})
 	}
@@ -314,6 +315,9 @@ func RenderGrowthAreaText(w io.Writer, b GrowthAreaBrief) {
 		for _, method := range b.Methods {
 			fmt.Fprintf(w, "- %s [%s, held in %d of %d own tests] (%s)",
 				method.Rule, method.Grade, method.Held, method.Held+method.Missed, method.ID)
+			if len(method.Products) > 0 {
+				fmt.Fprintf(w, " [product: %s]", strings.Join(method.Products, ", "))
+			}
 			if method.ReviewDue != "" {
 				fmt.Fprintf(w, " [review was due %s]", method.ReviewDue)
 			}

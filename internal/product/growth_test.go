@@ -1195,12 +1195,15 @@ func TestGrowthAreaBriefShowsCurrentMethodsWithFeedTestCount(t *testing.T) {
 	writeGrowthSignals(t, home, growthDaily("product:alpha-app", "app_store_connect_impressions", 5, 0, 10)...)
 	opts := growthOpts()
 	opts.ProductID, opts.Area = "alpha-app", "monetization_free_tier"
-	recordMethod := func(title, rule, area, scope string) finding.Finding {
+	recordMethod := func(title, rule, area, scope string, products ...string) finding.Finding {
 		t.Helper()
 		method := finding.Finding{Topic: title, Body: rule + " Evidence: fixture evidence.", Knowledge: &finding.Knowledge{
 			Kind: finding.KindMethod, Certainty: finding.CertaintyObserved, Source: "experiment: https://study.example/trial",
 			ReviewBy: growthDay(30), WrongIf: "A repeated trial shows the opposite.", Scope: scope, Facets: map[string][]string{"area": {area}},
 		}}
+		if len(products) > 0 {
+			method.Knowledge.Facets["product"] = products
+		}
 		row, err := finding.Record(home, method, opts.Now)
 		if err != nil {
 			t.Fatal(err)
@@ -1208,7 +1211,7 @@ func TestGrowthAreaBriefShowsCurrentMethodsWithFeedTestCount(t *testing.T) {
 		return row
 	}
 	const rule = "When comparing trial lengths: check if more readers reach their first goal."
-	current := recordMethod("current trial", rule, opts.Area, "")
+	current := recordMethod("current trial", rule, opts.Area, "", "beta")
 	scoped := recordMethod("alias trial", "When showing a trial: check the app's local results.", opts.Area, "product:alpha-app")
 	objection, err := finding.Record(home, finding.Finding{Topic: "trial objection", Body: "A test disagreed.", Knowledge: &finding.Knowledge{
 		Kind: finding.KindObservation, Contradicts: []string{scoped.ID},
@@ -1236,6 +1239,9 @@ func TestGrowthAreaBriefShowsCurrentMethodsWithFeedTestCount(t *testing.T) {
 	}
 	var out strings.Builder
 	RenderGrowthAreaText(&out, result)
+	if !strings.Contains(out.String(), "[product: beta]") {
+		t.Errorf("a transferable method lost the product its evidence came from: %s", out.String())
+	}
 	if !strings.Contains(out.String(), rule) || !strings.Contains(out.String(), "[experiment, held in 1 of 1 own tests]") ||
 		!strings.Contains(out.String(), current.ID) || strings.Contains(out.String(), "fixture evidence") {
 		t.Fatalf("growth area loses the current rule, grade, or own-test count:\n%s", out.String())
