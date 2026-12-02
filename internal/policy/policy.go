@@ -732,6 +732,12 @@ func grantEnvelopeMisses(g StandingGrant, ai envelope.ActionIntent, cfg Config, 
 			reasons = append(reasons, fmt.Sprintf("standing grant %q target path %q outside target_path %q", id, ai.Target.Path, g.TargetPath))
 		}
 	}
+	switch ai.Capability {
+	case "app_store.review.submit", "app_store.version.release", "app_store.price.write":
+		if ai.Target.Kind == "command" && (g.Destination == "" || !strings.HasPrefix(ai.Destination, "asc-app:") || ai.Destination == "asc-app:") {
+			reasons = append(reasons, fmt.Sprintf("standing grant %q must name the target app", id))
+		}
+	}
 	if g.Destination != "" && strings.TrimSpace(ai.Destination) != strings.TrimSpace(g.Destination) {
 		reasons = append(reasons, fmt.Sprintf("standing grant %q covers destination %q, not %q", id, g.Destination, ai.Destination))
 	}

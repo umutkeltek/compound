@@ -308,7 +308,11 @@ func classifyShellAction(
 			worst = class
 		}
 	}
-	return applyShellVerbCatalog(shellClassificationFor(classification, worst), command, segments, firstPartyCommands)
+	classification = applyShellVerbCatalog(shellClassificationFor(classification, worst), command, segments, firstPartyCommands)
+	if classification.CatalogRow == "" && shellContainsAppWrite(segments) {
+		return shellClassificationFor(classification, shellClassOperatorGated)
+	}
+	return classification
 }
 
 // shellExistingRemotePush recognizes only the narrow standing-grant shape:

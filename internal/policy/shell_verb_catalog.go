@@ -628,6 +628,28 @@ func (c ShellVerbCatalog) matchSegment(segment shellSegment) (shellVerbCatalogMa
 	return shellVerbCatalogMatch{}, false
 }
 
+func shellContainsAppWrite(segments []shellSegment) bool {
+	for _, segment := range segments {
+		words, ok := shellStripControlKeywords(segment.words)
+		if !ok {
+			continue
+		}
+		fields, ok := shellStripCommandPrefixes(words)
+		if !ok || len(fields) == 0 || shellVerbName(fields[0]) != "asc" {
+			continue
+		}
+		catalog, _, _ := ActiveShellVerbCatalog()
+		for _, row := range catalog.rows {
+			if row.requiresAppID {
+				if _, ok := row.match("asc", fields[1:], false); ok {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // shellCatalogExecutableTrusted admits a bare program name (resolved through
 // PATH) or a system bin directory. A relative path is a program the agent may
 // have just written, so it never inherits a vendor CLI's classification.

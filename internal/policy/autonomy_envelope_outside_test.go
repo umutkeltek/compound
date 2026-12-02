@@ -191,6 +191,24 @@ func TestShellASCAppWritesNeedAnExplicitAppEvenWithABroadGrant(t *testing.T) {
 	}
 }
 
+func TestStoreReleaseGrantsNameTheApp(t *testing.T) {
+	catalogTestHome(t)
+	cfg := outsideConfig("/srv/op/Projects", nil)
+	cfg.StandingGrants = append(cfg.StandingGrants, StandingGrant{
+		ID: "fixture", Capability: "app_store.review.submit", MutationClass: "external_side_effect",
+		BlastRadius: "one_app_version", ReversibilityCeiling: "irreversible",
+	})
+	for _, command := range []string{
+		"asc review submit --app app-without-grant --confirm",
+		"asc review submit --app app-without-grant --confirm > result.json",
+		"asc review submit --app $APP --confirm",
+	} {
+		if got := monitorShell(t, cfg, "/srv/op/Projects/sample", command); Allowed(got.Decision) {
+			t.Errorf("store release authorized without an app-specific grant: %+v", got.Decision)
+		}
+	}
+}
+
 func TestShellASCReviewSubmitPreviewDoesNotNeedASubmitGrant(t *testing.T) {
 	catalogTestHome(t)
 	cfg := outsideConfig("/srv/op/Projects", nil)
