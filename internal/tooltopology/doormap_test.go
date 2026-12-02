@@ -608,6 +608,51 @@ func TestDoorMapKeepsProofOnTheVersionThatRan(t *testing.T) {
 	}
 }
 
+func TestDoorMapCannotAttachProofNewerThanAnOlderObservation(t *testing.T) {
+	home := t.TempDir()
+	proof := doorNow.Add(-time.Minute).Format(time.RFC3339)
+	report := []byte(fmt.Sprintf(`[{"door":"worker","status":"PASS","version":"1.0","last_proof_at":%q,"proof_version":"1.0","proof_source":"receipt:fixture"}]`, proof))
+	if _, err := Refresh(home, Inputs{DoorsJSON: report}, doorNow); err != nil {
+		t.Fatal(err)
+	}
+	older := []byte(`[{"door":"worker","status":"FAIL","version":"1.0"}]`)
+	observation := doorNow.Add(-2 * time.Minute)
+	m, err := Refresh(home, Inputs{DoorsJSON: older, DoorsObservedAt: observation}, doorNow.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.DoorsObservedAt == observation.Format(time.RFC3339) && m.Doors[0].LastProofAt != "" {
+		t.Fatalf("older observation inherited a later proof: %+v", m.Doors[0])
+	}
+}
+
+func TestDoorMapServeKeepsModelOptionsAndProofIdentityUnderRecipePressure(t *testing.T) {
+	var m DoorMap
+	for _, job := range []string{"image", "video", "store pictures", "sign-in"} {
+		for i := 0; i < 6; i++ {
+			name := fmt.Sprintf("%s-tested-option-%d", strings.ReplaceAll(job, " ", "-"), i)
+			m.Doors = append(m.Doors, Door{Name: name, Status: StatusListed, Jobs: []string{job}, Use: strings.Repeat("long checked recipe ", 14)})
+		}
+	}
+	m.Doors = append(m.Doors, Door{Name: "verified-worker", Status: StatusPass, Version: "2.0.0", ProofVersion: "1.0.5",
+		LastProofAt: "2026-10-21T10:00:00Z", ProofSource: "receipt:fixture", Use: strings.Repeat("use the qualified worker ", 14)})
+	served := RenderDoorMap(m, doorNow, doorNow)
+	if len(served) > MaxServedBytes || !strings.Contains(served, "verified-worker [2.0.0, proof 2026-10-21 on 1.0.5]") {
+		t.Fatalf("serving clipped a proof identity: %s", served)
+	}
+	for _, door := range m.Doors[:len(m.Doors)-1] {
+		found := false
+		for _, line := range strings.Split(served, "\n") {
+			if strings.HasPrefix(line, door.Jobs[0]+": ") && strings.Contains(line, door.Name) {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("job %s lost %s: %s", door.Jobs[0], door.Name, served)
+		}
+	}
+}
+
 func TestDoorMapBudgetKeepsJobHeadingsAndFailingNotice(t *testing.T) {
 	m := DoorMap{}
 	for _, job := range []string{"image", "sign-in", "store pictures", "video"} {

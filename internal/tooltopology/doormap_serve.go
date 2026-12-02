@@ -143,9 +143,9 @@ func renderDoorMapWith(m DoorMap, now, observed time.Time, slack, badExtra int) 
 		lines = append(lines, m.fleet)
 	}
 	lines = append(lines, WiringHint)
-	jobs := renderDoorJobs(m.Doors, 480)
-	lines = append(lines, renderDoorLines(m.Doors, budgetDoors+slack/2-linesBytes(jobs), badExtra)...)
+	jobs := renderDoorJobs(m.Doors, 960)
 	lines = append(lines, jobs...)
+	lines = append(lines, renderDoorLines(m.Doors, budgetDoors+slack/2-linesBytes(jobs), badExtra)...)
 	if l := renderMCPLine(m.MCP, budgetMCP); l != "" {
 		lines = append(lines, l)
 	}
@@ -194,13 +194,17 @@ func renderDoorJobs(doors []Door, budget int) []string {
 			byJob[job] = append(byJob[job], option)
 		}
 	}
-	var lines []string
-	for job, options := range byJob {
-		options = uniqueStrings(options)
-		sort.Strings(options)
-		lines = append(lines, job+": "+strings.Join(options, ", "))
+	var jobs []string
+	for job := range byJob {
+		jobs = append(jobs, job)
 	}
-	sort.Strings(lines)
+	sort.Strings(jobs)
+	var lines []string
+	for _, job := range jobs {
+		byJob[job] = uniqueStrings(byJob[job])
+		sort.Strings(byJob[job])
+		lines = append(lines, job+": "+strings.Join(byJob[job], ", "))
+	}
 	if budget <= 0 || len(strings.Join(lines, "\n")) <= budget {
 		return lines
 	}
@@ -209,8 +213,8 @@ func renderDoorJobs(doors []Door, budget int) []string {
 	if room/len(lines) < 28 {
 		return []string{hint}
 	}
-	for i, line := range lines {
-		lines[i] = truncBytes(line, room/len(lines)-1)
+	for i, job := range jobs {
+		lines[i] = job + ": " + joinCapped(byJob[job], room/len(lines)-len(job)-3)
 	}
 	return append(lines, hint)
 }
@@ -221,6 +225,14 @@ func isDoorNotice(d Door) bool {
 
 func nonPassLine(d Door) string {
 	return fmt.Sprintf("%s %s: %s", strings.ToUpper(d.Status), doorLabel(d), firstNonEmpty(d.Detail, d.Use))
+}
+
+func doorLineAtWidth(d Door, recipe string, width int) string {
+	label := strings.ToUpper(d.Status) + " " + doorLabel(d)
+	if len(label)+5 >= width {
+		return label
+	}
+	return label + ": " + truncBytes(recipe, width-len(label)-2)
 }
 
 func cutNonPassDoors(doors []Door, limit int) int {
@@ -250,8 +262,9 @@ func renderDoorLines(doors []Door, budget, badExtra int) []string {
 	var lines []string
 	used := 0
 	for _, d := range bad {
-		used += len(truncBytes(nonPassLine(d), badLineBytes)) + 1
-		lines = append(lines, truncBytes(nonPassLine(d), badLineBytes+badExtra))
+		recipe := firstNonEmpty(d.Detail, d.Use)
+		used += len(doorLineAtWidth(d, recipe, badLineBytes)) + 1
+		lines = append(lines, doorLineAtWidth(d, recipe, badLineBytes+badExtra))
 	}
 	if len(good) == 0 {
 		return lines
@@ -267,6 +280,45 @@ func renderDoorLines(doors []Door, budget, badExtra int) []string {
 	}
 	if wholeBytes <= room {
 		return append(lines, whole...)
+	}
+	var minimum int
+	for _, d := range good {
+		minimum += len(d.Status) + len(doorLabel(d)) + 2
+	}
+	if minimum <= room {
+		extra := (room - minimum) / len(good)
+		for _, d := range good {
+			width := min(maxRecipeBytes, len(d.Status)+len(doorLabel(d))+1+extra)
+			lines = append(lines, doorLineAtWidth(d, d.Use, width))
+		}
+		return lines
+	}
+	withProof := make([]Door, 0, len(good))
+	remaining := make([]Door, 0, len(good))
+	for _, d := range good {
+		if d.LastProofAt != "" {
+			withProof = append(withProof, d)
+		} else {
+			remaining = append(remaining, d)
+		}
+	}
+	for _, d := range withProof {
+		line := doorLineAtWidth(d, "", 0)
+		if len(line)+1 > room {
+			break
+		}
+		lines = append(lines, line)
+		room -= len(line) + 1
+	}
+	if len(withProof) != 0 {
+		names := make([]string, 0, len(remaining))
+		for _, d := range remaining {
+			names = append(names, d.Name)
+		}
+		if room > 50 && len(names) != 0 {
+			lines = append(lines, doorOptionsHeading(remaining)+joinCapped(names, room-50)+" (details: compound doors show)")
+		}
+		return lines
 	}
 	per := 0
 	if room > 0 {
@@ -287,7 +339,7 @@ func renderDoorLines(doors []Door, budget, badExtra int) []string {
 		per = maxRecipeBytes
 	}
 	for _, d := range good {
-		lines = append(lines, truncBytes(strings.ToUpper(d.Status)+" "+doorLabel(d)+": "+d.Use, per))
+		lines = append(lines, doorLineAtWidth(d, d.Use, per))
 	}
 	return lines
 }

@@ -493,7 +493,11 @@ func refreshDoorMap(home string, in Inputs, now time.Time) (DoorMap, error) {
 			}
 		}
 		if prev != nil {
-			preserveDoorProofs(prev.Doors, doors, now)
+			proofCutoff := observed
+			if now.Before(proofCutoff) {
+				proofCutoff = now
+			}
+			preserveDoorProofs(prev.Doors, doors, proofCutoff)
 		}
 		m.Doors = doors
 		m.DoorsObservedAt = observed.UTC().Format(time.RFC3339)
