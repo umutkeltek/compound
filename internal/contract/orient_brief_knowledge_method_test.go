@@ -458,3 +458,17 @@ func TestNamedSourceDirectoryDistinguishesMatchingBasenames(t *testing.T) {
 		t.Fatal("the task named a directory but an unrelated source matched or the named source was lost")
 	}
 }
+
+func TestMethodPressureKeepsDisputeIDsAndOverdueDate(t *testing.T) {
+	const rule = "When comparing trial lengths, compare both groups after every participant has had time to renew once."
+	const warnings = "disputed by find_aaaaaaaaaaaa, find_bbbbbbbbbbbb"
+	h := KnowledgeHit{ID: "find_cccccccccccc", Kind: finding.KindMethod, Entry: finding.KnowledgeEntry{
+		Body: rule, Knowledge: methodKnowledge("monetization_free_tier", nil),
+	}, Why: []string{"area", "words"}, Flags: []string{"may be out of date (review was due 2026-10-01)", warnings, "held in 1 of 3 own tests"}}
+	line := knowledgeLine(h)
+	for _, want := range []string{rule, "2026-10-01", warnings, "held in 1 of 3 own tests"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("missing %q in %q", want, line)
+		}
+	}
+}

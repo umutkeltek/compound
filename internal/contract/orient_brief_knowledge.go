@@ -1218,7 +1218,13 @@ func knowledgeMethodLine(h KnowledgeHit, prefix, text string, budget int) string
 		}
 		flags := make([]string, 0, len(h.Flags))
 		for _, flag := range h.Flags {
-			flags = append(flags, clipBytes(flag, limit))
+			if day, ok := strings.CutPrefix(flag, "may be out of date (review was due "); ok {
+				flag = "review due " + strings.TrimSuffix(day, ")")
+			}
+			if !strings.HasPrefix(flag, "disputed by ") {
+				flag = clipBytes(flag, limit)
+			}
+			flags = append(flags, flag)
 		}
 		tail = knowledgeTail(h.ID, why, flags)
 	}
