@@ -1,0 +1,148 @@
+package finding
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestKnowledgeBriefReaderSeesCompletedDeferredWriters(t *testing.T) {
+	home := t.TempDir()
+	cat := mustCatalog(t, home)
+	base := mustRecordKnowledge(t, home, knowledgeNote("base", "Earlier newsletter reading.", Knowledge{Kind: KindSuggestion}))
+
+	const writers = 24
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	results := make(chan RecordResult, writers*2)
+	errs := make(chan error, writers*2)
+	err := withKnowledgeLock(home, func() error {
+		for i := range writers {
+			note := knowledgeNote(fmt.Sprintf("deferred-%02d", i), "A newsletter reading.", Knowledge{Kind: KindSuggestion})
+			for range 2 {
+				wg.Go(func() {
+					<-start
+					rec, err := RecordWithStatus(home, note, fixedNow)
+					results <- rec
+					errs <- err
+				})
+			}
+		}
+		close(start)
+		wg.Wait()
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := map[string]bool{base.ID: true}
+	close(results)
+	for rec := range results {
+		want[rec.Finding.ID] = true
+	}
+	if len(want) != writers+1 {
+		t.Fatalf("got %d unique records, want %d", len(want), writers+1)
+	}
+	if pending := KnowledgeMarkersOlderThan(home, 0, time.Now()); len(pending) != writers {
+		t.Fatalf("expected %d fresh pending markers, got %d", writers, len(pending))
+	}
+	later := mustRecordKnowledge(t, home, knowledgeNote("later", "Another newsletter reading.", Knowledge{Kind: KindSuggestion}))
+	want[later.ID] = true
+	index := knowledgeIndexPath(home)
+	before, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range bytes.Split(bytes.TrimSuffix(before, []byte("\n")), []byte("\n")) {
+		if !json.Valid(line) {
+			t.Fatalf("torn index line %q", line)
+		}
+	}
+	if got := bytes.Count(before, []byte("\n")); got != 2 {
+		t.Fatalf("fixture index contains %d lines, want only the base and later records", got)
+	}
+	if err := writeKnowledgeMarker(home, later.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	type readResult struct {
+		entries  []KnowledgeEntry
+		problems []string
+	}
+	result := make(chan readResult, 1)
+	err = withKnowledgeLock(home, func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		go func() {
+			entries, problems := LoadKnowledgeContext(ctx, home, cat)
+			result <- readResult{entries, problems}
+		}()
+		select {
+		case got := <-result:
+			if len(got.problems) != 0 {
+				t.Errorf("knowledge reader reported problems: %v", got.problems)
+			}
+			seen := map[string]bool{}
+			for _, entry := range got.entries {
+				if !want[entry.ID] || seen[entry.ID] || entry.Topic == "" || entry.Body == "" {
+					t.Errorf("unexpected, duplicate, or incomplete entry: %+v", entry)
+				}
+				seen[entry.ID] = true
+			}
+			if len(seen) != len(want) {
+				t.Errorf("brief reader saw %d of %d completed records", len(seen), len(want))
+			}
+		case <-ctx.Done():
+			t.Error("brief reader waited for the writer lock")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(index)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("brief reader changed the on-disk index: %v", err)
+	}
+	if stale, err := KnowledgeIndexStale(home); err != nil || !stale {
+		t.Errorf("background refresh would miss the fresh markers: stale=%t, err=%v", stale, err)
+	}
+	state, problems, err := RefreshKnowledgeIndex(home)
+	if err != nil || state != "rebuilt: 26 notes" || len(problems) != 0 {
+		t.Fatalf("background refresh returned %q, problems %v, err %v", state, problems, err)
+	}
+}
+
+func TestKnowledgeBriefReaderSeesPendingNoteWithoutAnIndex(t *testing.T) {
+	home := t.TempDir()
+	var saved Finding
+	err := withKnowledgeLock(home, func() error {
+		var err error
+		saved, err = Record(home, knowledgeNote("deferred", "The newsletter reached readers.", Knowledge{Kind: KindSuggestion}), fixedNow)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, problems := LoadKnowledgeContext(t.Context(), home, mustCatalog(t, home))
+	if len(entries) != 1 || entries[0].ID != saved.ID {
+		t.Fatalf("brief reader lost the pending note on an unindexed home: %v", entries)
+	}
+	if len(problems) != 1 || problems[0] != KnowledgeIndexMissing {
+		t.Fatalf("brief reader lost the missing-index diagnostic: %v", problems)
+	}
+	if _, err := os.Stat(knowledgeIndexPath(home)); !os.IsNotExist(err) {
+		t.Fatalf("brief reader created the index: %v", err)
+	}
+}

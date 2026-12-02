@@ -363,11 +363,15 @@ func indexHolds(data []byte, row KnowledgeEntry) bool {
 }
 
 func knowledgeMarkerPath(homePath, id string) string {
-	return filepath.Join(homePath, filepath.FromSlash(knowledgePendingRelDir), id)
+	return filepath.Join(knowledgePendingDir(homePath), id)
+}
+
+func knowledgePendingDir(homePath string) string {
+	return filepath.Join(homePath, filepath.FromSlash(knowledgePendingRelDir))
 }
 
 func writeKnowledgeMarker(homePath, id string) error {
-	if err := os.MkdirAll(filepath.Join(homePath, filepath.FromSlash(knowledgePendingRelDir)), 0o700); err != nil {
+	if err := os.MkdirAll(knowledgePendingDir(homePath), 0o700); err != nil {
 		return err
 	}
 	file, err := os.OpenFile(knowledgeMarkerPath(homePath, id), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
@@ -386,7 +390,7 @@ func clearKnowledgeMarker(homePath, id string) {
 }
 
 func KnowledgeMarkersOlderThan(homePath string, age time.Duration, now time.Time) []string {
-	entries, err := os.ReadDir(filepath.Join(homePath, filepath.FromSlash(knowledgePendingRelDir)))
+	entries, err := os.ReadDir(knowledgePendingDir(homePath))
 	if err != nil {
 		return nil
 	}
@@ -401,7 +405,7 @@ func KnowledgeMarkersOlderThan(homePath string, age time.Duration, now time.Time
 }
 
 func clearCoveredMarkers(homePath string, seen map[string]bool, now time.Time) {
-	markers, err := os.ReadDir(filepath.Join(homePath, filepath.FromSlash(knowledgePendingRelDir)))
+	markers, err := os.ReadDir(knowledgePendingDir(homePath))
 	if err != nil {
 		return
 	}
@@ -552,8 +556,15 @@ func KnowledgeIndexStale(homePath string) (bool, error) {
 	if dir, err := os.Stat(filepath.Join(homePath, Subdir)); err == nil && dir.ModTime().After(index.ModTime()) {
 		return true, nil
 	}
-	for _, id := range KnowledgeMarkersOlderThan(homePath, KnowledgePendingMaxAge, time.Now()) {
-		_, err := os.Stat(filepath.Join(homePath, Subdir, id+".json"))
+	markers, err := os.ReadDir(knowledgePendingDir(homePath))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	for _, marker := range markers {
+		if !marker.Type().IsRegular() || !findingIDForm.MatchString(marker.Name()) {
+			continue
+		}
+		_, err := os.Stat(filepath.Join(homePath, Subdir, marker.Name()+".json"))
 		switch {
 		case err == nil:
 			return true, nil
@@ -773,7 +784,33 @@ func LoadKnowledge(homePath string, cat FacetCatalog) ([]KnowledgeEntry, []strin
 }
 
 func LoadKnowledgeContext(ctx context.Context, homePath string, cat FacetCatalog) ([]KnowledgeEntry, []string) {
+	if ctx.Err() != nil || strings.TrimSpace(homePath) == "" {
+		return nil, nil
+	}
+	markers, markerErr := os.ReadDir(knowledgePendingDir(homePath))
 	entries, problems := loadKnowledgeIndex(ctx, homePath, cat)
+	if markerErr != nil && !errors.Is(markerErr, os.ErrNotExist) {
+		problems = append(problems, fmt.Sprintf("read pending knowledge markers: %v", markerErr))
+	}
+	seen := map[string]bool{}
+	for _, e := range entries {
+		if ctx.Err() != nil {
+			return nil, problems
+		}
+		seen[e.ID] = true
+	}
+	for _, marker := range markers {
+		if ctx.Err() != nil {
+			return nil, problems
+		}
+		if !marker.Type().IsRegular() || seen[marker.Name()] {
+			continue
+		}
+		if entry, ok := loadPublishedKnowledge(ctx, homePath, marker.Name(), cat); ok {
+			entries = append(entries, entry)
+			seen[entry.ID] = true
+		}
+	}
 	corrections, correctionProblems := recallKnowledgeCorrections(ctx, homePath, cat)
 	problems = append(problems, correctionProblems...)
 	for target, correction := range corrections {
@@ -784,15 +821,6 @@ func LoadKnowledgeContext(ctx context.Context, homePath string, cat FacetCatalog
 	}
 	feed, feedProblems := loadKnowledgeFeed(ctx, homePath, cat)
 	problems = append(problems, feedProblems...)
-	seen := map[string]bool{}
-	for _, e := range entries {
-		if ctx.Err() != nil {
-			return nil, problems
-		}
-		if !e.Edge {
-			seen[e.ID] = true
-		}
-	}
 	for _, e := range feed {
 		if ctx.Err() != nil {
 			return nil, problems
@@ -802,6 +830,25 @@ func LoadKnowledgeContext(ctx context.Context, homePath string, cat FacetCatalog
 		}
 	}
 	return entries, problems
+}
+
+func loadPublishedKnowledge(ctx context.Context, homePath, id string, cat FacetCatalog) (KnowledgeEntry, bool) {
+	if !findingIDForm.MatchString(id) {
+		return KnowledgeEntry{}, false
+	}
+	path := filepath.Join(homePath, Subdir, id+".json")
+	data, _, err := readRegularCappedContext(ctx, path, id, 1<<62, false)
+	var f Finding
+	if err != nil || len(data) == 0 || json.Unmarshal(data, &f) != nil || f.ID != id {
+		return KnowledgeEntry{}, false
+	}
+	row := KnowledgeEntryOf(f)
+	row.Edge = f.Knowledge == nil
+	row.Supersedes = strings.TrimSpace(row.Supersedes)
+	if indexEntryProblem(&row, cat) != "" {
+		return KnowledgeEntry{}, false
+	}
+	return row, true
 }
 
 func KnowledgeIndexIDs(homePath string) (map[string]bool, bool, error) {

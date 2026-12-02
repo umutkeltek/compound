@@ -122,9 +122,10 @@ func recallKnowledgeCorrections(ctx context.Context, homePath string, cat FacetC
 			if ctx.Err() != nil {
 				return nil, problems
 			}
-			corrections.addPublished(homePath, id, cat)
+			if row, ok := loadPublishedKnowledge(ctx, homePath, id, cat); ok {
+				corrections.add(row)
+			}
 		}
-		corrections.addPending(ctx, homePath, cat)
 		return corrections, problems
 	}
 	index := coverageOf(info)
@@ -134,7 +135,6 @@ func recallKnowledgeCorrections(ctx context.Context, homePath string, cat FacetC
 	if projection.Corrections == nil {
 		projection.Corrections = knowledgeCorrections{}
 	}
-	projection.Corrections.addPending(ctx, homePath, cat)
 	if index.Bytes <= KnowledgeIndexMaxBytes ||
 		(projection.Coverage.Inode != 0 && index.Bytes-projection.Coverage.Bytes < KnowledgeIndexMaxBytes) {
 		return projection.Corrections, problems
@@ -153,30 +153,6 @@ func recallKnowledgeCorrections(ctx context.Context, homePath string, cat FacetC
 		edges[target] = max(edges[target], correction)
 	}
 	return edges, problems
-}
-
-func (c knowledgeCorrections) addPublished(homePath, id string, cat FacetCatalog) {
-	f, err := Show(homePath, id)
-	if err != nil || strings.TrimSpace(f.Supersedes) == "" {
-		return
-	}
-	row := KnowledgeEntryOf(f)
-	row.Edge = f.Knowledge == nil
-	if indexEntryProblem(&row, cat) == "" {
-		c.add(row)
-	}
-}
-
-func (c knowledgeCorrections) addPending(ctx context.Context, homePath string, cat FacetCatalog) {
-	markers, _ := os.ReadDir(filepath.Join(homePath, filepath.FromSlash(knowledgePendingRelDir)))
-	for _, marker := range markers {
-		if ctx.Err() != nil {
-			return
-		}
-		if !marker.IsDir() {
-			c.addPublished(homePath, marker.Name(), cat)
-		}
-	}
 }
 
 func legacyKnowledgeCorrections(ctx context.Context, homePath string, covered knowledgeIndexCoverage, cat FacetCatalog) (knowledgeCorrections, error) {
