@@ -49,8 +49,7 @@ each step's whole text until you say **"Run compound records light."**
   your rules and notes into the chat, and the chat goes to the assistant's company, as before.
 - It connects **every** supported assistant it finds on this computer, not only the one you use: a
   few lines in the settings of Claude Code and Codex, a small file for OpenCode or oh-my-pi.
-- Nothing runs in the background. With Claude Code, Codex and oh-my-pi you set nothing up in a
-  terminal. OpenCode finds Compound only after a terminal setting that this page does not cover.
+- Nothing runs in the background, and you set nothing up in a terminal.
 
 ## How to install
 
@@ -78,7 +77,7 @@ each step's whole text until you say **"Run compound records light."**
 - **"Add to my rules with compound rules add: ..."** The assistant shows you the line first.
 - **"Run compound rules show and read me my rules."**
 - **"Run compound records show and tell me what Compound keeps."**
-- **"Run compound init --check and tell me where Compound's folder is."**
+- **"Run compound home where and tell me where Compound's folder is."**
 
 Compound also has eight working methods for Claude Code: short written instructions, for example on
 plain writing, when to interrupt you, and keeping a budget record before anyone pays (with a small
@@ -96,7 +95,7 @@ other settings, notes and rules stay. To connect again, say **"Run compound init
 
 To remove Compound for good, turn it off first, then paste:
 
-> Show me exactly which files and folders you would delete to remove Compound: the program file, Compound's folder as "compound init --check" names it, and the working methods if I added them ("compound skills remove working-methods"). Say what I would lose with each. Delete nothing until I say yes.
+> Show me exactly which files and folders you would delete to remove Compound: the program file, Compound's folder as "compound home where" names it, and the working methods if I added them ("compound skills remove working-methods"). Say what I would lose with each. Delete nothing until I say yes.
 
 Deleting Compound's folder deletes your notes, rules and records for every folder. A few empty files
 stay next to the assistants' settings; they do nothing. None of this changes what your assistant's

@@ -248,6 +248,8 @@ ad-hoc signature as before. The first signed install still asks once; later rebu
 The one-line script installs the newest release, **v0.1.2** today; Option B builds **v0.1.2**. Both
 wire Claude Code, Codex, OpenCode and oh-my-pi. v0.1.1 wires Claude Code and Codex only; the version
 column below shows which release added each harness. A checkout of `main` is not a supported release.
+What your agent reads when a chat starts, and how to turn each part off, is in
+[Your first ten minutes](first-ten-minutes.md).
 
 The one-line script runs `compound init` for you. After Option B, run it yourself:
 
@@ -265,6 +267,8 @@ use. It prints one line per harness. With only Claude Code installed, the output
 ```text
 Compound home: ~/.compound (ready)
 Records: light (no text of your documents; step records older than 30 days are removed). See or change: compound records show
+Your rules: ~/.compound/config/operator-model.md (new, from the template; ...)
+Starter lessons: on (8 general tips your assistant sees before matching shell and git commands; ...)
 Claude Code: wired (~/.claude/settings.json)
 Codex: not found
 OpenCode: not found
@@ -273,6 +277,7 @@ oh-my-pi: not found
 Next: start Claude Code in any project. Compound gives it context when the session starts
 and writes a receipt when it ends.
 Check: compound init --check   Last session: compound receipt last   Undo: compound hook uninstall --harness claude-code
+Turn Compound off for every connected assistant: compound hook uninstall
 ```
 
 - If `~/.local/bin` is not in your shell profile yet, `init` adds a `PATH:` line. It names the file
@@ -524,8 +529,9 @@ stops and says why.
 ### What Compound keeps about your work
 
 While Claude Code or Codex works, Compound writes one record per step (each file write, edit,
-command or search) to `~/.compound/observed/hook-spool/`, one file per day. A home that
-`compound init` creates keeps **light** step records:
+command or search) to `~/.compound/observed/hook-spool/`, one file per day. A new home keeps
+**light** step records (`compound init` saves that setting for a home that holds no step records
+yet, also one the install script made):
 
 - Kept as they are: the tool name, the time, the chat id, the folder, file paths, a search pattern
   and a web address, each only when it is one short line (at most 400 bytes; a list of at most 50).
@@ -547,9 +553,9 @@ rewrite records already written; to remove those, delete the day files in that f
 setting file `config/records.json` is damaged, Compound records light, removes nothing, and says
 so; `compound records light` repairs it.
 
-A home made before this change keeps **full** records (each step's whole input, kept until you
-delete it) until you switch it. `compound init` on such a home changes nothing and prints which
-kind is active.
+A home made before this change that already holds step records keeps **full** records (each
+step's whole input, kept until you delete it) until you switch it. `compound init` on such a home
+changes nothing and prints which kind is active.
 
 ## Next steps
 

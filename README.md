@@ -30,7 +30,8 @@ This works on macOS 15 or newer with an Apple chip, and on Linux on x86-64 (Inte
 
 The script is short: [read it first](scripts/get.sh) if you like. Building from source, pinning a
 version and installing on a machine with no network are in
-[Getting started](docs/getting-started.md).
+[Getting started](docs/getting-started.md). What you get right after the install, and how to turn
+each part off, is in [Your first ten minutes](docs/first-ten-minutes.md).
 
 Wiring adds hooks: commands the harness runs at fixed points in a session, such as session start.
 Your other settings stay as they were.

@@ -25,6 +25,7 @@ Its output says what it did. For a new home with only Claude Code it starts like
 
 ```text
 Compound home: ~/.compound (created)
+Records: light (no text of your documents; step records older than 30 days are removed). See or change: compound records show
 Your rules: ~/.compound/config/operator-model.md (new, from the template; ...)
 Starter lessons: on (8 general tips your assistant sees before matching shell and git commands; ...)
 Claude Code: wired (~/.claude/settings.json)
