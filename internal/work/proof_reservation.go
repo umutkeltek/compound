@@ -5261,6 +5261,9 @@ func (s *Store) proofRecoveryOldestNonterminalFrom(
 ) (proofRecoveryBlocker, error) {
 	reservationID, runID, _, ok := parseProofResourceHolder(holder)
 	if !ok {
+		if hint := presubmitHolderRecoveryHint(holder); hint != "" {
+			return proofRecoveryBlocker{}, fmt.Errorf("proof resource predecessor %q is a %s", holder, hint)
+		}
 		return proofRecoveryBlocker{}, fmt.Errorf("proof resource predecessor holder %q is invalid", holder)
 	}
 	node := reservationID + ":" + runID

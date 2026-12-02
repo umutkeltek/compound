@@ -80,6 +80,9 @@ func (s *Store) acquirePresubmitRuntime(ctx context.Context, out *PresubmitExecu
 		out.ProofCoordination = resource.ProofIdentity()
 		_, rt.barrier, err = resource.AcquireWithExecutionBarrierPrepared(out.Holder, presubmitLeaseTTL, time.Now(), func(outcome landlease.AcquireOutcome) error {
 			if outcome.ExpiredPredecessor != nil && outcome.ExpiredPredecessor.Holder != out.Holder {
+				if hint := presubmitHolderRecoveryHint(outcome.ExpiredPredecessor.Holder); hint != "" {
+					return fmt.Errorf("exact predecessor recovery required before native admission: %s is a %s", outcome.ExpiredPredecessor.Holder, hint)
+				}
 				return fmt.Errorf("exact predecessor recovery required before native admission: %s", outcome.ExpiredPredecessor.Holder)
 			}
 			out.LeasePrepared = true

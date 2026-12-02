@@ -781,6 +781,16 @@ The door can rearm and release only its exact eligible native holder and records
 execution-only evidence, including `recovered_empty_groups`. Membership is read, not
 probed by signal: the door never signals a stored PID or recorded group, and never
 accepts canonical proof.
+Because that door needs a verifying Work, Work close refuses while a proof slot still
+holds a `proof:presubmit:<run>:<this work>:<actor>` holder and names the door to run
+first. A Work closed failed or cancelled before that guard existed uses the same door
+with `--recovery-work ACTIVE_WORK`: the caller's own active Work records the recovery
+ActionIntent, PolicyDecision and failed execution evidence, and the closed Work and its
+Receipt stay unchanged. It additionally requires a terminal unsuccessful attempt, an
+expired exact holder lease, and a caller that is the attempt's actor or a closed Work
+with no remaining claim. Barrier, remote-fence and group checks are the same as above.
+Canonical admission names a presubmit predecessor and this door instead of calling the
+holder invalid; it still refuses until the holder is released.
 Presubmit artifacts attach to Work artifacts, never verification IDs; canonical report
 validation, completion and adoption remain unchanged.
 

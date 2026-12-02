@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,7 +21,7 @@ import (
 )
 
 const PresubmitRecoveryFlag = "--presubmit-recover-execution"
-const PresubmitRecoveryHelp = " --presubmit-recover-execution RATT_ID --work WORK --actor ACTOR --reason TEXT: recover only an authentic noncertifying native holder after barrier quiescence; never certifies source"
+const PresubmitRecoveryHelp = " --presubmit-recover-execution RATT_ID --work WORK [--recovery-work ACTIVE_WORK] --actor ACTOR --reason TEXT: recover only an authentic noncertifying native holder after barrier quiescence; a Work already closed failed or cancelled needs --recovery-work, the caller's active Work that records the audit; never certifies source"
 
 func (s *Store) readPresubmitExecution(attemptID string) (PresubmitExecutionResult, error) {
 	attempt, err := s.runAttempts().Get(attemptID)
@@ -59,9 +60,21 @@ func (s *Store) readPresubmitExecution(attemptID string) (PresubmitExecutionResu
 // admitted only after its exact holder lease expired with no renewal and a
 // kernel query finds no member of that group; the group is never signalled.
 func (s *Store) RecoverPresubmitProducer(workID, actor, attemptID, reason string) (out PresubmitExecutionResult, err error) {
+	return s.recoverPresubmitProducer(workID, "", actor, attemptID, reason)
+}
+
+func (s *Store) RecoverClosedPresubmitHolder(workID, recoveryWorkID, actor, attemptID, reason string) (PresubmitExecutionResult, error) {
+	if strings.TrimSpace(recoveryWorkID) == "" {
+		return PresubmitExecutionResult{}, fmt.Errorf("closed-work presubmit recovery requires an active recovery Work held by the caller")
+	}
+	return s.recoverPresubmitProducer(workID, recoveryWorkID, actor, attemptID, reason)
+}
+
+func (s *Store) recoverPresubmitProducer(workID, recoveryWorkID, actor, attemptID, reason string) (out PresubmitExecutionResult, err error) {
 	if !runattempt.Valid(attemptID) || strings.TrimSpace(reason) == "" {
 		return out, fmt.Errorf("exact native attempt and recovery reason required")
 	}
+	closedWork := recoveryWorkID != ""
 	var resource *landlease.Resource
 	var status landlease.StatusResult
 	var killedGroups []int
@@ -71,18 +84,55 @@ func (s *Store) RecoverPresubmitProducer(workID, actor, attemptID, reason string
 		if e != nil {
 			return e
 		}
-		if w.State != "verifying" {
-			return fmt.Errorf("presubmit recovery requires verifying Work")
-		}
-		if e = s.requireProofWorkLeaseOwner(workID, actor, "presubmit recovery"); e != nil {
-			return e
+		auditWork := w
+		if !closedWork {
+			if w.State != "verifying" {
+				if w.State == "failed" || w.State == "cancelled" {
+					return fmt.Errorf("presubmit recovery requires verifying Work; Work %s is %s, so recover its holder with --recovery-work <your active Work>", workID, w.State)
+				}
+				return fmt.Errorf("presubmit recovery requires verifying Work")
+			}
+			if e = s.requireProofWorkLeaseOwner(workID, actor, "presubmit recovery"); e != nil {
+				return e
+			}
+		} else {
+			if w.State != "failed" && w.State != "cancelled" {
+				return fmt.Errorf("closed-work presubmit recovery requires a failed or cancelled Work; Work %s is %s", workID, w.State)
+			}
+			if recoveryWorkID == workID {
+				return fmt.Errorf("recovery Work must differ from the closed Work")
+			}
+			if auditWork, e = s.Get(recoveryWorkID); e != nil {
+				return e
+			}
+			if auditWork.State != "claimed" && auditWork.State != "running" && auditWork.State != "verifying" {
+				return fmt.Errorf("recovery Work %s must be active, not %s", recoveryWorkID, auditWork.State)
+			}
+			if e = s.requireProofWorkLeaseOwner(recoveryWorkID, actor, "closed-work presubmit recovery"); e != nil {
+				return e
+			}
 		}
 		attempt, e := s.runAttempts().Get(attemptID)
 		if e != nil {
 			return e
 		}
-		if attempt.WorkID != workID || attempt.Actor != actor || attempt.Harness != "proof-check-presubmit" || attempt.Status == runattempt.StatusSucceeded {
-			return fmt.Errorf("recovery requires exact same-work native presubmit owner; successful execution is not a recovery target")
+		owner := actor
+		if !closedWork {
+			if attempt.WorkID != workID || attempt.Actor != actor || attempt.Harness != "proof-check-presubmit" || attempt.Status == runattempt.StatusSucceeded {
+				return fmt.Errorf("recovery requires exact same-work native presubmit owner; successful execution is not a recovery target")
+			}
+		} else {
+			if attempt.WorkID != workID || attempt.Harness != "proof-check-presubmit" || !runattempt.IsTerminal(attempt.Status) || attempt.Status == runattempt.StatusSucceeded {
+				return fmt.Errorf("closed-work recovery requires the exact terminal, unsuccessful native presubmit attempt of that Work")
+			}
+			if attempt.Actor != actor {
+				if claim, claimErr := s.readLease(workID); claimErr == nil {
+					return fmt.Errorf("closed Work %s still carries a claim by %q; only the attempt's actor %q may recover its holder", workID, claim.By, attempt.Actor)
+				} else if !errors.Is(claimErr, os.ErrNotExist) {
+					return claimErr
+				}
+			}
+			owner = attempt.Actor
 		}
 		out, e = s.readPresubmitExecution(attemptID)
 		if e != nil {
@@ -94,7 +144,7 @@ func (s *Store) RecoverPresubmitProducer(workID, actor, attemptID, reason string
 		if killedGroups, e = validatePresubmitRecoveryGroups(attempt, out); e != nil {
 			return e
 		}
-		if out.Holder != "proof:presubmit:"+attemptID+":"+workID+":"+actor || !out.LeasePrepared || out.Released || !slices.Contains(w.ActionIntentIDs, out.ActionIntentID) {
+		if out.Holder != "proof:presubmit:"+attemptID+":"+workID+":"+owner || !out.LeasePrepared || out.Released || !slices.Contains(w.ActionIntentIDs, out.ActionIntentID) {
 			return fmt.Errorf("presubmit recovery journal lacks exact retained native holder/action")
 		}
 		var original envelope.ActionIntent
@@ -109,7 +159,7 @@ func (s *Store) RecoverPresubmitProducer(workID, actor, attemptID, reason string
 		if e != nil {
 			return e
 		}
-		if original.Action != "execute_noncertifying_presubmit" || original.Capability != "proof.resource" || original.Actor != actor || original.IDs.WorkID != workID || original.ArgumentsHash != binding || decision.ActionIntentID != original.ID || !policy.Allowed(decision) {
+		if original.Action != "execute_noncertifying_presubmit" || original.Capability != "proof.resource" || original.Actor != owner || original.IDs.WorkID != workID || original.ArgumentsHash != binding || decision.ActionIntentID != original.ID || !policy.Allowed(decision) {
 			return fmt.Errorf("presubmit recovery original intent/policy/binding invalid")
 		}
 		resource = landlease.ProofResourceForIdentity(s.home, out.ProofCoordination)
@@ -119,6 +169,9 @@ func (s *Store) RecoverPresubmitProducer(workID, actor, attemptID, reason string
 		}
 		if status.Holder != out.Holder {
 			return fmt.Errorf("presubmit exact holder changed; refusing recovery")
+		}
+		if closedWork && (status.Held || !status.IsExpired) {
+			return fmt.Errorf("closed-work presubmit recovery requires the exact holder lease to have expired")
 		}
 		if e = presubmitKilledGroupsGone(attempt, status, killedGroups, s.presubmitRecoveryNow()); e != nil {
 			return e
@@ -130,20 +183,26 @@ func (s *Store) RecoverPresubmitProducer(workID, actor, attemptID, reason string
 		if pending {
 			return fmt.Errorf("presubmit owned execution barrier remains live; exact cleanup required, no stored-PGID signalling")
 		}
-		action := s.proofResourceAction(w, "presubmit-recovery:"+attemptID, actor, "reserve", "", "", "", "", time.Now())
+		action := s.proofResourceAction(auditWork, "presubmit-recovery:"+attemptID, actor, "reserve", "", "", "", "", time.Now())
 		action.Action = "recover_noncertifying_presubmit_execution"
-		recoveryHash := sha256.Sum256([]byte(attemptID + "\n" + out.ArtifactRef + "\n" + reason))
-		action.ArgumentsHash = hex.EncodeToString(recoveryHash[:])
+		hashed := attemptID + "\n" + out.ArtifactRef + "\n" + reason
 		action.Preview = "release only the exact quiescent lost native presubmit holder; record failed execution-only evidence"
+		if closedWork {
+			hashed += "\nclosed-work:" + workID
+			action.Preview += "; holder of closed Work " + workID + " (" + w.State + ")"
+		}
+		recoveryHash := sha256.Sum256([]byte(hashed))
+		action.ArgumentsHash = hex.EncodeToString(recoveryHash[:])
 		action.RollbackPlan = "retain native journal and exclusive holder on uncertainty; canonical proof remains required"
 		fresh, e := s.evaluateProofResourceAction(action, time.Now())
 		if e != nil {
 			return e
 		}
-		if _, e = s.recordActionLocked(workID, action, fresh, time.Now()); e != nil {
+		if _, e = s.recordActionLocked(auditWork.ID, action, fresh, time.Now()); e != nil {
 			return e
 		}
 		out.RecoveryActionIntentID, out.RecoveryPolicyDecisionID = action.ID, fresh.ID
+		out.RecoveryWorkID = recoveryWorkID
 		out.RecoveredEmptyGroups = killedGroups
 		admitted = true
 		return nil
@@ -202,11 +261,16 @@ func (s *Store) presubmitRecoveryNow() time.Time {
 
 func (s *Store) persistPresubmitRecovery(out *PresubmitExecutionResult) error {
 	return s.withLifecycleMutation(func() error {
-		w, err := s.Get(out.WorkID)
+		auditWorkID, active := out.WorkID, func(state string) bool { return state == "verifying" }
+		if out.RecoveryWorkID != "" {
+			auditWorkID = out.RecoveryWorkID
+			active = func(state string) bool { return !envelope.IsTerminalWorkState(state) }
+		}
+		w, err := s.Get(auditWorkID)
 		if err != nil {
 			return err
 		}
-		same := w.State == "verifying" && w.PolicyDecisionID == out.RecoveryPolicyDecisionID && selectedLastAction(w) == out.RecoveryActionIntentID
+		same := active(w.State) && w.PolicyDecisionID == out.RecoveryPolicyDecisionID && selectedLastAction(w) == out.RecoveryActionIntentID
 		if !same {
 			out.FailureReason += "; recovery Work generation changed, newer Work preserved"
 		}
@@ -254,7 +318,7 @@ func RunPresubmitRecoveryCLI(args []string, stdout, stderr io.Writer) int {
 			continue
 		}
 		switch flag {
-		case PresubmitRecoveryFlag, "--work", "--actor", "--reason":
+		case PresubmitRecoveryFlag, "--work", "--recovery-work", "--actor", "--reason":
 		default:
 			fmt.Fprintln(stderr, "unsupported presubmit recovery argument", flag)
 			return 2
@@ -283,7 +347,12 @@ func RunPresubmitRecoveryCLI(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
-	result, err := store.RecoverPresubmitProducer(values["--work"], values["--actor"], values[PresubmitRecoveryFlag], values["--reason"])
+	var result PresubmitExecutionResult
+	if values["--recovery-work"] != "" {
+		result, err = store.RecoverClosedPresubmitHolder(values["--work"], values["--recovery-work"], values["--actor"], values[PresubmitRecoveryFlag], values["--reason"])
+	} else {
+		result, err = store.RecoverPresubmitProducer(values["--work"], values["--actor"], values[PresubmitRecoveryFlag], values["--reason"])
+	}
 	if jsonOut {
 		body, _ := json.MarshalIndent(result, "", "  ")
 		fmt.Fprintln(stdout, string(body))

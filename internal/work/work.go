@@ -3505,6 +3505,9 @@ func (s *Store) closeLocked(workID string, in CloseInput, now time.Time) (CloseR
 			return CloseResult{Work: w, Receipt: rec, Transition: tr}, nil
 		}
 	}
+	if err := s.refuseCloseWithPresubmitHolder(w, now); err != nil {
+		return res, err
+	}
 	var landingProof *LandCheckReport
 	deliveryProofRefs := mergeUnique(w.ArtifactIDs, w.VerificationIDs, in.ProofRefs, landCheckEvidenceRefs(w.EvidenceRefs))
 	shouldHarden, err := s.hardenOnClose(w, in.Outcome, in.ProofRefs, deliveryProofRefs)
