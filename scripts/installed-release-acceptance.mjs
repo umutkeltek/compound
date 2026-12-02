@@ -181,7 +181,7 @@ export async function acceptInstalled(bundle, commit, root, priorBundle, priorCo
   const home = path.join(root, 'home'), bins = path.join(root, 'bin'), bin = path.join(bins, 'compound');
   const report = {schema_version: 'compound.release_installed_acceptance.v0.1', candidate: commit,
     status: 'running', started_at: new Date().toISOString(), native: {platform: process.platform, arch: process.arch, kernel: os.release()},
-    test_runner_sha256: hash(fileURLToPath(import.meta.url)), artifacts: candidate.artifacts, prior_artifacts: prior.artifacts, steps: [], checks: [], external_effects: [],
+    test_runner_sha256: hash(fileURLToPath(import.meta.url)), stranger_check_sha256: hash(fileURLToPath(new URL('./stranger-check.mjs', import.meta.url))), artifacts: candidate.artifacts, prior_artifacts: prior.artifacts, steps: [], checks: [], external_effects: [],
     limitations: ['One trusted local OS user; no same-user containment or independently authenticated operator labels.',
       'No provider, scheduler, external account, live/private-corpus promotion, publication or authority-minting exercise.']};
   const deadline = Date.now() + 20 * 60 * 1000;

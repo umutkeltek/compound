@@ -114,7 +114,7 @@ func TestLocalPublisherRequiresPassedAcceptanceReportBeforeSigning(t *testing.T)
 		t.Fatal(err)
 	}
 	script := string(body)
-	marker := "node --input-type=module - \"$root/darwin-acceptance/installed-acceptance.json\" \"$commit\" \"$source/scripts/installed-release-acceptance.mjs\" <<'NODE'\n"
+	marker := "node --input-type=module - \"$root/darwin-acceptance/installed-acceptance.json\" \"$commit\" \"$source/scripts/installed-release-acceptance.mjs\" \"$source/scripts/stranger-check.mjs\" <<'NODE'\n"
 	start := strings.Index(script, marker)
 	if start < 0 {
 		t.Fatal("publisher must consume its expected acceptance report before signing")
@@ -127,7 +127,7 @@ func TestLocalPublisherRequiresPassedAcceptanceReportBeforeSigning(t *testing.T)
 	if start >= strings.Index(script, "ssh-keygen -Y sign") {
 		t.Fatal("report validation must precede signing")
 	}
-	for _, name := range []string{"passed", "missing", "malformed", "failed", "wrong-candidate", "wrong-runner", "wrong-platform", "empty-checks", "rejected-check", "empty-steps", "external-effects"} {
+	for _, name := range []string{"passed", "missing", "malformed", "failed", "wrong-candidate", "wrong-runner", "wrong-stranger-check", "missing-stranger-check", "wrong-platform", "empty-checks", "rejected-check", "empty-steps", "external-effects"} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
 			runner := filepath.Join(root, "runner.mjs")
@@ -135,13 +135,19 @@ func TestLocalPublisherRequiresPassedAcceptanceReportBeforeSigning(t *testing.T)
 			if err := os.WriteFile(runner, runnerBody, 0600); err != nil {
 				t.Fatal(err)
 			}
+			stranger := filepath.Join(root, "stranger-check.mjs")
+			strangerBody := []byte("// synthetic stranger check\n")
+			if err := os.WriteFile(stranger, strangerBody, 0600); err != nil {
+				t.Fatal(err)
+			}
 			report := map[string]any{
 				"schema_version": "compound.release_installed_acceptance.v0.1", "status": "passed", "candidate": releaseFixtureCommit,
-				"test_runner_sha256": fmt.Sprintf("%x", sha256.Sum256(runnerBody)),
-				"native":             map[string]any{"platform": "darwin", "arch": "arm64"},
-				"steps":              []any{map[string]any{"name": "installed-version", "exit_code": 0}},
-				"checks":             []any{map[string]any{"gate": "installation_first_use", "passed": true}},
-				"external_effects":   []any{},
+				"test_runner_sha256":    fmt.Sprintf("%x", sha256.Sum256(runnerBody)),
+				"stranger_check_sha256": fmt.Sprintf("%x", sha256.Sum256(strangerBody)),
+				"native":                map[string]any{"platform": "darwin", "arch": "arm64"},
+				"steps":                 []any{map[string]any{"name": "installed-version", "exit_code": 0}},
+				"checks":                []any{map[string]any{"gate": "installation_first_use", "passed": true}},
+				"external_effects":      []any{},
 			}
 			switch name {
 			case "failed":
@@ -150,6 +156,10 @@ func TestLocalPublisherRequiresPassedAcceptanceReportBeforeSigning(t *testing.T)
 				report["candidate"] = strings.Repeat("a", 40)
 			case "wrong-runner":
 				report["test_runner_sha256"] = strings.Repeat("0", 64)
+			case "wrong-stranger-check":
+				report["stranger_check_sha256"] = strings.Repeat("0", 64)
+			case "missing-stranger-check":
+				delete(report, "stranger_check_sha256")
 			case "wrong-platform":
 				report["native"] = map[string]any{"platform": "linux", "arch": "amd64"}
 			case "empty-checks":
@@ -174,7 +184,7 @@ func TestLocalPublisherRequiresPassedAcceptanceReportBeforeSigning(t *testing.T)
 					t.Fatal(err)
 				}
 			}
-			cmd := exec.Command("node", "--input-type=module", "-", file, releaseFixtureCommit, runner)
+			cmd := exec.Command("node", "--input-type=module", "-", file, releaseFixtureCommit, runner, stranger)
 			cmd.Stdin = strings.NewReader(validation)
 			output, err := cmd.CombinedOutput()
 			if name == "passed" && err != nil {
