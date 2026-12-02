@@ -314,7 +314,7 @@ func (f FollowUp) Render() string {
 	said := clip(sanitizeBriefText(f.Message), 60)
 	if len(f.Asks) == 0 {
 		lines := []string{
-			fmt.Sprintf("The message %q names no task, and no ask from the last %d days was made in this folder.", said, int(followUpWindow.Hours()/24)),
+			fmt.Sprintf("The message %q names no task, and no ask from the last %d days is on record for this folder.", said, int(followUpWindow.Hours()/24)),
 			"Do not guess from other folders or chats. " + followUpQuestionSentence,
 		}
 		if f.Problem != "" {

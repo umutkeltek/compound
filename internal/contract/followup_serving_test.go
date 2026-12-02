@@ -1,6 +1,7 @@
 package contract
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -96,8 +97,8 @@ func TestOrientBriefForAFollowUpIsSilentWhenTheAskRecordFileDoesNotExist(t *test
 	for _, task := range []string{"where were we", "what about now?"} {
 		got := RenderOrientBrief(in(task))
 		block := FollowUpFor(homePath, repo, task, briefTestNow).Render()
-		if block == "" {
-			t.Fatalf("prompt-check must still report the missing record for %q", task)
+		if !strings.Contains(block, "is missing, so this is not proof that no ask exists") {
+			t.Fatalf("prompt-check must still report the missing record for %q:\n%s", task, block)
 		}
 		if withoutBlock := strings.TrimPrefix(got, block+"\n\n"); got != withoutBlock {
 			t.Fatalf("the brief for %q must be the brief with the follow-up lines removed:\n%s", task, got)
@@ -117,15 +118,15 @@ func TestOrientBriefForAFollowUpStillShowsTheBlockWhenTheAskRecordExists(t *test
 	repo := t.TempDir()
 	cases := []struct{ name, record, want string }{
 		{"unreadable", `{not json`, "is unreadable"},
-		{"stale", `{"generated_at":"2026-03-03T12:00:00Z","asks":[{"roots":["` + repo + `"],"asked_at":"2026-03-03T11:00:00Z","words":"ship it","chat":"Ship"}]}`, "24 hours old"},
+		{"stale", fmt.Sprintf(`{"generated_at":"2026-03-03T12:00:00Z","asks":[{"roots":[%q],"asked_at":"2026-03-03T11:00:00Z","words":"ship it","chat":"Ship"}]}`, repo), "24 hours old"},
 		{"no ask here", `{"generated_at":"2026-03-04T11:59:00Z","asks":[]}`, "one short question"},
-		{"asks found", `{"generated_at":"2026-03-04T11:59:00Z","asks":[{"roots":["` + repo + `"],"asked_at":"2026-03-04T11:00:00Z","words":"set the lantern price","chat":"Lantern price"}]}`, "set the lantern price"},
+		{"asks found", fmt.Sprintf(`{"generated_at":"2026-03-04T11:59:00Z","asks":[{"roots":[%q],"asked_at":"2026-03-04T11:00:00Z","words":"set the lantern price","chat":"Lantern price"}]}`, repo), "set the lantern price"},
 	}
 	for _, c := range cases {
 		homePath := t.TempDir()
 		writeRecentAsksJSON(t, homePath, c.record)
 		out := RenderOrientBrief(OrientBriefInput{HomePath: homePath, Input: Input{Cwd: repo, Task: "where were we", RepoKind: "product"}, Pack: briefTestPack(), Now: briefTestNow})
-		if !strings.Contains(out, "names no task") || !strings.Contains(out, c.want) {
+		if !strings.Contains(out, "names no task") || !strings.Contains(out, c.want) || (c.name != "unreadable" && strings.Contains(out, "unreadable")) {
 			t.Fatalf("%s: a present record must still give the follow-up block with %q:\n%s", c.name, c.want, out)
 		}
 	}

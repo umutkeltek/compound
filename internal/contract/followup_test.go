@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -208,7 +209,15 @@ func TestFollowUpTextsSayTheUserNotHeOrHim(t *testing.T) {
 			return true
 		})
 		ast.Inspect(parsed, func(n ast.Node) bool {
-			if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING && !tags[lit] && pronoun.MatchString(lit.Value) {
+			lit, ok := n.(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING || tags[lit] {
+				return true
+			}
+			text, err := strconv.Unquote(lit.Value)
+			if err != nil {
+				t.Fatalf("%s: %s: %v", file, lit.Value, err)
+			}
+			if pronoun.MatchString(text) {
 				t.Errorf("%s: %s", file, lit.Value)
 			}
 			return true

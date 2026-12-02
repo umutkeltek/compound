@@ -847,9 +847,9 @@ user's words, how the chat began, the latest owner, the state and the outcome so
 the live work record (its state and its lease holder, or "no such work record here"). When two asks are less than
 an hour apart the agent is told to ask one short question naming both. A folder with no ask gets one short
 question and no guess; a record older than six hours says how old it is. The text is at most 2,000 bytes.
-When the record file does not exist (a home where nothing writes it), `orient --brief` adds nothing, so the
-brief is the same as for any other task, while `prompt-check --fresh` says the record is missing, so it never
-reads as "no ask here". Every other task gets the same brief as before.
+When the record file does not exist (a home where nothing writes it), `orient --brief` adds no follow-up block,
+while `prompt-check --fresh` says the record is missing, so it never reads as "no ask here". Every other task
+gets the same brief as before.
 
 Compound only reads the record: a private writer builds it from the operator's own chat store (typed
 messages only, top-level chats, last 14 days), and the operator's per-message hook refreshes it when it is
