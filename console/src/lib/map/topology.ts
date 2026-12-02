@@ -2,7 +2,7 @@ import { consoleReadArgv } from "@/lib/console-read-argv";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
-import { COMPOUND_HOME, num, privateFallbacksEnabled, runJson } from "@/lib/compound";
+import { num, runJson } from "@/lib/compound";
 import {
   getCapabilityAuthority,
   getKnowledgeSourceCount,
@@ -20,27 +20,16 @@ import type {
   TopologySnapshot,
 } from "@/lib/map/types";
 
-/*
- * Topology DATA lives in the operator's private runtime home
- * (~/.compound/config/system-topology.json) — never in the public repo. The
- * repo ships only a synthetic fixture so the Map renders for dev/other
- * operators. This is the public/private boundary: mechanism here, data there.
- */
-
-const OVERLAY = path.resolve(COMPOUND_HOME, "config", "system-topology.json");
 const FIXTURE = path.resolve(process.cwd(), "fixtures", "map", "topology.json");
 
 type TopologyFile = { nodes: TopologyEntry[]; edges: TopologyEdge[] };
 
 async function loadTopologyFile(): Promise<TopologyFile> {
-  const files = privateFallbacksEnabled() ? [OVERLAY, FIXTURE] : [FIXTURE];
-  for (const file of files) {
-    try {
-      const data = JSON.parse(await readFile(file, "utf8")) as TopologyFile;
-      if (Array.isArray(data.nodes) && Array.isArray(data.edges)) return data;
-    } catch {
-      /* fall through to the next source */
-    }
+  try {
+    const data = JSON.parse(await readFile(FIXTURE, "utf8")) as TopologyFile;
+    if (Array.isArray(data.nodes) && Array.isArray(data.edges)) return data;
+  } catch {
+    return { nodes: [], edges: [] };
   }
   return { nodes: [], edges: [] };
 }
@@ -110,7 +99,7 @@ export async function loadTopology(): Promise<TopologySnapshot> {
         // Live reachability is a Go-side probe: the primary path above returns
         // `compound system map --json` (real status/volume) directly. This
         // CLI-unavailable fallback can't cheaply probe hosts, so it renders the
-        // last-known static status from the overlay/fixture — no false "live".
+        // last-known static status from the fixture — no false "live".
         break;
       case "static":
       case "job-roster":

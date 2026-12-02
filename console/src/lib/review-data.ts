@@ -1,15 +1,5 @@
-import { readFile } from "node:fs/promises";
-import path from "node:path";
-
 import type { AttentionGroup, AttentionReport } from "@/lib/attention";
-import { arr, COMPOUND_HOME, Json, num, privateFallbacksEnabled, reviewCommand, str } from "@/lib/compound";
-import { parseReviewDraftYaml, ReviewDraftFields } from "@/lib/review-yaml";
-
-export type ExternalReviewRow = Json & {
-  yamlPath: string;
-  draft: ReviewDraftFields | null;
-};
-
+import { arr, Json, num, str } from "@/lib/compound";
 /** Which band of the operator's attention a review row/group is in (§1/§3/§5 of the redesign plan). */
 export type Band = "needs_you" | "watching" | "filed";
 
@@ -213,15 +203,6 @@ export function enrichAttentionGroups(
   });
 }
 
-export function externalReviewYamlPath(id: string): string {
-  const reviewsRoot = path.resolve(COMPOUND_HOME, "reviews");
-  const resolved = path.resolve(reviewsRoot, EXTERNAL_AREA, `${id}.review.yaml`);
-  if (!resolved.startsWith(reviewsRoot + path.sep)) {
-    throw new Error("review YAML path escaped reviews root");
-  }
-  return resolved;
-}
-
 function rowKey(item: Json): string {
   return `${str(item.area) || str(item.review_area)}:${str(item.id) || str(item.review_id)}`;
 }
@@ -262,30 +243,4 @@ export function externalReviewRows(reviews: Json | null, workbench: Json | null 
     const status = `${str(item.status)} ${str(item.readiness)} ${str(item.next_action)}`.toLowerCase();
     return status.includes("review") && status.includes("required");
   });
-}
-
-export async function loadExternalReviewRow(item: Json): Promise<ExternalReviewRow> {
-  const id = str(item.id) || str(item.review_id);
-  if (!privateFallbacksEnabled()) {
-    return { ...item, yamlPath: "", draft: null };
-  }
-  const yamlPath = externalReviewYamlPath(id);
-  try {
-    const source = await readFile(yamlPath, "utf8");
-    return { ...item, yamlPath, draft: parseReviewDraftYaml(source) };
-  } catch {
-    return { ...item, yamlPath, draft: null };
-  }
-}
-
-export async function loadExternalReviewRows(
-  reviews: Json | null,
-  workbench: Json | null = null,
-): Promise<ExternalReviewRow[]> {
-  return Promise.all(externalReviewRows(reviews, workbench).map(loadExternalReviewRow));
-}
-
-export function externalReviewCommand(row: ExternalReviewRow): string {
-  if (row.yamlPath) return `compound capability external-intake-review ${row.yamlPath}`;
-  return reviewCommand(row);
 }

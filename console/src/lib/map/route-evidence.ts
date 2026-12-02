@@ -1,8 +1,6 @@
 import { consoleReadArgv } from "@/lib/console-read-argv";
-import { readFile, stat } from "node:fs/promises";
-import path from "node:path";
 
-import { arr, COMPOUND_HOME, num, privateFallbacksEnabled, readProjection, runJson, str } from "@/lib/compound";
+import { arr, num, readProjection, runJson, str } from "@/lib/compound";
 
 /*
  * Execution route evidence — metadata only (no prompts/responses/secrets).
@@ -53,34 +51,5 @@ export async function readRouteEvidence(
     };
   }
 
-  if (!privateFallbacksEnabled()) return { records: [], mtime: null };
-
-  const file = path.join(
-    COMPOUND_HOME,
-    "ledger",
-    "execution-route-evidence.jsonl",
-  );
-  let text: string;
-  let mtime: string | null = null;
-  try {
-    text = await readFile(file, "utf8");
-    try {
-      mtime = (await stat(file)).mtime.toISOString();
-    } catch {
-      /* mtime optional */
-    }
-  } catch {
-    return { records: [], mtime: null };
-  }
-  const lines = text.split(/\r?\n/).filter((l) => l.trim());
-  const tail = lines.slice(-limit);
-  const records: RouteRecord[] = [];
-  for (const line of tail) {
-    try {
-      records.push(JSON.parse(line) as RouteRecord);
-    } catch {
-      /* skip */
-    }
-  }
-  return { records, mtime };
+  return { records: [], mtime: null };
 }
