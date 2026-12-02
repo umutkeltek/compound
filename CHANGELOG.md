@@ -58,6 +58,10 @@ for tagged releases, subject to the public-alpha compatibility policy in
   finished by the next `install` or taken out by `remove`. It touches nothing behind a link inside the skills folder
   (a linked skills folder itself is fine), and a second run at the same time waits, then says one is in progress.
   For other agents it prints where the plain files are. The build ceremonies in `skills/` are not offered.
+- `docs/plain-guide.md`, "Compound in plain words": a short guide for people who use an AI assistant for office
+  work and never open a terminal. It says what Compound does for them, the one sentence that asks the assistant
+  to install it, what to say to the assistant, where the data is and how to turn Compound off. The README links
+  it under the install line, next to that sentence, and now says that Windows is not supported yet.
 
 ### Changed
 - `compound home doctor` on a release build no longer requires Go: Go is only needed to build from source. An

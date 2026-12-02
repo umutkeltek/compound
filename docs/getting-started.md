@@ -6,6 +6,9 @@ by hand, so you can see each record Compound keeps.
 Compound is a developer preview. You install it with one line in a terminal, and every step below
 is a command you can read before you run it.
 
+If you do not use a terminal, read [Compound in plain words](plain-guide.md) instead: your AI
+assistant does the install for you.
+
 | You want to | Go to |
 |---|---|
 | Install a release with one line, without Go | [Option A](#option-a-prebuilt-binary) |

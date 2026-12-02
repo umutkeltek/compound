@@ -13,8 +13,15 @@ Claude Code, Codex, OpenCode and oh-my-pi. Compound does not yet prove that your
 curl -fsSL https://raw.githubusercontent.com/umutkeltek/compound/main/scripts/get.sh | sh
 ```
 
-This works on macOS with Apple silicon (macOS 15 or newer) and on Linux x86-64. You need no Go, no
-account and no cloud service. The script:
+**Not a terminal person?** Paste this sentence into your coding agent, and it runs the install for you:
+
+> Install Compound for me: run "curl -fsSL https://raw.githubusercontent.com/umutkeltek/compound/main/scripts/get.sh | sh" and then tell me in plain words what it changed.
+
+[Compound in plain words](docs/plain-guide.md) says what Compound does for you, what to say to your
+assistant, where your data is and how to switch it off, with no technical terms.
+
+This works on macOS with an Apple chip (macOS 15 or newer) and on Linux on x86-64 (Intel or AMD
+64-bit). Windows is not supported yet. You need no Go, no account and no cloud service. The script:
 
 1. downloads the newest release and checks its signature and checksums; if a check fails, it
    installs nothing;
