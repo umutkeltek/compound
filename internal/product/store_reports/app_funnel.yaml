@@ -20,7 +20,7 @@ reports:
       lag_days: 1
     kept_for: Rollups are kept; raw events for 120 days
     exactness: exact
-    exactness_note: Counts every install whose app sent the event, minus people who turned counting off; apps that send no events have no rows.
+    exactness_note: Counts every install whose app sent the event, minus people who turned counting off and installs listed as test installs (a step only test installs reached reads 0); apps that send no events have no rows.
     capture:
       series:
         path: private/metrics/raw/app-funnel/daily-app-steps.jsonl
@@ -41,7 +41,7 @@ reports:
       lag_days: 37
     kept_for: As long as the install records are kept
     exactness: exact
-    exactness_note: Built from install records; `complete` stays false until the cohort's window has passed.
+    exactness_note: Built from install records, leaving out installs listed as test installs; `complete` stays false until the cohort's window has passed.
     capture:
       series:
         path: private/metrics/raw/app-funnel/cohorts.jsonl
