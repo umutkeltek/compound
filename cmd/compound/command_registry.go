@@ -77,6 +77,7 @@ func compoundCommandRegistry() map[string]compoundCommand {
 		"receipt":   readCommand(cmdReceipt),
 		"handoff":   readCommand(cmdHandoff).withSubcommandAdmission("show", policy.FirstPartyCommandRead).withSubcommandAdmission("write", policy.FirstPartyCommandGoverned),
 		"rules":     readCommand(tooltopology.RulesCommand).withSubcommandAdmission("set", policy.FirstPartyCommandGoverned),
+		"skills":    registeredCommand(policy.FirstPartyCommandInstall, cmdSkills).withSubcommandAdmission("list", policy.FirstPartyCommandRead),
 		"--version": readCommand(cmdVersion),
 		"-v":        readCommand(cmdVersion),
 		"authority": governedCommand(cmdAuthority),
