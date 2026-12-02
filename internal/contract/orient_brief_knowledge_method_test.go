@@ -485,3 +485,37 @@ func TestLongExternalObjectionKeepsMethodRuleAndCount(t *testing.T) {
 		}
 	}
 }
+
+func TestMeaningKeepsCorroboratedOperationalNotesAcrossTopics(t *testing.T) {
+	home := t.TempDir()
+	evidence := productEvidence(t, home, 50)
+	makeNote := func(title, body, source string) finding.Finding {
+		return recordNote(t, home, title, body, finding.Knowledge{Kind: finding.KindObservation, Source: source})
+	}
+	disk := makeNote("Archive disk capacity", "Moving the archive to cold storage freed disk space.", "metrics.example/capacity")
+	decision := makeNote("Earlier reading decision", "The analyst accepted the comparison for this audit, as recorded in reports/retention-cohort-review/decision.md.", "session:prior")
+	alarm := makeNote("Alarm job rule", "The alarm owner is checked when the listener changes.", "jobs.py (owner_check, alarm_log)")
+	for _, tc := range []struct {
+		task string
+		note finding.Finding
+	}{
+		{"Free disk space by moving the archive to cold storage", disk},
+		{"Read the retention cohort article and audit the comparison", decision},
+		{"Review alarm owner changes in the listener", alarm},
+	} {
+		ix := &MeaningIndex{Dims: 1, pos: map[string]int{}}
+		for i, f := range append(append([]finding.Finding{}, evidence...), disk, decision, alarm) {
+			ix.pos[meaningKeyKnowledge+f.ID] = i
+			ix.hashes = append(ix.hashes, f.ID)
+			score := float32(0)
+			if f.ID == tc.note.ID {
+				score = 1
+			}
+			ix.vecs = append(ix.vecs, score)
+		}
+		hits := recallKnowledge(home, KnowledgeQuery{Task: tc.task, Now: knowledgeTestNow, NoHop: true, Limit: 20}, briefSemantic{index: ix, query: []float32{1}})
+		if _, ok := hitByID(hits, tc.note.ID); !ok {
+			t.Errorf("lost an independently corroborated note for %q", tc.task)
+		}
+	}
+}

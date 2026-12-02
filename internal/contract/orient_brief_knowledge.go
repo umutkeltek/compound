@@ -301,7 +301,8 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 		}
 		return knowledgeRarityFloor + (1-knowledgeRarityFloor)*math.Log(1+n/count)/math.Log(1+n)
 	}
-	words := knowledgeWordScores(q.ctx, live, knowledgeWordQuery(entries, cat, q))
+	queryWords := knowledgeWordQuery(entries, cat, q)
+	words := knowledgeWordScores(q.ctx, live, queryWords)
 	if q.stopped() {
 		return out
 	}
@@ -393,14 +394,17 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 		meaningPass := meaningZ[e.ID] >= briefKnowledgeMeaningGate
 		s.byTag = tagged || (operator && product) || (openCommitment && product)
 		productPass := !s.byTag && product && sharesWord && meaningPass
-		sourcePass := !s.byTag && word.ranked && meaningPass && knowledgeSourceFileMatches(e.Knowledge.Source, files)
-		s.admitted = s.byTag || productPass || sourcePass
+		corroboration := ""
+		if !s.byTag && !productPass && word.ranked && meaningPass {
+			corroboration = knowledgeCorroboration(e, files, queryWords)
+		}
+		s.admitted = s.byTag || productPass || corroboration != ""
 		s.hit.Why = sortedDims(s.dims)
 		if word.ranked || productPass {
 			s.hit.Why = append(s.hit.Why, knowledgeWhyWords)
 		}
-		if sourcePass {
-			s.hit.Why = append(s.hit.Why, knowledgeWhySource)
+		if corroboration != "" {
+			s.hit.Why = append(s.hit.Why, corroboration)
 		}
 		if meaningPass {
 			s.hit.Why = append(s.hit.Why, knowledgeWhyMeaning)
@@ -941,6 +945,40 @@ func knowledgeSourceFileMatches(source string, files map[string]bool) bool {
 		}
 	}
 	return false
+}
+
+func knowledgeCorroboration(e finding.KnowledgeEntry, files, query map[string]bool) string {
+	if len(files) > 0 {
+		if knowledgeSourceFileMatches(e.Knowledge.Source, files) {
+			return knowledgeWhySource
+		}
+		return ""
+	}
+	shared := func(text string) int {
+		count := 0
+		for token := range briefTokens(text) {
+			if query[token] {
+				count++
+			}
+		}
+		return count
+	}
+	for _, token := range strings.Fields(e.Body) {
+		if strings.Contains(token, "/") && shared(token) >= 2 {
+			return knowledgeWhySource
+		}
+	}
+	if len(e.Knowledge.Facets["product"]) > 0 {
+		return ""
+	}
+	title := shared(e.Topic)
+	if title >= 2 {
+		return "topic"
+	}
+	if title > 0 && shared(e.Knowledge.Source) >= 2 {
+		return knowledgeWhySource
+	}
+	return ""
 }
 
 func knowledgeDoc(e finding.KnowledgeEntry) briefDoc {
