@@ -86,7 +86,7 @@ const WiringHint = "Harness wiring: compound harness map; prove it live: compoun
 
 const (
 	budgetHeader  = 110
-	budgetDoors   = 1900
+	budgetDoors   = 2140
 	budgetMCP     = 290
 	budgetModels  = 150
 	budgetChanged = 110
@@ -143,7 +143,7 @@ func renderDoorMapWith(m DoorMap, now, observed time.Time, slack, badExtra int) 
 		lines = append(lines, m.fleet)
 	}
 	lines = append(lines, WiringHint)
-	jobs := renderDoorJobs(m.Doors, 320)
+	jobs := renderDoorJobs(m.Doors, 480)
 	lines = append(lines, renderDoorLines(m.Doors, budgetDoors+slack/2-linesBytes(jobs), badExtra)...)
 	lines = append(lines, jobs...)
 	if l := renderMCPLine(m.MCP, budgetMCP); l != "" {
