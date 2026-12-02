@@ -5,6 +5,9 @@ import (
 	"io"
 	"sort"
 	"strings"
+	"time"
+
+	"compound/internal/finding"
 )
 
 // GrowthAreaSchemaVersion is the contract version of the one-area brief.
@@ -41,19 +44,33 @@ type GrowthBriefArea struct {
 // GrowthAreaBrief is what a skill or agent reads before working one area of
 // one product.
 type GrowthAreaBrief struct {
-	SchemaVersion string             `json:"schema_version"`
-	GeneratedAt   string             `json:"generated_at"`
-	AsOf          string             `json:"as_of"`
-	Boundary      string             `json:"boundary"`
-	ProductID     string             `json:"product_id"`
-	Name          string             `json:"name"`
-	Profile       GrowthProfile      `json:"profile"`
-	Area          GrowthBriefArea    `json:"area"`
-	Audit         GrowthAudit        `json:"audit"`
-	Needs         []GrowthAreaRef    `json:"needs"`
-	Unblocks      []GrowthAreaRef    `json:"unblocks"`
-	Hypotheses    GrowthAreaBriefHyp `json:"hypotheses"`
-	Record        string             `json:"record"`
+	SchemaVersion  string             `json:"schema_version"`
+	GeneratedAt    string             `json:"generated_at"`
+	AsOf           string             `json:"as_of"`
+	Boundary       string             `json:"boundary"`
+	ProductID      string             `json:"product_id"`
+	Name           string             `json:"name"`
+	Profile        GrowthProfile      `json:"profile"`
+	Area           GrowthBriefArea    `json:"area"`
+	Audit          GrowthAudit        `json:"audit"`
+	Needs          []GrowthAreaRef    `json:"needs"`
+	Unblocks       []GrowthAreaRef    `json:"unblocks"`
+	Hypotheses     GrowthAreaBriefHyp `json:"hypotheses"`
+	Methods        []GrowthAreaMethod `json:"methods,omitempty"`
+	MethodProblems []string           `json:"method_problems,omitempty"`
+	Record         string             `json:"record"`
+}
+
+type GrowthAreaMethod struct {
+	ID           string   `json:"id"`
+	Rule         string   `json:"rule"`
+	Grade        string   `json:"grade"`
+	Held         int32    `json:"held"`
+	Missed       int32    `json:"missed"`
+	Status       string   `json:"status"`
+	ReviewDue    string   `json:"review_due,omitempty"`
+	DisputedBy   []string `json:"disputed_by,omitempty"`
+	DisputedMore int32    `json:"disputed_more,omitempty"`
 }
 
 // GrowthAreaBriefHyp counts the product's open hypotheses.
@@ -125,11 +142,55 @@ func BuildGrowthArea(homePath string, opts GrowthOptions) (GrowthAreaBrief, erro
 			b.Unblocks = append(b.Unblocks, ref(id))
 		}
 	}
+	b.Methods, b.MethodProblems = growthAreaMethods(homePath, app, area.ID, ctx.opts.Now)
 	b.Record = fmt.Sprintf("Record what you find as a learned fact with area: %s (at, fact, evidence_ref) in the product contract, then run compound product import <product.yaml>.", area.ID)
 	if len(record) > 0 {
 		b.Record += " This area also reads " + strings.Join(record, ", ") + " from the product contract."
 	}
 	return b, nil
+}
+
+func growthAreaMethods(homePath string, app GrowthApp, areaID string, now time.Time) ([]GrowthAreaMethod, []string) {
+	cat, err := finding.LoadFacetCatalog(homePath)
+	problems := cat.Problems()
+	if err != nil {
+		problems = append(problems, err.Error())
+	}
+	entries, readProblems := finding.LoadKnowledge(homePath, cat)
+	states := finding.KnowledgeStates(entries, cat, now)
+	var methods []GrowthAreaMethod
+	for _, note := range entries {
+		k := note.Knowledge
+		state := states[note.ID]
+		if k.Kind != finding.KindMethod || !state.Current() || !containsString(k.Facets["area"], areaID) {
+			continue
+		}
+		if dim, scope := finding.ScopeParts(k.Scope); scope != "" {
+			id := "product:" + scope
+			if dim != "product" || (id != app.ProductID && !containsString(app.Aliases, id)) {
+				continue
+			}
+		}
+		rule, _, _ := strings.Cut(finding.DisplayText(note.Body), " Evidence:")
+		methods = append(methods, GrowthAreaMethod{
+			ID: note.ID, Rule: rule, Grade: growthMethodGrade(k.Source), Held: state.Held, Missed: state.Missed,
+			Status: state.Status, ReviewDue: state.ReviewDue, DisputedBy: state.DisputedBy, DisputedMore: state.DisputedMore,
+		})
+	}
+	return methods, append(problems, readProblems...)
+}
+
+func growthMethodGrade(source string) string {
+	prefix, _, found := strings.Cut(source, ":")
+	if found {
+		switch strings.TrimSpace(prefix) {
+		case "law", "experiment", "benchmark":
+			return strings.TrimSpace(prefix)
+		case "own tests", "own-tests":
+			return "own-tests"
+		}
+	}
+	return "ungraded"
 }
 
 // dependents lists, in catalog order, the areas that need any of ids directly
@@ -248,6 +309,27 @@ func RenderGrowthAreaText(w io.Writer, b GrowthAreaBrief) {
 		skills = strings.Join(b.Area.Skills, ", ") + " (optional complements)"
 	}
 	fmt.Fprintf(w, "branch: %s; skills: %s\n", b.Area.Branch, skills)
+	if len(b.Methods) > 0 {
+		fmt.Fprintln(w, "Checked methods")
+		for _, method := range b.Methods {
+			fmt.Fprintf(w, "- %s [%s, held in %d of %d own tests] (%s)",
+				method.Rule, method.Grade, method.Held, method.Held+method.Missed, method.ID)
+			if method.ReviewDue != "" {
+				fmt.Fprintf(w, " [review was due %s]", method.ReviewDue)
+			}
+			if len(method.DisputedBy) > 0 {
+				fmt.Fprintf(w, " [disputed by %s", strings.Join(method.DisputedBy, ", "))
+				if method.DisputedMore > 0 {
+					fmt.Fprintf(w, " and %d more", method.DisputedMore)
+				}
+				fmt.Fprint(w, "]")
+			}
+			fmt.Fprintln(w)
+		}
+	}
+	for _, problem := range b.MethodProblems {
+		fmt.Fprintf(w, "method note problem: %s\n", problem)
+	}
 	fmt.Fprintf(w, "next move: %s\n", a.NextMove)
 	fmt.Fprintf(w, "record: %s\n", b.Record)
 }
