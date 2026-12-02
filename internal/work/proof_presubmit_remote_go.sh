@@ -55,7 +55,7 @@ child=$!
 heartbeat_limit=45
 (
   while [ "$(timeout "$heartbeat_limit" head -c 1 <&8)" = . ]; do :; done
-  kill -KILL -- "-$child" 2>/dev/null
+  kill -KILL "-$child" 2>/dev/null
   kill -KILL "$child" 2>/dev/null
 ) 9>&- &
 watch=$!

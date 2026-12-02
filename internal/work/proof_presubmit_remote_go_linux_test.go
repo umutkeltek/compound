@@ -69,7 +69,10 @@ if [ "${2:-}" = ignored ]; then
     exit "$?"
 fi
 [ "${2:-}" = block ] || exit 0
-sleep 12 &
+(
+    cd "$PRESUBMIT_TEST_HOST_HOME" || exit
+    exec sleep 12
+) &
 child=$!
 echo "fake-child=$child"
 wait "$child"
@@ -209,6 +212,19 @@ func (f presubmitRemoteGoScriptFixture) lockSlot(slot int) {
 	}
 }
 
+func (f presubmitRemoteGoScriptFixture) assertChildStopped(pid int) {
+	f.t.Helper()
+	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err == nil {
+		fields := strings.Fields(string(stat[strings.LastIndexByte(string(stat), ')')+1:]))
+		if len(fields) == 0 || fields[0] != "Z" {
+			f.t.Fatalf("remote Go descendant still running: %s", stat)
+		}
+	} else if !os.IsNotExist(err) {
+		f.t.Fatal(err)
+	}
+}
+
 func TestPresubmitRemoteGoLinuxLifelineAndCleanup(t *testing.T) {
 	t.Run("lifeline", func(t *testing.T) {
 		f := newPresubmitRemoteGoScriptFixture(t)
@@ -216,15 +232,7 @@ func TestPresubmitRemoteGoLinuxLifelineAndCleanup(t *testing.T) {
 		if pid == 0 || code == 0 || !strings.Contains(output, "presubmit-remote: end") {
 			t.Fatalf("lifeline did not stop the fake Go group: pid=%d exit=%d output=%s", pid, code, output)
 		}
-		stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-		if err == nil {
-			fields := strings.Fields(string(stat[strings.LastIndexByte(string(stat), ')')+1:]))
-			if len(fields) == 0 || fields[0] != "Z" {
-				t.Fatalf("remote Go descendant still running: %s", stat)
-			}
-		} else if !os.IsNotExist(err) {
-			t.Fatal(err)
-		}
+		f.assertChildStopped(pid)
 		f.assertRootEntries("slot-0.lock")
 	})
 	t.Run("heartbeat stalls while stdin remains open", func(t *testing.T) {
@@ -233,6 +241,7 @@ func TestPresubmitRemoteGoLinuxLifelineAndCleanup(t *testing.T) {
 		if pid == 0 || code == 0 || !strings.Contains(output, "presubmit-remote: end") {
 			t.Fatalf("heartbeat did not stop the fake Go group: pid=%d exit=%d output=%s", pid, code, output)
 		}
+		f.assertChildStopped(pid)
 		f.assertRootEntries("slot-0.lock")
 	})
 	t.Run("normal and file mode", func(t *testing.T) {
