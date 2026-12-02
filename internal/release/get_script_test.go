@@ -1,6 +1,7 @@
 package release
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -507,10 +508,11 @@ func TestGetScriptRefusesVersionsBeforeTheFirstSupportedRelease(t *testing.T) {
 
 const stubInstaller = `#!/bin/sh
 printf 'ran\n' >>"$INSTALLER_MARKER"
-mkdir -p "$HOME/.local/bin"
-printf '#!/bin/sh\n[ "$1" = init ] || exit 64\ncat "$INIT_OUTPUT"\nexit "${INIT_EXIT:-0}"\n' >"$HOME/.local/bin/compound"
-chmod +x "$HOME/.local/bin/compound"
-printf '%s\n' "- binary: $HOME/.local/bin/compound" "- home: $HOME/.compound"
+bin=${GOBIN:-$HOME/.local/bin}
+mkdir -p "$bin"
+printf '#!/bin/sh\n[ "$1" = init ] || exit 64\ncat "$INIT_OUTPUT"\nexit "${INIT_EXIT:-0}"\n' >"$bin/compound"
+chmod +x "$bin/compound"
+printf '%s\n' "- binary: $bin/compound" "- home: $HOME/.compound"
 `
 
 const initWiredCodex = `Compound home: /fixture/.compound (ready)
@@ -522,6 +524,17 @@ oh-my-pi: not found
 Next: start Codex in any project. Compound gives it context when the session starts
 and writes a receipt when it ends.
 Check: compound init --check   Last session: compound receipt last   Undo: compound hook uninstall --harness codex
+`
+
+const initWiredTwo = `Compound home: /fixture/.compound (ready)
+Claude Code: wired (/fixture/.claude/settings.json)
+Codex: already wired (/fixture/.codex/hooks.json)
+OpenCode: not found
+oh-my-pi: not found
+
+Next: start Claude Code in any project. Compound gives it context when the session starts
+and writes a receipt when it ends.
+Check: compound init --check   Last session: compound receipt last   Undo: compound hook uninstall --harness claude-code
 `
 
 const initWiredNothing = `Compound home: /fixture/.compound (ready)
@@ -582,6 +595,9 @@ func TestGetScriptInstallsAValidReleaseAndSummarizesWhatInitWired(t *testing.T) 
 		{"codex wired", initWiredCodex,
 			[]string{"Next: open your coding agent in any project and work as usual.\n", "Remove Compound's connection:    ~/.local/bin/compound hook uninstall --harness codex\n"},
 			[]string{"claude-code", "install a supported coding agent"}},
+		{"two wired", initWiredTwo,
+			[]string{"Next: open your coding agent in any project and work as usual.\n", "Remove Compound's connection:    ~/.local/bin/compound hook uninstall --harness claude-code\n                                 ~/.local/bin/compound hook uninstall --harness codex\n"},
+			[]string{"install a supported coding agent"}},
 		{"nothing wired", initWiredNothing,
 			[]string{"Next: install a supported coding agent (Claude Code, Codex, OpenCode or oh-my-pi), open it once, then run: ~/.local/bin/compound init\n"},
 			[]string{"Remove Compound's connection", "open your coding agent in any project"}},
@@ -758,6 +774,91 @@ func TestSecurityAndSupportPointAtTheInstallerForDownloadChecks(t *testing.T) {
 			if strings.Contains(text, stale) {
 				t.Errorf("%s still says Getting started %q", path, stale)
 			}
+		}
+	}
+}
+
+func TestGetScriptReadsTheAgentLinesInitPrints(t *testing.T) {
+	requireSSHKeygen(t)
+	setup, err := os.ReadFile("../../internal/hookplan/setup.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	roster := regexp.MustCompile(`\{name: "([^"]+)", label: "([^"]+)"`).FindAllStringSubmatch(string(setup), -1)
+	if len(roster) < 4 {
+		t.Fatalf("cannot read the init roster from internal/hookplan/setup.go: %q", roster)
+	}
+	cli, err := os.ReadFile("../../internal/hook/setup_cli.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{
+		`fmt.Fprintf(stdout, "%s: not found\n", h.Label)`,
+		`fmt.Fprintf(stdout, "%s: %s (%s)\n", h.Label, state, e.ConfigPath)`,
+	} {
+		if !strings.Contains(string(cli), line) {
+			t.Fatalf("init no longer prints its per-agent line as %s; update scripts/get.sh and this test together", line)
+		}
+	}
+	stateMap := regexp.MustCompile(`state := map\[string\]string\{([^}]*)\}\[e\.Action\]`).FindStringSubmatch(string(cli))
+	if stateMap == nil {
+		t.Fatal("cannot read init's per-agent state words from internal/hook/setup_cli.go")
+	}
+	states := map[string]string{}
+	for _, pair := range regexp.MustCompile(`"([a-z]+)": "([^"]*)"`).FindAllStringSubmatch(stateMap[1], -1) {
+		states[pair[1]] = pair[2]
+	}
+	wiredActions, unwiredActions := []string{"installed", "updated", "ok"}, []string{"absent", "drift"}
+	for _, action := range append(append([]string{}, wiredActions...), unwiredActions...) {
+		if states[action] == "" {
+			t.Fatalf("init has no state word for %q: %v", action, states)
+		}
+	}
+	var wired, unwired, removes strings.Builder
+	for i, harness := range roster {
+		fmt.Fprintf(&wired, "%s: %s (/fixture/%s)\n", harness[2], states[wiredActions[i%len(wiredActions)]], harness[1])
+		fmt.Fprintf(&unwired, "%s: %s (/fixture/%s)\n", harness[2], states[unwiredActions[i%len(unwiredActions)]], harness[1])
+		label := ""
+		if i == 0 {
+			label = "Remove Compound's connection:"
+		}
+		fmt.Fprintf(&removes, "%-33s~/.local/bin/compound hook uninstall --harness %s\n", label, harness[1])
+	}
+	key := newTestReleaseKey(t, "release@example.invalid")
+	script := getScriptForKey(t, key.fingerprint)
+	dir := signedGetDir(t, key, key.signers, stubInstaller)
+	run := runGetScript(t, script, getScriptStubs(t, "Linux", "x86_64"), "COMPOUND_GET_DIR="+dir, "INIT_OUTPUT="+writeInitOutput(t, wired.String()))
+	if run.err != nil || !strings.HasSuffix(run.output, removes.String()) {
+		t.Fatalf("get.sh does not name every agent init reports as wired (%v); want the summary to end with:\n%s\ngot:\n%s", run.err, removes.String(), run.output)
+	}
+	run = runGetScript(t, script, getScriptStubs(t, "Linux", "x86_64"), "COMPOUND_GET_DIR="+dir, "INIT_OUTPUT="+writeInitOutput(t, unwired.String()))
+	if run.err != nil || strings.Contains(run.output, "Remove Compound's connection") || !strings.Contains(run.output, "Next: install a supported coding agent") {
+		t.Fatalf("get.sh read an agent that init did not wire as wired (%v):\n%s", run.err, run.output)
+	}
+}
+
+func TestGetScriptQuotesProgramPathsAShellWouldChange(t *testing.T) {
+	requireSSHKeygen(t)
+	key := newTestReleaseKey(t, "release@example.invalid")
+	script := getScriptForKey(t, key.fingerprint)
+	dir := signedGetDir(t, key, key.signers, stubInstaller)
+	for _, tc := range []struct {
+		gobin, want string
+	}{
+		{"~root/x", "'~root/x/compound'"},
+		{"HOME/a~b", "'HOME/a~b/compound'"},
+		{"HOME/odd dir", "'HOME/odd dir/compound'"},
+		{"HOME/plain", "~/plain/compound"},
+	} {
+		run := newGetScriptRun(t)
+		gobin := strings.Replace(tc.gobin, "HOME", run.home, 1)
+		run = run.exec(t, script, getScriptStubs(t, "Linux", "x86_64"), "COMPOUND_GET_DIR="+dir, "COMPOUND_NO_INIT=1", "GOBIN="+gobin)
+		if run.err != nil {
+			t.Fatalf("GOBIN=%s: %v\n%s", gobin, run.err, run.output)
+		}
+		want := "Connect your coding agents:      " + strings.Replace(tc.want, "HOME", run.home, 1) + " init\n"
+		if !strings.Contains(run.output, want) {
+			t.Errorf("GOBIN=%s: summary lacks %q:\n%s", gobin, want, run.output)
 		}
 	}
 }

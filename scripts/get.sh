@@ -177,8 +177,8 @@ run_installer() {
 }
 
 program_word() {
-  case "$(tilde "$binary")" in
-    *[!A-Za-z0-9_./~+-]*) printf "'%s'\n" "$(printf '%s' "$binary" | sed "s/'/'\\\\''/g")" ;;
+  case "${binary#"$HOME"/}" in
+    *[!A-Za-z0-9_./+-]*) printf "'%s'\n" "$(printf '%s' "$binary" | sed "s/'/'\\\\''/g")" ;;
     *) tilde "$binary" ;;
   esac
 }
@@ -201,7 +201,12 @@ run_init() {
     "$binary" init </dev/null || init_status=$?
     printf '%s\n' "$init_status" >"$work/init.status"
   } | tee "$work/init.log"
-  wired=$(sed -n 's/^.*Undo: compound hook uninstall --harness \([A-Za-z0-9_.-]*\).*$/\1/p' "$work/init.log" | tail -n 1)
+  wired=$(awk '
+    /^Claude Code: (wired|already wired) [(]/ { print "claude-code" }
+    /^Codex: (wired|already wired) [(]/ { print "codex" }
+    /^OpenCode: (wired|already wired) [(]/ { print "opencode" }
+    /^oh-my-pi: (wired|already wired) [(]/ { print "oh-my-pi" }
+  ' "$work/init.log")
   if [ "$(cat "$work/init.status" 2>/dev/null || :)" != 0 ]; then
     rm -rf "$work"
     out "" >&2
@@ -234,9 +239,11 @@ print_summary() {
   else
     next_step "Short help:" "$cmd help"
   fi
-  if [ -n "$wired" ]; then
-    next_step "Remove Compound's connection:" "$cmd hook uninstall --harness $wired"
-  fi
+  label="Remove Compound's connection:"
+  for harness in $wired; do
+    next_step "$label" "$cmd hook uninstall --harness $harness"
+    label=
+  done
 }
 
 main() {
