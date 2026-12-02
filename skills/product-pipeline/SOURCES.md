@@ -1,7 +1,7 @@
 # Sources and attribution
 
 This public bundle is **original Compound synthesis**, licensed under the repository's
-[Apache-2.0 license](../../LICENSE). It does not vendor upstream skill text, code,
+[Apache-2.0 license](https://www.apache.org/licenses/LICENSE-2.0). It does not vendor upstream skill text, code,
 evaluation scripts, launchers or binaries. Conceptual credits below are not installed
 skill bindings or tested outcome endorsements. Users may read the referenced libraries
 and deliberately adopt a compatible complement under its own license and their policy.

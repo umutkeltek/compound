@@ -549,12 +549,22 @@ entries:
     line: compound skills install working-methods
     run: false
     note: writes skill files into your agent's skills folder; run it yourself
-    summary: add a skill bundle to Claude Code, or to any folder with --dir; never overwrites a file it did not write
+    summary: add a skill bundle to Claude Code, or to any folder with --dir; never overwrites or deletes a file it did not write or that you changed
     questions:
       - install the working methods skills
       - add the skill bundle to claude code
+    aliases: [install skills, add skills]
+  - id: skills.remove
+    command: skills
+    line: compound skills remove working-methods
+    run: false
+    note: deletes the skill files it installed; run it yourself
+    summary: take a skill bundle out again; deletes only the files it installed that you did not change, and keeps the rest
+    questions:
       - how do I remove the skills
-    aliases: [install skills, add skills, remove skills]
+      - uninstall the working methods skills
+      - take the skill bundle out of claude code
+    aliases: [remove skills, uninstall skills, delete skills]
   - id: transition
     command: transition
     line: compound transition show <id>

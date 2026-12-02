@@ -29,8 +29,9 @@ template to fill in, two page templates, or a small script you can run.
 
 - **With Claude Code and Compound installed:** run `compound skills install working-methods`.
   It writes the eight skill folders into Claude Code's personal skills folder and never
-  overwrites a file it did not write; `compound skills remove working-methods` takes them
-  out again and keeps any file you changed. `--dir PATH` writes them to another folder.
+  overwrites or deletes a file it did not write; `compound skills remove working-methods`
+  takes them out again and keeps any file you changed. If you already have a skill folder
+  of the same name, it leaves yours and says so. `--dir PATH` writes them to another folder.
 - **With another agent that loads skills:** copy a skill's folder into the agent's skills
   folder. Claude Code, for example, reads personal skills from
   `~/.claude/skills/<skill-name>/SKILL.md`. Your agent's documentation names its folder.

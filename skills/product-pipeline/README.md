@@ -123,8 +123,8 @@ actual product envelope; otherwise preserve the unresolved choice. No universal 
 checkpoint and no universal agent permission are inferred from upstream prose.
 
 Use Compound's existing work/policy/receipts, source adjudication and product measurement
-doors. Source changes in this repository follow [execute](../compound-execute/SKILL.md),
-[land](../compound-land/SKILL.md) and [verify](../compound-verify/SKILL.md). Account and
+doors. Source changes in the Compound repository follow its execute, land and verify skills
+(`compound-execute`, `compound-land` and `compound-verify` in its `skills/` folder). Account and
 communication effects also require [outbound operations](references/outbound.md).
 This bundle adds no scheduler, grants, senders, deployment actuator or parallel lifecycle schema.
 

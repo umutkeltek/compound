@@ -333,7 +333,7 @@ usage:
   compound receipt last [--json]                                 the newest receipt: what the last session or closed work item did
   compound handoff write|show [--decided T] [--open T] [--all]  save, or show, what the last session in this folder decided and left to do
   compound rules show|questions | rules set --section N --stdin  your rules file, which every agent reads when a session starts
-  compound skills list|install|remove <bundle> [--dir PATH]   add the public skill bundles (working-methods, product-pipeline) to Claude Code, or take them out
+  compound skills list | skills install|remove <bundle> [--dir PATH]   add the public skill bundles (working-methods, product-pipeline) to Claude Code, or take them out
   compound ask "<question>" [--json] [--run=false] | ask --list   plain question -> the command that holds the answer (runs it only if read-only and quick), with command: and fresh: lines; misses go to observed/ask-misses.ndjson
 compound home <init|doctor|where|backup|export|verify|restore|archive-history|restore-history|compact|private-custody> [--home P] [--local] COMPOUND_HOME runtime body + archive/restore; private-custody repair is explicit permission repair; archive-history requires --kind work|lease|review|comparison|create-plan|memory-candidate to archive (or --dry-run to preview) and accepts --path <rel> and --max-files <N>
   compound envelope <validate <file>...|kinds>                  typed runtime envelopes

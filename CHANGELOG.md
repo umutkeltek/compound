@@ -42,9 +42,11 @@ for tagged releases, subject to the public-alpha compatibility policy in
   program, so a user who has only the installed program can add them. `install <bundle>` writes each skill folder,
   with its templates and scripts, into Claude Code's personal skills folder (`~/.claude/skills`, or `skills` under
   `CLAUDE_CONFIG_DIR` when that is set); `--dir PATH` writes the plain files to any folder. A list of what it wrote
-  (`.compound-skills.json` beside the skills) lets it never overwrite or remove a file it did not write, and
-  `remove` leaves a file you changed after the install. For other agents it prints where the plain files are.
-  The build ceremonies in `skills/` are not offered.
+  (`.compound-skills.json` beside the skills, saved before each write) lets it never overwrite or delete a file or
+  folder it did not make, and `remove` leaves a file you changed after the install. A run that stopped part way is
+  finished by the next `install` or taken out by `remove`. It touches nothing behind a link inside the skills folder
+  (a linked skills folder itself is fine), and a second run at the same time waits, then says one is in progress.
+  For other agents it prints where the plain files are. The build ceremonies in `skills/` are not offered.
 
 ### Changed
 - `compound home doctor` on a release build no longer requires Go: Go is only needed to build from source. An
