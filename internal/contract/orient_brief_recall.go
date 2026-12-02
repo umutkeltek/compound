@@ -140,6 +140,7 @@ type BriefMemoryItem struct {
 	// AgentJudged marks a lesson agents promoted under the two-judge rule,
 	// so it is never mistaken for the operator's own words.
 	AgentJudged bool
+	Part        bool
 }
 
 // BriefNote is one matching note: its file, its one-line description, and
@@ -519,6 +520,7 @@ type briefDoc struct {
 	score  float64
 	// agentJudged marks a lesson agents promoted (two-judge rule).
 	agentJudged bool
+	part        bool
 	// slug, name and links are a note's file name, front-matter name and
 	// the [[name]] links it holds (link expansion, notes only).
 	slug, name string

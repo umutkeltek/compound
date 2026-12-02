@@ -333,7 +333,7 @@ func orientBriefMemory(in Input, pack envelope.ContextPack, recall OrientBriefRe
 		lines = append(lines, briefDecisionLine(d))
 	}
 	for _, r := range recall.Rules {
-		lines = append(lines, clipBytes(sanitizeBriefText(briefRuleLine(r)), briefRuleLineMax))
+		lines = append(lines, briefRuleQuote(r))
 	}
 	for _, l := range recall.Lessons {
 		lines = append(lines, briefLessonLine(l))
@@ -389,6 +389,24 @@ func orientBriefMemory(in Input, pack envelope.ContextPack, recall OrientBriefRe
 		out = append(out, fmt.Sprintf("(+%d more matching memory items; `compound memory recall` or the full pack has them)", more))
 	}
 	return out
+}
+
+func briefRuleQuote(r BriefMemoryItem) string {
+	const whole = "read the whole rule with `compound rules show`)"
+	line := sanitizeBriefText(briefRuleLine(r))
+	note := ""
+	if r.Part {
+		note = " (one part of a longer rule: " + whole
+	}
+	if len(line)+len(note) <= briefRuleLineMax {
+		return line + note
+	}
+	note = "… (cut: " + whole
+	cut := briefRuleLineMax - len(note)
+	for cut > 0 && !utf8.RuneStart(line[cut]) {
+		cut--
+	}
+	return strings.TrimRight(line[:cut], " ") + note
 }
 
 func briefRuleLine(r BriefMemoryItem) string {

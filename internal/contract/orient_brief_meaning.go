@@ -312,10 +312,11 @@ func operatorRuleDocs(homePath string) ([]briefDoc, error) {
 			continue
 		}
 		text := strings.TrimSpace(strings.TrimPrefix(line, "- "))
-		for _, chunk := range ruleChunks(text) {
+		chunks := ruleChunks(text)
+		for _, chunk := range chunks {
 			seq++
 			sum := sha256.Sum256([]byte(heading + "\x00" + chunk))
-			docs = append(docs, briefDoc{key: hex.EncodeToString(sum[:])[:16], title: heading, text: chunk, label: "rule", seq: -seq})
+			docs = append(docs, briefDoc{key: hex.EncodeToString(sum[:])[:16], title: heading, text: chunk, label: "rule", seq: -seq, part: len(chunks) > 1})
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -384,7 +385,7 @@ func briefRules(homePath string, query map[string]bool, sem briefSemantic) ([]Br
 		if i == briefRuleLimit {
 			return out, len(ranked) - i, problems
 		}
-		out = append(out, BriefMemoryItem{Ref: "rule", Text: d.text, Heading: d.title})
+		out = append(out, BriefMemoryItem{Ref: "rule", Text: d.text, Heading: d.title, Part: d.part})
 	}
 	return out, 0, problems
 }
