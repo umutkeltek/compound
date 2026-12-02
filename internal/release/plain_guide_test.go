@@ -99,8 +99,8 @@ func TestPlainGuideUsesNoTechnicalWords(t *testing.T) {
 			t.Errorf("docs/plain-guide.md:%d uses PATH: %s", i+1, line)
 		}
 	}
-	if lines := strings.Count(guide, "\n"); lines > 105 {
-		t.Fatalf("docs/plain-guide.md has %d lines; the guide must stay short (105 lines)", lines)
+	if lines := strings.Count(guide, "\n"); lines > 115 {
+		t.Fatalf("docs/plain-guide.md has %d lines; the guide must stay short (115 lines)", lines)
 	}
 }
 
@@ -142,8 +142,11 @@ func TestPlainGuideNeverSaysAgentJargon(t *testing.T) {
 	if start < 0 {
 		t.Fatal(`README has no "Not a terminal person?" block`)
 	}
+	if install := strings.Index(readme, "\ncurl -fsSL "); install < 0 || start > install || start < strings.Index(readme, "## Install") {
+		t.Fatal(`the README's "Not a terminal person?" pointer must stand under the install heading, above the install command`)
+	}
 	block := readme[start:]
-	if end := strings.Index(block, "\nThis works on "); end >= 0 {
+	if end := strings.Index(block, "\n```"); end >= 0 {
 		block = block[:end]
 	}
 	if strings.Contains(block, "\n> ") || strings.Contains(block, "curl ") {

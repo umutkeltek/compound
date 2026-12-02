@@ -9,13 +9,13 @@ Claude Code, Codex, OpenCode and oh-my-pi. Compound does not yet prove that your
 
 ## Install (one line; macOS on Apple chips, Linux on x86-64; not Windows)
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/umutkeltek/compound/main/scripts/get.sh | sh
-```
-
 **Not a terminal person?** Start with [Compound in plain words](docs/plain-guide.md). It says who can
 use Compound, what it records, and the sentence that asks your assistant to explain the install before
 anything runs.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/umutkeltek/compound/main/scripts/get.sh | sh
+```
 
 This works on macOS 15 or newer with an Apple chip, and on Linux on x86-64 (Intel or AMD
 64-bit). Windows is not supported yet. You need no Go, no account and no cloud service. The script:
