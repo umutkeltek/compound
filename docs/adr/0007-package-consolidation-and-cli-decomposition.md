@@ -1,11 +1,8 @@
 # ADR-0007: Package Consolidation (61→~30) and CLI Decomposition
 
-**Status:** Proposed (window-gated; requires the freeze protocol in the
-annex before execution)
+**Status:** Proposed. Execution requires an operator-scheduled freeze.
 **Date:** 2026-08-02
-**Annex:** `0007-annex-consolidation-freeze-protocol.md` (the freeze
-ceremony; re-filed from the draft ADR-0005 annex, which collided on the
-0005 number)
+**Procedure:** [Package consolidation freeze protocol](0006-consolidation-freeze-protocol.md)
 **Independent of:** ADR-0005 and ADR-0006 — consolidation needs NO
 database and NO storage work
 **Split from:** the draft ADR-0005 "Postgres+pgvector Storage Engine and
