@@ -87,10 +87,18 @@ func conflictKey(f map[string][]string) string {
 }
 
 func KnowledgeStates(entries []KnowledgeEntry, cat FacetCatalog, now time.Time) map[string]KnowledgeState {
-	return KnowledgeStatesContext(context.Background(), entries, cat, now)
+	return knowledgeStates(context.Background(), entries, cat, now, false)
 }
 
-func KnowledgeStatesContext(ctx context.Context, entries []KnowledgeEntry, cat FacetCatalog, now time.Time) map[string]KnowledgeState {
+func KnowledgeBriefStatesContext(ctx context.Context, entries []KnowledgeEntry, cat FacetCatalog, now time.Time) map[string]KnowledgeState {
+	return knowledgeStates(ctx, entries, cat, now, true)
+}
+
+func knowledgeStates(ctx context.Context, entries []KnowledgeEntry, cat FacetCatalog, now time.Time, compactMethods bool) map[string]KnowledgeState {
+	var methodMisses map[string]map[string]bool
+	if compactMethods {
+		methodMisses = map[string]map[string]bool{}
+	}
 	states := make(map[string]KnowledgeState, len(entries))
 	supersededBy := map[string]string{}
 	for _, e := range entries {
@@ -127,8 +135,11 @@ func KnowledgeStatesContext(ctx context.Context, entries []KnowledgeEntry, cat F
 			}
 		}
 		states[e.ID] = st
+		if compactMethods && e.Knowledge.Kind == KindMethod {
+			methodMisses[e.ID] = nil
+		}
 	}
-	countTests(ctx, entries, states)
+	countTests(ctx, entries, states, methodMisses)
 	disputes := map[string]map[string]bool{}
 	link := func(a, b string) {
 		if disputes[a] == nil {
@@ -155,6 +166,10 @@ func KnowledgeStatesContext(ctx context.Context, entries []KnowledgeEntry, cat F
 			return nil
 		}
 		st := states[id]
+		st.Status = StatusDisputed
+		for result := range methodMisses[id] {
+			delete(set, result)
+		}
 		st.DisputedBy, st.DisputedMore = firstIDs(set)
 		states[id] = st
 	}
@@ -207,7 +222,7 @@ func KnowledgeStatesContext(ctx context.Context, entries []KnowledgeEntry, cat F
 		}
 		if st.Current() {
 			switch {
-			case len(st.DisputedBy) > 0 || len(st.ConflictsWith) > 0:
+			case st.Status == StatusDisputed || len(st.ConflictsWith) > 0:
 				st.Status = StatusDisputed
 			case st.ReviewDue != "":
 				st.Status = StatusStale
@@ -218,7 +233,7 @@ func KnowledgeStatesContext(ctx context.Context, entries []KnowledgeEntry, cat F
 	return states
 }
 
-func countTests(ctx context.Context, entries []KnowledgeEntry, states map[string]KnowledgeState) {
+func countTests(ctx context.Context, entries []KnowledgeEntry, states map[string]KnowledgeState, methodMisses map[string]map[string]bool) {
 	for _, e := range entries {
 		if ctx.Err() != nil {
 			return
@@ -239,6 +254,13 @@ func countTests(ctx context.Context, entries []KnowledgeEntry, states map[string
 					st.Held++
 				} else {
 					st.Missed++
+					if results, method := methodMisses[id]; method {
+						if results == nil {
+							results = map[string]bool{}
+							methodMisses[id] = results
+						}
+						results[e.ID] = true
+					}
 				}
 				states[id] = st
 			}

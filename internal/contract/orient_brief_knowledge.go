@@ -28,6 +28,7 @@ const (
 	knowledgeTestsMax             = 1.3
 	knowledgeLineMax              = 240
 	knowledgeQuoteMin             = 40
+	knowledgeMethodRuleRoom       = 120
 	knowledgeSourceMax            = 60
 	knowledgeRelatedTextMax       = 120
 	knowledgeMaxWhy               = 6
@@ -258,7 +259,7 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 	if now.IsZero() {
 		now = time.Now()
 	}
-	states := finding.KnowledgeStatesContext(q.ctx, entries, cat, now)
+	states := finding.KnowledgeBriefStatesContext(q.ctx, entries, cat, now)
 	if q.stopped() {
 		return out
 	}
@@ -1144,6 +1145,26 @@ func knowledgeSource(e finding.KnowledgeEntry) string {
 	return displaySource(src)
 }
 
+func methodSource(e finding.KnowledgeEntry) (citation, grade string) {
+	source := finding.DisplayText(e.Knowledge.Source)
+	if prefix, _, ok := strings.Cut(source, ": "); ok {
+		switch prefix {
+		case "law", "experiment", "benchmark", "own tests", "own-tests":
+			grade = prefix
+		}
+	}
+	for _, token := range strings.Fields(source) {
+		if strings.HasPrefix(token, "https://") || strings.HasPrefix(token, "http://") {
+			citation = displaySource(token)
+			if grade != "" {
+				citation = grade + ": " + citation
+			}
+			return citation, grade
+		}
+	}
+	return knowledgeSource(e), grade
+}
+
 func displaySource(s string) string {
 	if s == "" {
 		return ""
@@ -1179,10 +1200,71 @@ func knowledgeTail(id string, why, flags []string) string {
 	return finding.DisplayText(tail)
 }
 
+func knowledgeMethodLine(h KnowledgeHit, prefix, text string, budget int) string {
+	rule, _, _ := strings.Cut(text, " Evidence:")
+	need := min(len(rule), knowledgeMethodRuleRoom)
+	why := h.Why
+	tail := knowledgeTail(h.ID, why, h.Flags)
+	room := func(tail, source string) int {
+		return budget - len(prefix) - len(tail) - len(source) - 1
+	}
+	for len(why) > 0 && room(tail, "") < need {
+		why = why[:len(why)-1]
+		tail = knowledgeTail(h.ID, why, h.Flags)
+	}
+	for _, limit := range []int{48, 32} {
+		if room(tail, "") >= need {
+			break
+		}
+		flags := make([]string, 0, len(h.Flags))
+		for _, flag := range h.Flags {
+			flags = append(flags, clipBytes(flag, limit))
+		}
+		tail = knowledgeTail(h.ID, why, flags)
+	}
+	citation, grade := methodSource(h.Entry)
+	source := ""
+	if citation != "" {
+		part := " (" + citation + ")"
+		shorter, candidateTail := why, tail
+		for {
+			if room(candidateTail, part) >= need {
+				source, tail = part, candidateTail
+				break
+			}
+			if len(shorter) <= 1 {
+				break
+			}
+			shorter = shorter[:len(shorter)-1]
+			candidateTail = knowledgeTail(h.ID, shorter, h.Flags)
+		}
+	}
+	if source == "" && grade != "" {
+		part := " (" + grade + ")"
+		if room(tail, part) >= need {
+			source = part
+		}
+	}
+	available := room(tail, source)
+	if len(text) > available {
+		text = rule
+	}
+	body := ""
+	if available >= 8 {
+		body = clipBytes(text, available)
+	}
+	line := strings.TrimRight(prefix+body+source, " ") + " " + tail
+	return clipBytes(finding.DisplayText(line), budget)
+}
+
 func knowledgeLine(h KnowledgeHit) string {
 	prefix, text, quoted := knowledgeLabel(h.Entry)
 	budget := knowledgeLineMax - len("- ")
-	tail := knowledgeTail(h.ID, h.Why, h.Flags)
+	if h.Kind == finding.KindMethod {
+		return knowledgeMethodLine(h, prefix, text, budget)
+	}
+	why := h.Why
+	tail := knowledgeTail(h.ID, why, h.Flags)
 	srcPart := ""
 	if src := knowledgeSource(h.Entry); src != "" {
 		srcPart = " (" + src + ")"
@@ -1206,10 +1288,7 @@ func knowledgeLine(h KnowledgeHit) string {
 		for _, f := range h.Flags {
 			compact = append(compact, clipBytes(f, level.flag))
 		}
-		why := h.Why
-		if len(why) > level.why {
-			why = why[:level.why]
-		}
+		why = why[:min(len(why), level.why)]
 		tail = knowledgeTail(clipBytes(h.ID, 40), why, compact)
 	}
 	if quoted && room() < need {

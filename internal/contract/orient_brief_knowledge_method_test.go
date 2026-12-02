@@ -384,6 +384,74 @@ func TestKnowledgeMeaningNeedsWordsAndCorroboration(t *testing.T) {
 	}
 }
 
+func TestMethodBriefUsesRuleRoomForThreeOwnResults(t *testing.T) {
+	home := t.TempDir()
+	rule := "When an upgrade prompt interrupts the first task: let the reader finish it before explaining the upgrade offer."
+	method := recordNote(t, home, "trial offer", rule+" Evidence: Detailed fixture study.", methodKnowledge("monetization_free_tier", func(k *finding.Knowledge) {
+		k.Source = "experiment: https://study.example/trial-method (read from a longer source description)"
+	}))
+	for i := 0; i < 3; i++ {
+		result := finding.Knowledge{Kind: finding.KindResult, Outcome: finding.OutcomeFailed, Facets: map[string][]string{"experiment": {fmt.Sprintf("trial-%d", i)}}}
+		if i == 0 {
+			result.Outcome, result.Supports = finding.OutcomeWorked, []string{method.ID}
+		} else {
+			result.Contradicts = []string{method.ID}
+		}
+		recordNote(t, home, fmt.Sprintf("trial result %d", i), fmt.Sprintf("The trial result number %d.", i), result)
+	}
+	q := KnowledgeQuery{Task: "set the free trial offer", Limit: 20}
+	h, ok := hitByID(recallFor(t, home, q), method.ID)
+	if !ok || !strings.Contains(h.Line, rule) || !strings.Contains(h.Line, "held in 1 of 3 own tests") ||
+		strings.Contains(h.Line, "disputed by") || !strings.Contains(h.Line, "study.example/trial-method") || len(h.Line)+2 > knowledgeLineMax {
+		t.Fatalf("own results should leave room for the method rule: %q", h.Line)
+	}
+	external := recordNote(t, home, "external objection", "An observation disputes the method.",
+		finding.Knowledge{Kind: finding.KindObservation, Contradicts: []string{method.ID}})
+	other := recordNote(t, home, "another external objection", "Another observation disputes the method.",
+		finding.Knowledge{Kind: finding.KindObservation, Contradicts: []string{method.ID}})
+	h, ok = hitByID(recallFor(t, home, q), method.ID)
+	if !ok || !strings.Contains(h.Line, rule) || !strings.Contains(h.Line, "held in 1 of 3 own tests") ||
+		!strings.Contains(h.Line, "disputed by") || !strings.Contains(h.Line, external.ID) || !strings.Contains(h.Line, other.ID) {
+		t.Fatalf("both complete objections and the rule should stay visible: %q", h.Line)
+	}
+}
+
+func TestMethodLineKeepsRuleAndSourcesUnderPressure(t *testing.T) {
+	const rule = "When you set a free-trial length: A/B test a shorter trial against the current one; do not assume longer wins."
+	const evidence = " Evidence: A randomized field test compared multiple trial lengths in a controlled setting."
+	const count = "held in 1 of 3 own tests"
+	const first = "find_aaaaaaaaaaaa"
+	const second = "find_bbbbbbbbbbbb"
+	for _, tc := range []struct {
+		name, rule, source string
+		objections         bool
+		keep               []string
+	}{
+		{"grade", rule, "experiment: https://study.example/trial-method (read 2026-01-01)", false, []string{"experiment: study.example/trial-method"}},
+		{"full rule with objections", strings.Replace(rule, "longer wins.", "the longer trial wins.", 1), "", true, []string{first, second}},
+		{"just fits", rule, "https://study.example/controlled-trial-with-holdout", false, []string{"study.example/controlled-trial-with-holdout"}},
+		{"drop secondary reason", rule, "https://study.example/controlled-trial-with-a-holdout", false, []string{"study.example/controlled-trial-with-a-holdout"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			k := methodKnowledge("monetization_free_tier", func(k *finding.Knowledge) { k.Source = tc.source })
+			h := KnowledgeHit{ID: "find_cccccccccccc", Kind: finding.KindMethod, Entry: finding.KnowledgeEntry{
+				Body: tc.rule + evidence, Knowledge: k,
+			}, Why: []string{"area", "words"}, Flags: []string{count}}
+			if tc.objections {
+				h.Flags = append([]string{"disputed by " + first + ", " + second}, h.Flags...)
+			}
+			line := knowledgeLine(h)
+			for _, want := range append([]string{tc.rule, h.ID, count}, tc.keep...) {
+				if !strings.Contains(line, want) {
+					t.Errorf("missing %q in %q", want, line)
+				}
+			}
+			if len(line)+len("- ") > knowledgeLineMax {
+				t.Fatalf("method line exceeds %d bytes: %q", knowledgeLineMax, line)
+			}
+		})
+	}
+}
 func TestNamedSourceDirectoryDistinguishesMatchingBasenames(t *testing.T) {
 	files := knowledgeTaskFiles("Recount sample installs using billing/collector.py:118.")
 	if knowledgeSourceFileMatches("old/collector.py:25", files) || !knowledgeSourceFileMatches("/repo/billing/collector.py:33", files) {
