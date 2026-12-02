@@ -37,14 +37,21 @@ and conflicting notes, flags notes from another product, and mixes the result
 so his statements cannot crowd out evidence. A line is shown only when it shares
 a tag with the work (a `pipeline` value counts only when the caller names it),
 is one hop from such a line, or has a meaning match above the threshold,
-and either a shared product with word overlap or a word-ranked note with a
-source file named in the task. Shared words also help rank the admitted lines.
+with independent evidence. A shared product and a word from the note can
+confirm a meaning match. A word-ranked note can also match a named source file.
+When the task gives a directory, its path must agree. Without a named file,
+a ranked note can match two words in its topic or cited path, a topic word
+and two source terms, the same opening word plus a second term in the opening
+clause, or a consecutive pair of task
+words in its body. The last group applies only within the task's named product
+boundary. The served record identifies the reason for each match.
 
 The brief shows these notes in their own section with a reason per line
 (240 bytes at most; the body gives way first, then the source, never the id,
 the reason or a warning for most notes). A method line keeps its rule and
 complete objections before secondary reasons, and compacts a study citation
-with its evidence grade. The notes use their own 1,500-byte room; the brief cap rises
+with its evidence grade. If long objection identifiers crowd out the rule, the
+line shows a dispute warning and the structured flags retain the identifiers. The notes use their own 1,500-byte room; the brief cap rises
 from 6,000 to 7,500 bytes by exactly that room. Inside its limit of 6 the brief
 keeps at most 2 of his statements and 2 open commitments, and at least 1 open
 commitment (overdue first), 1 failed result and 2 evidence lines when they
@@ -54,6 +61,8 @@ logs which notes it showed, why, the recall time and the bytes added.
 The latest correction for each note is also projected to
 `indexes/finding-knowledge-corrections.json`. Recall and `finding show` read the
 whole map so older corrections still apply beyond the 4 MiB note-body window.
+Readers also check published corrections with pending markers while an index
+rebuild holds the writer lock.
 The existing reindex job rebuilds both projections from the finding records.
 The map records which index prefix it covers. Recall reads any uncovered
 corrections that would fall outside the note window. An older home without a

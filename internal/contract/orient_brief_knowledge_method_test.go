@@ -500,6 +500,11 @@ func TestMeaningKeepsCorroboratedOperationalNotesAcrossTopics(t *testing.T) {
 	disk := makeNote("Archive disk capacity", "Moving the archive to cold storage freed disk space.", "metrics.example/capacity")
 	decision := makeNote("Earlier reading decision", "The analyst accepted the comparison for this audit, as recorded in reports/retention-cohort-review/decision.md.", "session:prior")
 	alarm := makeNote("Alarm job rule", "The alarm owner is checked when the listener changes.", "jobs.py (owner_check, alarm_log)")
+	scoped := func(topic, body string) finding.Finding {
+		return recordNote(t, home, topic, body, finding.Knowledge{Kind: finding.KindObservation, Facets: map[string][]string{"product": {"legacy-label"}}})
+	}
+	report := scoped("Earlier measurement", "The conversion report counts published changes across products.")
+	check := scoped("A small display exposed the issue", "Nightlamp inspection: three runs per build. Larger devices missed the failure.")
 	for _, tc := range []struct {
 		task string
 		note finding.Finding
@@ -507,9 +512,11 @@ func TestMeaningKeepsCorroboratedOperationalNotesAcrossTopics(t *testing.T) {
 		{"Free disk space by moving the archive to cold storage", disk},
 		{"Read the retention cohort article and audit the comparison", decision},
 		{"Review alarm owner changes in the listener", alarm},
+		{"Read the conversion report and compare the changes", report},
+		{"Nightlamp mobile screens, inspection and build", check},
 	} {
 		ix := &MeaningIndex{Dims: 1, pos: map[string]int{}}
-		for i, f := range append(append([]finding.Finding{}, evidence...), disk, decision, alarm) {
+		for i, f := range append(append([]finding.Finding{}, evidence...), disk, decision, alarm, report, check) {
 			ix.pos[meaningKeyKnowledge+f.ID] = i
 			ix.hashes = append(ix.hashes, f.ID)
 			score := float32(0)

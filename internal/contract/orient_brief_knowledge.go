@@ -310,7 +310,7 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 	if q.stopped() {
 		return out
 	}
-	files := knowledgeTaskFiles(q.Task)
+	signals := knowledgeTaskSignals(q.Task, queryWords)
 	taskProducts := []string{}
 	productNamed := false
 	for _, f := range task {
@@ -399,7 +399,7 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 		corroboration := ""
 		if !s.byTag && !productPass && word.ranked && meaningPass {
 			allowTerms := !productNamed || product || len(e.Knowledge.Facets["product"]) == 0
-			corroboration = knowledgeCorroboration(e, files, queryWords, allowTerms)
+			corroboration = signals.corroboration(e, allowTerms)
 		}
 		s.admitted = s.byTag || productPass || corroboration != ""
 		s.hit.Why = sortedDims(s.dims)
@@ -950,9 +950,30 @@ func knowledgeSourceFileMatches(source string, files map[string]bool) bool {
 	return false
 }
 
-func knowledgeCorroboration(e finding.KnowledgeEntry, files, query map[string]bool, allowTerms bool) string {
-	if len(files) > 0 {
-		if knowledgeSourceFileMatches(e.Knowledge.Source, files) {
+type knowledgeTextSignals struct {
+	files map[string]bool
+	words map[string]bool
+	first string
+	pairs map[[2]string]bool
+}
+
+func knowledgeTaskSignals(task string, words map[string]bool) knowledgeTextSignals {
+	s := knowledgeTextSignals{files: knowledgeTaskFiles(task), words: words, pairs: map[[2]string]bool{}}
+	tokens := knowledgeWords(task)
+	if len(tokens) > 0 && words[briefStem(tokens[0])] {
+		s.first = tokens[0]
+	}
+	for i := 1; i < len(tokens); i++ {
+		if words[briefStem(tokens[i-1])] && words[briefStem(tokens[i])] {
+			s.pairs[[2]string{tokens[i-1], tokens[i]}] = true
+		}
+	}
+	return s
+}
+
+func (s knowledgeTextSignals) corroboration(e finding.KnowledgeEntry, allowTerms bool) string {
+	if len(s.files) > 0 {
+		if knowledgeSourceFileMatches(e.Knowledge.Source, s.files) {
 			return knowledgeWhySource
 		}
 		return ""
@@ -963,7 +984,7 @@ func knowledgeCorroboration(e finding.KnowledgeEntry, files, query map[string]bo
 	shared := func(text string) int {
 		count := 0
 		for token := range briefTokens(text) {
-			if query[token] {
+			if s.words[token] {
 				count++
 			}
 		}
@@ -974,15 +995,27 @@ func knowledgeCorroboration(e finding.KnowledgeEntry, files, query map[string]bo
 			return knowledgeWhySource
 		}
 	}
-	if len(e.Knowledge.Facets["product"]) > 0 {
-		return ""
-	}
 	title := shared(e.Topic)
 	if title >= 2 {
 		return "topic"
 	}
 	if title > 0 && shared(e.Knowledge.Source) >= 2 {
 		return knowledgeWhySource
+	}
+	body := knowledgeWords(e.Body)
+	if len(body) > 0 && body[0] == s.first {
+		lead := e.Body
+		if end := strings.IndexAny(lead, ":.!?"); end >= 0 {
+			lead = lead[:end]
+		}
+		if shared(lead) >= 2 {
+			return "opening words"
+		}
+	}
+	for i := 1; i < len(body); i++ {
+		if s.pairs[[2]string{body[i-1], body[i]}] {
+			return "phrase"
+		}
 	}
 	return ""
 }
