@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -411,7 +412,7 @@ func initRecordsLine(stdout io.Writer, homePath string, created, missing bool) {
 		return
 	}
 	setting, exists, err := LoadRecordsSetting(homePath)
-	if created && !exists {
+	if err == nil && !exists && (created || !holdsStepRecords(homePath)) {
 		setting = RecordsSetting{Mode: RecordsLight, KeepDays: RecordsDefaultKeepDays, ChangedAt: time.Now().UTC().Format(time.RFC3339)}
 		if err = WriteRecordsSetting(homePath, setting); err != nil {
 			fmt.Fprintf(stdout, "Records: could not save the light setting (%v); this home records in full. Retry: compound records light\n", err)
@@ -424,6 +425,11 @@ func initRecordsLine(stdout io.Writer, homePath string, created, missing bool) {
 		return
 	}
 	fmt.Fprintln(stdout, recordsSummaryLine(setting, exists))
+}
+
+func holdsStepRecords(homePath string) bool {
+	entries, err := os.ReadDir(SpoolDir(homePath))
+	return len(entries) > 0 || err != nil && !errors.Is(err, fs.ErrNotExist)
 }
 
 func damagedRecordsLine(err error) string {

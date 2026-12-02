@@ -241,6 +241,13 @@ func TestInitWritesLightOnlyForTheHomeItCreates(t *testing.T) {
 			if err := home.Init(homePath, home.HomeKindGlobal, cliTestNow); err != nil {
 				t.Fatal(err)
 			}
+			day := filepath.Join(hook.SpoolDir(homePath), "2026-11-30.ndjson")
+			if err := os.MkdirAll(filepath.Dir(day), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(day, []byte("{}\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}
 		var stdout, stderr bytes.Buffer
 		hook.RunInitCommand([]string{"--base", base, "--binary", filepath.Join(base, "compound")}, &stdout, &stderr)
