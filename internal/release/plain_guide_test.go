@@ -8,6 +8,7 @@ import (
 )
 
 const plainGuidePath = "../../docs/plain-guide.md"
+const readFirstPrefix = "> Before you install anything, read the install script at "
 
 func readRepoText(t *testing.T, path string) string {
 	t.Helper()
@@ -22,12 +23,12 @@ func assistantSentence(t *testing.T, name, text string) string {
 	t.Helper()
 	var found []string
 	for _, line := range strings.Split(text, "\n") {
-		if strings.HasPrefix(line, "> Install Compound for me: ") {
+		if strings.HasPrefix(line, readFirstPrefix) {
 			found = append(found, line)
 		}
 	}
 	if len(found) != 1 {
-		t.Fatalf("%s holds %d install sentences for an assistant, want exactly 1", name, len(found))
+		t.Fatalf("%s holds %d read-first install sentences for an assistant, want exactly 1", name, len(found))
 	}
 	return found[0]
 }
@@ -44,8 +45,27 @@ func TestPlainGuideSentenceMatchesTheInstallLine(t *testing.T) {
 	if command == "" {
 		t.Fatal("README has no one-line install command")
 	}
-	if !strings.Contains(fromGuide, `run "`+command+`" and then tell me in plain words what it changed.`) {
-		t.Fatalf("the sentence does not run the README's install line %q:\n%s", command, fromGuide)
+	script := strings.TrimSuffix(strings.TrimPrefix(command, "curl -fsSL "), " | sh")
+	for _, part := range []string{
+		readFirstPrefix + script + " ",
+		"https://github.com/umutkeltek/compound",
+		" without running it.",
+		"what it downloads, what it adds or changes on this computer, which assistants it connects, and how I can turn it off again.",
+		"Then ask me whether to run it.",
+	} {
+		if !strings.Contains(fromGuide, part) {
+			t.Fatalf("the read-first sentence lacks %q (install line %q):\n%s", part, command, fromGuide)
+		}
+	}
+	for _, runsAtOnce := range []string{" | sh", "say yes", "Install Compound for me"} {
+		for name, text := range map[string]string{"README.md": readme, "docs/plain-guide.md": guide} {
+			if name == "README.md" && runsAtOnce == " | sh" {
+				continue
+			}
+			if strings.Contains(text, runsAtOnce) {
+				t.Errorf("%s still holds %q: a reader must hear what the install does before anything runs", name, runsAtOnce)
+			}
+		}
 	}
 	if _, err := os.Stat(getScriptPath); err != nil {
 		t.Fatal(err)
@@ -61,7 +81,7 @@ func TestPlainGuideSentenceMatchesTheInstallLine(t *testing.T) {
 func TestPlainGuideUsesNoTechnicalWords(t *testing.T) {
 	guide := readRepoText(t, plainGuidePath)
 	prose := regexp.MustCompile(`\]\([^)]*\)`).ReplaceAllString(guide, "]")
-	prose = regexp.MustCompile("(?m)^> Install Compound for me: .*$").ReplaceAllString(prose, "")
+	prose = regexp.MustCompile("(?m)^> .*$").ReplaceAllString(prose, "")
 	banned := regexp.MustCompile(`(?i)\b(hooks?|harness(es)?|receipts?|envelopes?|cli|repository|repositories|sessions?|binary|binaries)\b`)
 	path := regexp.MustCompile(`\bPATH\b`)
 	for i, line := range strings.Split(prose, "\n") {
@@ -72,8 +92,8 @@ func TestPlainGuideUsesNoTechnicalWords(t *testing.T) {
 			t.Errorf("docs/plain-guide.md:%d uses PATH: %s", i+1, line)
 		}
 	}
-	if lines := strings.Count(guide, "\n"); lines > 80 {
-		t.Fatalf("docs/plain-guide.md has %d lines; the guide must fit on two screens (80 lines)", lines)
+	if lines := strings.Count(guide, "\n"); lines > 92 {
+		t.Fatalf("docs/plain-guide.md has %d lines; the guide must stay short (92 lines)", lines)
 	}
 }
 
@@ -100,5 +120,39 @@ func TestPlainGuidePlatformsMatchTheInstaller(t *testing.T) {
 				t.Errorf("%s does not say %q", name, phrase)
 			}
 		}
+	}
+}
+func TestPlainGuideNeverSaysAgentJargon(t *testing.T) {
+	guide := readRepoText(t, plainGuidePath)
+	jargon := regexp.MustCompile(`(?i)coding[\s-]+agents?|harness`)
+	for i, line := range strings.Split(guide, "\n") {
+		if hit := jargon.FindString(line); hit != "" {
+			t.Errorf("docs/plain-guide.md:%d says %q: %s", i+1, hit, line)
+		}
+	}
+	readme := readRepoText(t, "../../README.md")
+	start := strings.Index(readme, "**Not a terminal person?**")
+	if start < 0 {
+		t.Fatal(`README has no "Not a terminal person?" block`)
+	}
+	block := readme[start:]
+	if end := strings.Index(block, "\nThis works on "); end >= 0 {
+		block = block[:end]
+	}
+	if !strings.Contains(block, "\n"+readFirstPrefix) {
+		t.Fatalf("the README block does not carry the read-first sentence:\n%s", block)
+	}
+	if !strings.Contains(block, "(docs/plain-guide.md)") {
+		t.Fatalf("the README block does not link the plain guide:\n%s", block)
+	}
+}
+func TestPlainGuideTurnOffCoversEveryAssistant(t *testing.T) {
+	guide := readRepoText(t, plainGuidePath)
+	const want = `> Turn off Compound for every assistant: run "compound hook uninstall" with nothing after it, then run "compound init --check" and tell me what it says.`
+	if !strings.Contains(guide, "\n"+want+"\n") {
+		t.Fatalf("docs/plain-guide.md lacks the turn-off sentence for every assistant:\n%s", want)
+	}
+	if strings.Contains(guide, "--harness") {
+		t.Fatal("docs/plain-guide.md names --harness: that turns Compound off for one assistant only")
 	}
 }

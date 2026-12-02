@@ -7,20 +7,21 @@ and evidence in local files, so the next session starts from what is already kno
 **Status: public alpha, version 0.1.2.** One user, one machine, plain files. Compound works with
 Claude Code, Codex, OpenCode and oh-my-pi. Compound does not yet prove that your later work got easier.
 
-## Install (one line)
+## Install (one line; macOS on Apple chips, Linux on x86-64; not Windows)
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/umutkeltek/compound/main/scripts/get.sh | sh
 ```
 
-**Not a terminal person?** Paste this sentence into your coding agent, and it runs the install for you:
+**Not a terminal person?** Read [Compound in plain words](docs/plain-guide.md) first. It says who
+can use Compound, what it records and how to stop it again. The ordinary chat of the Claude app or of
+a web browser cannot install or run it; you need an assistant that works in a folder on your
+computer, such as the Code tab of the Claude desktop app. There, paste this sentence. It asks your
+assistant to explain the install first and to ask you before it runs anything:
 
-> Install Compound for me: run "curl -fsSL https://raw.githubusercontent.com/umutkeltek/compound/main/scripts/get.sh | sh" and then tell me in plain words what it changed.
+> Before you install anything, read the install script at https://raw.githubusercontent.com/umutkeltek/compound/main/scripts/get.sh (project page: https://github.com/umutkeltek/compound) without running it. Tell me in plain words what it downloads, what it adds or changes on this computer, which assistants it connects, and how I can turn it off again. Then ask me whether to run it.
 
-[Compound in plain words](docs/plain-guide.md) says what Compound does for you, what to say to your
-assistant, where your data is and how to switch it off, with no technical terms.
-
-This works on macOS with an Apple chip (macOS 15 or newer) and on Linux on x86-64 (Intel or AMD
+This works on macOS 15 or newer with an Apple chip, and on Linux on x86-64 (Intel or AMD
 64-bit). Windows is not supported yet. You need no Go, no account and no cloud service. The script:
 
 1. downloads the newest release and checks its signature and checksums; if a check fails, it
@@ -85,7 +86,8 @@ installed.
    has room. `compound orient --brief` and `compound handoff show` print it at any time. Unattended
    (enforced) sessions do not get it at session start.
 
-Nothing becomes a shared fact on a model's word alone. Irreversible actions stay with you.
+Nothing becomes a shared fact on a model's word alone. As `compound init` installs it, Compound never
+asks for your approval before an action: your harness's own permission settings decide what waits for you.
 
 ## Day to day
 

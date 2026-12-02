@@ -59,9 +59,13 @@ for tagged releases, subject to the public-alpha compatibility policy in
   (a linked skills folder itself is fine), and a second run at the same time waits, then says one is in progress.
   For other agents it prints where the plain files are. The build ceremonies in `skills/` are not offered.
 - `docs/plain-guide.md`, "Compound in plain words": a short guide for people who use an AI assistant for office
-  work and never open a terminal. It says what Compound does for them, the one sentence that asks the assistant
-  to install it, what to say to the assistant, where the data is and how to turn Compound off. The README links
-  it under the install line, next to that sentence, and now says that Windows is not supported yet.
+  work and never open a terminal. It first says who can use Compound (computer, assistant, cost), then what
+  Compound records for each step the assistant takes, what installing changes (every supported assistant found
+  is connected), a sentence that asks the assistant to read and explain the install script before it asks
+  whether to run it, what to say to the assistant, and how to turn Compound off for every assistant at once and
+  remove it. The README's install heading now names the supported systems, its "Not a terminal person?" block
+  carries the same read-first sentence, and "Irreversible actions stay with you." became an exact sentence:
+  as installed, Compound never asks for approval before an action; the harness's permission settings decide.
 
 ### Changed
 - `compound home doctor` on a release build no longer requires Go: Go is only needed to build from source. An
