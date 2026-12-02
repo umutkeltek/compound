@@ -41,8 +41,11 @@ For a deferred ask, `compound notice return-queue ack <id> --by <actor>
 [--reason TEXT]` keeps the reason on the row. `return-queue reopen <id>`
 puts it back in the queue and preserves its last acknowledgement. An away
 flush also reopens the same row when a new observation sees the ask return
-after its last recorded absence. Older reports cannot replace newer
-observations. An ask that stays continuously visible keeps its acknowledgement.
+after its last recorded absence. Acknowledging or reopening a row preserves
+the observed absence. Each flush saves its observation time before parking
+work, so an older report cannot overtake a newer one, even if the queue was
+empty. Every work item in an operator-blocked workbench group can join the
+queue. An ask that stays continuously visible keeps its acknowledgement.
 
 An agent holding a work lease can stage a phone question with
 `compound notice return-queue phone stage WORK ACTOR FILE`. The private JSON

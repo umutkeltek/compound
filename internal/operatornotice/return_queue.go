@@ -37,6 +37,7 @@ import (
 	"time"
 
 	"compound/internal/attention"
+	"compound/internal/home"
 	"compound/internal/policy"
 	"compound/internal/work"
 )
@@ -167,42 +168,46 @@ func queueAsksForReturn(homePath string, asks []attention.Group, through string,
 		if err != nil {
 			return err
 		}
+		accepted, err := reserveReturnQueueObservation(homePath, now)
+		if err != nil || !accepted {
+			return err
+		}
 		index := make(map[string]bool, len(entries))
 		for _, e := range entries {
 			index[e.ID] = true
 		}
 		present := make(map[string]attention.Group, len(asks))
 		for _, g := range asks {
+			primary := firstWorkID(g.ItemIDs)
+			workbenchGroup := g.Source == attention.SourceWorkbench && g.Kind == attention.KindGateAdmit
 			for _, item := range g.ItemIDs {
-				id := ReturnQueueIDFor(strings.TrimSpace(item), g.Kind)
+				workID := strings.TrimSpace(item)
+				if workID == "" {
+					continue
+				}
+				id := ReturnQueueIDFor(workID, g.Kind)
 				if _, exists := present[id]; !exists {
 					present[id] = g
 				}
+				if index[id] || (workID != primary && !(workbenchGroup && strings.HasPrefix(workID, "work_"))) {
+					continue
+				}
+				entries = append(entries, ReturnQueueEntry{
+					ID:              id,
+					At:              stamp,
+					LastSeen:        observation,
+					Kind:            g.Kind,
+					WorkID:          workID,
+					HoldID:          HoldIDFor(g),
+					Summary:         askSummary(g),
+					DecideCommand:   decideCommand(g),
+					PresenceThrough: through,
+					Status:          ReturnQueueQueued,
+					Hold:            holdFn(homePath, workID, through, now),
+				})
+				index[id] = true
+				queued++
 			}
-			workID := firstWorkID(g.ItemIDs)
-			if workID == "" {
-				continue
-			}
-			id := ReturnQueueIDFor(workID, g.Kind)
-			if index[id] {
-				continue
-			}
-			entry := ReturnQueueEntry{
-				ID:              id,
-				At:              stamp,
-				LastSeen:        observation,
-				Kind:            g.Kind,
-				WorkID:          workID,
-				HoldID:          HoldIDFor(g),
-				Summary:         askSummary(g),
-				DecideCommand:   decideCommand(g),
-				PresenceThrough: through,
-				Status:          ReturnQueueQueued,
-				Hold:            holdFn(homePath, workID, through, now),
-			}
-			index[id] = true
-			entries = append(entries, entry)
-			queued++
 		}
 		for i := range entries {
 			entry := &entries[i]
@@ -214,7 +219,7 @@ func queueAsksForReturn(homePath string, asks []attention.Group, through string,
 				entry.LastAbsentAt = observation
 				continue
 			}
-			if entry.Status == ReturnQueueAcked && entry.LastAbsentAt != "" {
+			if entry.Status == ReturnQueueAcked && entry.LastAbsentAt != "" && observationAfter(now, entry.AckedAt) {
 				reopenReturnQueueEntry(entry)
 				entry.HoldID = HoldIDFor(g)
 				entry.Summary = askSummary(g)
@@ -231,16 +236,34 @@ func queueAsksForReturn(homePath string, asks []attention.Group, through string,
 	return queued, err
 }
 
-func (e ReturnQueueEntry) acceptsObservation(now time.Time) bool {
-	for _, stamp := range []string{e.LastSeen, e.AckedAt, e.LastAbsentAt} {
-		if stamp == "" {
-			continue
+func reserveReturnQueueObservation(homePath string, now time.Time) (bool, error) {
+	path := filepath.Join(filepath.Dir(ReturnQueuePath(homePath)), "return-queue-observed-at")
+	body, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	if err == nil {
+		previous, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(string(body)))
+		if err != nil {
+			return false, fmt.Errorf("return queue observation timestamp: %w", err)
 		}
-		if at, err := time.Parse(time.RFC3339Nano, stamp); err != nil || !now.After(at) {
-			return false
+		if !now.After(previous) {
+			return false, nil
 		}
 	}
-	return true
+	return true, home.WriteFileAtomic(path, []byte(now.UTC().Format(time.RFC3339Nano)+"\n"), 0o644)
+}
+
+func (e ReturnQueueEntry) acceptsObservation(now time.Time) bool {
+	return observationAfter(now, e.LastSeen) && observationAfter(now, e.LastAbsentAt)
+}
+
+func observationAfter(now time.Time, stamp string) bool {
+	if stamp == "" {
+		return true
+	}
+	at, err := time.Parse(time.RFC3339Nano, stamp)
+	return err == nil && now.After(at)
 }
 
 func askSummary(g attention.Group) string {
@@ -482,7 +505,6 @@ func reopenReturnQueueEntry(entry *ReturnQueueEntry) bool {
 		return false
 	}
 	entry.Status = ReturnQueueQueued
-	entry.LastAbsentAt = ""
 	return true
 }
 

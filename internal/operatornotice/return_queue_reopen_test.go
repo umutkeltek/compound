@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"compound/internal/attention"
 )
 
 func TestReturnQueueAckReasonAndManualReopen(t *testing.T) {
@@ -98,6 +100,72 @@ func TestAwayFlushKeepsContinuouslyPresentGroupMemberAcknowledged(t *testing.T) 
 		}
 	}
 	t.Fatalf("queue dropped %s", entry.ID)
+}
+
+func TestAwayFlushPreservesAbsenceAcrossAcknowledgementAndManualReopen(t *testing.T) {
+	for _, reverse := range []bool{true, false} {
+		name := "absence arrives after acknowledgement"
+		if !reverse {
+			name = "manual reopen preserves absence"
+		}
+		t.Run(name, func(t *testing.T) {
+			homePath := seedHeldHome(t, "work_returning")
+			installPresence(t, homePath, awayFrom, awayWindowEnd)
+			report := reportWith(needsYouGroup("example-review", "work_returning", true))
+			captureCards(t, homePath, report, fixedNow)
+			entry := readQueue(t, homePath)[0]
+			ack := func(at time.Time) {
+				t.Helper()
+				if code, _, stderr := runRQ(t, homePath, at, "ack", entry.ID, "--by", "lane:test"); code != 0 {
+					t.Fatalf("ack exit %d: %s", code, stderr)
+				}
+			}
+			ack(fixedNow.Add(2 * time.Minute))
+			if reverse {
+				captureCards(t, homePath, reportWith(), fixedNow.Add(time.Minute))
+			} else {
+				captureCards(t, homePath, reportWith(), fixedNow.Add(3*time.Minute))
+				if code, _, stderr := runRQ(t, homePath, fixedNow.Add(4*time.Minute), "reopen", entry.ID); code != 0 {
+					t.Fatalf("reopen exit %d: %s", code, stderr)
+				}
+				ack(fixedNow.Add(5 * time.Minute))
+			}
+			captureCards(t, homePath, report, fixedNow.Add(6*time.Minute))
+			if current := readQueue(t, homePath)[0]; current.Status != ReturnQueueQueued {
+				t.Fatalf("returning ask must reopen using the preserved absence: %+v", current)
+			}
+		})
+	}
+}
+
+func TestAwayFlushRejectsAnOlderReportBeforeParkingFreshWork(t *testing.T) {
+	homePath := seedHeldHome(t, "work_stale")
+	installPresence(t, homePath, awayFrom, awayWindowEnd)
+	captureCards(t, homePath, reportWith(), fixedNow.Add(2*time.Minute))
+	captureCards(t, homePath, reportWith(needsYouGroup("example-review", "work_stale", true)), fixedNow)
+	if entries := readQueue(t, homePath); len(entries) != 0 {
+		t.Fatalf("older report queued a new row after a newer empty report: %+v", entries)
+	}
+}
+
+func TestAwayFlushQueuesNewWorkBehindAnAcknowledgedGroupMember(t *testing.T) {
+	homePath := seedHeldHome(t, "work_first", "work_later")
+	installPresence(t, homePath, awayFrom, awayWindowEnd)
+	group := needsYouGroup("example-hold", "work_first", true)
+	group.Source, group.Kind = attention.SourceWorkbench, attention.KindGateAdmit
+	captureCards(t, homePath, reportWith(group), fixedNow)
+	first := readQueue(t, homePath)[0]
+	if code, _, stderr := runRQ(t, homePath, fixedNow.Add(time.Minute), "ack", first.ID, "--by", "lane:test"); code != 0 {
+		t.Fatalf("ack exit %d: %s", code, stderr)
+	}
+	group.ItemIDs = append(group.ItemIDs, "work_later")
+	group.Count = len(group.ItemIDs)
+	captureCards(t, homePath, reportWith(group), fixedNow.Add(2*time.Minute))
+	entries := readQueue(t, homePath)
+	if len(entries) != 2 || entries[0].ID != first.ID || entries[0].Status != ReturnQueueAcked ||
+		entries[1].WorkID != "work_later" || entries[1].Status != ReturnQueueQueued {
+		t.Fatalf("group must queue fresh work and leave the older acknowledgement in place: %+v", entries)
+	}
 }
 
 func TestAwayFlushDoesNotReopenFromOutOfOrderObservations(t *testing.T) {
