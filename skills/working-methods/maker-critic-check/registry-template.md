@@ -11,7 +11,8 @@ Columns:
   "always" or "sometimes"; "none" for a job that runs without one.
 - **check:** the script, formula or yes/no list, or "none".
 - **release:** the action that sends the result out.
-- **refuses without PASS?** yes, partly, or no.
+- **refuses without PASS?** yes or no. Write yes only if release really cannot happen
+  without a fresh PASS.
 - **reaches:** who sees the result (customers, the public, the team, only me).
 - **recipe:** the recipe page, or "none".
 
@@ -24,5 +25,5 @@ The two rows below are made-up examples. Delete them and add your own.
 
 ## Gaps to close first
 
-List every row that reaches customers or the public and has `check = none`, or a release
-that refuses only partly or not at all. Start with the one whose mistake would cost most.
+List every row that reaches customers or the public and has `check = none`, or
+`refuses without PASS? = no`. Start with the one whose mistake would cost most.

@@ -13,7 +13,7 @@ is. Writing one takes about two minutes per job.
 ## Where notes live
 
 By default an agent keeps notes in a folder named `notes` inside the project folder,
-unless the person's rules file names another place. If that folder does not exist yet,
+unless the person's rules file names another place. If there is no such folder yet,
 the agent creates it, writes the first note there, and mentions the new folder in its
 report. A shared sheet or Compound works too (see "Storage options").
 
@@ -34,8 +34,8 @@ One to four notes is usual. Each answers six questions:
    the source), `inferred` (your own conclusion or estimate), or `unknown`.
 4. **Based on what?** A file and line, or a link with the date you read it.
 5. **Which result would disprove it?** Required for an assumption or a method.
-6. **Who needs it next?** Tags the next related job will look for: the project, the
-   customer group, the topic.
+6. **Who needs it next?** Give it the tags that the next related job will search for,
+   such as the project, the customer group or the topic.
 
 | Kind | For |
 |---|---|
@@ -43,13 +43,13 @@ One to four notes is usual. Each answers six questions:
 | observation | something seen at its source; never your own conclusion |
 | assumption | something you assumed or concluded: certainty `inferred`, plus "wrong if ..." |
 | method | a tested rule, "When <situation>: <move>", only after it held in real use more than once |
-| decision | a choice made for one project, naming the project it applies to |
+| decision | a choice made for one piece of work, naming what it covers (in Compound: a campaign, an experiment or a product) |
 
 ## Rules for notes
 
 - **One statement per note.** Two findings make two notes.
-- **Certainty only goes down.** An estimate is `inferred`; what nobody knows is `unknown`;
-  a date nobody recorded stays blank.
+- **Never mark a note surer than it is.** An estimate is `inferred`; what nobody knows is
+  `unknown`; when the source does not say when it was made, leave that date blank.
 - **Write down what failed, too.** A try that did not work, with its reason, often helps
   the next person more than a success does. Give it the same care.
 - **Exact words or none.** A person's words enter a note only as an exact quote, with
@@ -62,15 +62,17 @@ One to four notes is usual. Each answers six questions:
 
 ## Decisions taken for someone else
 
-When you decide something the person would normally decide (they were away, or their
-rules allowed it), save one note with three labelled parts:
+This note is for a decision that the person's rules already allowed you to take in their
+place. The person being away is never permission on its own, and a step with no way back
+still waits for them (see [only-three-things-reach-me](../only-three-things-reach-me/SKILL.md)).
+For each such decision, save one note with three labelled parts:
 
 - **Decision:** what you did.
 - **How to reverse it:** the steps, or "cannot be reversed".
 - **Reason:** why you did it.
 
 When they are back, the person reads these notes starting with the least certain. Notes
-that cannot be reversed, or that say nothing about reversing, go to the top of the pile.
+about a decision that cannot be reversed, or that do not say how to reverse it, go first.
 
 ## Storage options
 
@@ -91,10 +93,10 @@ that cannot be reversed, or that say nothing about reversing, go to the top of t
   | result | `--outcome worked`, `failed` or `inconclusive`, and `--facet experiment=<name>` (or `--facet channel=<name>`) |
   | assumption | `--wrong-if "<what would disprove it>"`; Compound stores its certainty as assumed |
   | method | `--certainty measured` or `observed`, `--wrong-if`, `--review-by <YYYY-MM-DD>`, `--facet area=<name>` |
-  | decision | `--scope experiment:<name>` (or `campaign:<name>`, `product:<name>`) |
+  | decision | `--scope campaign:<name>` (or `experiment:<name>`, `product:<name>`) |
 
-  `compound finding --help` lists what each kind needs. Recorded notes are offered to
-  later tasks that share their tags.
+  These five forms are accepted as written. When a line is refused, the message names
+  what is missing. Recorded notes are offered to later tasks that share their tags.
 
 ## Example (made up, round numbers)
 
@@ -105,6 +107,6 @@ due date instead of on it. It saves:
   before, 15 of 30." Source: the invoice list, columns "due" and "paid".
 - assumption, inferred: "The earlier reminder caused the rise, not the season. Wrong if:
   on-time payments stay this high next month with reminders back on the due date."
-- decision (project: invoicing): "Decision: kept the early reminders. How to reverse it:
-  set the reminder back to the due date. Reason: more invoices were paid on time and no
-  client complained."
+- decision (scope `campaign:invoice-reminders`): "Decision: kept the early reminders.
+  How to reverse it: set the reminder back to the due date. Reason: more invoices were
+  paid on time and no client complained."

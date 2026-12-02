@@ -14,12 +14,14 @@ refer to it ("that breaks look-before-saying-missing").
 
 1. **look-before-saying-missing.** When: you are about to say something does not exist,
    is not supported or was never done. Do: search first, with exact names and broad
-   words. Report "not found by this search; did not look in those places", not "does not
-   exist". A false "missing" makes people build a second copy of something they have.
+   words. Report "not found by this search", name every place you did not search, and
+   never write "does not exist". A false "missing" makes people build a second copy of
+   something they have.
 2. **ask-the-tool-first.** When: you think a tool cannot do something. Do: read its own
    help or settings before you conclude.
 3. **reproduce-before-fixing.** When: someone reports a problem. Do: see it yourself
-   first (open the page, run the step). Fix what you saw.
+   first (open the page, run the step), then fix what you saw. If you cannot make it
+   happen, say so, say what you tried, and change nothing.
 4. **verify-the-real-result.** When: you are about to say "done". Do: check the real
    outcome (open the page, read the sent file, run it), not the plan or a passing test.
 5. **old-facts-need-a-recheck.** When: you lean on a remembered fact that drifts over
@@ -27,8 +29,8 @@ refer to it ("that breaks look-before-saying-missing").
    such facts carry a "check again when" line.
 6. **look-once-then-record.** When: what you see differs from what you expected. Do: look
    once, write down what you saw, and work from that record instead of re-checking in
-   circles. Once time has passed, rule 5 wins: the record is now an old fact, so look
-   again before using it.
+   circles. On a later day, rule 5 wins: the record is now an old fact, so look again
+   before using it.
 
 ## Before building
 
@@ -55,9 +57,9 @@ refer to it ("that breaks look-before-saying-missing").
     other, and combine the best of both. When the choice is the person's to make, bring
     them the combined answer with your recommendation, and let them decide.
 14. **claim-before-you-touch.** When: others work on the same files, folder or machine.
-    Do: before you start, tell everyone who works there which narrow part you will
-    change, in the place they all read (the team chat, the task board, or a shared
-    claims file), and say when you are done.
+    Do: before you start, say which narrow part you will change, in the place the team
+    already uses for this (for example its chat, task board or claims file), and say
+    when you are done. Do not open a new channel or post in someone else's name for it.
 15. **gate-or-evidence.** When: you build or write a check, a review or a piece of
     advice. Do: be clear which it is: a gate that can block, or evidence that informs.
     Advice that ends in a list of options hands the decision back; end with one

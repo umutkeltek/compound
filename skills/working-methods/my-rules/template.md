@@ -10,7 +10,7 @@ How to fill this in: keep it to about one page, write each rule as an instructio
 ## Ask me first
 - Any payment outside the budget below. With no budget written here, every payment.
 - Anything sent to another person in my name.
-- Deleting or overwriting anything you did not create in this session.
+- Deleting or overwriting files that existed before this session.
 - Anything that cannot be reversed.
 - My budget: up to ____ per month, for ____ only; never for ____. (Leave empty if none.)
 

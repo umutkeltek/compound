@@ -18,11 +18,15 @@ An agent interrupts the person for these three kinds, and for nothing else:
 1. **A payment outside the budget.** Any spending beyond a limit the person wrote down.
    No budget set: every payment reaches the person. Inside a budget, the agent follows
    [reserve-before-paying](../reserve-before-paying/SKILL.md) and pays without asking.
+   When the rules file and the gate's `budget.json` name different numbers, `budget.json`
+   wins, because the gate reads it; the rules file should point at it, not repeat it.
 2. **An action with no way back.** Deleting the only copy, sending mail that cannot be
    recalled, signing, publishing, ending a contract or an account for good.
 3. **A decision or step only they can take.** Their signature or sign-in, anything that
-   needs them in person, a choice about their own life, money or values, and anything
-   that would go out in their name before they agreed to it (the "draft first" mode below).
+   needs them in person, a choice about their own life or values, money that no written
+   budget covers (a payment inside the budget is not this kind), every piece of work in
+   the "draft first" mode below, and a plan they asked to see first: the agent presents
+   the plan and waits.
 
 For these three kinds, silence never means yes. The agent asks and then waits; until the
 answer comes, the default is to do nothing about that item.
@@ -41,8 +45,8 @@ Give every repeating kind of work one of three modes:
 
 | Mode | What it means | What the agent does |
 |---|---|---|
-| **parked** | Nothing is promised yet: an idea, a link, a maybe. | Files it beside related items and shows it again when it fits. Never turns it into a task. |
-| **draft first** | Not agreed yet, or it goes out in the person's name. | Prepares it fully; the person decides (kind 3 above). |
+| **parked** | Nothing is promised yet: an idea, a link, a maybe. | Adds it to `parked.md` beside the rules file, with related items, and shows it again when it fits. Never turns it into a task. |
+| **draft first** | Not agreed yet, including anything that goes out in the person's name. | Prepares it fully; it reaches the person as a kind-3 decision and waits for their answer. |
 | **agreed** | The person has already said yes to this kind of work. | Decides, acts, and reports afterwards. |
 
 Only the person moves a parked item up to draft first or agreed. Work that goes out under

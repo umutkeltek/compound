@@ -46,7 +46,8 @@ it is not obvious; agents apply a rule better when they know why it exists.
 
 - **Finding it.** Unless told otherwise, look for `my-rules.md` in the project folder,
   then in the person's home folder. If there is none, ask once where it is or whether
-  they want one, and do not ask again in that session.
+  they want one, and do not ask again in that session. Until they answer, pay nothing,
+  send nothing in their name, delete nothing, and do nothing that has no way back.
 - Read all of it before the first action of a session.
 - The person's latest instruction in the conversation beats the file. Follow it, say in
   one line that it differs from the file, and offer the exact line to change.
@@ -74,9 +75,10 @@ it is not obvious; agents apply a rule better when they know why it exists.
 - With Compound, the file sits at `config/operator-model.md` in the Compound home folder,
   and Compound shows it to every connected agent at session start. When it does not fit,
   sections whose heading starts with About, Who, Background, Context, Notes, History,
-  Examples or Reference are left out first. If it is still too long, rule sections are
-  dropped starting with the last one, and a closing line names what was left out. So put
-  the most important rules first.
+  Examples or Reference are left out first. If it is still too long, rule sections give
+  way, last section first: the first one that does not fit is shown up to its last
+  whole line that fits, the ones after it are left out, and a closing line names what was
+  cut. So put the most important rules first.
 
 ## Example (made up)
 
@@ -86,7 +88,7 @@ Dana runs the office of a small architecture firm. Part of her file:
 ## Ask me first
 - Any order or payment above the office budget below.
 - Any message to a client. Drafts are fine.
-- Budget: office supplies up to a small monthly sum; no subscriptions.
+- Budget: up to 150 a month for office supplies; no subscriptions.
 
 ## Writing to me
 - Answer first, reason second. Five lines at most unless I ask for more.

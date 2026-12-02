@@ -18,13 +18,14 @@ This method splits every repeated job into three roles and adds one rule:
 - **The rule:** nothing goes out unless the check said PASS on that exact, final version.
 
 The check is written by the job's owner, or by a helper who is not the maker, before the
-first run. The maker never writes or edits its own check.
+first run. The maker may run the check and repair its work until it passes; it never
+writes or edits the check that approves its own work.
 
 A critic may be left out only for a job whose registry row says it runs without one (a
 low-stakes job the team chose to run with maker and check alone). The check is never
 left out.
 
-## The recipe: one page per repeated job
+## The recipe: a page for each repeated job
 
 Use the [recipe template](recipe-template.md). Its parts, in running order:
 
@@ -53,14 +54,17 @@ the check refused, so anyone can see the check is able to say no.
 - **Set the bar before the first review**, as a number or a check result: "every link
   opens", "no sentence over 30 words", "each price equals the price list". "The critic is
   satisfied" is not a bar; a thorough critic always finds one more thing.
-- **Limit the rounds.** One critic round, one revision, then the check on the revised
-  version. On FAIL, fix and run the check again. Extra critic rounds only when needed, two
-  at most; then put one narrow question to the critic: "Would anything you still see
-  change what we decide?"
-  - **No:** leftover small points are written in the run notes; the job is done once the
-    check passes.
-  - **Yes:** fix exactly that point, run the check again, and release on PASS. If the
-    critic still says yes after that fix, the job's owner decides.
+- **Limit the rounds.** The steps run in this order:
+  1. One critic round; then the maker revises its result one time.
+  2. If the job's owner (not the maker) judges that the points need another look, up to
+     two more critic rounds, each followed by one revision.
+  3. Only when those extra rounds are used up and points remain, one narrow question to
+     the critic: "Would anything you still see change what we decide?" On no, leftover
+     small points go into the run notes. On yes, fix exactly that point; if the critic
+     still says yes after the fix, the job's owner decides, and nothing is released
+     until the owner has answered.
+  4. Last, the check runs on the final version. On FAIL, fix and run it again; release
+     only on PASS.
 - **Check again after the last change.** The PASS must belong to the final text. Any edit
   after a PASS, even one comma, needs a new PASS.
 - **Tie the PASS to the result.** The check records a fingerprint of what it judged (a
