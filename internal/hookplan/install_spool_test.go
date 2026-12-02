@@ -85,3 +85,51 @@ func TestInstalledHookCommandForEventKeepsEnforcementSynchronous(t *testing.T) {
 		}
 	}
 }
+
+func TestInstalledHookCommandForEventPinsClaudeSessionEndTimeout(t *testing.T) {
+	cases := []struct {
+		harness     string
+		wantVerb    string
+		wantTimeout int
+	}{
+		{"claude-code", "hook session-end-adapter --live --harness claude_code", SessionEndAdapterTimeoutSeconds},
+		{claudeZaiHarness, "hook session-end-adapter --live --harness claude_zai", SessionEndAdapterTimeoutSeconds},
+		{claudeMinimaxHarness, "hook session-end-adapter --live --harness claude_minimax", SessionEndAdapterTimeoutSeconds},
+		{"codex", "hook session-end --live --harness codex", 0},
+	}
+	for _, tc := range cases {
+		command, timeout := InstalledHookCommandForEvent("/bin/compound", tc.harness, "SessionEnd", false)
+		if !strings.HasSuffix(command, tc.wantVerb) || timeout != tc.wantTimeout {
+			t.Fatalf("%s SessionEnd = %q timeout %d, want suffix %q timeout %d", tc.harness, command, timeout, tc.wantVerb, tc.wantTimeout)
+		}
+	}
+	if SessionEndAdapterTimeoutSeconds*1000 <= 2000 {
+		t.Fatalf("SessionEnd entry timeout %ds must exceed the adapter's own 2s worker limit", SessionEndAdapterTimeoutSeconds)
+	}
+}
+
+func TestInstallWritesSessionEndTimeoutForClaudeCode(t *testing.T) {
+	base := t.TempDir()
+	rep, err := InstallHooks(base, "/usr/local/bin/compound", "global", nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := hookInstallEntryForHarness(t, rep, "claude-code")
+	group, ok := findCompoundHookGroup(readJSON(t, entry.ConfigPath), "SessionEnd")
+	if !ok {
+		t.Fatal("claude-code: no Compound SessionEnd entry rendered")
+	}
+	if !strings.Contains(firstCommand(group), " hook session-end-adapter --live --harness claude_code") {
+		t.Fatalf("SessionEnd command = %q, want the adapter", firstCommand(group))
+	}
+	if timeout, _ := group["timeout"].(float64); timeout != SessionEndAdapterTimeoutSeconds {
+		t.Fatalf("claude-code SessionEnd timeout = %v, want %d (without it Claude Code kills the hook at 1.5s)", group["timeout"], SessionEndAdapterTimeoutSeconds)
+	}
+	again, err := InstallHooks(base, "/usr/local/bin/compound", "global", nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := hookInstallEntryForHarness(t, again, "claude-code"); got.Action != "ok" {
+		t.Fatalf("check after install = %q, want ok", got.Action)
+	}
+}

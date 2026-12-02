@@ -169,6 +169,8 @@ func HookCommand(binaryPath, harness string) string {
 // wedged process, and a timed-out PreToolUse hook does not block the tool call.
 const WatchOnlySpoolTimeoutSeconds = 5
 
+const SessionEndAdapterTimeoutSeconds = 5
+
 // InstalledHookCommandForEvent is the exact command (and timeout in seconds,
 // zero for the harness default) the installer writes for one event. A blocking
 // binding adds --enforce and keeps the synchronous policy gate. A watch-only
@@ -180,6 +182,9 @@ func InstalledHookCommandForEvent(binaryPath, harness, event string, blocking bo
 	command := HookCommandForEvent(binaryPath, harness, event)
 	if blocking {
 		return command + " --enforce", 0
+	}
+	if event == "SessionEnd" && isClaudeFamilyInstallerLabel(harness) {
+		return command, SessionEndAdapterTimeoutSeconds
 	}
 	if event == "PreToolUse" && isInteractiveWatchOnlyHarness(harness) {
 		return command + " --spool", WatchOnlySpoolTimeoutSeconds
