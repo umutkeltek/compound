@@ -1,6 +1,7 @@
 package contract
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -43,7 +44,6 @@ const (
 	knowledgeStalePenalty         = 0.6
 	knowledgeWordWeight           = 1.0
 	knowledgeRarityFloor          = 0.3
-	knowledgeDeadlineCheckEvery   = 256
 	orientBriefKnowledgeDeadline  = 300 * time.Millisecond
 	promptRecallKnowledgeDeadline = 150 * time.Millisecond
 	briefKnowledgeMeaningGate     = 3.0
@@ -59,6 +59,8 @@ const (
 	knowledgeRelatedThroughPrefix = "related through "
 )
 
+var knowledgeRecallSlots = make(chan struct{}, 4)
+
 type KnowledgeQuery struct {
 	Task     string
 	Cwd      string
@@ -71,6 +73,25 @@ type KnowledgeQuery struct {
 	Exclude  map[string]bool
 	Deadline time.Duration
 	start    time.Time
+	ctx      context.Context
+}
+
+func (q *KnowledgeQuery) begin() context.CancelFunc {
+	if q.start.IsZero() {
+		q.start = time.Now()
+	}
+	q.ctx = context.Background()
+	if q.Deadline <= 0 {
+		return func() {}
+	}
+	var cancel context.CancelFunc
+	q.ctx, cancel = context.WithDeadline(q.ctx, q.start.Add(q.Deadline))
+	return cancel
+}
+
+func (q KnowledgeQuery) stopped() bool {
+	return (q.Deadline > 0 && !q.start.IsZero() && time.Since(q.start) >= q.Deadline) ||
+		(q.ctx != nil && q.ctx.Err() != nil)
 }
 
 type KnowledgeScoreParts struct {
@@ -113,27 +134,85 @@ func RecallKnowledge(homePath string, q KnowledgeQuery) KnowledgeRecall {
 }
 
 func recallKnowledge(homePath string, q KnowledgeQuery, sem briefSemantic) KnowledgeRecall {
-	if q.start.IsZero() {
-		q.start = time.Now()
+	cancel := q.begin()
+	defer cancel()
+	out := recallKnowledgeWithinDeadline(q, func() KnowledgeRecall {
+		return loadAndRankKnowledge(homePath, q, sem)
+	})
+	out.MeaningOff = sem.Off
+	out.Millis = math.Round(float64(time.Since(q.start).Microseconds())/10) / 100
+	return out
+}
+
+func knowledgeCutoff(q KnowledgeQuery, out KnowledgeRecall) KnowledgeRecall {
+	out.Hits, out.TimedOut = []KnowledgeHit{}, true
+	if out.TaskFacets == nil {
+		out.TaskFacets = []string{}
 	}
+	out.Problems = append([]string{fmt.Sprintf("knowledge recall stopped at its %d ms deadline; no notes shown", q.Deadline.Milliseconds())}, out.Problems...)
+	return out
+}
+
+func recallKnowledgeWithinDeadline(q KnowledgeQuery, recall func() KnowledgeRecall) KnowledgeRecall {
+	if q.Deadline <= 0 {
+		return recall()
+	}
+	if q.stopped() {
+		return knowledgeCutoff(q, KnowledgeRecall{})
+	}
+	select {
+	case knowledgeRecallSlots <- struct{}{}:
+	case <-q.ctx.Done():
+		return knowledgeCutoff(q, KnowledgeRecall{})
+	}
+	if q.stopped() {
+		<-knowledgeRecallSlots
+		return knowledgeCutoff(q, KnowledgeRecall{})
+	}
+	result := make(chan KnowledgeRecall, 1)
+	go func() {
+		defer func() { <-knowledgeRecallSlots }()
+		result <- recall()
+	}()
+	select {
+	case out := <-result:
+		if !out.TimedOut && q.stopped() {
+			return knowledgeCutoff(q, out)
+		}
+		return out
+	case <-q.ctx.Done():
+		return knowledgeCutoff(q, KnowledgeRecall{})
+	}
+}
+
+func loadAndRankKnowledge(homePath string, q KnowledgeQuery, sem briefSemantic) KnowledgeRecall {
 	var problems []string
-	cat, err := finding.LoadFacetCatalog(homePath)
-	if err != nil {
+	cat, err := finding.LoadFacetCatalogContext(q.ctx, homePath)
+	if err != nil && !q.stopped() {
 		problems = append(problems, err.Error())
 	}
 	problems = append(problems, cat.Problems()...)
-	entries, loadProblems := finding.LoadKnowledge(homePath, cat)
+	entries, loadProblems := finding.LoadKnowledgeContext(q.ctx, homePath, cat)
 	problems = append(problems, loadProblems...)
 	out := recallKnowledgeEntries(entries, cat, q, sem)
-	out.Problems = append(problems, out.Problems...)
-	out.MeaningOff = sem.Off
-	out.Millis = math.Round(float64(time.Since(q.start).Microseconds())/10) / 100
+	if out.TimedOut {
+		out.Problems = append(out.Problems, problems...)
+	} else {
+		out.Problems = append(problems, out.Problems...)
+	}
 	return out
 }
 
 type knowledgeFacet struct {
 	dim, value string
 	explicit   bool
+}
+
+func knowledgeFacetLess(a, b knowledgeFacet) bool {
+	if a.dim != b.dim {
+		return a.dim < b.dim
+	}
+	return a.value < b.value
 }
 
 func finite(x float64) float64 {
@@ -143,24 +222,30 @@ func finite(x float64) float64 {
 	return x
 }
 
-func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetCatalog, q KnowledgeQuery, sem briefSemantic) KnowledgeRecall {
-	if q.start.IsZero() {
-		q.start = time.Now()
+func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetCatalog, q KnowledgeQuery, sem briefSemantic) (out KnowledgeRecall) {
+	if q.ctx == nil {
+		cancel := q.begin()
+		defer cancel()
 	}
-	out := KnowledgeRecall{Hits: []KnowledgeHit{}, TaskFacets: []string{}}
+	out = KnowledgeRecall{Hits: []KnowledgeHit{}, TaskFacets: []string{}}
+	defer func() {
+		if q.stopped() {
+			out = knowledgeCutoff(q, out)
+		}
+	}()
 	for _, e := range entries {
+		if q.stopped() {
+			return out
+		}
 		if !e.Edge {
 			out.Candidates++
 		}
 	}
-	late := func() bool { return q.Deadline > 0 && time.Since(q.start) > q.Deadline }
-	stop := func() KnowledgeRecall {
-		out.Hits, out.TimedOut = []KnowledgeHit{}, true
-		out.Problems = append(out.Problems, fmt.Sprintf("knowledge recall stopped at its %d ms deadline; no notes shown", q.Deadline.Milliseconds()))
-		return out
-	}
 	task, problems := knowledgeTaskFacets(entries, cat, q)
 	out.Problems = problems
+	if q.stopped() {
+		return out
+	}
 	for _, f := range task {
 		out.TaskFacets = append(out.TaskFacets, f.dim+"="+f.value)
 	}
@@ -171,12 +256,15 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 	if now.IsZero() {
 		now = time.Now()
 	}
-	states := finding.KnowledgeStates(entries, cat, now)
-	if late() {
-		return stop()
+	states := finding.KnowledgeStatesContext(q.ctx, entries, cat, now)
+	if q.stopped() {
+		return out
 	}
 	var live []finding.KnowledgeEntry
 	for _, e := range entries {
+		if q.stopped() {
+			return out
+		}
 		if e.Edge || q.Exclude[e.ID] || !states[e.ID].Current() {
 			continue
 		}
@@ -190,6 +278,9 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 	}
 	df := map[string]int{}
 	for _, e := range live {
+		if q.stopped() {
+			return out
+		}
 		for dim, values := range e.Knowledge.Facets {
 			for _, v := range values {
 				df[dim+"="+v]++
@@ -207,11 +298,11 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 		}
 		return knowledgeRarityFloor + (1-knowledgeRarityFloor)*math.Log(1+n/count)/math.Log(1+n)
 	}
-	words := knowledgeWordScores(live, knowledgeWordQuery(entries, cat, q))
-	if late() {
-		return stop()
+	words := knowledgeWordScores(q.ctx, live, knowledgeWordQuery(entries, cat, q))
+	if q.stopped() {
+		return out
 	}
-	meaning, meaningZ := knowledgeMeaningScores(live, sem)
+	meaning, meaningZ := knowledgeMeaningScores(q.ctx, live, sem)
 	taskProducts := []string{}
 	for _, f := range task {
 		if f.dim == "product" {
@@ -243,9 +334,9 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 		s.hit.Flags = knowledgeFlags(e, st, taskProducts)
 	}
 	all := make([]scored, 0, len(live))
-	for i, e := range live {
-		if i%knowledgeDeadlineCheckEvery == 0 && late() {
-			return stop()
+	for _, e := range live {
+		if q.stopped() {
+			return out
 		}
 		s := scored{hit: KnowledgeHit{ID: e.ID, Kind: e.Knowledge.Kind, Entry: e, group: knowledgeGroup(e)}, dims: map[string]bool{}}
 		explicit := map[string]bool{}
@@ -305,23 +396,29 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 		finish(&s)
 		all = append(all, s)
 	}
-	if late() {
-		return stop()
+	if q.stopped() {
+		return out
 	}
 	if !q.NoHop {
-		var direct []scored
+		direct := make([]KnowledgeHit, 0, knowledgeHopSeeds+1)
 		for _, s := range all {
-			if s.byTag {
-				direct = append(direct, s)
+			if q.stopped() {
+				return out
+			}
+			if !s.byTag {
+				continue
+			}
+			at := sort.Search(len(direct), func(i int) bool { return knowledgeLess(s.hit, direct[i]) })
+			if at < knowledgeHopSeeds {
+				direct = append(direct, KnowledgeHit{})
+				copy(direct[at+1:], direct[at:])
+				direct[at] = s.hit
+				direct = direct[:min(len(direct), knowledgeHopSeeds)]
 			}
 		}
-		sort.SliceStable(direct, func(i, j int) bool { return knowledgeLess(direct[i].hit, direct[j].hit) })
 		var seeds []knowledgeFacet
-		for i, s := range direct {
-			if i == knowledgeHopSeeds {
-				break
-			}
-			for dim, values := range s.hit.Entry.Knowledge.Facets {
+		for _, hit := range direct {
+			for dim, values := range hit.Entry.Knowledge.Facets {
 				if dim == "product" {
 					continue
 				}
@@ -330,18 +427,21 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 				}
 			}
 		}
-		sort.Slice(seeds, func(i, j int) bool {
-			if seeds[i].dim != seeds[j].dim {
-				return seeds[i].dim < seeds[j].dim
-			}
-			return seeds[i].value < seeds[j].value
-		})
+		if !sortBriefWithinDeadline(seeds, knowledgeFacetLess, q.stopped) {
+			return out
+		}
 		for i := range all {
+			if q.stopped() {
+				return out
+			}
 			if all[i].admitted {
 				continue
 			}
 			best, via := 0.0, knowledgeFacet{}
 			for _, seed := range seeds {
+				if q.stopped() {
+					return out
+				}
 				for _, v := range all[i].hit.Entry.Knowledge.Facets[seed.dim] {
 					if v != seed.value {
 						continue
@@ -361,17 +461,25 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 	}
 	var ranked []KnowledgeHit
 	for _, s := range all {
+		if q.stopped() {
+			return out
+		}
 		if s.admitted {
 			ranked = append(ranked, s.hit)
 		}
 	}
-	sort.SliceStable(ranked, func(i, j int) bool { return knowledgeLess(ranked[i], ranked[j]) })
-	orderCommitments(ranked, states)
+	if !sortBriefWithinDeadline(ranked, knowledgeLess, q.stopped) ||
+		!orderCommitments(ranked, states, q.stopped) {
+		return out
+	}
 	limit := q.Limit
 	if limit <= 0 {
 		limit = orientBriefKnowledgeLimit
 	}
 	for _, h := range selectKnowledge(ranked, q, limit) {
+		if q.stopped() {
+			return out
+		}
 		h.Why = boundStrings(h.Why, knowledgeMaxWhy, knowledgeWhyMax)
 		h.Line = knowledgeLine(h)
 		out.Hits = append(out.Hits, h)
@@ -379,32 +487,42 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 	return out
 }
 
-func orderCommitments(ranked []KnowledgeHit, states map[string]finding.KnowledgeState) {
+func orderCommitments(ranked []KnowledgeHit, states map[string]finding.KnowledgeState, stopped func() bool) bool {
 	var at []int
 	var list []KnowledgeHit
 	for i, h := range ranked {
+		if stopped() {
+			return false
+		}
 		if h.group == knowledgeGroupCommitment {
 			at = append(at, i)
 			list = append(list, h)
 		}
 	}
-	sort.SliceStable(list, func(i, j int) bool {
-		oi, oj := states[list[i].ID].OverdueSince != "", states[list[j].ID].OverdueSince != ""
+	less := func(a, b KnowledgeHit) bool {
+		oi, oj := states[a.ID].OverdueSince != "", states[b.ID].OverdueSince != ""
 		if oi != oj {
 			return oi
 		}
-		if list[i].Score != list[j].Score {
-			return list[i].Score > list[j].Score
+		if a.Score != b.Score {
+			return a.Score > b.Score
 		}
-		di, dj := list[i].Entry.Due, list[j].Entry.Due
+		di, dj := a.Entry.Due, b.Entry.Due
 		if (di == "") != (dj == "") {
 			return di != ""
 		}
 		return di < dj
-	})
+	}
+	if !sortBriefWithinDeadline(list, less, stopped) {
+		return false
+	}
 	for k, i := range at {
+		if stopped() {
+			return false
+		}
 		ranked[i] = list[k]
 	}
+	return true
 }
 
 func selectKnowledge(ranked []KnowledgeHit, q KnowledgeQuery, limit int) []KnowledgeHit {
@@ -638,6 +756,9 @@ func knowledgeTaskFacets(entries []finding.KnowledgeEntry, cat finding.FacetCata
 		}
 	}
 	for _, raw := range q.Facets {
+		if q.stopped() {
+			return nil, problems
+		}
 		dim, value, err := finding.ParseFacet(raw)
 		if err != nil {
 			problems = append(problems, err.Error())
@@ -661,6 +782,9 @@ func knowledgeTaskFacets(entries []finding.KnowledgeEntry, cat finding.FacetCata
 	}
 	known := map[knowledgeFacet]bool{}
 	for _, e := range entries {
+		if q.stopped() {
+			return nil, problems
+		}
 		if e.Edge {
 			continue
 		}
@@ -674,13 +798,13 @@ func knowledgeTaskFacets(entries []finding.KnowledgeEntry, cat finding.FacetCata
 	for f := range known {
 		keys = append(keys, f)
 	}
-	sort.Slice(keys, func(i, j int) bool {
-		if keys[i].dim != keys[j].dim {
-			return keys[i].dim < keys[j].dim
-		}
-		return keys[i].value < keys[j].value
-	})
+	if !sortBriefWithinDeadline(keys, knowledgeFacetLess, q.stopped) {
+		return nil, problems
+	}
 	for _, f := range keys {
+		if q.stopped() {
+			return nil, problems
+		}
 		if f.dim == "campaign" || f.dim == "experiment" {
 			if knowledgeTaskNames(q.Task, f.value) {
 				add(f.dim, f.value, false)
@@ -708,6 +832,9 @@ func knowledgeTaskFacets(entries []finding.KnowledgeEntry, cat finding.FacetCata
 	}
 	text := " " + strings.Join(knowledgeWords(q.Task), " ") + " "
 	for _, alias := range cat.Aliases() {
+		if q.stopped() {
+			return nil, problems
+		}
 		phrase := " " + strings.Join(knowledgeWords(alias.Phrase), " ") + " "
 		if strings.TrimSpace(phrase) != "" && strings.Contains(text, phrase) {
 			add(alias.Dim, alias.Value, false)
@@ -791,6 +918,9 @@ func knowledgeWordQuery(entries []finding.KnowledgeEntry, cat finding.FacetCatal
 	}
 	names := map[string]bool{filepath.Base(filepath.Clean(strings.TrimSpace(q.Cwd))): true}
 	for _, e := range entries {
+		if q.stopped() {
+			return nil
+		}
 		for _, v := range e.Knowledge.Facets["product"] {
 			names[v] = true
 		}
@@ -807,6 +937,9 @@ func knowledgeWordQuery(entries []finding.KnowledgeEntry, cat finding.FacetCatal
 		}
 	}
 	for name := range names {
+		if q.stopped() {
+			return nil
+		}
 		for token := range briefTokens(name) {
 			delete(query, token)
 		}
@@ -814,12 +947,15 @@ func knowledgeWordQuery(entries []finding.KnowledgeEntry, cat finding.FacetCatal
 	return query
 }
 
-func knowledgeWordScores(entries []finding.KnowledgeEntry, query map[string]bool) map[string]float64 {
+func knowledgeWordScores(ctx context.Context, entries []finding.KnowledgeEntry, query map[string]bool) map[string]float64 {
 	if len(query) == 0 {
 		return nil
 	}
 	var candidates []briefDoc
 	for _, e := range entries {
+		if ctx.Err() != nil {
+			return nil
+		}
 		d := knowledgeDoc(e)
 		for token := range briefTokens(d.title + " " + d.text) {
 			if query[token] {
@@ -828,13 +964,16 @@ func knowledgeWordScores(entries []finding.KnowledgeEntry, query map[string]bool
 			}
 		}
 	}
-	ranked := rankBriefDocs(candidates, query, briefRank{minShared: 2, normalize: true, corpusN: len(entries)})
+	ranked := rankBriefDocs(candidates, query, briefRank{minShared: 2, normalize: true, corpusN: len(entries), ctx: ctx})
 	out := map[string]float64{}
 	if len(ranked) == 0 {
 		return out
 	}
 	best := ranked[0].score
 	for _, d := range ranked {
+		if ctx.Err() != nil {
+			return nil
+		}
 		if best > 0 {
 			out[d.key] = finite(math.Round(knowledgeWordWeight*d.score/best*1000) / 1000)
 		}
@@ -842,17 +981,24 @@ func knowledgeWordScores(entries []finding.KnowledgeEntry, query map[string]bool
 	return out
 }
 
-func knowledgeMeaningScores(entries []finding.KnowledgeEntry, sem briefSemantic) (map[string]float64, map[string]float64) {
+func knowledgeMeaningScores(ctx context.Context, entries []finding.KnowledgeEntry, sem briefSemantic) (map[string]float64, map[string]float64) {
 	if !sem.on() {
 		return nil, nil
 	}
-	docs := make([]briefDoc, 0, len(entries))
+	sims := make(map[string]float64, len(entries))
 	for _, e := range entries {
-		docs = append(docs, briefDoc{key: e.ID})
+		if ctx.Err() != nil {
+			return nil, nil
+		}
+		if sim, ok := sem.index.Similarity(meaningKeyKnowledge+e.ID, sem.query); ok {
+			sims[e.ID] = sim
+		}
 	}
-	sims := sem.scores(docs, meaningKeyKnowledge)
 	values := make([]float64, 0, len(sims))
 	for _, v := range sims {
+		if ctx.Err() != nil {
+			return nil, nil
+		}
 		values = append(values, v)
 	}
 	mean, sd := meaningStats(values)
@@ -861,6 +1007,9 @@ func knowledgeMeaningScores(entries []finding.KnowledgeEntry, sem briefSemantic)
 	}
 	scores, zs := map[string]float64{}, map[string]float64{}
 	for id, v := range sims {
+		if ctx.Err() != nil {
+			return nil, nil
+		}
 		z := finite((v - mean) / sd)
 		zs[id] = z
 		if z > briefMeaningBase {

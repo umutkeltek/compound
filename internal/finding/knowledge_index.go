@@ -2,6 +2,7 @@ package finding
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -73,7 +74,26 @@ func knowledgeIndexPath(homePath string) string {
 	return filepath.Join(homePath, filepath.FromSlash(KnowledgeIndexRelPath))
 }
 
+type knowledgeReader struct {
+	ctx context.Context
+	io.Reader
+}
+
+func (r knowledgeReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.Reader.Read(p[:min(len(p), 64<<10)])
+}
+
 func readRegularCapped(path, label string, limit int64, tail bool) ([]byte, bool, error) {
+	return readRegularCappedContext(context.Background(), path, label, limit, tail)
+}
+
+func readRegularCappedContext(ctx context.Context, path, label string, limit int64, tail bool) ([]byte, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, true, err
+	}
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, false, nil
@@ -100,7 +120,7 @@ func readRegularCapped(path, label string, limit int64, tail bool) ([]byte, bool
 		if _, err := file.Seek(opened.Size()-limit, io.SeekStart); err != nil {
 			return nil, true, fmt.Errorf("%s: %w", label, err)
 		}
-		data, err := io.ReadAll(io.LimitReader(file, limit))
+		data, err := io.ReadAll(io.LimitReader(knowledgeReader{ctx: ctx, Reader: file}, limit))
 		if err != nil {
 			return nil, true, fmt.Errorf("%s: %w", label, err)
 		}
@@ -109,7 +129,7 @@ func readRegularCapped(path, label string, limit int64, tail bool) ([]byte, bool
 		}
 		return data, true, &capError{label: label, size: opened.Size(), limit: limit, part: "newest"}
 	}
-	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	data, err := io.ReadAll(io.LimitReader(knowledgeReader{ctx: ctx, Reader: file}, limit+1))
 	if err != nil {
 		return nil, true, fmt.Errorf("%s: %w", label, err)
 	}
@@ -416,13 +436,17 @@ func RefreshKnowledgeIndex(homePath string) (string, []string, error) {
 	return fmt.Sprintf("rebuilt: %d notes", n), problems, err
 }
 
-func parseKnowledgeLines(data []byte, feed bool, cat FacetCatalog) ([]KnowledgeEntry, []string) {
+func parseKnowledgeLines(ctx context.Context, data []byte, feed bool, cat FacetCatalog) ([]KnowledgeEntry, []string) {
 	var out []KnowledgeEntry
 	var problems []string
 	seen := map[string]bool{}
-	lines := bytes.Split(data, []byte("\n"))
-	for i, raw := range lines {
-		if i == len(lines)-1 {
+	for i := 0; len(data) > 0; i++ {
+		if ctx.Err() != nil {
+			return nil, nil
+		}
+		raw, rest, complete := bytes.Cut(data, []byte("\n"))
+		data = rest
+		if !complete {
 			if len(bytes.TrimSpace(raw)) > 0 {
 				problems = append(problems, fmt.Sprintf("line %d is torn (no newline at the end); skipped", i+1))
 			}
@@ -535,10 +559,17 @@ func feedEntryProblem(e *KnowledgeEntry, cat FacetCatalog) string {
 }
 
 func LoadKnowledgeIndex(homePath string, cat FacetCatalog) ([]KnowledgeEntry, []string) {
+	return loadKnowledgeIndex(context.Background(), homePath, cat)
+}
+
+func loadKnowledgeIndex(ctx context.Context, homePath string, cat FacetCatalog) ([]KnowledgeEntry, []string) {
 	if strings.TrimSpace(homePath) == "" {
 		return nil, nil
 	}
-	data, present, err := readRegularCapped(knowledgeIndexPath(homePath), KnowledgeIndexRelPath, KnowledgeIndexMaxBytes, true)
+	data, present, err := readRegularCappedContext(ctx, knowledgeIndexPath(homePath), KnowledgeIndexRelPath, KnowledgeIndexMaxBytes, true)
+	if ctx.Err() != nil {
+		return nil, nil
+	}
 	if !present {
 		if _, statErr := os.Stat(filepath.Join(homePath, Subdir)); statErr == nil {
 			return nil, []string{KnowledgeIndexMissing}
@@ -555,7 +586,7 @@ func LoadKnowledgeIndex(homePath string, cat FacetCatalog) ([]KnowledgeEntry, []
 	if info, statErr := os.Lstat(knowledgeIndexPath(homePath)); statErr == nil && info.Size() > knowledgeIndexWarnSize {
 		problems = append(problems, KnowledgeIndexNearCap)
 	}
-	entries, lineProblems := parseKnowledgeLines(data, false, cat)
+	entries, lineProblems := parseKnowledgeLines(ctx, data, false, cat)
 	for _, p := range lineProblems {
 		problems = append(problems, KnowledgeIndexRelPath+" "+p)
 	}
@@ -563,10 +594,17 @@ func LoadKnowledgeIndex(homePath string, cat FacetCatalog) ([]KnowledgeEntry, []
 }
 
 func LoadKnowledgeFeed(homePath string, cat FacetCatalog) ([]KnowledgeEntry, []string) {
+	return loadKnowledgeFeed(context.Background(), homePath, cat)
+}
+
+func loadKnowledgeFeed(ctx context.Context, homePath string, cat FacetCatalog) ([]KnowledgeEntry, []string) {
 	if strings.TrimSpace(homePath) == "" {
 		return nil, nil
 	}
-	data, present, err := readRegularCapped(filepath.Join(homePath, filepath.FromSlash(KnowledgeFeedRelPath)), KnowledgeFeedRelPath, KnowledgeFeedMaxBytes, false)
+	data, present, err := readRegularCappedContext(ctx, filepath.Join(homePath, filepath.FromSlash(KnowledgeFeedRelPath)), KnowledgeFeedRelPath, KnowledgeFeedMaxBytes, false)
+	if ctx.Err() != nil {
+		return nil, nil
+	}
 	if !present {
 		return nil, nil
 	}
@@ -577,7 +615,7 @@ func LoadKnowledgeFeed(homePath string, cat FacetCatalog) ([]KnowledgeEntry, []s
 			return nil, problems
 		}
 	}
-	entries, lineProblems := parseKnowledgeLines(data, true, cat)
+	entries, lineProblems := parseKnowledgeLines(ctx, data, true, cat)
 	for _, p := range lineProblems {
 		problems = append(problems, KnowledgeFeedRelPath+" "+p)
 	}
@@ -585,16 +623,26 @@ func LoadKnowledgeFeed(homePath string, cat FacetCatalog) ([]KnowledgeEntry, []s
 }
 
 func LoadKnowledge(homePath string, cat FacetCatalog) ([]KnowledgeEntry, []string) {
-	entries, problems := LoadKnowledgeIndex(homePath, cat)
-	feed, feedProblems := LoadKnowledgeFeed(homePath, cat)
+	return LoadKnowledgeContext(context.Background(), homePath, cat)
+}
+
+func LoadKnowledgeContext(ctx context.Context, homePath string, cat FacetCatalog) ([]KnowledgeEntry, []string) {
+	entries, problems := loadKnowledgeIndex(ctx, homePath, cat)
+	feed, feedProblems := loadKnowledgeFeed(ctx, homePath, cat)
 	problems = append(problems, feedProblems...)
 	seen := map[string]bool{}
 	for _, e := range entries {
+		if ctx.Err() != nil {
+			return nil, problems
+		}
 		if !e.Edge {
 			seen[e.ID] = true
 		}
 	}
 	for _, e := range feed {
+		if ctx.Err() != nil {
+			return nil, problems
+		}
 		if !seen[e.ID] {
 			entries = append(entries, e)
 		}

@@ -1,6 +1,7 @@
 package contract
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -549,6 +550,7 @@ type briefRank struct {
 	// most words are rare).
 	noRare  bool
 	corpusN int
+	ctx     context.Context
 }
 
 // noteRecencyWeight favours recent notes: a note from today weighs 1.8, one
@@ -594,6 +596,7 @@ func rankBriefDocs(docs []briefDoc, query map[string]bool, opt briefRank) []brie
 	type tokened struct {
 		title, text, body map[string]bool
 	}
+	stopped := func() bool { return opt.ctx != nil && opt.ctx.Err() != nil }
 	tokenize := func(d briefDoc) tokened {
 		return tokened{title: briefTokens(d.title), text: briefTokens(d.text), body: briefTokens(d.body)}
 	}
@@ -603,6 +606,9 @@ func rankBriefDocs(docs []briefDoc, query map[string]bool, opt briefRank) []brie
 	}
 	df := map[string]int{}
 	for _, d := range corpus {
+		if stopped() {
+			return nil
+		}
 		t := tokenize(d)
 		for token := range query {
 			if t.title[token] || t.text[token] || t.body[token] {
@@ -619,6 +625,9 @@ func rankBriefDocs(docs []briefDoc, query map[string]bool, opt briefRank) []brie
 	lengths := make([]float64, len(docs))
 	total := 0.0
 	for i, d := range docs {
+		if stopped() {
+			return nil
+		}
 		t := tokenize(d)
 		lengths[i] = float64(len(t.title)+len(t.text)) + float64(len(t.body))/2
 		total += lengths[i]
@@ -662,6 +671,9 @@ func rankBriefDocs(docs []briefDoc, query map[string]bool, opt briefRank) []brie
 	maxLex := 0.0
 	var out []briefDoc
 	for i, d := range docs {
+		if stopped() {
+			return nil
+		}
 		t := tokenize(d)
 		shared, rare := 0.0, false
 		score := 0.0
@@ -737,15 +749,23 @@ func rankBriefDocs(docs []briefDoc, query map[string]bool, opt briefRank) []brie
 			out[i].score = score * weight
 		}
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		if out[i].score != out[j].score {
-			return out[i].score > out[j].score
+	if stopped() {
+		return nil
+	}
+	less := func(a, b briefDoc) bool {
+		if a.score != b.score {
+			return a.score > b.score
 		}
-		if out[i].seq != out[j].seq {
-			return out[i].seq > out[j].seq
+		if a.seq != b.seq {
+			return a.seq > b.seq
 		}
-		return out[i].key < out[j].key
-	})
+		return a.key < b.key
+	}
+	if opt.ctx == nil {
+		sort.SliceStable(out, func(i, j int) bool { return less(out[i], out[j]) })
+	} else if !sortBriefWithinDeadline(out, less, stopped) {
+		return nil
+	}
 	if opt.relative > 0 && len(out) > 0 {
 		floor := out[0].score * opt.relative
 		kept := out[:0]
@@ -760,6 +780,39 @@ func rankBriefDocs(docs []briefDoc, query map[string]bool, opt briefRank) []brie
 		out = kept
 	}
 	return out
+}
+
+func sortBriefWithinDeadline[T any](items []T, less func(T, T) bool, stopped func() bool) bool {
+	if stopped() {
+		return false
+	}
+	scratch := make([]T, len(items))
+	var sortRange func(int, int) bool
+	sortRange = func(start, end int) bool {
+		if end-start < 2 {
+			return true
+		}
+		mid := start + (end-start)/2
+		if !sortRange(start, mid) || !sortRange(mid, end) {
+			return false
+		}
+		left, right := start, mid
+		for i := start; i < end; i++ {
+			if stopped() {
+				return false
+			}
+			if left < mid && (right >= end || !less(items[right], items[left])) {
+				scratch[i] = items[left]
+				left++
+			} else {
+				scratch[i] = items[right]
+				right++
+			}
+		}
+		copy(items[start:end], scratch[start:end])
+		return true
+	}
+	return sortRange(0, len(items))
 }
 
 // briefTokens splits text into lowercase words of two or more letters or

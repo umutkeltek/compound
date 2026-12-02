@@ -1,9 +1,11 @@
 package finding
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -477,5 +479,28 @@ func TestWriterMarksARecallChangingFindingBeforePublishing(t *testing.T) {
 	}
 	if left := KnowledgeMarkersOlderThan(home, 0, time.Now().Add(time.Hour)); len(left) != 0 {
 		t.Fatalf("finished writes must remove their markers: %v", left)
+	}
+}
+
+type slowKnowledgeInput struct {
+	calls int
+}
+
+func (r *slowKnowledgeInput) Read(p []byte) (int, error) {
+	r.calls++
+	time.Sleep(time.Millisecond)
+	clear(p)
+	return len(p), nil
+}
+
+func TestKnowledgeDeadlineStopsWhileReadingChunks(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Millisecond)
+	defer cancel()
+	src := &slowKnowledgeInput{}
+	const fullReadCalls = 128
+	limit := int64(fullReadCalls * (64 << 10))
+	_, err := io.Copy(io.Discard, io.LimitReader(knowledgeReader{ctx: ctx, Reader: src}, limit))
+	if !errors.Is(err, context.DeadlineExceeded) || src.calls == 0 || src.calls >= fullReadCalls {
+		t.Fatalf("deadline did not stop the slow read inside the stage: %d reads, %v", src.calls, err)
 	}
 }

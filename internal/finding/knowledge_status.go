@@ -1,6 +1,7 @@
 package finding
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"sort"
@@ -86,9 +87,16 @@ func conflictKey(f map[string][]string) string {
 }
 
 func KnowledgeStates(entries []KnowledgeEntry, cat FacetCatalog, now time.Time) map[string]KnowledgeState {
+	return KnowledgeStatesContext(context.Background(), entries, cat, now)
+}
+
+func KnowledgeStatesContext(ctx context.Context, entries []KnowledgeEntry, cat FacetCatalog, now time.Time) map[string]KnowledgeState {
 	states := make(map[string]KnowledgeState, len(entries))
 	supersededBy := map[string]string{}
 	for _, e := range entries {
+		if ctx.Err() != nil {
+			return nil
+		}
 		if s := strings.TrimSpace(e.Supersedes); s != "" {
 			if prior, ok := supersededBy[s]; !ok || prior < e.ID {
 				supersededBy[s] = e.ID
@@ -97,6 +105,9 @@ func KnowledgeStates(entries []KnowledgeEntry, cat FacetCatalog, now time.Time) 
 	}
 	today := now.UTC().Format(knowledgeDayLayout)
 	for _, e := range entries {
+		if ctx.Err() != nil {
+			return nil
+		}
 		if e.Edge {
 			continue
 		}
@@ -117,7 +128,7 @@ func KnowledgeStates(entries []KnowledgeEntry, cat FacetCatalog, now time.Time) 
 		}
 		states[e.ID] = st
 	}
-	countTests(entries, states)
+	countTests(ctx, entries, states)
 	disputes := map[string]map[string]bool{}
 	link := func(a, b string) {
 		if disputes[a] == nil {
@@ -126,6 +137,9 @@ func KnowledgeStates(entries []KnowledgeEntry, cat FacetCatalog, now time.Time) 
 		disputes[a][b] = true
 	}
 	for _, e := range entries {
+		if ctx.Err() != nil {
+			return nil
+		}
 		if e.Edge || !states[e.ID].Current() {
 			continue
 		}
@@ -137,12 +151,18 @@ func KnowledgeStates(entries []KnowledgeEntry, cat FacetCatalog, now time.Time) 
 		}
 	}
 	for id, set := range disputes {
+		if ctx.Err() != nil {
+			return nil
+		}
 		st := states[id]
 		st.DisputedBy, st.DisputedMore = firstIDs(set)
 		states[id] = st
 	}
 	groups := map[string]map[string][]string{}
 	for _, e := range entries {
+		if ctx.Err() != nil {
+			return nil
+		}
 		if e.Edge || e.Knowledge.Kind != KindResult || e.Knowledge.Outcome == "" || !states[e.ID].Current() {
 			continue
 		}
@@ -156,6 +176,9 @@ func KnowledgeStates(entries []KnowledgeEntry, cat FacetCatalog, now time.Time) 
 		groups[key][e.Knowledge.Outcome] = append(groups[key][e.Knowledge.Outcome], e.ID)
 	}
 	for _, byOutcome := range groups {
+		if ctx.Err() != nil {
+			return nil
+		}
 		if len(byOutcome) < 2 {
 			continue
 		}
@@ -179,6 +202,9 @@ func KnowledgeStates(entries []KnowledgeEntry, cat FacetCatalog, now time.Time) 
 		}
 	}
 	for id, st := range states {
+		if ctx.Err() != nil {
+			return nil
+		}
 		if st.Current() {
 			switch {
 			case len(st.DisputedBy) > 0 || len(st.ConflictsWith) > 0:
@@ -192,8 +218,11 @@ func KnowledgeStates(entries []KnowledgeEntry, cat FacetCatalog, now time.Time) 
 	return states
 }
 
-func countTests(entries []KnowledgeEntry, states map[string]KnowledgeState) {
+func countTests(ctx context.Context, entries []KnowledgeEntry, states map[string]KnowledgeState) {
 	for _, e := range entries {
+		if ctx.Err() != nil {
+			return
+		}
 		if e.Edge || e.Knowledge.Kind != KindResult || !states[e.ID].Current() {
 			continue
 		}

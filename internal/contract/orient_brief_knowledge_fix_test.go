@@ -553,3 +553,110 @@ func TestOpenCommitmentOfAnotherProductNeedsTheProduct(t *testing.T) {
 		t.Fatalf("the same row shows when the product matches: %+v", out.Hits)
 	}
 }
+
+func TestEmptyKnowledgeRecallReportsExpiredDeadline(t *testing.T) {
+	out := RecallKnowledge(t.TempDir(), KnowledgeQuery{
+		Task:     "plan a newsletter",
+		Deadline: time.Millisecond,
+		start:    time.Now().Add(-time.Second),
+	})
+	if !out.TimedOut || len(out.Hits) != 0 {
+		t.Fatalf("expired recall on an empty home was reported as successful: %+v", out)
+	}
+}
+
+type rankingDeadline struct {
+	context.Context
+	checks int
+}
+
+func (c *rankingDeadline) Err() error {
+	c.checks++
+	if c.checks >= 8 {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+func TestKnowledgeDeadlineStopsInsideWordRanking(t *testing.T) {
+	ctx := &rankingDeadline{Context: t.Context()}
+	docs := make([]briefDoc, 50)
+	for i := range docs {
+		docs[i] = briefDoc{key: fmt.Sprint(i), title: "a weekly newsletter"}
+	}
+	query := briefTokens("weekly newsletter")
+	if got := rankBriefDocs(docs, query, briefRank{minShared: 2, ctx: ctx}); len(got) != 0 || ctx.checks != 8 {
+		t.Fatalf("ranking did not stop inside the corpus pass: %d checks, %d hits", ctx.checks, len(got))
+	}
+}
+
+func TestBlockedKnowledgeReadReturnsBeforeReleaseAndCountsCutoff(t *testing.T) {
+	home := t.TempDir()
+	q := KnowledgeQuery{Deadline: 120 * time.Millisecond}
+	cancel := q.begin()
+	defer cancel()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	defer close(release)
+	done := make(chan KnowledgeRecall, 1)
+	go func() {
+		done <- recallKnowledgeWithinDeadline(q, func() KnowledgeRecall {
+			close(started)
+			<-release
+			return KnowledgeRecall{Hits: []KnowledgeHit{{ID: "find_000000000001"}}}
+		})
+	}()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("recall did not enter the blocked read")
+	}
+	var recall KnowledgeRecall
+	select {
+	case recall = <-done:
+	case <-time.After(time.Second):
+		t.Fatal("recall waited for the blocked read to complete")
+	}
+	if !recall.TimedOut || len(recall.Hits) != 0 {
+		t.Fatalf("blocked recall was not reported as a cutoff: %+v", recall)
+	}
+	in := OrientBriefInput{
+		HomePath: home, Input: Input{Harness: "codex", Cwd: "/work/x", Task: "t"}, Now: knowledgeTestNow,
+		Pack:   envelope.ContextPack{Header: envelope.Header{ID: "ctx_00000000000000aa"}},
+		Recall: &OrientBriefRecall{Knowledge: recall.Hits, KnowledgeTimedOut: recall.TimedOut, KnowledgeProblems: recall.Problems},
+	}
+	brief, served := RenderOrientBriefServed(in)
+	if err := AppendBriefServed(home, NewBriefServedRecord(in, served, brief)); err != nil {
+		t.Fatal(err)
+	}
+	summary, err := SummarizeKnowledgeServed(home, knowledgeTestNow.Add(-time.Hour), "")
+	if err != nil || summary.Briefs != 1 || summary.TimedOut != 1 {
+		t.Fatalf("recall cutoff did not reach the served counter: %+v (%v)", summary, err)
+	}
+}
+
+func TestElapsedKnowledgeDeadlineNeedsNoTimerNotification(t *testing.T) {
+	q := KnowledgeQuery{Deadline: time.Millisecond, start: time.Now().Add(-time.Second), ctx: context.Background()}
+	out := recallKnowledgeWithinDeadline(q, func() KnowledgeRecall {
+		t.Error("elapsed recall started with a late timer")
+		return KnowledgeRecall{}
+	})
+	if !out.TimedOut || q.ctx.Err() != nil {
+		t.Fatalf("elapsed deadline did not cut recall off with its timer still pending: %+v", out)
+	}
+}
+
+func TestKnowledgeOrderingStopsDuringMerge(t *testing.T) {
+	hits := make([]KnowledgeHit, 3000)
+	for i := range hits {
+		hits[i] = KnowledgeHit{ID: fmt.Sprintf("find_%012x", i), Score: float64(i % 7)}
+	}
+	calls := 0
+	got := sortBriefWithinDeadline(hits, func(a, b KnowledgeHit) bool {
+		calls++
+		return knowledgeLess(a, b)
+	}, func() bool { return calls >= 90 })
+	if got || calls != 90 {
+		t.Fatalf("ranking finished after the deadline: complete=%t, comparisons=%d", got, calls)
+	}
+}
