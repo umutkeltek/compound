@@ -263,8 +263,11 @@ func TestGettingStartedSourceInstallIsBoundToSignedTagAndCommit(t *testing.T) {
 		`-I compound-release`,
 		`-n compound-release`,
 		`SHA256:iAb0Eaq9vv9CrfNRy/YbitZVbaSpwqE0wY8uf5jftRE`,
-		`sha256sum --check RELEASE.sha256`,
-		`shasum -a 256 --check RELEASE.sha256`,
+		`sha256sum -c RELEASE.sha256`,
+		`shasum -a 256 -c RELEASE.sha256`,
+		"rm -f signers.checked\n",
+		`> signers.checked &&`,
+		`-s SHA256SUMS.sig < SHA256SUMS ||`,
 		`COMMIT=`,
 		`git init compound`,
 		`refs/tags/$TAG:refs/tags/$TAG`,
@@ -308,7 +311,7 @@ func TestGettingStartedSourceInstallIsBoundToSignedTagAndCommit(t *testing.T) {
 	if !strings.Contains(text, "raw.githubusercontent.com/umutkeltek/compound/main/scripts/get.sh") {
 		t.Error("the prebuilt installation path must name the one-line script")
 	}
-	if !(strings.Index(source, "ssh-keygen -Y verify") < strings.Index(source, "sha256sum --check") && strings.Index(source, "sha256sum --check") < strings.Index(source, "COMMIT=")) {
+	if !(strings.Index(source, "ssh-keygen -Y verify") < strings.Index(source, "sha256sum -c") && strings.Index(source, "sha256sum -c") < strings.Index(source, "COMMIT=")) {
 		t.Error("source commit must be read only after SSH and checksum verification")
 	}
 	if regexp.MustCompile(`github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+`).MatchString(text) {

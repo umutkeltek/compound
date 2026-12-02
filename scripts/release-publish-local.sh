@@ -203,11 +203,12 @@ for name in "${names[@]}" SHA256SUMS.sig; do
 done
 cat <<EOF
   curl --fail --location --output allowed_signers "https://raw.githubusercontent.com/\$REPOSITORY/\$TAG/release/allowed_signers"
+  rm -f signers.checked
   KEY=\$(awk 'NF { n++; k = \$3 " " \$4 } END { if (n == 1) print k }' allowed_signers)
   test "\$(printf '%s\n' "\$KEY" | ssh-keygen -lf - | awk '{print \$2}')" = '$fingerprint' &&
-    printf 'compound-release namespaces="compound-release" %s\n' "\$KEY" > signers.checked
-  ssh-keygen -Y verify -f signers.checked -I compound-release -n compound-release -s SHA256SUMS.sig < SHA256SUMS
-  shasum -a 256 --check SHA256SUMS # Linux: sha256sum --check SHA256SUMS
+    printf 'compound-release namespaces="compound-release" %s\n' "\$KEY" > signers.checked &&
+    ssh-keygen -Y verify -f signers.checked -I compound-release -n compound-release -s SHA256SUMS.sig < SHA256SUMS
+  shasum -a 256 -c SHA256SUMS # Linux: sha256sum -c SHA256SUMS
 The fingerprint must also match SECURITY.md. This proves signing by the key the
 repository publishes; it does not independently establish who controls that key.
 EOF

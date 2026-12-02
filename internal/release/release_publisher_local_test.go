@@ -30,7 +30,11 @@ func TestLocalPublisherKeepsSigningAndPublicationGates(t *testing.T) {
 		`signing_key=$(awk 'NF { n++; k = $3 " " $4 } END { if (n == 1) print k }' "$allowed_signers")`,
 		`printf 'compound-release namespaces="compound-release" %s\n' "$signing_key" > "$root/signers.checked"`,
 		`ssh-keygen -Y sign`, `ssh-keygen -Y verify -f "$root/signers.checked" -I compound-release -n compound-release -s SHA256SUMS.sig < SHA256SUMS`,
-		`  ssh-keygen -Y verify -f signers.checked -I compound-release -n compound-release -s SHA256SUMS.sig < SHA256SUMS`,
+		"  rm -f signers.checked\n",
+		`test "\$(printf '%s\n' "\$KEY" | ssh-keygen -lf - | awk '{print \$2}')" = '$fingerprint' &&`,
+		`    printf 'compound-release namespaces="compound-release" %s\n' "\$KEY" > signers.checked &&`,
+		`    ssh-keygen -Y verify -f signers.checked -I compound-release -n compound-release -s SHA256SUMS.sig < SHA256SUMS`,
+		`  shasum -a 256 -c SHA256SUMS # Linux: sha256sum -c SHA256SUMS`,
 		`--draft --verify-tag`, `--notes-file`, `--jq .draft`, `== true`,
 	} {
 		if !strings.Contains(script, want) {

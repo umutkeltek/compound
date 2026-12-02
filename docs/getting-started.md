@@ -176,16 +176,17 @@ curl --fail --location --output allowed_signers \
 # 2. Check the signing key, the signature and the checksum of RELEASE.
 #    allowed_signers must hold one key line; the signature is checked against
 #    that one key, written to a file of our own, never against the download.
+rm -f signers.checked
 KEY=$(awk 'NF { n++; k = $3 " " $4 } END { if (n == 1) print k }' allowed_signers)
 FINGERPRINT=$(printf '%s\n' "$KEY" | ssh-keygen -lf - | awk '{print $2}')
-test "$FINGERPRINT" = 'SHA256:iAb0Eaq9vv9CrfNRy/YbitZVbaSpwqE0wY8uf5jftRE' ||
-  { echo "Signing key does not match SECURITY.md. Stop." >&2; exit 1; }
-printf 'compound-release namespaces="compound-release" %s\n' "$KEY" > signers.checked
-ssh-keygen -Y verify -f signers.checked -I compound-release -n compound-release \
-  -s SHA256SUMS.sig < SHA256SUMS
+test "$FINGERPRINT" = 'SHA256:iAb0Eaq9vv9CrfNRy/YbitZVbaSpwqE0wY8uf5jftRE' &&
+  printf 'compound-release namespaces="compound-release" %s\n' "$KEY" > signers.checked &&
+  ssh-keygen -Y verify -f signers.checked -I compound-release -n compound-release \
+    -s SHA256SUMS.sig < SHA256SUMS ||
+  { echo "The signing key does not match SECURITY.md, or the signature is not valid. Stop." >&2; exit 1; }
 awk '$2 == "RELEASE" { print; n++ } END { if (n != 1) exit 1 }' SHA256SUMS > RELEASE.sha256
-if command -v sha256sum >/dev/null 2>&1; then sha256sum --check RELEASE.sha256
-else shasum -a 256 --check RELEASE.sha256; fi
+if command -v sha256sum >/dev/null 2>&1; then sha256sum -c RELEASE.sha256
+else shasum -a 256 -c RELEASE.sha256; fi
 
 # 3. Read the release commit, fetch only that tag, check it, and build it.
 COMMIT=$(awk 'NR == 3 && $1 == "commit" { print $2 }' RELEASE)

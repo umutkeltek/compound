@@ -272,8 +272,8 @@ func TestDocumentedSignatureChecksVerifyAgainstThePinnedKeyOnly(t *testing.T) {
 	sums := "0000  RELEASE\n"
 	attacker := newTestReleaseKey(t, "attacker@example.invalid")
 	genuine := newTestReleaseKey(t, "genuine@example.invalid")
-	docs := "set -eu\n" + signatureCheckBlock(t, "../../docs/getting-started.md", "KEY=$(awk", "-s SHA256SUMS.sig < SHA256SUMS\n")
-	printed := signatureCheckBlock(t, "../../scripts/release-publish-local.sh", "  KEY=\\$(awk", "-s SHA256SUMS.sig < SHA256SUMS\n")
+	docs := "set -eu\n" + signatureCheckBlock(t, "../../docs/getting-started.md", "rm -f signers.checked\n", "exit 1; }\n")
+	printed := signatureCheckBlock(t, "../../scripts/release-publish-local.sh", "  rm -f signers.checked\n", "-s SHA256SUMS.sig < SHA256SUMS\n")
 	printed = strings.ReplaceAll(printed, `\$`, `$`)
 	for label, block := range map[string]string{"getting-started": docs, "publisher": printed} {
 		withPin := func(fingerprint string) string {
@@ -287,6 +287,10 @@ func TestDocumentedSignatureChecksVerifyAgainstThePinnedKeyOnly(t *testing.T) {
 			if runSignatureCheckBlock(t, withPin(pinned), files) == nil {
 				t.Errorf("%s block accepted a foreign signature with the %s allowed_signers", label, name)
 			}
+		}
+		reused := map[string]string{"allowed_signers": attacker.signers, "signers.checked": attacker.signers, "SHA256SUMS": sums, "SHA256SUMS.sig": attacker.sign(t, sums)}
+		if runSignatureCheckBlock(t, withPin(pinned), reused) == nil {
+			t.Errorf("%s block accepted a foreign signature through a signers.checked left in a reused folder", label)
 		}
 		files := map[string]string{"allowed_signers": genuine.signers, "SHA256SUMS": sums, "SHA256SUMS.sig": genuine.sign(t, sums)}
 		if err := runSignatureCheckBlock(t, withPin(genuine.fingerprint), files); err != nil {
@@ -745,12 +749,12 @@ func TestSecurityAndSupportPointAtTheInstallerForDownloadChecks(t *testing.T) {
 			t.Fatal(err)
 		}
 		text := strings.Join(strings.Fields(string(body)), " ")
-		for _, want := range []string{"[`scripts/get.sh`](scripts/get.sh)", "single copy of", `follow "A machine with no network" in [Getting started](docs/getting-started.md#option-a-prebuilt-binary)`} {
+		for _, want := range []string{"[`scripts/get.sh`](scripts/get.sh)", `follow "A machine with no network" in [Getting started](docs/getting-started.md#option-a-prebuilt-binary)`} {
 			if !strings.Contains(text, want) {
 				t.Errorf("%s lacks %q", path, want)
 			}
 		}
-		for _, stale := range []string{"has the exact commands", "has the commands to verify"} {
+		for _, stale := range []string{"has the exact commands", "has the commands to verify", "single copy"} {
 			if strings.Contains(text, stale) {
 				t.Errorf("%s still says Getting started %q", path, stale)
 			}
