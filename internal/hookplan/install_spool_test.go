@@ -1,6 +1,8 @@
 package hookplan
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -30,8 +32,8 @@ func TestInstallRendersSpoolOnlyForInteractiveWatchOnlyPreToolUse(t *testing.T) 
 		if strings.Contains(command, "--enforce") {
 			t.Fatalf("%s interactive PreToolUse must not enforce: %q", harnessName, command)
 		}
-		if timeout, _ := group["timeout"].(float64); timeout != WatchOnlySpoolTimeoutSeconds {
-			t.Fatalf("%s PreToolUse timeout = %v, want %d", harnessName, group["timeout"], WatchOnlySpoolTimeoutSeconds)
+		if timeout := commandTimeout(group); timeout != WatchOnlySpoolTimeoutSeconds {
+			t.Fatalf("%s PreToolUse command timeout = %v, want %d: %+v", harnessName, timeout, WatchOnlySpoolTimeoutSeconds, group)
 		}
 		// Only PreToolUse moves to the spool: the other events keep their
 		// synchronous commands (context injection needs the answer).
@@ -57,7 +59,7 @@ func TestInstallRendersSpoolOnlyForInteractiveWatchOnlyPreToolUse(t *testing.T) 
 		if strings.Contains(command, "--spool") || !strings.HasSuffix(command, " --enforce") {
 			t.Fatalf("%s enforced PreToolUse = %q, want the synchronous --enforce gate", harnessName, command)
 		}
-		if _, pinned := group["timeout"]; pinned {
+		if _, pinned := group["timeout"]; pinned || commandTimeout(group) != 0 {
 			t.Fatalf("%s enforced gate got a spool timeout: %+v", harnessName, group)
 		}
 	}
@@ -127,8 +129,11 @@ func TestInstallWritesSessionEndTimeoutForClaudeCode(t *testing.T) {
 	if group == nil {
 		t.Fatalf("claude-code: no Compound session-end adapter entry rendered: %v", groups)
 	}
-	if timeout, _ := group["timeout"].(float64); timeout != SessionEndAdapterTimeoutSeconds {
-		t.Fatalf("claude-code SessionEnd timeout = %v, want %d (without it Claude Code kills the hook at 1.5s)", group["timeout"], SessionEndAdapterTimeoutSeconds)
+	if timeout := commandTimeout(group); timeout != SessionEndAdapterTimeoutSeconds {
+		t.Fatalf("claude-code SessionEnd command timeout = %v, want %d (without it Claude Code kills the hook at 1.5s): %+v", timeout, SessionEndAdapterTimeoutSeconds, group)
+	}
+	if _, onGroup := group["timeout"]; onGroup {
+		t.Fatalf("claude-code SessionEnd timeout written on the group, where Claude Code does not read it: %+v", group)
 	}
 	again, err := InstallHooks(base, "/usr/local/bin/compound", "global", nil, true)
 	if err != nil {
@@ -136,5 +141,78 @@ func TestInstallWritesSessionEndTimeoutForClaudeCode(t *testing.T) {
 	}
 	if got := hookInstallEntryForHarness(t, again, "claude-code"); got.Action != "ok" {
 		t.Fatalf("check after install = %q, want ok", got.Action)
+	}
+}
+
+func groupWithCommand(cfg map[string]any, event, part string) (map[string]any, bool) {
+	hooks, _ := cfg["hooks"].(map[string]any)
+	groups, _ := hooks[event].([]any)
+	for _, raw := range groups {
+		group, _ := raw.(map[string]any)
+		if group != nil && strings.Contains(firstCommand(group), part) {
+			return group, true
+		}
+	}
+	return nil, false
+}
+
+func commandTimeout(group map[string]any) float64 {
+	inner, _ := group["hooks"].([]any)
+	for _, raw := range inner {
+		hook, _ := raw.(map[string]any)
+		if timeout, ok := hook["timeout"].(float64); ok {
+			return timeout
+		}
+	}
+	return 0
+}
+
+func TestReinstallMovesGroupTimeoutOntoTheCommandEntry(t *testing.T) {
+	base := t.TempDir()
+	dir := filepath.Join(base, ".claude")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	legacy := `{"hooks":{"SessionEnd":[{"timeout":5,"hooks":[{"type":"command","command":"'/old/compound' hook session-end-adapter --live --harness claude_code"}]}]}}`
+	path := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check, err := InstallHooks(base, "/old/compound", "global", []string{"claude-code"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := check.Entries[0].Action; got == "ok" {
+		t.Fatalf("check accepts a group-level timeout Claude Code ignores: action %q", got)
+	}
+	if _, err := InstallHooks(base, "/old/compound", "global", []string{"claude-code"}, false); err != nil {
+		t.Fatal(err)
+	}
+	group, ok := groupWithCommand(readJSON(t, path), "SessionEnd", " hook session-end-adapter --live")
+	if !ok {
+		t.Fatal("reinstall dropped the session-end entry")
+	}
+	if _, onGroup := group["timeout"]; onGroup || commandTimeout(group) != SessionEndAdapterTimeoutSeconds {
+		t.Fatalf("session-end entry after reinstall = %+v, want timeout %d on the command only", group, SessionEndAdapterTimeoutSeconds)
+	}
+}
+
+func TestReinstallKeepsHandSetCommandTimeout(t *testing.T) {
+	base := t.TempDir()
+	dir := filepath.Join(base, ".claude")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	handSet := `{"hooks":{"PostToolUse":[{"matcher":"*","hooks":[{"type":"command","timeout":30,"command":"'/old/compound' hook post-tool-use --live --harness claude_code"}]}]}}`
+	path := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(path, []byte(handSet), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstallHooks(base, "/bin/compound", "global", []string{"claude-code"}, false); err != nil {
+		t.Fatal(err)
+	}
+	group, ok := groupWithCommand(readJSON(t, path), "PostToolUse", " hook post-tool-use --live")
+	if !ok || commandTimeout(group) != 30 {
+		t.Fatalf("reinstall lost the hand-set command timeout: %+v", group)
 	}
 }

@@ -58,8 +58,8 @@ type desiredHookBinding struct {
 	Matcher  string
 	Command  string
 	Blocking bool
-	// Timeout is the per-binding hook timeout in seconds. It is the integer
-	// sibling to matcher in the harness hook JSON schema. Zero means "no
+	// Timeout is the per-binding hook timeout in seconds, written on the
+	// command entry inside the group's hooks list (the harness reads it there). Zero means "no
 	// timeout override": the harness applies its own default. The install
 	// path carries the installed Compound binding's timeout forward across
 	// reinstalls so a hand-set timeout is not silently dropped when the
@@ -1351,10 +1351,16 @@ func reconcileHookEventGroups(
 			kept = append(kept, hook)
 		}
 		if adoptedTimeout == 0 && groupHasCompound {
-			if t, ok := entry["timeout"].(float64); ok && t > 0 {
-				adoptedTimeout = int(t)
-			} else if t, ok := entry["timeout"].(int); ok && t > 0 {
-				adoptedTimeout = t
+			for _, hook := range inner {
+				if hookIsCompoundEvent(hook, event) {
+					if fields, ok := hook.(map[string]any); ok {
+						adoptedTimeout = positiveTimeoutSeconds(fields["timeout"])
+					}
+					break
+				}
+			}
+			if adoptedTimeout == 0 {
+				adoptedTimeout = positiveTimeoutSeconds(entry["timeout"])
 			}
 		}
 		if removedFromGroup == 0 {
@@ -1379,8 +1385,9 @@ func reconcileHookEventGroups(
 		}
 		return reconciled, removed, 0
 	}
+	desiredHook := map[string]any{"type": "command", "command": desired.Command}
 	desiredEntry := map[string]any{
-		"hooks": []any{map[string]any{"type": "command", "command": desired.Command}},
+		"hooks": []any{desiredHook},
 	}
 	if strings.TrimSpace(desired.Matcher) != "" {
 		desiredEntry["matcher"] = desired.Matcher
@@ -1396,7 +1403,7 @@ func reconcileHookEventGroups(
 		timeout = desired.Timeout
 	}
 	if timeout > 0 {
-		desiredEntry["timeout"] = timeout
+		desiredHook["timeout"] = timeout
 	}
 	if insertAt < 0 {
 		insertAt = len(reconciled)
@@ -1405,6 +1412,20 @@ func reconcileHookEventGroups(
 	copy(reconciled[insertAt+1:], reconciled[insertAt:])
 	reconciled[insertAt] = desiredEntry
 	return reconciled, removed, timeout
+}
+
+func positiveTimeoutSeconds(value any) int {
+	switch t := value.(type) {
+	case float64:
+		if t > 0 {
+			return int(t)
+		}
+	case int:
+		if t > 0 {
+			return t
+		}
+	}
+	return 0
 }
 
 func sameHookGroups(a, b []any) bool {

@@ -1519,7 +1519,7 @@ func TestInstallHooksCheckDetectsStaleUserPromptSubmitOnClaudeCode(t *testing.T)
       {"matcher": "*", "hooks": [{"type": "command", "command": "'` + binary + `' hook post-tool-use --live --harness claude_zai"}]}
     ],
     "SessionEnd": [
-      {"timeout": 5, "hooks": [{"type": "command", "command": "'` + binary + `' hook session-end-adapter --live --harness claude_zai"}]}
+      {"hooks": [{"type": "command", "timeout": 5, "command": "'` + binary + `' hook session-end-adapter --live --harness claude_zai"}]}
     ]
   }
 }`
@@ -2020,7 +2020,7 @@ func TestReinstallPreservesHandSetTimeoutOnCompoundBinding(t *testing.T) {
 	if !ok {
 		t.Fatalf("reinstall dropped the Compound binding entirely: %+v", preGroups)
 	}
-	timeout, ok := entry["timeout"]
+	timeout, ok := entry["hooks"].([]any)[0].(map[string]any)["timeout"]
 	if !ok {
 		t.Fatalf("reinstall lost the hand-set timeout on the Compound binding: entry=%+v", entry)
 	}
