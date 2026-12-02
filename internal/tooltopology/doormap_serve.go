@@ -170,21 +170,35 @@ func fitBlock(s string) string {
 const badLineBytes = 96
 
 func doorLabel(d Door) string {
-	if d.Version == "" && d.LastProofAt == "" && len(d.Jobs) == 0 {
-		return d.Name
+	version := truncBytes(d.Version, 48)
+	check, checkErr := time.Parse(time.RFC3339Nano, d.LastCheckAt)
+	proof, proofErr := time.Parse(time.RFC3339Nano, d.LastProofAt)
+	var labels []string
+	if version != "" {
+		labels = append(labels, version)
+	} else if proofErr == nil {
+		labels = append(labels, "version unknown")
 	}
-	proof := "unknown"
-	if t, err := time.Parse(time.RFC3339, d.LastProofAt); err == nil {
-		proof = t.UTC().Format(time.DateOnly)
+	if checkErr == nil && (d.Status != StatusPass || !check.Equal(proof)) {
+		labels = append(labels, "checked "+check.UTC().Format(time.DateOnly))
+	}
+	if proofErr == nil {
+		label := "proof " + proof.UTC().Format(time.DateOnly)
 		if d.ProofVersion != d.Version {
 			shown := truncBytes(d.ProofVersion, 48)
-			if shown == truncBytes(d.Version, 48) {
+			if shown == version {
 				shown = "a different build"
 			}
-			proof += " on " + shown
+			label += " on " + shown
 		}
+		labels = append(labels, label)
+	} else if version != "" && checkErr != nil && d.Status != StatusListed {
+		labels = append(labels, "proof unknown")
 	}
-	return fmt.Sprintf("%s [%s, proof %s]", d.Name, firstNonEmpty(truncBytes(d.Version, 48), "version unknown"), proof)
+	if len(labels) == 0 {
+		return d.Name
+	}
+	return fmt.Sprintf("%s [%s]", d.Name, strings.Join(labels, ", "))
 }
 
 func renderDoorJobs(doors []Door, budget int) []string {
@@ -194,6 +208,8 @@ func renderDoorJobs(doors []Door, budget int) []string {
 			option := door.Name
 			if door.Status != StatusPass {
 				option += " (" + door.Status + ")"
+			} else if door.JobScope != "" {
+				option += " (" + door.JobScope + ")"
 			}
 			byJob[job] = append(byJob[job], option)
 		}
@@ -297,30 +313,47 @@ func renderDoorLines(doors []Door, budget, badExtra int) []string {
 		}
 		return lines
 	}
-	withProof := make([]Door, 0, len(good))
-	remaining := make([]Door, 0, len(good))
+	var proved, versioned, checked, remaining []Door
 	for _, d := range good {
-		if d.LastProofAt != "" {
-			withProof = append(withProof, d)
-		} else {
+		switch {
+		case d.LastProofAt != "":
+			proved = append(proved, d)
+		case d.Version != "":
+			versioned = append(versioned, d)
+		case d.LastCheckAt != "":
+			checked = append(checked, d)
+		default:
 			remaining = append(remaining, d)
 		}
 	}
-	for _, d := range withProof {
-		line := doorLineAtWidth(d, "", 0)
-		if len(line)+1 > room {
-			break
+	if priority := append(append(proved, versioned...), checked...); len(priority) != 0 {
+		const fullHint = "More doors: compound doors show"
+		for i, d := range priority {
+			line := doorLineAtWidth(d, "", 0)
+			reserve := 0
+			if i+1 < len(priority) || len(remaining) != 0 {
+				reserve = len(fullHint) + 1
+			}
+			if len(line)+1+reserve > room {
+				remaining = append(priority[i:], remaining...)
+				break
+			}
+			lines = append(lines, line)
+			room -= len(line) + 1
 		}
-		lines = append(lines, line)
-		room -= len(line) + 1
-	}
-	if len(withProof) != 0 {
-		names := make([]string, 0, len(remaining))
-		for _, d := range remaining {
-			names = append(names, d.Name)
-		}
-		if room > 50 && len(names) != 0 {
-			lines = append(lines, doorOptionsHeading(remaining)+joinCapped(names, room-50)+" (details: compound doors show)")
+		if len(remaining) != 0 && room > len(fullHint) {
+			const namesPrefix = "More doors: "
+			const namesSuffix = " (details: compound doors show)"
+			names := make([]string, 0, len(remaining))
+			for _, d := range remaining {
+				names = append(names, d.Name)
+			}
+			if room > 65 {
+				namesBudget := room - len(namesPrefix) - len(namesSuffix) - 1
+				lines = append(lines, namesPrefix+truncBytes(joinCapped(names, namesBudget), namesBudget)+namesSuffix)
+			} else {
+				lines = append(lines, fullHint)
+			}
 		}
 		return lines
 	}

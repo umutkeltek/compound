@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -64,10 +65,13 @@ type Door struct {
 	Detail       string   `json:"detail,omitempty"`
 	Use          string   `json:"use,omitempty"`
 	Version      string   `json:"version,omitempty"`
+	LastCheckAt  string   `json:"last_check_at,omitempty"`
+	CheckSource  string   `json:"check_source,omitempty"`
 	LastProofAt  string   `json:"last_proof_at,omitempty"`
 	ProofVersion string   `json:"proof_version,omitempty"`
 	ProofSource  string   `json:"proof_source,omitempty"`
 	Jobs         []string `json:"jobs,omitempty"`
+	JobScope     string   `json:"job_scope,omitempty"`
 }
 
 // MCPSet is the MCP server NAMES one harness (or bridge) config declares.
@@ -138,11 +142,18 @@ func ParseDoorDoctor(data []byte) ([]Door, error) {
 		row.Detail = cleanField(row.Detail, maxFieldBytes)
 		row.Use = cleanField(row.Use, maxFieldBytes)
 		row.Version = doorVersion(row.Version)
-		proof, err := time.Parse(time.RFC3339, strings.TrimSpace(row.LastProofAt))
+		check, checkErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(row.LastCheckAt))
+		row.CheckSource = cleanField(row.CheckSource, 160)
+		if checkErr == nil && !check.IsZero() && row.CheckSource != "" && (row.Status == StatusPass || row.Status == StatusFail) {
+			row.LastCheckAt = check.UTC().Format(time.RFC3339Nano)
+		} else {
+			row.LastCheckAt, row.CheckSource = "", ""
+		}
+		proof, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(row.LastProofAt))
 		row.ProofVersion = doorVersion(row.ProofVersion)
 		row.ProofSource = cleanField(row.ProofSource, 160)
 		row.LastProofAt = ""
-		if err == nil && row.ProofVersion != "" && row.ProofSource != "" {
+		if err == nil && !proof.IsZero() && row.ProofVersion != "" && row.ProofSource != "" {
 			row.LastProofAt = proof.UTC().Format(time.RFC3339Nano)
 		} else {
 			row.ProofVersion, row.ProofSource = "", ""
@@ -155,6 +166,7 @@ func ParseDoorDoctor(data []byte) ([]Door, error) {
 		}
 		row.Jobs = uniqueStrings(jobs)
 		sort.Strings(row.Jobs)
+		row.JobScope = cleanField(row.JobScope, 64)
 		doors = append(doors, row)
 	}
 	return doors, nil
@@ -240,7 +252,7 @@ func Diff(prev *DoorMap, next DoorMap) []string {
 			if old.LastProofAt != "" && d.LastProofAt == "" {
 				out = append(out, fmt.Sprintf("door %s proof no longer supplied", d.Name))
 			}
-			if strings.Join(old.Jobs, "\x00") != strings.Join(d.Jobs, "\x00") {
+			if strings.Join(old.Jobs, "\x00") != strings.Join(d.Jobs, "\x00") || old.JobScope != d.JobScope {
 				out = append(out, fmt.Sprintf("door %s job options changed", d.Name))
 			}
 		}
@@ -461,28 +473,69 @@ func Refresh(home string, in Inputs, now time.Time) (DoorMap, error) {
 	return result, err
 }
 
-func preserveDoorProofs(previous, current []Door, now time.Time) {
-	byName := make(map[string]Door, len(previous))
-	for _, door := range previous {
+func doorCheckTime(d Door, observed time.Time) time.Time {
+	check, err := time.Parse(time.RFC3339Nano, d.LastCheckAt)
+	if err != nil || check.After(observed) || d.CheckSource == "" || (d.Status != StatusPass && d.Status != StatusFail) {
+		return time.Time{}
+	}
+	return check
+}
+
+func doorProofTime(d Door, observed, check time.Time) time.Time {
+	proof, err := time.Parse(time.RFC3339Nano, d.LastProofAt)
+	if err != nil || proof.After(observed) || doorVersion(d.ProofVersion) == "" || d.ProofSource == "" || contradictsDoorFailure(d, proof, check) {
+		return time.Time{}
+	}
+	return proof
+}
+
+func contradictsDoorFailure(d Door, proof, check time.Time) bool {
+	return d.Status == StatusFail && !check.IsZero() && !proof.Before(check)
+}
+
+func mergeDoorEvidence(source []Door, sourceObserved time.Time, current []Door, observed time.Time) bool {
+	byName := make(map[string]Door, len(source))
+	for _, door := range source {
 		byName[door.Name] = door
 	}
+	changed := false
 	for i := range current {
 		door := &current[i]
-		prior := byName[door.Name]
-		oldTime, oldErr := time.Parse(time.RFC3339, prior.LastProofAt)
-		newTime, newErr := time.Parse(time.RFC3339, door.LastProofAt)
-		if oldErr == nil && !oldTime.After(now) && prior.ProofVersion != "" && prior.ProofSource != "" &&
-			(newErr != nil || oldTime.After(newTime)) {
+		prior, exists := byName[door.Name]
+		if !exists {
+			continue
+		}
+		check := doorCheckTime(*door, observed)
+		priorCheck := doorCheckTime(prior, sourceObserved)
+		if !check.IsZero() && priorCheck.After(check) &&
+			prior.Version == door.Version && prior.CheckSource == door.CheckSource && prior.JobScope == door.JobScope {
+			door.Status, door.Detail, door.LastCheckAt = prior.Status, prior.Detail, prior.LastCheckAt
+			check = priorCheck
+			changed = true
+		}
+		proof := doorProofTime(*door, observed, check)
+		if proof.IsZero() && door.LastProofAt != "" {
+			door.LastProofAt, door.ProofVersion, door.ProofSource = "", "", ""
+			changed = true
+		}
+		priorProof := doorProofTime(prior, sourceObserved, priorCheck)
+		if priorProof.After(proof) && !contradictsDoorFailure(*door, priorProof, check) {
 			door.LastProofAt, door.ProofVersion, door.ProofSource = prior.LastProofAt, prior.ProofVersion, prior.ProofSource
+			changed = true
 		}
 	}
+	return changed
 }
 
 func refreshDoorMap(home string, in Inputs, now time.Time) (DoorMap, error) {
 	var prev *DoorMap
+	snapshotTime := now
 	if p, err := LoadDoorMap(home); err == nil {
-		if generated, err := time.Parse(time.RFC3339, p.GeneratedAt); err == nil && generated.After(now) {
-			return p, nil
+		if generated, err := time.Parse(time.RFC3339Nano, p.GeneratedAt); err == nil && generated.After(now) {
+			if in.DoorsJSON == nil {
+				return p, nil
+			}
+			snapshotTime = generated
 		}
 		prev = &p
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -490,7 +543,11 @@ func refreshDoorMap(home string, in Inputs, now time.Time) (DoorMap, error) {
 	}
 	m := DoorMap{
 		SchemaVersion: DoorMapSchema,
-		GeneratedAt:   now.UTC().Format(time.RFC3339Nano),
+		GeneratedAt:   snapshotTime.UTC().Format(time.RFC3339Nano),
+	}
+	staleRefresh := snapshotTime.After(now)
+	if staleRefresh {
+		m = *prev
 	}
 	switch {
 	case in.DoorsJSON != nil:
@@ -502,18 +559,27 @@ func refreshDoorMap(home string, in Inputs, now time.Time) (DoorMap, error) {
 		if observed.IsZero() || observed.After(now) {
 			observed = now
 		}
-		for i, door := range doors {
-			if proof, err := time.Parse(time.RFC3339, door.LastProofAt); err == nil && (proof.After(observed) || proof.After(now)) {
-				doors[i].LastProofAt, doors[i].ProofVersion, doors[i].ProofSource = "", "", ""
+		for i := range doors {
+			door := &doors[i]
+			check := doorCheckTime(*door, observed)
+			if check.IsZero() {
+				door.LastCheckAt, door.CheckSource = "", ""
+			}
+			if doorProofTime(*door, observed, check).IsZero() {
+				door.LastProofAt, door.ProofVersion, door.ProofSource = "", "", ""
 			}
 		}
-		if prev != nil {
-			previous, err := time.Parse(time.RFC3339Nano, prev.DoorsObservedAt)
-			if err == nil && !previous.After(now) && previous.After(observed) {
-				m.Doors, m.DoorsObservedAt = prev.Doors, prev.DoorsObservedAt
-				break
+		if prev != nil && len(prev.Doors) > 0 {
+			if _, previous, valid := observedAge(*prev, snapshotTime); valid && !previous.After(snapshotTime) {
+				if previous.After(observed) || (staleRefresh && previous.Equal(observed)) {
+					m.Doors, m.DoorsObservedAt = slices.Clone(prev.Doors), prev.DoorsObservedAt
+					if !mergeDoorEvidence(doors, observed, m.Doors, previous) && staleRefresh {
+						return *prev, nil
+					}
+					break
+				}
+				mergeDoorEvidence(prev.Doors, previous, doors, observed)
 			}
-			preserveDoorProofs(prev.Doors, doors, observed)
 		}
 		m.Doors = doors
 		m.DoorsObservedAt = observed.UTC().Format(time.RFC3339Nano)
@@ -522,23 +588,25 @@ func refreshDoorMap(home string, in Inputs, now time.Time) (DoorMap, error) {
 	default:
 		m.Gaps = append(m.Gaps, "doors: no door report supplied")
 	}
-	var mcpGaps []string
-	m.MCP, mcpGaps = ScanMCP(in.MCPSources)
-	m.Gaps = append(m.Gaps, mcpGaps...)
-	m.Harnesses = ResolveVersions(in.Binaries, in.PathDirs, in.HomeDir)
-	if in.ModelsObserved {
-		m.Models = append(m.Models, in.Models...)
-		sort.Slice(m.Models, func(i, j int) bool { return m.Models[i].Launcher < m.Models[j].Launcher })
-	} else if prev != nil && len(prev.Models) > 0 {
-		m.Models = prev.Models
-	} else {
-		m.Gaps = append(m.Gaps, "models: no lane projection supplied")
+	if !staleRefresh {
+		var mcpGaps []string
+		m.MCP, mcpGaps = ScanMCP(in.MCPSources)
+		m.Gaps = append(m.Gaps, mcpGaps...)
+		m.Harnesses = ResolveVersions(in.Binaries, in.PathDirs, in.HomeDir)
+		if in.ModelsObserved {
+			m.Models = append(m.Models, in.Models...)
+			sort.Slice(m.Models, func(i, j int) bool { return m.Models[i].Launcher < m.Models[j].Launcher })
+		} else if prev != nil && len(prev.Models) > 0 {
+			m.Models = prev.Models
+		} else {
+			m.Gaps = append(m.Gaps, "models: no lane projection supplied")
+		}
 	}
 	m.ChangedSinceLast = Diff(prev, m)
 	if m.ChangedSinceLast == nil {
 		m.ChangedSinceLast = []string{}
 	}
-	m.RecentChanges = MergeRecent(prev, m.ChangedSinceLast, now)
+	m.RecentChanges = MergeRecent(prev, m.ChangedSinceLast, snapshotTime)
 	if err := writeDoorMap(home, m); err != nil {
 		return DoorMap{}, err
 	}

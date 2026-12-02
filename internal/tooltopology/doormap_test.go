@@ -1,6 +1,7 @@
 package tooltopology
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -710,5 +711,386 @@ func TestDoorMapDistinguishesBuildsWithLongSharedVersionPrefix(t *testing.T) {
 	}
 	if d := m.Doors[0]; d.Version == d.ProofVersion || !strings.Contains(ServeDoorMap(home, doorNow, 0), " on ") {
 		t.Fatalf("the agent was shown a proof for a different build as current: %+v", d)
+	}
+}
+
+func TestDoorMapDatesLatestCheckSeparatelyFromPriorProof(t *testing.T) {
+	home := t.TempDir()
+	good := []byte(`[{"door":"worker","status":"PASS","version":"1.0.0","last_proof_at":"2026-10-19T10:00:00Z","proof_version":"1.0.0","proof_source":"receipt:successful-worker"}]`)
+	if _, err := Refresh(home, Inputs{DoorsJSON: good}, doorNow); err != nil {
+		t.Fatal(err)
+	}
+	failed := []byte(`[
+		{"door":"worker","status":"FAIL","version":"2.0.0","detail":"connection refused","last_check_at":"2026-10-20T15:05:00+03:00","check_source":"doctor:worker connection"},
+		{"door":"disk","status":"PASS","last_check_at":"2026-10-20T12:05:00Z","check_source":"doctor:disk capacity"},
+		{"door":"skipped","status":"UNKNOWN","last_check_at":"2026-10-20T12:05:00Z","check_source":"doctor:skipped"},
+		{"door":"future","status":"FAIL","last_check_at":"2026-10-25T10:00:00Z","check_source":"doctor:future"},
+		{"door":"no-source","status":"FAIL","last_check_at":"2026-10-20T12:05:00Z"}
+	]`)
+	now := doorNow.Add(time.Minute)
+	m, err := Refresh(home, Inputs{DoorsJSON: failed, DoorsObservedAt: now.Add(time.Hour)}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(m.Doors[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"2026-10-20T12:05:00Z", "doctor:worker connection", "receipt:successful-worker"} {
+		if !strings.Contains(string(encoded), want) {
+			t.Errorf("snapshot lacks %q: %s", want, encoded)
+		}
+	}
+	shown := FormatDoorMap(m, now)
+	served := ServeDoorMap(home, now.Add(time.Hour), 0)
+	short, _ := LoadSessionDoorMap(home, now.Add(time.Hour), 0).Within(900)
+	for _, reading := range []string{shown, served, short} {
+		for _, want := range []string{"FAIL worker", "checked 2026-10-20", "proof 2026-10-19 on 1.0.0", "connection refused"} {
+			if !strings.Contains(reading, want) {
+				t.Errorf("door map lacks %q:\n%s", want, reading)
+			}
+		}
+		if strings.Contains(reading, "doctor:skipped") || strings.Contains(reading, "2026-10-25") {
+			t.Errorf("invalid check leaked: %s", reading)
+		}
+	}
+	if !strings.Contains(shown, "checked: 2026-10-20T12:05:00Z via doctor:disk capacity") ||
+		strings.Contains(shown, "PASS disk [proof") || strings.Count(shown, "    checked: ") != 2 {
+		t.Fatalf("full snapshot mixed check and proof dates: %s", shown)
+	}
+}
+
+func TestDoorMapKeepsLateProofAndPointsToRemainingVersionedTools(t *testing.T) {
+	var doors []Door
+	for i := range 16 {
+		doors = append(doors, Door{Name: fmt.Sprintf("older-tool-%02d", i), Status: StatusListed, Version: "1.0",
+			Use: strings.Repeat("command ", 12)})
+	}
+	doors = append(doors, Door{
+		Name: "browser-tool", Status: StatusPass, Version: "2.0",
+		LastProofAt: "2026-10-20T12:05:00Z", ProofVersion: "2.0", ProofSource: "doctor:read title",
+		Jobs: []string{"sign-in"},
+	})
+	if err := json.Unmarshal([]byte(`{"job_scope":"tab listing only"}`), &doors[len(doors)-1]); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(renderDoorLines(doors, 205, 0), "\n")
+	if len(got) > 205 || !strings.Contains(got, "browser-tool [2.0, proof 2026-10-20]") ||
+		!strings.Contains(got, "More doors:") ||
+		!strings.Contains(got, "compound doors show") {
+		t.Fatalf("proof or overflow pointer missing: %s", got)
+	}
+	if got := renderDoorJobs(doors, 0); len(got) != 1 || got[0] != "sign-in: browser-tool (tab listing only)" {
+		t.Fatalf("job scope missing: %v", got)
+	}
+}
+
+func TestScheduledDoorReportKeepsEvidenceBoundToItsObservation(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", "")
+	reportPath := filepath.Join(t.TempDir(), "door-report.json")
+	stamp := doorNow.Truncate(time.Second).Add(500 * time.Millisecond)
+	prefix := strings.Repeat("x", 60)
+	oldBuild, newBuild := prefix+"1", prefix+"2"
+	future := stamp.Add(time.Millisecond).Format(time.RFC3339Nano)
+	firstProof := stamp.Add(-time.Hour).Format(time.RFC3339Nano)
+	failedAt := stamp.Add(-time.Millisecond).Format(time.RFC3339Nano)
+	versionedTool := `{"door":"image-tool","status":"LISTED","version":"3.1.0","jobs":["image"]}`
+	publish := func(observed, now time.Time, report string) DoorMap {
+		t.Helper()
+		dmWriteFile(t, reportPath, report)
+		if err := os.Chtimes(reportPath, observed, observed); err != nil {
+			t.Fatal(err)
+		}
+		m, err := refreshFromEnvironment(home, doorsFlags{doctorJSON: reportPath}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	publish(stamp.Add(-time.Minute), stamp.Add(-time.Minute), fmt.Sprintf(`[
+		{"door":"browser-tool","status":"PASS","version":%q,"last_proof_at":%q,"proof_version":%q,"proof_source":"receipt:first-build"},
+		{"door":"failure-tool","status":"FAIL","version":"1.0","last_check_at":%q,"check_source":"doctor:earlier-failure"},
+		%s
+	]`, oldBuild, firstProof, oldBuild, firstProof, versionedTool))
+	m := publish(stamp, stamp.Add(time.Second), fmt.Sprintf(`[
+		{"door":"browser-tool","status":"PASS","version":%q,"last_proof_at":%q,"proof_version":%q,"proof_source":"receipt:future"},
+		{"door":"failure-tool","status":"FAIL","version":"1.0","last_check_at":%q,"check_source":"doctor:current-failure","last_proof_at":%q,"proof_version":"1.0","proof_source":"receipt:contradictory"},
+		{"door":"future-tool","status":"FAIL","last_check_at":%q,"check_source":"doctor:future"},
+		%s
+	]`, newBuild, future, newBuild, failedAt, failedAt, future, versionedTool))
+	browser, failure, futureDoor, added := m.Doors[0], m.Doors[1], m.Doors[2], m.Doors[3]
+	if browser.Version != newBuild || browser.ProofVersion != oldBuild || browser.LastProofAt != firstProof {
+		t.Errorf("scheduled report confused the builds or attached future proof: %+v", browser)
+	}
+	if failure.LastProofAt != "" || failure.ProofVersion != "" || failure.ProofSource != "" {
+		t.Errorf("failed check gained a passing proof: %+v", failure)
+	}
+	if futureDoor.LastProofAt != "" || added.Name != "image-tool" || added.Version != "3.1.0" || len(added.Jobs) != 1 {
+		t.Errorf("scheduled report produced wrong future or added-tool rows: %+v %+v", futureDoor, added)
+	}
+	raw, err := json.Marshal(m.Doors)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{failedAt, "doctor:current-failure"} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("dated failure omitted %q: %s", want, raw)
+		}
+	}
+	if strings.Contains(string(raw), "doctor:future") {
+		t.Errorf("future check survived: %s", raw)
+	}
+	readback := ServeDoorMap(home, stamp.Add(time.Second), 0)
+	for _, want := range []string{"proof 2026-10-21 on a different build", "FAIL failure-tool [1.0, checked 2026-10-21]", "image: image-tool (listed)"} {
+		if !strings.Contains(readback, want) {
+			t.Errorf("serve omitted %q:\n%s", want, readback)
+		}
+	}
+	delayed := publish(stamp.Add(-time.Millisecond), stamp.Add(2*time.Second), `[{"door":"browser-tool","status":"PASS","version":"obsolete"}]`)
+	if delayed.DoorsObservedAt != m.DoorsObservedAt || len(delayed.Doors) != 4 || delayed.Doors[0].Version != newBuild || delayed.Doors[1].LastProofAt != "" || delayed.Doors[3].Name != "image-tool" {
+		t.Fatalf("stale scheduled file replaced newer evidence: %+v", delayed)
+	}
+}
+
+func TestScheduledDoorReportKeepsNewerCheckForTheSameBuildAndScope(t *testing.T) {
+	home := t.TempDir()
+	good := []byte(`[{"door":"tool","status":"PASS","detail":"read succeeded","version":"1.0","last_check_at":"2026-10-21T10:00:02Z","check_source":"doctor:read","last_proof_at":"2026-10-21T10:00:02Z","proof_version":"1.0","proof_source":"doctor:read"}]`)
+	if _, err := Refresh(home, Inputs{DoorsJSON: good}, doorNow); err != nil {
+		t.Fatal(err)
+	}
+	delayed := []byte(`[
+		{"door":"tool","status":"FAIL","detail":"old read failed","version":"1.0","last_check_at":"2026-10-21T10:00:01Z","check_source":"doctor:read","jobs":["image"]},
+		{"door":"added","status":"LISTED","version":"2.0"}
+	]`)
+	now := doorNow.Add(time.Minute)
+	m, err := Refresh(home, Inputs{DoorsJSON: delayed, DoorsObservedAt: now}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := m.Doors[0]
+	if row.Status != StatusPass || row.Detail != "read succeeded" || row.LastCheckAt != "2026-10-21T10:00:02Z" ||
+		len(row.Jobs) != 1 || len(m.Doors) != 2 || m.Doors[1].Name != "added" {
+		t.Fatalf("delayed check replaced recent evidence or lost incoming inventory: %+v", m.Doors)
+	}
+
+	for _, change := range []struct{ from, to string }{
+		{`"version":"1.0"`, `"version":"2.0"`},
+		{`"check_source":"doctor:read"`, `"check_source":"doctor:another scope"`},
+	} {
+		t.Run(change.to, func(t *testing.T) {
+			home := t.TempDir()
+			if _, err := Refresh(home, Inputs{DoorsJSON: good}, doorNow); err != nil {
+				t.Fatal(err)
+			}
+			now := now.Add(time.Minute)
+			report := []byte(strings.Replace(string(delayed), change.from, change.to, 1))
+			m, err := Refresh(home, Inputs{DoorsJSON: report, DoorsObservedAt: now}, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if row := m.Doors[0]; row.Status != StatusFail || row.LastCheckAt != "2026-10-21T10:00:01Z" {
+				t.Fatalf("different build or scope was overwritten by a prior check: %+v", row)
+			}
+		})
+	}
+}
+
+func TestScheduledDoorReportKeepsCurrentRecipeWithDelayedCheck(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", "")
+	path := filepath.Join(home, "scheduled.json")
+	now := doorNow.Truncate(time.Second)
+	doors := make([]Door, 38)
+	for i := range doors {
+		doors[i] = Door{Name: fmt.Sprintf("tool-%02d", i), Status: StatusListed}
+	}
+	check := now.Add(-time.Hour)
+	doors[0] = Door{Name: "fixture", Status: StatusPass, Version: "2", Detail: "read succeeded",
+		LastCheckAt: check.Format(time.RFC3339Nano), CheckSource: "saved-read", Use: "retired-command"}
+	publish := func(at time.Time) DoorMap {
+		t.Helper()
+		data, err := json.Marshal(doors)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dmWriteFile(t, path, string(data))
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+		m, err := refreshFromEnvironment(home, doorsFlags{doctorJSON: path}, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	publish(now)
+	doors[0].Status, doors[0].Detail = StatusFail, "older failure"
+	doors[0].LastCheckAt = check.Add(-time.Second).Format(time.RFC3339Nano)
+	doors[0].Use, doors[0].Jobs = "current-command", []string{"read"}
+	m := publish(now.Add(time.Second))
+	if row := m.Doors[0]; row.Status != StatusPass || row.Detail != "read succeeded" ||
+		row.Use != "current-command" || len(row.Jobs) != 1 || len(m.Doors) != 38 {
+		t.Fatalf("scheduled inventory and latest check: %+v", row)
+	}
+	if got := FormatDoorMap(m, now.Add(time.Second)); !strings.Contains(got, "use: current-command") {
+		t.Fatal("full map omitted the current recipe")
+	}
+}
+
+func TestLateDoorReportKeepsNewestValidProofForSurvivingDoor(t *testing.T) {
+	home := t.TempDir()
+	at := doorNow.Truncate(time.Second)
+	input := func(version, proof string, observedAt, provedAt time.Time) Inputs {
+		report := fmt.Sprintf(`[{"door":"worker","status":"PASS","version":%q,"proof_version":%q,"last_proof_at":%q,"proof_source":%q}]`, version, version, provedAt.Format(time.RFC3339Nano), proof)
+		return Inputs{DoorsJSON: []byte(report), DoorsObservedAt: observedAt}
+	}
+	current := input("current", "receipt:first", at, at.Add(-3*time.Second))
+	late := input("prior", "receipt:latest", at.Add(-time.Second), at.Add(-2*time.Second))
+	future := input("invalid", "receipt:future", at.Add(-4*time.Second), at.Add(-time.Second))
+	var m DoorMap
+	for _, report := range []Inputs{current, late, future, late} {
+		var err error
+		m, err = Refresh(home, report, at.Add(time.Second))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if d := m.Doors[0]; d.Version != "current" || d.ProofVersion != "prior" || d.ProofSource != "receipt:latest" || m.DoorsObservedAt != at.Format(time.RFC3339Nano) {
+		t.Fatalf("a late report lost the last valid proof or replaced the latest door observation: %+v at %s", d, m.DoorsObservedAt)
+	}
+}
+
+func TestScheduledRefreshAndDelayedReportKeepInventoryAndIndependentProof(t *testing.T) {
+	at := doorNow.Truncate(time.Second)
+	oldProof := at.Add(-8 * time.Second).Format(time.RFC3339Nano)
+	failAt := at.Add(-6 * time.Second).Format(time.RFC3339Nano)
+	contradictoryProof := at.Add(-5 * time.Second).Format(time.RFC3339Nano)
+	newProof := at.Add(-4 * time.Second).Format(time.RFC3339Nano)
+	prefix := strings.Repeat("identical-prefix-", 4)
+	installed, prior := prefix+"installed", prefix+"prior"
+	scheduled := fmt.Sprintf(`[
+		{"door":"worker","status":"PASS","use":"current-command","version":%q,"last_proof_at":%q,"proof_version":%q,"proof_source":"receipt:old"},
+		{"door":"failed","status":"FAIL","version":"2","last_check_at":%q,"check_source":"doctor:failure","last_proof_at":%q,"proof_version":"2","proof_source":"receipt:contradiction"},
+		{"door":"added","status":"LISTED","version":"3","jobs":["image"]}
+	]`, installed, oldProof, installed, failAt, failAt)
+	delayed := fmt.Sprintf(`[
+		{"door":"worker","status":"PASS","use":"retired-command","version":%q,"last_proof_at":%q,"proof_version":%q,"proof_source":"receipt:new"},
+		{"door":"failed","status":"PASS","version":"2","last_proof_at":%q,"proof_version":"2","proof_source":"receipt:other-report"},
+		{"door":"removed","status":"LISTED"}
+	]`, prior, newProof, prior, contradictoryProof)
+	for _, order := range []string{"delayed-first", "scheduled-first", "overlapping"} {
+		t.Run(order, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("PATH", "")
+			writeReport := func(name, data string, stamp time.Time) string {
+				t.Helper()
+				path := filepath.Join(home, name+".json")
+				dmWriteFile(t, path, data)
+				if err := os.Chtimes(path, stamp, stamp); err != nil {
+					t.Fatal(err)
+				}
+				return path
+			}
+			scheduledFile := writeReport("scheduled", scheduled, at)
+			delayedFile := writeReport("delayed", delayed, at.Add(-3*time.Second))
+			scheduledNow := at.Add(2 * time.Second)
+			delayedNow := at.Add(time.Second)
+			publish := func(path string, now time.Time) {
+				t.Helper()
+				if _, err := refreshFromEnvironment(home, doorsFlags{doctorJSON: path}, now); err != nil {
+					t.Fatal(err)
+				}
+			}
+			switch order {
+			case "delayed-first":
+				publish(delayedFile, delayedNow)
+				publish(scheduledFile, scheduledNow)
+			case "scheduled-first":
+				publish(scheduledFile, scheduledNow)
+				publish(delayedFile, delayedNow)
+			case "overlapping":
+				start := make(chan struct{})
+				results := make(chan error, 2)
+				for _, report := range []struct {
+					file string
+					now  time.Time
+				}{{scheduledFile, scheduledNow}, {delayedFile, delayedNow}} {
+					go func() {
+						<-start
+						_, err := refreshFromEnvironment(home, doorsFlags{doctorJSON: report.file}, report.now)
+						results <- err
+					}()
+				}
+				close(start)
+				for range 2 {
+					if err := <-results; err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			assertSnapshot := func(observed time.Time) {
+				t.Helper()
+				m, err := LoadDoorMap(home)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if m.DoorsObservedAt != observed.Format(time.RFC3339Nano) || len(m.Doors) != 3 || m.Doors[2].Name != "added" || strings.Join(m.Doors[2].Jobs, ",") != "image" {
+					t.Fatalf("latest scheduled inventory lost: %+v", m)
+				}
+				if d := m.Doors[0]; d.Version != installed || d.Use != "current-command" || d.ProofVersion != prior || d.LastProofAt != newProof || d.ProofSource != "receipt:new" {
+					t.Errorf("scheduled version or delayed proof lost: %+v", d)
+				}
+				if d := m.Doors[1]; d.Status != StatusFail || d.LastCheckAt != failAt || d.CheckSource != "doctor:failure" || d.LastProofAt != "" || d.ProofVersion != "" || d.ProofSource != "" {
+					t.Errorf("dated failure acquired a contradictory proof or lost its date: %+v", d)
+				}
+				served := ServeDoorMap(home, observed.Add(3*time.Second), 0)
+				if !strings.Contains(served, "on a different build") || !strings.Contains(served, "FAIL failed [2, checked ") {
+					t.Errorf("served map omitted the build distinction or dated failure:\n%s", served)
+				}
+			}
+			assertSnapshot(at)
+			nextObserved := at.Add(3 * time.Second)
+			scheduledFile = writeReport("scheduled", scheduled, nextObserved)
+			publish(scheduledFile, nextObserved)
+			assertSnapshot(nextObserved)
+		})
+	}
+}
+
+func TestScheduledFailureRejectsProofWhenItsLatestCheckWasDelayed(t *testing.T) {
+	home := t.TempDir()
+	at := doorNow.Truncate(time.Second)
+	passAt := at.Add(-4 * time.Second).Format(time.RFC3339Nano)
+	failAt := at.Add(-3 * time.Second).Format(time.RFC3339Nano)
+	proofAt := at.Add(-2 * time.Second).Format(time.RFC3339Nano)
+	scheduled := Inputs{DoorsObservedAt: at, DoorsJSON: []byte(fmt.Sprintf(`[
+		{"door":"worker","status":"PASS","version":"2","use":"current-command","last_check_at":%q,"check_source":"doctor:read",
+		 "last_proof_at":%q,"proof_version":"2","proof_source":"receipt:unconfirmed"}
+	]`, passAt, proofAt))}
+	delayed := Inputs{DoorsObservedAt: at.Add(-time.Second), DoorsJSON: []byte(fmt.Sprintf(`[
+		{"door":"worker","status":"FAIL","version":"2","use":"retired-command","last_check_at":%q,"check_source":"doctor:read"}
+	]`, failAt))}
+	for i, report := range []Inputs{scheduled, delayed, scheduled} {
+		m, err := Refresh(home, report, at.Add(time.Second))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			continue
+		}
+		if d := m.Doors[0]; d.Status != StatusFail || d.LastCheckAt != failAt || d.Use != "current-command" || d.LastProofAt != "" {
+			t.Fatalf("latest failure or current command lost, or contradictory proof retained: %+v", d)
+		}
+	}
+	m, err := LoadDoorMap(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := m.Doors[0]; d.Status != StatusFail || d.LastCheckAt != failAt || d.LastProofAt != "" {
+		t.Fatalf("scheduled refresh resurrected stale pass: %+v", d)
 	}
 }

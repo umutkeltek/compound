@@ -242,6 +242,14 @@ one-line pointer to `compound doors serve` in their compiled instruction block.
   `COMPOUND_DOOR_DOCTOR_JSON`), MCP config files (server names only, never env/args/URLs), harness binaries
   resolved on PATH (version inferred from the install path or package metadata, never by running them), and
   the launch owner's lane projection (`COMPOUND_LANE_PROJECTION_DIR`).
+- Scheduled collectors publish the current inventory, with installed versions, recipes and scoped
+  job options. A completed check can carry a passing or failing status with its time and source.
+  For the same tool, version and check scope, the latest comparable check supplies the status and
+  diagnostic. The newest inventory supplies membership, installed versions, recipes and job options.
+- Successful proof requires the exact tested version, time and source. A delayed report can add a
+  newer valid proof to a surviving door, including when its refresh began before the scheduled
+  refresh. Each check and proof must fit its own report's observation time. A dated failure can
+  carry an earlier success as history. The compact view links to the full map when space runs out.
 - The MCP files come from the harness registry's wiring facts (`compound harness map`), read by the
   registry's one reader, plus each signed-in Claude seat's own list; the served block names the seats
   whose list differs from their family's. The block also carries one line that points at
