@@ -38,12 +38,13 @@ your yes is set by your assistant's own permission questions.
 
 Compound writes down each step your assistant takes: the time, the kind of step, the folder, the
 names of the files it opens or changes (in any folder), the words it searches for, the web
-addresses it opens, and the beginning of each command, up to the first quoted text. Compound does
-not copy what your letters and documents say, what a command prints, or the assistant's answers.
-But a file name, a search or a command can itself contain a name or a few words. It deletes these step records after 30 days, when it records a
-new step. Its own small log of chats can hold folder and file names, never document text, and stays
-until you delete Compound's folder. If Compound was first installed by an older version, it keeps
-each step's whole text until you say **"Run compound records light."**
+addresses it opens, and the beginning of each command, up to the first quoted text. With a new
+install, Compound does not copy what your letters and documents say, what a command prints, or the
+assistant's answers. But a file name, a search or a command can itself contain a name or a few
+words. It deletes these step records after 30 days, when it records a new step. Its own small
+log of chats can hold folder and file names, never document text, and stays until you delete
+Compound's folder. If Compound was first installed by an older version, it keeps each step's
+whole text until you say **"Run compound records light."**
 
 ## What installing changes
 

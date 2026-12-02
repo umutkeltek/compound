@@ -13,7 +13,8 @@ Compound up for your user account on this computer, not for one project. It:
 - connects each supported assistant it finds on this computer: Claude Code, Codex, OpenCode and
   oh-my-pi. It finds one by its settings folder (`~/.claude`, `~/.codex`, `~/.config/opencode`,
   `~/.omp`) or by its program on your search path. "Connects" means it adds Compound's hooks to
-  that assistant's settings, so the assistant calls Compound when a chat starts and ends;
+  that assistant's settings. They call Compound when a chat starts and, for every supported
+  assistant except OpenCode (it has no end event), when a chat ends;
 - writes **your rules file** from a template, if you do not have one yet;
 - turns on a few **starter lessons**, if this home has no lessons yet.
 
@@ -90,8 +91,9 @@ To read the file: `compound rules show`. To edit it yourself, open
 ## 4. "Where were we?"
 
 When you stop, tell your assistant what you decided and what is left, and ask it to save a
-handoff. It runs `compound handoff write` with your words. The next chat that starts in the same
-folder gets the newest handoff in its start text. To see it yourself, in that folder:
+handoff. It runs `compound handoff write` with your words. The next chat you start in the same
+folder gets the newest handoff in its start text when there is room for it; sessions that Compound
+runs unattended do not get it at the start. To see it yourself, in that folder:
 
 ```sh
 compound handoff show
