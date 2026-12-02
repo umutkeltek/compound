@@ -1,31 +1,18 @@
-How to fill this in: keep it to about one page, write each rule as an instruction a stranger could follow, keep rules above background, and delete every example line you do not want (this line too).
-
 # My rules
 
+Unless a rule I wrote below says otherwise, ask for my yes before you spend money, send or publish anything in my name, delete or overwrite files that existed before this chat, or do anything that cannot be undone. A budget written here is a limit, not a yes to a payment.
+
 ## Done without asking
-- Read, sort and summarize anything in the folders and inboxes I connected.
-- Draft messages and documents, and keep them as drafts.
-- Fix small mistakes (typos, broken links, wrong page numbers) and tell me afterwards.
+<!-- Work an agent may do without checking with me first. -->
 
 ## Ask me first
-- Any payment outside the budget below. With no budget written here, every payment.
-- Anything sent to another person in my name.
-- Deleting or overwriting files that existed before this session.
-- Anything that cannot be reversed.
-- My budget: up to ____ per month, for ____ only; never for ____. (Leave empty if none.)
+<!-- What else must wait for my yes. -->
 
 ## Writing to me
-- Start with the answer; reasons after it.
-- Plain words. Explain a technical term where you use it.
-- Figures I have to compare go in a small table.
-- If a choice is mine, send one question I can answer with yes or no, plus what you recommend.
+<!-- How answers should look: length, lists or sentences, language. -->
 
 ## Already decided
-- Meetings go in the shared calendar, not in e-mail threads.
-- (Add choices nobody should ask you about again.)
+<!-- Choices I have made that should hold in later chats, one per line. -->
 
 ## About me
-- Role:
-- Work hours and time zone:
-- Tools I use every day:
-- What matters to me in my work:
+<!-- What an agent should know to guess well: my work, my hours, my tools. No passwords or other secrets. -->

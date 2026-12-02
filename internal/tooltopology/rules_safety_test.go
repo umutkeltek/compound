@@ -12,9 +12,6 @@ import (
 	"time"
 )
 
-// A reader that looks while init writes the rules file sees no file or the
-// whole template, never a part of it: a crash in between would otherwise leave
-// an empty rules file that every later init keeps.
 func TestRulesFileIsNeverSeenHalfWritten(t *testing.T) {
 	for i := 0; i < 300; i++ {
 		homePath := filepath.Join(t.TempDir(), "home")
@@ -50,8 +47,6 @@ func TestRulesFileIsNeverSeenHalfWritten(t *testing.T) {
 	}
 }
 
-// A pipe at the rules path must never be opened: with no writer, opening it
-// blocks, and a session start would hang.
 func TestNothingOpensAPipeAtTheRulesPath(t *testing.T) {
 	homePath := rulesHome(t)
 	path := filepath.Join(homePath, filepath.FromSlash(OperatorModelPath))
@@ -62,7 +57,6 @@ func TestNothingOpensAPipeAtTheRulesPath(t *testing.T) {
 		t.Skipf("no named pipes here: %v", err)
 	}
 	t.Cleanup(func() {
-		// Release a reader that did block, so the test binary can exit.
 		if f, err := os.OpenFile(path, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
 			f.Close()
 		}
@@ -122,7 +116,6 @@ func writeRules(t *testing.T, homePath, text string) string {
 	return path
 }
 
-// Section edges follow Markdown, so a set never eats a neighbour.
 func TestRulesSetFollowsMarkdownHeadings(t *testing.T) {
 	for name, tc := range map[string]struct{ in, want string }{
 		"indented heading ends the section": {
@@ -154,8 +147,6 @@ func TestRulesSetFollowsMarkdownHeadings(t *testing.T) {
 	}
 }
 
-// A file whose sections are not certain is refused with a plain message and
-// left byte for byte as it was.
 func TestRulesSetRefusesAFileItCannotRead(t *testing.T) {
 	for name, tc := range map[string]struct{ in, stdin string }{
 		"underlined heading":      {"Ask me first\n------------\n- old\n", "- new"},
@@ -179,7 +170,6 @@ func TestRulesSetRefusesAFileItCannotRead(t *testing.T) {
 	}
 }
 
-// Two sets at once both land: neither silently loses the other's edit.
 func TestTwoRulesSetsAtOnceKeepBothEdits(t *testing.T) {
 	homePath := rulesHome(t)
 	path := writeRules(t, homePath, "## Done without asking\n- a0\n\n## Ask me first\n- b0\n")
@@ -214,7 +204,6 @@ type failingWriter struct{}
 
 func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
 
-// show prints the file byte for byte, and a failed write is a failure.
 func TestRulesShowPrintsTheFileByteForByte(t *testing.T) {
 	homePath := rulesHome(t)
 	text := "## Ask me first\n- no newline at the end"

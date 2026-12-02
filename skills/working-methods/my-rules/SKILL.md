@@ -22,8 +22,20 @@ Rules go before background: an agent reads from the top, and a long file may be 
 4. **Already decided.** Choices that are made, so nobody reopens them.
 5. **About me.** Role, hours, time zone, everyday tools. Background, not rules.
 
-Begin with the [template](template.md). One page is enough. A rule that an agent cannot
-apply on the spot does not belong in it.
+Begin with the [template](template.md). It holds one paragraph that protects the person
+until they write rules of their own (ask before spending, sending or publishing in their
+name, deleting or overwriting what was there, or anything that cannot be undone; a budget
+is a limit, not a yes to a payment), and under each heading one comment line that says
+what belongs there. It holds no example rules, so an untouched file grants nothing. One
+page is enough. A rule that an agent cannot apply on the spot does not belong in it.
+
+Lines of the kind each part holds (examples, not rules to copy):
+
+- Done without asking: "Read and summarize the files of the project I am working in."
+- Ask me first: "Ask before any purchase, even a small one."
+- Writing to me: "Lead with the answer, then the reason."
+- Already decided: "New versions go out on Thursdays."
+- About me: "Time zone: Central European Time."
 
 ## Five questions that fill it
 

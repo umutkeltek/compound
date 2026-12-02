@@ -23,23 +23,40 @@ var operatorModelTemplate []byte
 const (
 	RulesUsage = "usage: compound rules show|questions [--home PATH]\n" +
 		"       compound rules set --section <1-5|name> --stdin [--home PATH]\n" +
+		"       compound rules add --section <1-5|name> \"<one line>\" [--home PATH]\n" +
 		"  Your rules file (" + OperatorModelPath + " in the Compound home) is shown to every connected agent when a session starts.\n" +
-		"  show prints it; questions prints five questions that fill it, one per section;\n" +
-		"  set replaces the text of one section with standard input and keeps the rest of the file byte for byte."
+		"  show prints it; questions prints five questions that fill it, one per section, with examples;\n" +
+		"  set replaces the text of one section (its sub-headings too) with standard input; add puts one line at the end of a section.\n" +
+		"  Both keep every other byte of the file, refuse a read-only file, and start from the template when there is no file yet."
 	rulesSectionMaxBytes = 8 << 10
 )
 
 type RulesSection struct {
 	Name     string
 	Question string
+	Examples []string
 }
 
 var rulesSections = []RulesSection{
-	{"Done without asking", "What would you like done without anyone checking with you first?"},
-	{"Ask me first", "What must wait for your yes: paying, sending, deleting, signing? Is there a budget agents may spend from without asking, and for what?"},
-	{"Writing to me", "How should answers look: how long, lists or sentences, which language?"},
-	{"Already decided", "Which questions are settled, so nobody should raise them again?"},
-	{"About me", "What should an agent know about your work to guess well: your role, your hours, your tools?"},
+	{"Done without asking", "What would you like done without anyone checking with you first?", []string{
+		"- Read and summarize the files of the project I am working in.",
+		"- Run the tests and fix what they report.",
+		"- Write drafts, and leave them as drafts."}},
+	{"Ask me first", "What must wait for your yes: paying, sending, deleting, signing? Is there a budget agents may spend from without asking, and for what?", []string{
+		"- Ask before any purchase, even a small one.",
+		"- Ask before changing anything on the live website.",
+		"- Budget: at most 20 a month for software trials; still ask before each payment."}},
+	{"Writing to me", "How should answers look: how long, lists or sentences, which language?", []string{
+		"- Lead with the answer, then the reason.",
+		"- Keep replies under ten lines unless I ask for more.",
+		"- Reply in the language I write in."}},
+	{"Already decided", "Which questions are settled, so nobody should raise them again?", []string{
+		"- This project stays on PostgreSQL; do not propose another database.",
+		"- New versions go out on Thursdays."}},
+	{"About me", "What should an agent know about your work to guess well: your role, your hours, your tools?", []string{
+		"- I teach maths at a secondary school and write code in the evenings.",
+		"- Time zone: Central European Time.",
+		"- Editor: VS Code; code lives on GitHub."}},
 }
 
 func RulesSections() []RulesSection { return append([]RulesSection(nil), rulesSections...) }
@@ -50,11 +67,6 @@ func operatorModelFile(homePath string) string {
 	return filepath.Join(homePath, filepath.FromSlash(OperatorModelPath))
 }
 
-// WriteOperatorModelTemplate writes the template to the rules path only when
-// nothing is there. The text goes to a temporary file first and is published
-// with a hard link, which never replaces a file: a reader never sees a half
-// written rules file, and a crash leaves no empty one that a later run would
-// keep.
 func WriteOperatorModelTemplate(homePath string) (bool, error) {
 	if strings.TrimSpace(homePath) == "" {
 		return false, errors.New("no Compound home for the rules file")
@@ -81,9 +93,6 @@ func WriteOperatorModelTemplate(homePath string) (bool, error) {
 	return true, nil
 }
 
-// openRegularFile opens path for reading only when it is a regular file
-// (a link to one counts). A pipe, device or folder is never opened: opening a
-// pipe that has no writer would block a session start.
 func openRegularFile(path string) (*os.File, fs.FileInfo, error) {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -133,7 +142,7 @@ func RunRulesCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 	case "-h", "--help", "help":
 		fmt.Fprintln(stdout, RulesUsage)
 		return 0
-	case "show", "questions", "set":
+	case "show", "questions", "set", "add":
 	default:
 		fmt.Fprintln(stderr, RulesUsage)
 		return 2
@@ -143,7 +152,8 @@ func RunRulesCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 	homeFlag := flags.String("home", "", "")
 	section := flags.String("section", "", "")
 	fromStdin := flags.Bool("stdin", false, "")
-	if err := flags.Parse(args[1:]); err != nil {
+	flagArgs, positional := splitRulesArgs(args[1:])
+	if err := flags.Parse(flagArgs); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprintln(stdout, RulesUsage)
 			return 0
@@ -151,7 +161,10 @@ func RunRulesCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 		fmt.Fprintf(stderr, "error: %v\n%s\n", err, RulesUsage)
 		return 2
 	}
-	if flags.NArg() > 0 || (verb != "set" && (*section != "" || *fromStdin)) || (verb == "set" && (*section == "" || !*fromStdin)) {
+	positional = append(positional, flags.Args()...)
+	edits := verb == "set" || verb == "add"
+	wantArgs := map[bool]int{true: 1, false: 0}[verb == "add"]
+	if len(positional) != wantArgs || (!edits && *section != "") || (verb != "set" && *fromStdin) || (edits && *section == "") || (verb == "set" && !*fromStdin) {
 		fmt.Fprintln(stderr, RulesUsage)
 		return 2
 	}
@@ -173,7 +186,12 @@ func RunRulesCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 		fmt.Fprintf(stderr, "error: --section must be a number from 1 to %d or one of: %s\n", len(rulesSections), rulesSectionNames())
 		return 2
 	}
-	body, err := readRulesSectionBody(stdin)
+	var body string
+	if verb == "add" {
+		body, err = rulesLine(positional[0])
+	} else {
+		body, err = readRulesSectionBody(stdin)
+	}
 	if err != nil {
 		fmt.Fprintln(stderr, "error:", err)
 		return 2
@@ -187,15 +205,46 @@ func RunRulesCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 		return 1
 	}
 	name := rulesSections[index].Name
-	if err := setRulesSection(homePath, path, name, body); err != nil {
+	edit := ReplaceRulesSection
+	if verb == "add" {
+		edit = AddRulesLine
+	}
+	found, err := editRulesFile(homePath, path, func(current []byte) ([]byte, bool, error) {
+		return edit(current, name, body)
+	})
+	if err != nil {
 		fmt.Fprintln(stderr, "error:", err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "section %d (%s) saved in %s; the rest of the file is unchanged\n", index+1, name, path)
+	switch {
+	case !found:
+		fmt.Fprintf(stdout, "no section named %q was found in %s; added it at the end with the new text; the rest of the file is unchanged\n", name, path)
+	case verb == "add":
+		fmt.Fprintf(stdout, "line added at the end of section %d (%s) in %s; the rest of the file is unchanged\n", index+1, name, path)
+	default:
+		fmt.Fprintf(stdout, "section %d (%s) saved in %s; the rest of the file is unchanged\n", index+1, name, path)
+	}
 	return 0
 }
 
-// showRulesFile prints the rules file byte for byte.
+func rulesLine(arg string) (string, error) {
+	line := strings.TrimSpace(arg)
+	switch {
+	case line == "":
+		return "", errors.New("the line to add is empty")
+	case strings.ContainsAny(line, "\r\n"):
+		return "", errors.New("give one line; to change a whole section use `compound rules set --section N --stdin`")
+	case len(line) > 500:
+		return "", errors.New("the line is over 500 bytes; a rule is one short sentence")
+	case rulesHeadingLevel(line) > 0:
+		return "", fmt.Errorf("the line %q is a heading; give the rule itself", line)
+	}
+	if !strings.HasPrefix(line, "- ") && !strings.HasPrefix(line, "* ") {
+		line = "- " + line
+	}
+	return line, nil
+}
+
 func showRulesFile(path string, stdout, stderr io.Writer) int {
 	file, _, err := openRegularFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -214,24 +263,24 @@ func showRulesFile(path string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// setRulesSection replaces one section under a lock, so two `rules set` runs
-// at once take turns, and checks before the rename that nobody changed the
-// file since it was read (an editor, for example); then it refuses.
-func setRulesSection(homePath, path, name, body string) error {
+func editRulesFile(homePath, path string, edit func([]byte) ([]byte, bool, error)) (bool, error) {
 	unlock, err := lockRulesFile(homePath)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer unlock()
 	current, mode, err := readRulesFile(path)
 	if err != nil {
-		return err
+		return false, err
 	}
-	next, err := ReplaceRulesSection(current, name, body)
+	if mode&0o200 == 0 {
+		return false, fmt.Errorf("%s is read-only, so it was left as it is; the person made it so, and only they edit it", path)
+	}
+	next, found, err := edit(current)
 	if err != nil {
-		return err
+		return false, err
 	}
-	return writeRulesFile(path, next, mode, func() error {
+	return found, writeRulesFile(path, next, mode, func() error {
 		now, _, err := readRulesFile(path)
 		if err != nil {
 			return err
@@ -258,20 +307,43 @@ func lockRulesFile(homePath string) (func(), error) {
 		file.Close()
 		return nil, err
 	}
-	// The lock file stays: removing it would let two runs lock different files.
 	return func() {
 		_ = syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
 		_ = file.Close()
 	}, nil
 }
 
+func splitRulesArgs(args []string) (flagArgs, positional []string) {
+	takesValue := map[string]bool{"--home": true, "-home": true, "--section": true, "-section": true}
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "--":
+			return flagArgs, append(positional, args[i+1:]...)
+		case !strings.HasPrefix(arg, "-") || arg == "-" || strings.HasPrefix(arg, "- "):
+			positional = append(positional, arg)
+		default:
+			flagArgs = append(flagArgs, arg)
+			if takesValue[arg] && i+1 < len(args) {
+				i++
+				flagArgs = append(flagArgs, args[i])
+			}
+		}
+	}
+	return flagArgs, positional
+}
+
 func printRulesQuestions(w io.Writer) {
 	fmt.Fprintf(w, "Five questions that fill the rules file (%s in the Compound home). Ask them one at a time and wait for each answer.\n", OperatorModelPath)
-	fmt.Fprintln(w, "Turn each answer into one or two short rules a stranger could follow, show them to the person, and save a section only after their yes:")
-	fmt.Fprintln(w, "  compound rules set --section <number> --stdin   (the section's new lines on standard input)")
-	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Turn each answer into one or two short rules a stranger could follow, show them to the person, and save only after their yes:")
+	fmt.Fprintln(w, "  compound rules set --section <number> --stdin       (replaces the section with the lines on standard input)")
+	fmt.Fprintln(w, "  compound rules add --section <number> \"<one line>\"  (adds one line at the end of the section)")
+	fmt.Fprintln(w, "The examples show the form only; they are not the person's rules.")
 	for i, s := range rulesSections {
-		fmt.Fprintf(w, "%d. %s: %q\n", i+1, s.Name, s.Question)
+		fmt.Fprintf(w, "\n%d. %s: %q\n", i+1, s.Name, s.Question)
+		for _, example := range s.Examples {
+			fmt.Fprintf(w, "   for example: %s\n", example)
+		}
 	}
 }
 
@@ -329,67 +401,98 @@ func rulesHeadingLevel(line string) int {
 	return level
 }
 
-// ReplaceRulesSection replaces the text under the "## name" heading, or adds
-// the section at the end when the file has none. Headings follow Markdown: a
-// heading may be indented up to three spaces, and a line inside a fenced code
-// block or an HTML comment is not a heading. A file whose sections cannot be
-// told apart with certainty is refused, and so is a result whose headings are
-// not the file's headings (plus the new one when it was added).
-func ReplaceRulesSection(current []byte, name, body string) ([]byte, error) {
+func ReplaceRulesSection(current []byte, name, body string) ([]byte, bool, error) {
+	return editRulesSection(current, name, body, false)
+}
+
+func AddRulesLine(current []byte, name, line string) ([]byte, bool, error) {
+	return editRulesSection(current, name, line, true)
+}
+
+func editRulesSection(current []byte, name, body string, add bool) ([]byte, bool, error) {
 	text := string(current)
 	headings, err := scanRulesHeadings(text)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	var b strings.Builder
 	start, end, found, err := findRulesSection(text, headings, name)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	// The section's own sub-headings go with its old text; every other
-	// heading must stay.
+	eol := rulesLineEnding(text)
+	body = strings.ReplaceAll(body, "\n", eol)
+	var b strings.Builder
 	var kept []rulesHeading
-	for _, h := range headings {
-		if !found || h.start < start || h.start >= end {
-			kept = append(kept, h)
+	switch {
+	case !found:
+		kept = headings
+		b.WriteString(text)
+		if text != "" && !strings.HasSuffix(text, "\n") {
+			b.WriteString(eol)
 		}
+		if text != "" {
+			b.WriteString(eol)
+		}
+		b.WriteString("## " + name + eol + body + eol)
+	case add:
+		kept = headings
+		at := start
+		if last := strings.TrimRight(text[start:end], " \t\r\n"); last != "" {
+			at = start + len(last)
+			if nl := strings.IndexByte(text[at:end], '\n'); nl >= 0 {
+				at += nl + 1
+			} else {
+				at = end
+			}
+		}
+		b.WriteString(text[:at])
+		if at > 0 && text[at-1] != '\n' {
+			b.WriteString(eol)
+		}
+		b.WriteString(body + eol)
+		b.WriteString(text[at:])
+	default:
+		for _, h := range headings {
+			if h.start < start || h.start >= end {
+				kept = append(kept, h)
+			}
+		}
+		b.WriteString(text[:start])
+		if start > 0 && text[start-1] != '\n' {
+			b.WriteString(eol)
+		}
+		b.WriteString(body + eol)
+		if end < len(text) {
+			b.WriteString(eol)
+		}
+		b.WriteString(text[end:])
 	}
 	want := headingTitles(kept)
 	if !found {
-		b.WriteString(text)
-		if text != "" && !strings.HasSuffix(text, "\n") {
-			b.WriteString("\n")
-		}
-		if text != "" {
-			b.WriteString("\n")
-		}
-		b.WriteString("## " + name + "\n" + body + "\n")
 		want = append(want, "2 "+name)
-	} else {
-		b.WriteString(text[:start])
-		if start > 0 && text[start-1] != '\n' {
-			b.WriteString("\n")
-		}
-		b.WriteString(body)
-		b.WriteString("\n")
-		if end < len(text) {
-			b.WriteString("\n")
-		}
-		b.WriteString(text[end:])
 	}
 	out := b.String()
 	after, err := scanRulesHeadings(out)
 	if err != nil || strings.Join(headingTitles(after), "\n") != strings.Join(want, "\n") {
-		return nil, errors.New("the new text would change the file's headings (an open code block, or an underlined heading, in the text?); nothing was saved")
+		return nil, false, errors.New("the new text would change the file's headings (an open code block, or an underlined heading, in the text?); nothing was saved")
 	}
-	return []byte(out), nil
+	if add && (len(out) != len(text)+len(body)+len(eol) && len(out) != len(text)+len(body)+2*len(eol)) {
+		return nil, false, errors.New("adding the line would change other text; nothing was saved")
+	}
+	return []byte(out), found, nil
 }
 
-// rulesHeading is one Markdown heading line of the rules file.
+func rulesLineEnding(text string) string {
+	if crlf := strings.Count(text, "\r\n"); crlf > 0 && crlf == strings.Count(text, "\n") {
+		return "\r\n"
+	}
+	return "\n"
+}
+
 type rulesHeading struct {
 	level      int
 	title      string
-	start, end int // the line, its newline included
+	start, end int
 }
 
 func headingTitles(headings []rulesHeading) []string {
@@ -400,15 +503,10 @@ func headingTitles(headings []rulesHeading) []string {
 	return out
 }
 
-// errRulesUnclear is the refusal for a file whose sections are not certain.
 func errRulesUnclear(why string) error {
 	return fmt.Errorf("the rules file's sections cannot be told apart with certainty (%s); edit it by hand, or ask the person to", why)
 }
 
-// scanRulesHeadings lists the Markdown headings (# to ######, indented at
-// most three spaces) outside fenced code blocks and HTML comments. It refuses
-// what it cannot read with certainty: an underlined heading, or a code block
-// or comment that is never closed.
 func scanRulesHeadings(text string) ([]rulesHeading, error) {
 	var headings []rulesHeading
 	fence, fenceLen := byte(0), 0
@@ -490,7 +588,6 @@ func isSetextUnderline(s string) bool {
 	return fenceRun(s, s[0]) == len(s)
 }
 
-// atxHeadingTitle is the text of a heading without its optional closing #s.
 func atxHeadingTitle(s string) string {
 	s = strings.TrimSpace(s)
 	trimmed := strings.TrimRight(s, "#")
@@ -503,7 +600,7 @@ func atxHeadingTitle(s string) string {
 func findRulesSection(text string, headings []rulesHeading, name string) (int, int, bool, error) {
 	found := -1
 	for i, h := range headings {
-		if h.level == 2 && strings.EqualFold(h.title, name) {
+		if h.level == 2 && strings.EqualFold(strings.TrimSpace(strings.TrimRight(h.title, ":")), name) {
 			if found >= 0 {
 				return 0, 0, false, errRulesUnclear(fmt.Sprintf("two sections are named %q", name))
 			}
@@ -546,8 +643,6 @@ func readRulesFile(path string) ([]byte, fs.FileMode, error) {
 	return data, info.Mode().Perm(), nil
 }
 
-// writeRulesTemp writes data to a new temporary file in dir and returns its
-// name; the caller publishes or removes it.
 func writeRulesTemp(dir string, data []byte, mode fs.FileMode) (string, error) {
 	tmp, err := os.CreateTemp(dir, ".operator-model-*.md")
 	if err != nil {
@@ -571,8 +666,6 @@ func writeRulesTemp(dir string, data []byte, mode fs.FileMode) (string, error) {
 	return name, nil
 }
 
-// writeRulesFile replaces the rules file with data; check runs last, just
-// before the rename, and stops it.
 func writeRulesFile(path string, data []byte, mode fs.FileMode, check func() error) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
