@@ -298,10 +298,25 @@ func RenderGrowthText(w io.Writer, model Growth) {
 		proceeds := "n/a"
 		if k := app.Kpis["proceeds_usd"]; k.HasData && k.Value != nil {
 			proceeds = fmt.Sprintf("$%.2f", *k.Value)
+			if k.WindowStart != "" && k.WindowEnd != "" {
+				proceeds += fmt.Sprintf(" (%s to %s)", k.WindowStart, k.WindowEnd)
+			}
 		}
 		c := app.Coverage
 		fmt.Fprintf(w, "%s [%s]: measured %d, partial %d, stale %d, blind %d, n/a %d, not on file %d, set aside %d; %dd proceeds %s; focus %s\n",
 			app.Name, app.ProductID, c.Measured, c.Partial, c.Stale, c.Blind, c.NotApplicable, c.Unknown, c.Deferred, model.WindowDays, proceeds, focus[app.ProductID])
+		for _, s := range app.Freshness.Sources {
+			if s.ExpectedLatest == "" {
+				continue
+			}
+			if s.PipelineLagDays > growthPipelineLagGraceDays {
+				fmt.Fprintf(w, "  LATE %s: numbers stop at %s; the source normally has %s by now, so this copy is %d days behind. Days after %s are unknown, not zero: no reading of a change from them.\n",
+					s.Source, s.LatestDate, s.ExpectedLatest, s.PipelineLagDays, s.LatestDate)
+				continue
+			}
+			fmt.Fprintf(w, "  data: %s through %s (the source itself runs %d days behind; this copy is %d days behind it)\n",
+				s.Source, s.LatestDate, s.SourceLagDays, s.PipelineLagDays)
+		}
 		measured, judged := map[string]int{}, map[string]int{}
 		for _, a := range app.Audit {
 			switch a.Status {

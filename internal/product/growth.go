@@ -106,10 +106,35 @@ type GrowthEssence struct {
 }
 
 type GrowthSourceFreshness struct {
-	Source     string `json:"source"`
-	LatestDate string `json:"latest_date"`
-	DaysSince  int    `json:"days_since"`
-	Stale      bool   `json:"stale"`
+	Source          string `json:"source"`
+	LatestDate      string `json:"latest_date"`
+	DaysSince       int    `json:"days_since"`
+	Stale           bool   `json:"stale"`
+	ExpectedLatest  string `json:"expected_latest,omitempty"`
+	SourceLagDays   int    `json:"source_lag_days,omitempty"`
+	PipelineLagDays int    `json:"pipeline_lag_days,omitempty"`
+}
+
+var growthSourcePublishLagDays = map[string]int{"app_store_connect": 2}
+
+const growthPipelineLagGraceDays = 1
+
+func (c growthCtx) sourceFreshness(source, latest string) GrowthSourceFreshness {
+	since := c.age(latest)
+	sf := GrowthSourceFreshness{Source: source, LatestDate: latest, DaysSince: since, Stale: since > c.opts.StaleDays}
+	lag, scheduled := growthSourcePublishLagDays[source]
+	if !scheduled {
+		return sf
+	}
+	sf.SourceLagDays = lag
+	sf.ExpectedLatest = c.day(lag)
+	if behind := since - lag; behind > 0 {
+		sf.PipelineLagDays = behind
+	}
+	if sf.PipelineLagDays > growthPipelineLagGraceDays {
+		sf.Stale = true
+	}
+	return sf
 }
 
 type GrowthFreshness struct {
@@ -1367,8 +1392,7 @@ func (c growthCtx) buildApp(g *growthGroup) (GrowthApp, growthFacts) {
 		if latest == "" {
 			continue
 		}
-		since := c.age(latest)
-		sf := GrowthSourceFreshness{Source: s.name, LatestDate: latest, DaysSince: since, Stale: since > c.opts.StaleDays}
+		sf := c.sourceFreshness(s.name, latest)
 		app.Freshness.Sources = append(app.Freshness.Sources, sf)
 		if latest > app.Freshness.LatestDate {
 			app.Freshness.LatestDate = latest
@@ -1381,7 +1405,7 @@ func (c growthCtx) buildApp(g *growthGroup) (GrowthApp, growthFacts) {
 		}
 	}
 	if facts.salesLatest != "" {
-		facts.salesStale = c.age(facts.salesLatest) > c.opts.StaleDays
+		facts.salesStale = c.sourceFreshness("app_store_connect", facts.salesLatest).Stale
 	}
 
 	money := c.moneyModel(g, profile)
