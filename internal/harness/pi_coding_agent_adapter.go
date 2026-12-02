@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -143,7 +142,28 @@ func (a *PiCodingAgentAdapter) Run(ctx context.Context, in RunInput) (RunOutput,
 	// The shared runner gains a pre-start stamp seam
 	// (RunInput.ExecutionSelectionSnapshot, work_r7a) in a sibling slice; until
 	// it lands the OMP attempt carries no snapshot rather than a late one.
-	return runWithSubprocess(ctx, a.store, a.Name(), in, a.buildCmd, a.heartbeatInterval)
+	var agentHome string
+	build := func(ctx context.Context, in RunInput) *exec.Cmd {
+		return a.buildCmd(ctx, agentHome, in)
+	}
+	return runWithSubprocessOptions(ctx, a.store, a.Name(), in, build, a.heartbeatInterval, subprocessRunOptions{
+		PrepareEvidence: func() error {
+			var err error
+			agentHome, err = os.MkdirTemp("", a.spec.homeTempPrefix)
+			if err != nil {
+				return errors.New("private agent home unavailable")
+			}
+			return nil
+		},
+		CleanupEvidence: func() error {
+			if agentHome != "" {
+				if err := os.RemoveAll(agentHome); err != nil {
+					return errors.New("private agent home cleanup failed")
+				}
+			}
+			return nil
+		},
+	})
 }
 
 func (a *PiCodingAgentAdapter) precheckLaunch(in RunInput) error {
@@ -197,7 +217,7 @@ func (a *PiCodingAgentAdapter) precheckLaunch(in RunInput) error {
 // RunInput.PermissionMode to "oneshot" (the value the work rail stamps for a
 // `--dry-run` proof). Anything else keeps rpc on. This keeps the argv explicit
 // at the call site without adding a RunInput field.
-func (a *PiCodingAgentAdapter) buildCmd(ctx context.Context, in RunInput) *exec.Cmd {
+func (a *PiCodingAgentAdapter) buildCmd(ctx context.Context, agentHome string, in RunInput) *exec.Cmd {
 	// Timeout is owned by runWithSubprocess; see OSEntrypointsAdapter.buildCmd.
 	prompt := in.Prompt
 	if prompt == "" && len(in.Args) > 0 {
@@ -291,11 +311,6 @@ func (a *PiCodingAgentAdapter) buildCmd(ctx context.Context, in RunInput) *exec.
 	// default provider. Any Switchback capture tap is system-wide and lives
 	// OUTSIDE this isolation (read-only consumer); we fence per-run local state
 	// only.
-	agentHome, err := os.MkdirTemp("", a.spec.homeTempPrefix)
-	if err != nil {
-		agentHome = filepath.Join(os.TempDir(), a.spec.homeTempPrefix+"fallback-"+in.WorkID)
-		_ = os.MkdirAll(agentHome, 0o700)
-	}
 	cmd.Env = append(os.Environ(), a.spec.homeEnv+"="+agentHome)
 	cmd.Env = append(cmd.Env, a.spec.extraEnv...)
 	cmd.Env = append(cmd.Env, in.Env...)

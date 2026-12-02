@@ -175,8 +175,14 @@ func UninstallHooks(
 	for _, h := range harnesses {
 		want[strings.TrimSpace(h)] = true
 	}
-	if strings.TrimSpace(configDir) != "" && (len(want) != 1 || want["codex"]) {
-		return report, fmt.Errorf("config dir is supported only for a single Claude profile harness")
+	configDir = strings.TrimSpace(configDir)
+	if configDir != "" {
+		if len(harnesses) != 1 {
+			return report, fmt.Errorf("config dir requires one isolated-profile harness")
+		}
+		if _, err := ResolveInstallRequest("", harnesses[0], "", configDir); err != nil {
+			return report, err
+		}
 	}
 	var prepared []preparedHookConfig
 	changed := HookInstallReport{Check: check, Scope: scope}
@@ -241,17 +247,12 @@ func UninstallHooks(
 			return report, err
 		}
 	}
-	// Whole-file harnesses: the file is Compound's or it stays. A config dir names a Claude
-	// profile, so it never selects one of these.
-	if strings.TrimSpace(configDir) != "" {
-		return report, nil
-	}
 	for _, name := range []string{"opencode", "oh-my-pi"} {
 		if len(want) > 0 && !want[name] {
 			continue
 		}
 		file, rel, _ := ownedFileHarness(name)
-		entry, err := file.uninstall(filepath.Join(baseDir, rel), check)
+		entry, err := file.uninstall(filepath.Join(baseDir, configDir, rel), check)
 		if err != nil {
 			return report, fmt.Errorf("%s: %w", name, err)
 		}

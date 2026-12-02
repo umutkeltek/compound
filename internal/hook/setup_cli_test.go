@@ -326,3 +326,36 @@ func TestReceiptLastShowsTheNewestReceipt(t *testing.T) {
 		t.Fatalf("unknown flag must be refused (exit %d): %s", code, out)
 	}
 }
+
+func TestUninstallIsolatedOhMyPiProfile(t *testing.T) {
+	m := newSetupMachine(t)
+	if code, out, errOut := m.run(t, initCmd); code != 0 {
+		t.Fatalf("init: %s%s", out, errOut)
+	}
+	args := []string{"--harness", "oh-my-pi", "--base", m.userHome, "--binary", m.binary}
+	var stdout, stderr bytes.Buffer
+	profile := append(append([]string(nil), args...), "--config-dir", "test-profile")
+	for _, install := range [][]string{args, profile} {
+		if code := RunInstallCommand(install, &stdout, &stderr); code != 0 {
+			t.Fatalf("install: %s", stderr.String())
+		}
+	}
+	target := filepath.Join(m.userHome, "test-profile", hookplan.OmpShimRelPath)
+	for _, check := range []bool{true, false} {
+		stdout.Reset()
+		cmd := profile
+		if check {
+			cmd = append(cmd, "--check")
+		}
+		if code := RunUninstallCommand(cmd, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), target) {
+			t.Fatalf("uninstall check=%t: exit %d, %s%s", check, code, stdout.String(), stderr.String())
+		}
+		_, err := os.Stat(target)
+		if (check && err != nil) || (!check && !os.IsNotExist(err)) {
+			t.Fatalf("profile file after uninstall check=%t: %v", check, err)
+		}
+		if _, err := os.Stat(filepath.Join(m.userHome, hookplan.OmpShimRelPath)); err != nil {
+			t.Fatal("default profile changed", err)
+		}
+	}
+}

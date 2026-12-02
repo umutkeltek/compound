@@ -267,6 +267,7 @@ func ListDetachedLaunches(home string) ([]DetachedLaunch, error) {
 		return nil, err
 	}
 	var out []DetachedLaunch
+	var readErrors []error
 	for _, entry := range entries {
 		name := entry.Name()
 		if entry.IsDir() || !strings.HasSuffix(name, ".json") {
@@ -274,12 +275,13 @@ func ListDetachedLaunches(home string) ([]DetachedLaunch, error) {
 		}
 		launch, err := ReadDetachedLaunch(home, strings.TrimSuffix(name, ".json"))
 		if err != nil {
+			readErrors = append(readErrors, err)
 			continue
 		}
 		out = append(out, launch)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].WorkID < out[j].WorkID })
-	return out, nil
+	return out, errors.Join(readErrors...)
 }
 
 // detachedProcessAlive answers whether pid still exists. EPERM means it
@@ -676,18 +678,26 @@ func reservationInGrace(launch DetachedLaunch, now time.Time) bool {
 // start. The child may still be alive. Recovery reports recovery_required and
 // retains ownership across restarts rather than closing or redispatching it.
 func (s *Store) ReconcileDetachedLaunches(now time.Time) []DetachedReconcile {
-	launches, err := ListDetachedLaunches(s.home)
-	if err != nil || len(launches) == 0 {
-		return nil
+	verdicts, err := s.reconcileAllDetachedLaunches(now)
+	if err != nil {
+		verdicts = append(verdicts, DetachedReconcile{Outcome: DetachedOutcomeRecoveryRequired, Detail: err.Error()})
 	}
-	return s.reconcileDetachedLaunches(launches, now)
+	return verdicts
+}
+
+func (s *Store) reconcileAllDetachedLaunches(now time.Time) ([]DetachedReconcile, error) {
+	launches, err := ListDetachedLaunches(s.home)
+	return s.reconcileDetachedLaunches(launches, now), err
 }
 
 // ReconcileDetachedLaunch never scans or changes unrelated work.
 func (s *Store) ReconcileDetachedLaunch(workID string, now time.Time) []DetachedReconcile {
 	launch, err := ReadDetachedLaunch(s.home, workID)
-	if err != nil {
+	if os.IsNotExist(err) {
 		return nil
+	}
+	if err != nil {
+		return []DetachedReconcile{{WorkID: workID, Outcome: DetachedOutcomeRecoveryRequired, Detail: err.Error()}}
 	}
 	return s.reconcileDetachedLaunches([]DetachedLaunch{launch}, now)
 }

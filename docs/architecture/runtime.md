@@ -1528,18 +1528,19 @@ not consuming a running instance.)
 ## The first runtime slice (boring on purpose)
 ```text
 compound home init --local
-compound contract compile --harness claude-code --cwd .
-compound orient --task "audit generated-state layout"
-compound work create --intent "audit generated-state layout"
-compound policy evaluate fixtures/action-intent/local-doc-write.json
+compound contract compile --harness codex --cwd .
+compound orient --harness codex --cwd . --task "audit generated-state layout"
+compound work create --owner codex --predicate "home doctor confirms the generated-state layout"
+compound policy evaluate fixtures/envelopes/action-intent.valid.json
 compound policy import-placement-rules fixtures/policy/placement-rules.json
 compound policy placement-authority
 compound policy import-operator-state fixtures/policy/operator-state-l1.json
 compound policy operator-authority
-compound receipt create  fixtures/receipt/state-delta.json
-compound transition create fixtures/transition/basic.json
-compound transition show <id>
+compound envelope validate fixtures/envelopes/receipt.distill.json fixtures/envelopes/transition.valid.json
 ```
+
+Closing work with `compound work close` records its receipt and transition.
+Use `compound work show <work_id>` to find their IDs and `compound transition show <id>` to read the transition.
 
 `compound mcp-transport` exposes a newline-delimited JSON-RPC 2.0 MCP server on stdio with two bounded request
 modes. Lifecycle clients negotiate an exact supported revision with typed `initialize` parameters, then send

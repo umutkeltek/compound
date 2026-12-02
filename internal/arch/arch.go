@@ -1415,6 +1415,10 @@ func scanPrivateSourceBody(rel string, content []byte) []Finding {
 // a filesystem walk. Bounded by a timeout so the doctor can never hang on a
 // wedged git.
 func gitTrackedFiles(repoRoot string) ([]string, error) {
+	return gitSourceFiles(repoRoot)
+}
+
+func gitSourceFiles(repoRoot string, options ...string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	// core.fsmonitor is disabled because the fsmonitor hook is an EXTERNAL PROGRAM
@@ -1423,7 +1427,8 @@ func gitTrackedFiles(repoRoot string) ([]string, error) {
 	// names. `-c core.fsmonitor=false` is a command-line override, so it outranks
 	// every config file and leaves the tracked inventory byte-identical; it changes
 	// no index, worktree or submodule fact.
-	cmd := exec.CommandContext(ctx, "git", "-C", repoRoot, "-c", "core.fsmonitor=false", "ls-files", "-z")
+	args := append([]string{"-C", repoRoot, "-c", "core.fsmonitor=false", "ls-files", "-z"}, options...)
+	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Env = gitSourceEnumerationEnv()
 	out, err := cmd.Output()
 	if err != nil {

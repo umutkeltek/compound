@@ -98,7 +98,7 @@ func TestOhMyPiAdapterBuildCmdRPC(t *testing.T) {
 	t.Setenv("COMPOUND_OMP_HOOK_PATH", "/tmp/compound.ts")
 	a := NewOhMyPiAdapter(runattempt.Open(t.TempDir()))
 	ws := t.TempDir()
-	cmd := a.buildCmd(context.Background(), RunInput{
+	cmd := a.buildCmd(context.Background(), t.TempDir(), RunInput{
 		WorkID:    "work_ohmypi_rpc",
 		Workspace: ws,
 		Prompt:    "echo hello",
@@ -160,7 +160,7 @@ func TestOhMyPiAdapterBuildCmdOneshot(t *testing.T) {
 	// OhMyPiApprovalArgs (a dry-run never carries interactive yolo).
 	t.Setenv("COMPOUND_OMP_HOOK_PATH", "/tmp/compound.ts")
 	a := NewOhMyPiAdapter(runattempt.Open(t.TempDir()))
-	cmd := a.buildCmd(context.Background(), RunInput{
+	cmd := a.buildCmd(context.Background(), t.TempDir(), RunInput{
 		WorkID:         "work_ohmypi_oneshot",
 		Workspace:      t.TempDir(),
 		PermissionMode: "oneshot",
@@ -190,7 +190,7 @@ func TestOhMyPiAdapterPassesCallerFlagsThrough(t *testing.T) {
 	t.Setenv("COMPOUND_OMP_HOOK_PATH", "/tmp/compound.ts")
 	a := NewOhMyPiAdapter(runattempt.Open(t.TempDir()))
 	ws := t.TempDir()
-	cmd := a.buildCmd(context.Background(), RunInput{
+	cmd := a.buildCmd(context.Background(), t.TempDir(), RunInput{
 		WorkID:    "work_ohmypi_flags",
 		Workspace: ws,
 		Args:      []string{"", "--approval-mode", "write", "--max-time", "30m"},
@@ -209,7 +209,7 @@ func TestOhMyPiAdapterPassesCallerFlagsThrough(t *testing.T) {
 func TestOhMyPiAdapterWorkspaceNeverCompoundHome(t *testing.T) {
 	fakeOhMyPiBinary(t)
 	a := NewOhMyPiAdapter(runattempt.Open(t.TempDir()))
-	cmd := a.buildCmd(context.Background(), RunInput{
+	cmd := a.buildCmd(context.Background(), t.TempDir(), RunInput{
 		WorkID:    "work_ohmypi_noworkspace",
 		Workspace: "",
 		Prompt:    "echo hello",

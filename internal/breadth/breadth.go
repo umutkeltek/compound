@@ -595,6 +595,7 @@ func RunProtocol(in io.Reader, out io.Writer, cfg ProtocolConfig) error {
 	}
 	dec := json.NewDecoder(in)
 	enc := json.NewEncoder(out)
+	warned := false
 	for {
 		var req mem.Request
 		if err := dec.Decode(&req); err != nil {
@@ -633,12 +634,9 @@ func RunProtocol(in io.Reader, out io.Writer, cfg ProtocolConfig) error {
 					resp.Error = breadthWireError(err)
 				} else {
 					resp.OK, resp.Hits, resp.DegradedLanes, resp.CorpusGen = true, result.Hits, result.DegradedLanes, engine.CorpusGen()
-					if result.Warning != "" {
-						warn := cfg.Stderr
-						if warn == nil {
-							warn = io.Discard
-						}
-						fmt.Fprintln(warn, "compound-breadth-engine:", result.Warning)
+					if result.Warning != "" && !warned && cfg.Stderr != nil {
+						fmt.Fprintln(cfg.Stderr, "compound-breadth-engine:", result.Warning)
+						warned = true
 					}
 				}
 			}

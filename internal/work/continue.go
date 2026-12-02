@@ -488,7 +488,10 @@ func (s *Store) Continue(now time.Time, opts ContinueOptions) (ContinueResult, e
 	// N has to be reported on tick N+1 even when the bench is empty. The
 	// verdict and the Human line carry it (see recordContinue).
 	if opts.MaxExecuteSteps > 0 {
-		result.DetachedReconciled = s.ReconcileDetachedLaunches(now)
+		result.DetachedReconciled, err = s.reconcileAllDetachedLaunches(now)
+		if err != nil {
+			return result, fmt.Errorf("read detached launch records: %w", err)
+		}
 	}
 
 	// R3A execute-stage seam: runs BEFORE the existing claim branch when

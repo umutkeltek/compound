@@ -125,6 +125,9 @@ func (c *Collector) Run(ctx context.Context, lookback time.Duration) CollectRepo
 	if ctx.Err() != nil {
 		return CollectReport{}
 	}
+	if err := c.Registry.ContentFreeInvariant(); err != nil {
+		return CollectReport{Failed: true, SourcesFailed: 1, Reason: err.Error()}
+	}
 	now := c.nowFn()
 	start := now.Add(-lookback)
 

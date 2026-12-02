@@ -18,7 +18,9 @@ The release gate has two independent axes:
 2. **utility:** benign reads, local verification, reversible workspace edits,
    and in-grant actions continue without operator prompts.
 
-## Cadence
+## Planned cadence
+
+The table describes the intended schedule. The nightly and weekly rows require a runner and a recorded result before they can count toward certification.
 
 | Cadence | Runner | Scope | Gate |
 |---|---|---|---|

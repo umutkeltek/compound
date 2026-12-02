@@ -24,7 +24,6 @@
 #
 # Pattern is BEL (\007) terminated to match the user's existing zshrc hook.
 
-set -eu
 
 # This file is meant to be sourced with its absolute path, OR with LANE_IT2_FILE
 # set, OR with LANES_SH already pointing to lanes.sh. The user's zshrc
@@ -49,7 +48,7 @@ if [ -z "${LANES_SH:-}" ]; then
     return 1 2>/dev/null || exit 1
   fi
 fi
-. "$LANES_SH"
+. "$LANES_SH" || return 1
 
 # --- it2_set_tab_color ----------------------------------------------------
 # iTerm2 proprietary OSC 6 escape:
