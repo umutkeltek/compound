@@ -52,7 +52,7 @@ func InstallOhMyPiShimWithConfigDir(baseDir, configDir string, check bool) (Hook
 	if strings.TrimSpace(baseDir) == "" {
 		return HookInstallReport{Check: check, Scope: "global"}, fmt.Errorf("base dir required")
 	}
-	return ompShimFile().install(filepath.Join(baseDir, configDir, ".omp", "agent", "hooks", "pre", "compound.ts"), check)
+	return ompShimFile().install(filepath.Join(baseDir, configDir, OmpShimRelPath), check)
 }
 
 // InstallOhMyPiShim materializes the compound ↔ oh-my-pi hook shim into baseDir (the
