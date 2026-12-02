@@ -333,6 +333,11 @@ func TestKnowledgeMeaningCannotAdmitAnUnrelatedProductOnSharedWords(t *testing.T
 	if hit, ok := hitByID(recallKnowledge(home, q, sem), unrelated.ID); ok {
 		t.Fatalf("meaning exposed an unrelated product without a matching tag: %+v", hit)
 	}
+	otherProduct := q
+	otherProduct.Task = "fix pricing tests in the land lease package"
+	if hit, ok := hitByID(recallKnowledge(home, otherProduct, sem), unrelated.ID); ok {
+		t.Fatalf("a path in another product mentioned generic test terms: %+v", hit)
+	}
 	q.Facets = append(q.Facets, "product=example-card")
 	if hit, ok := hitByID(recallKnowledge(home, q, sem), unrelated.ID); !ok ||
 		!strings.Contains(strings.Join(hit.Why, ", "), "product, words, meaning") {

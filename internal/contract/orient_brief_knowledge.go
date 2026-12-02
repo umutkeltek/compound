@@ -312,9 +312,11 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 	}
 	files := knowledgeTaskFiles(q.Task)
 	taskProducts := []string{}
+	productNamed := false
 	for _, f := range task {
 		if f.dim == "product" {
 			taskProducts = append(taskProducts, f.value)
+			productNamed = productNamed || f.explicit || knowledgeTaskNames(q.Task, f.value)
 		}
 	}
 	type scored struct {
@@ -396,7 +398,8 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 		productPass := !s.byTag && product && sharesWord && meaningPass
 		corroboration := ""
 		if !s.byTag && !productPass && word.ranked && meaningPass {
-			corroboration = knowledgeCorroboration(e, files, queryWords)
+			allowTerms := !productNamed || product || len(e.Knowledge.Facets["product"]) == 0
+			corroboration = knowledgeCorroboration(e, files, queryWords, allowTerms)
 		}
 		s.admitted = s.byTag || productPass || corroboration != ""
 		s.hit.Why = sortedDims(s.dims)
@@ -947,11 +950,14 @@ func knowledgeSourceFileMatches(source string, files map[string]bool) bool {
 	return false
 }
 
-func knowledgeCorroboration(e finding.KnowledgeEntry, files, query map[string]bool) string {
+func knowledgeCorroboration(e finding.KnowledgeEntry, files, query map[string]bool, allowTerms bool) string {
 	if len(files) > 0 {
 		if knowledgeSourceFileMatches(e.Knowledge.Source, files) {
 			return knowledgeWhySource
 		}
+		return ""
+	}
+	if !allowTerms {
 		return ""
 	}
 	shared := func(text string) int {
