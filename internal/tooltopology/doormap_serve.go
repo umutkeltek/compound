@@ -177,10 +177,14 @@ func doorLabel(d Door) string {
 	if t, err := time.Parse(time.RFC3339, d.LastProofAt); err == nil {
 		proof = t.UTC().Format(time.DateOnly)
 		if d.ProofVersion != d.Version {
-			proof += " on " + d.ProofVersion
+			shown := truncBytes(d.ProofVersion, 48)
+			if shown == truncBytes(d.Version, 48) {
+				shown = "a different build"
+			}
+			proof += " on " + shown
 		}
 	}
-	return fmt.Sprintf("%s [%s, proof %s]", d.Name, firstNonEmpty(d.Version, "version unknown"), proof)
+	return fmt.Sprintf("%s [%s, proof %s]", d.Name, firstNonEmpty(truncBytes(d.Version, 48), "version unknown"), proof)
 }
 
 func renderDoorJobs(doors []Door, budget int) []string {

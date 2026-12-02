@@ -3,6 +3,7 @@ package tooltopology
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -119,14 +120,20 @@ func refreshFromEnvironment(homePath string, f doorsFlags, now time.Time) (DoorM
 		HomeDir:    userHome,
 	}
 	if f.doctorJSON != "" {
-		data, err := os.ReadFile(f.doctorJSON)
+		report, err := os.Open(f.doctorJSON)
 		if err != nil {
 			return DoorMap{}, fmt.Errorf("read door report: %w", err)
 		}
-		in.DoorsJSON = data
-		if fi, err := os.Stat(f.doctorJSON); err == nil {
-			in.DoorsObservedAt = fi.ModTime()
+		defer report.Close()
+		info, err := report.Stat()
+		if err != nil {
+			return DoorMap{}, fmt.Errorf("stat door report: %w", err)
 		}
+		in.DoorsJSON, err = io.ReadAll(report)
+		if err != nil {
+			return DoorMap{}, fmt.Errorf("read door report: %w", err)
+		}
+		in.DoorsObservedAt = info.ModTime()
 	}
 	if f.lanesDir != "" {
 		lanes, _, err := lanematrix.LoadLanes(f.lanesDir)

@@ -676,3 +676,39 @@ func TestDoorMapBudgetKeepsJobHeadingsAndFailingNotice(t *testing.T) {
 		t.Fatalf("short door map incorrectly sized: %d bytes, complete=%t", len(short), complete)
 	}
 }
+
+func TestRefreshOrdersEvidenceWithinTheSameSecond(t *testing.T) {
+	home := t.TempDir()
+	stamp := doorNow.Truncate(time.Second).Add(800 * time.Millisecond)
+	report := func(version string, proof time.Time) []byte {
+		return []byte(fmt.Sprintf(`[{"door":"fixture","status":"PASS","version":%q,"last_proof_at":%q,"proof_version":%q,"proof_source":"receipt:fixture"}]`, version, proof.Format(time.RFC3339Nano), version))
+	}
+	m, err := Refresh(home, Inputs{DoorsJSON: report("new", stamp.Add(time.Millisecond)), DoorsObservedAt: stamp}, stamp.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Doors[0].LastProofAt != "" {
+		t.Errorf("a later proof was attached to an earlier observation: %+v", m.Doors[0])
+	}
+	older := stamp.Add(-time.Millisecond)
+	m, err = Refresh(home, Inputs{DoorsJSON: report("old", older), DoorsObservedAt: older}, stamp.Add(2*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Doors[0].Version != "new" || m.DoorsObservedAt != stamp.Format(time.RFC3339Nano) {
+		t.Errorf("a later refresh of an older file replaced the newest observation: %+v at %s", m.Doors[0], m.DoorsObservedAt)
+	}
+}
+
+func TestDoorMapDistinguishesBuildsWithLongSharedVersionPrefix(t *testing.T) {
+	prefix := strings.Repeat("a", 60)
+	raw := []byte(fmt.Sprintf(`[{"door":"fixture","status":"PASS","version":%q,"last_proof_at":%q,"proof_version":%q,"proof_source":"receipt:fixture"}]`, prefix+"1", doorNow.Format(time.RFC3339), prefix+"2"))
+	home := t.TempDir()
+	m, err := Refresh(home, Inputs{DoorsJSON: raw}, doorNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := m.Doors[0]; d.Version == d.ProofVersion || !strings.Contains(ServeDoorMap(home, doorNow, 0), " on ") {
+		t.Fatalf("the agent was shown a proof for a different build as current: %+v", d)
+	}
+}

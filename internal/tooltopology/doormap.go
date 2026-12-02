@@ -137,13 +137,13 @@ func ParseDoorDoctor(data []byte) ([]Door, error) {
 		row.Status = normalizeStatus(row.Status)
 		row.Detail = cleanField(row.Detail, maxFieldBytes)
 		row.Use = cleanField(row.Use, maxFieldBytes)
-		row.Version = cleanField(row.Version, 48)
+		row.Version = doorVersion(row.Version)
 		proof, err := time.Parse(time.RFC3339, strings.TrimSpace(row.LastProofAt))
-		row.ProofVersion = cleanField(row.ProofVersion, 48)
+		row.ProofVersion = doorVersion(row.ProofVersion)
 		row.ProofSource = cleanField(row.ProofSource, 160)
 		row.LastProofAt = ""
 		if err == nil && row.ProofVersion != "" && row.ProofSource != "" {
-			row.LastProofAt = proof.UTC().Format(time.RFC3339)
+			row.LastProofAt = proof.UTC().Format(time.RFC3339Nano)
 		} else {
 			row.ProofVersion, row.ProofSource = "", ""
 		}
@@ -158,6 +158,14 @@ func ParseDoorDoctor(data []byte) ([]Door, error) {
 		doors = append(doors, row)
 	}
 	return doors, nil
+}
+
+func doorVersion(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) > maxFieldBytes || cleanField(s, maxFieldBytes) != s || strings.HasSuffix(s, "…") {
+		return ""
+	}
+	return s
 }
 
 func normalizeStatus(s string) string {
@@ -358,6 +366,13 @@ func readDoorMap(path string) (DoorMap, error) {
 	if m.SchemaVersion != DoorMapSchema {
 		return DoorMap{}, fmt.Errorf("door map %s: unsupported schema %q", path, m.SchemaVersion)
 	}
+	for i := range m.Doors {
+		d := &m.Doors[i]
+		d.Version = doorVersion(d.Version)
+		if doorVersion(d.ProofVersion) == "" {
+			d.LastProofAt, d.ProofVersion, d.ProofSource = "", "", ""
+		}
+	}
 	return m, nil
 }
 
@@ -484,7 +499,7 @@ func refreshDoorMap(home string, in Inputs, now time.Time) (DoorMap, error) {
 			return DoorMap{}, err
 		}
 		observed := in.DoorsObservedAt
-		if observed.IsZero() {
+		if observed.IsZero() || observed.After(now) {
 			observed = now
 		}
 		for i, door := range doors {
@@ -493,14 +508,15 @@ func refreshDoorMap(home string, in Inputs, now time.Time) (DoorMap, error) {
 			}
 		}
 		if prev != nil {
-			proofCutoff := observed
-			if now.Before(proofCutoff) {
-				proofCutoff = now
+			previous, err := time.Parse(time.RFC3339Nano, prev.DoorsObservedAt)
+			if err == nil && !previous.After(now) && previous.After(observed) {
+				m.Doors, m.DoorsObservedAt = prev.Doors, prev.DoorsObservedAt
+				break
 			}
-			preserveDoorProofs(prev.Doors, doors, proofCutoff)
+			preserveDoorProofs(prev.Doors, doors, observed)
 		}
 		m.Doors = doors
-		m.DoorsObservedAt = observed.UTC().Format(time.RFC3339)
+		m.DoorsObservedAt = observed.UTC().Format(time.RFC3339Nano)
 	case prev != nil && len(prev.Doors) > 0:
 		m.Doors, m.DoorsObservedAt = prev.Doors, prev.DoorsObservedAt
 	default:
