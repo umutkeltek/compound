@@ -53,6 +53,7 @@ type presubmitRemoteGoState struct {
 	route                       presubmitRemoteGoRoute
 	digest                      string
 	authority                   PresubmitExecutionAuthority
+	workerHoldPath              string
 	decided                     bool
 	localReason                 string
 	decisionErr                 error
@@ -100,7 +101,8 @@ func ContextWithPresubmitRemoteGo(ctx context.Context, home string) (context.Con
 	digest := sha256.Sum256(body)
 	return context.WithValue(ctx, presubmitRemoteGoKey{}, &presubmitRemoteGoState{
 		route: route, digest: hex.EncodeToString(digest[:]), authority: authority,
-		localPlatform: presubmitGoPlatform{runtime.GOOS, runtime.GOARCH},
+		workerHoldPath: filepath.Join(home, "state", "away", "worker-hold.json"),
+		localPlatform:  presubmitGoPlatform{runtime.GOOS, runtime.GOARCH},
 	}), nil
 }
 
@@ -161,6 +163,8 @@ func PresubmitRemoteGoGate(ctx context.Context, repo string, step ProofCheckStep
 	if !state.decided {
 		state.decided = true
 		state.localReason, state.decisionErr = state.decide(ctx, repo, command)
+	} else if state.localReason == "" && state.decisionErr == nil {
+		state.localReason = state.workerHoldReason()
 	}
 	return state, state.localReason == ""
 }
@@ -216,7 +220,40 @@ func (state *presubmitRemoteGoState) decide(ctx context.Context, repo string, co
 	return state.platformFallback(repo, string(changed))
 }
 
+func (state *presubmitRemoteGoState) workerHoldReason() string {
+	if state.workerHoldPath == "" {
+		return ""
+	}
+	const unreadable = "Linux worker hold could not be read"
+	file, err := os.OpenFile(state.workerHoldPath, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return ""
+	}
+	if err != nil {
+		return unreadable
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return unreadable
+	}
+	body, err := io.ReadAll(io.LimitReader(file, presubmitRemoteGoRouteLimit+1))
+	var hold *struct {
+		Held bool `json:"held"`
+	}
+	if err != nil || len(body) > presubmitRemoteGoRouteLimit || json.Unmarshal(body, &hold) != nil || hold == nil {
+		return unreadable
+	}
+	if hold.Held {
+		return "Linux worker is held by the VM pool guard"
+	}
+	return ""
+}
+
 func (state *presubmitRemoteGoState) probe(ctx context.Context, command presubmitRemoteGoCommand) (presubmitGoPlatform, string) {
+	if reason := state.workerHoldReason(); reason != "" {
+		return presubmitGoPlatform{}, reason
+	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	route := state.route
