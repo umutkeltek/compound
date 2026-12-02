@@ -2,9 +2,9 @@
 """A small ledger that answers ALLOW or REFUSED before anyone pays (spend_gate.py).
 
 The tool never moves money. An agent asks it for room in the budget first, and
-pays only when `reserve` answers ALLOW (exit 0). Afterwards the agent records the
-payment that really happened. Limits come from a budget file (budget.json); the
-records go to spend-ledger.json in the same folder as the budget file.
+pays only when `reserve` answers ALLOW. Afterwards the agent records the payment
+that really happened. Limits come from a budget file (budget.json); the records
+go to spend-ledger.json in the same folder as the budget file.
 
 Subcommands (run any of them with --help for its options):
   open     start a project: purpose, owner, first and last day, expected total, stop condition
@@ -14,8 +14,13 @@ Subcommands (run any of them with --help for its options):
   close    end a project
   status   show what is committed this month and for each project
 
+How money is counted: a reservation counts in the month of its date (a monthly
+plan in each month it runs), whatever date its payment carries. Until it is paid
+or cancelled, a reservation dated in a later month also holds room in the
+current month. A cancelled reservation with no recorded payment counts nothing.
+
 "Today" is the local date of this computer's clock; no option changes it.
-Exit codes: 0 means ALLOW after reserve, and recorded or fine after any other
+Exit codes: 0 means ALLOW after reserve, and recorded or shown after any other
 command; 2 means a usage or setup problem; 3 means REFUSED; after 2 or 3 nobody
 pays. 4 means the entry was written and the budget owner must hear about it.
 """
@@ -27,7 +32,6 @@ import json
 import argparse
 import datetime
 import tempfile
-from pathlib import Path
 
 try:
     import fcntl
@@ -35,9 +39,10 @@ except ImportError:
     fcntl = None
 
 LEDGER_NAME = "spend-ledger.json"
-LEDGER_FORMAT = "spend-gate/2"
+LEDGER_FORMAT = "spend-gate/3"
 EXIT_OK, EXIT_SETUP, EXIT_REFUSED, EXIT_NOTICE = 0, 2, 3, 4
 KINDS = ("once", "monthly")
+STATES = ("reserved", "charged", "cancelled")
 PLAIN_AMOUNT = re.compile(r"[0-9]{1,9}(?:\.[0-9]{1,2})?")
 PLAIN_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 PLAIN_ID = re.compile(r"\w[\w.-]{0,63}", re.ASCII)
@@ -55,14 +60,13 @@ def real_today():
 
 
 def to_cents(raw, label):
-    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
-        raise GateError(EXIT_SETUP, "%s must be a plain number such as 12 or 12.50" % label)
-    text = raw.strip() if isinstance(raw, str) else repr(raw)
-    if isinstance(raw, float) and text.endswith(".0"):
+    usable = isinstance(raw, (int, float, str)) and not isinstance(raw, bool)
+    text = "" if not usable else (raw.strip() if isinstance(raw, str) else repr(raw))
+    if usable and isinstance(raw, float) and text.endswith(".0"):
         text = text[:-2]
     if not PLAIN_AMOUNT.fullmatch(text):
         raise GateError(EXIT_SETUP, "%s must be a plain number such as 12 or 12.50, at most nine digits "
-                        "before the point, got %r" % (label, text[:24]))
+                        "before the point, got %r" % (label, text[:24] or raw))
     whole, _, part = text.partition(".")
     return int(whole) * 100 + int((part + "00")[:2])
 
@@ -72,12 +76,13 @@ def shown(cents):
 
 
 def to_day(text, label):
-    if not isinstance(text, str) or not PLAIN_DAY.fullmatch(text.strip()):
+    candidate = text.strip() if isinstance(text, str) else ""
+    if not PLAIN_DAY.fullmatch(candidate):
         raise GateError(EXIT_SETUP, "%s must be a date written YYYY-MM-DD" % label)
     try:
-        return datetime.date.fromisoformat(text.strip())
+        return datetime.date.fromisoformat(candidate)
     except ValueError:
-        raise GateError(EXIT_SETUP, "%s is not a real calendar date: %s" % (label, text.strip()))
+        raise GateError(EXIT_SETUP, "%s is not a real calendar date: %s" % (label, candidate))
 
 
 def month_of(day):
@@ -88,37 +93,42 @@ def month_name(index):
     return "%04d-%02d" % (index // 12, index % 12 + 1)
 
 
-def refuse_link(path, what):
-    if os.path.islink(path):
-        raise GateError(EXIT_SETUP, "the %s %s is a symbolic link; give the real file instead" % (what, path))
+def refuse_link(where, what):
+    if os.path.islink(where):
+        raise GateError(EXIT_SETUP, "the %s %s is a symbolic link; give the real file instead" % (what, where))
 
 
-def read_budget(path):
-    refuse_link(path, "budget file")
-    if os.path.isdir(path):
-        raise GateError(EXIT_SETUP, "the budget path %s is a folder, not a file" % path)
+def parse_json_file(where):
+    with open(where, "rb") as stream:
+        raw = stream.read()
+    return json.loads(raw.decode("utf-8"))
+
+
+def read_budget(where):
+    refuse_link(where, "budget file")
+    if os.path.isdir(where):
+        raise GateError(EXIT_SETUP, "the budget path %s is a folder, not a file" % where)
     try:
-        with open(path, "r", encoding="utf-8") as source:
-            raw = json.load(source)
+        raw = parse_json_file(where)
     except FileNotFoundError:
         raise GateError(EXIT_SETUP, "no budget file at %s; copy budget.example.json to budget.json "
-                        "and set your own limits" % path)
+                        "and set your own limits" % where)
     except (OSError, UnicodeDecodeError, ValueError) as err:
-        raise GateError(EXIT_SETUP, "the budget file %s cannot be read as JSON (%s)" % (path, type(err).__name__))
-    if not isinstance(raw, dict):
+        raise GateError(EXIT_SETUP, "the budget file %s cannot be read as JSON (%s)" % (where, type(err).__name__))
+    if type(raw) is not dict:
         raise GateError(EXIT_SETUP, "the budget file must hold one JSON object with currency, "
                         "month_limit and project_limit")
-    for key in ("currency", "month_limit", "project_limit"):
-        if key not in raw:
-            raise GateError(EXIT_SETUP, "the budget file has no %s" % key)
+    missing = [key for key in ("currency", "month_limit", "project_limit") if key not in raw]
+    if missing:
+        raise GateError(EXIT_SETUP, "the budget file has no %s" % missing[0])
     currency = raw["currency"]
-    if not isinstance(currency, str) or not currency.strip() or len(currency) > 12:
+    if type(currency) is not str or not currency.strip() or len(currency) > 12:
         raise GateError(EXIT_SETUP, "currency in the budget file must be a short text such as EUR")
     kinds = raw.get("kinds", list(KINDS))
-    if not isinstance(kinds, list) or not all(k in KINDS for k in kinds):
+    if type(kinds) is not list or any(k not in KINDS for k in kinds):
         raise GateError(EXIT_SETUP, "kinds in the budget file must hold once and/or monthly in a list")
     banned = raw.get("never_for", [])
-    if not isinstance(banned, list) or not all(isinstance(w, str) and w.strip() for w in banned):
+    if type(banned) is not list or any(type(w) is not str or not w.strip() for w in banned):
         raise GateError(EXIT_SETUP, "never_for in the budget file must hold words in a list")
     return {
         "currency": currency.strip(),
@@ -130,60 +140,66 @@ def read_budget(path):
 
 
 def ledger_beside(budget_path):
-    return str(Path(os.path.realpath(budget_path)).parent / LEDGER_NAME)
+    folder = os.path.split(os.path.realpath(budget_path))[0]
+    return os.path.join(folder, LEDGER_NAME)
 
 
 def empty_ledger():
     return {"format": LEDGER_FORMAT, "projects": [], "reservations": [], "events": []}
 
 
-def check_ledger_shape(data):
-    def whole(n):
-        return isinstance(n, int) and not isinstance(n, bool) and n >= 0
+def is_count(value):
+    return type(value) is int and value >= 0
 
-    if not isinstance(data, dict) or data.get("format") != LEDGER_FORMAT:
+
+def shape_problem(data):
+    if type(data) is not dict or data.get("format") != LEDGER_FORMAT:
         return "it is not a spend-gate ledger of format %s" % LEDGER_FORMAT
     for key in ("projects", "reservations", "events"):
-        if not isinstance(data.get(key), list):
+        if type(data.get(key)) is not list:
             return "its %s list is missing" % key
     known = set()
-    for p in data["projects"]:
-        if not isinstance(p, dict) or not isinstance(p.get("id"), str) or p.get("status") not in ("open", "closed"):
+    for project in data["projects"]:
+        if type(project) is not dict or type(project.get("id")) is not str:
             return "a project entry is incomplete"
-        to_day(p.get("start"), "a project start in the ledger")
-        to_day(p.get("end"), "a project end in the ledger")
-        known.add(p["id"])
-    for entry in data["reservations"]:
-        if not isinstance(entry, dict) or entry.get("project") not in known or entry.get("kind") not in KINDS:
+        if project.get("status") not in ("open", "closed"):
+            return "a project entry is incomplete"
+        to_day(project.get("start"), "a project start in the ledger")
+        to_day(project.get("end"), "a project end in the ledger")
+        known.add(project["id"])
+    for item in data["reservations"]:
+        if type(item) is not dict:
             return "a reservation entry is incomplete"
-        if not isinstance(entry.get("id"), str) or not whole(entry.get("amount")):
+        kind_ok = item.get("kind") in KINDS
+        if not kind_ok or item.get("project") not in known:
             return "a reservation entry is incomplete"
-        if entry.get("status") not in ("reserved", "charged", "cancelled") or not isinstance(entry.get("charges"), list):
+        if type(item.get("id")) is not str or not is_count(item.get("amount")) or item.get("status") not in STATES:
             return "a reservation entry is incomplete"
-        to_day(entry.get("date"), "a reservation date in the ledger")
-        if entry["status"] == "cancelled":
-            to_day(entry.get("cancelled_on"), "a cancel date in the ledger")
-        for c in entry["charges"]:
-            if not isinstance(c, dict) or not whole(c.get("amount")):
+        if type(item.get("charges")) is not list:
+            return "a reservation entry is incomplete"
+        to_day(item.get("date"), "a reservation date in the ledger")
+        if item["status"] == "cancelled":
+            to_day(item.get("cancelled_on"), "a cancel date in the ledger")
+        for paid in item["charges"]:
+            if type(paid) is not dict or not is_count(paid.get("amount")):
                 return "a recorded payment is incomplete"
-            to_day(c.get("date"), "a payment date in the ledger")
+            to_day(paid.get("date"), "a payment date in the ledger")
     return ""
 
 
-def read_ledger(path):
-    refuse_link(path, "ledger")
-    if not os.path.lexists(path):
+def read_ledger(where):
+    refuse_link(where, "ledger")
+    if not os.path.lexists(where):
         return empty_ledger()
-    if os.path.isdir(path):
-        raise GateError(EXIT_SETUP, "the ledger path %s is a folder, not a file" % path)
-    damaged = ("the ledger %s is empty or damaged; restore it from a copy before anyone pays" % path)
+    if os.path.isdir(where):
+        raise GateError(EXIT_SETUP, "the ledger path %s is a folder, not a file" % where)
+    damaged = "the ledger %s is empty or damaged; restore it from a copy before anyone pays" % where
     try:
-        with open(path, "r", encoding="utf-8") as source:
-            data = json.load(source)
+        data = parse_json_file(where)
     except (OSError, UnicodeDecodeError, ValueError):
         raise GateError(EXIT_SETUP, damaged)
     try:
-        problem = check_ledger_shape(data)
+        problem = shape_problem(data)
     except GateError:
         problem = "a date in it is not valid"
     if problem:
@@ -191,108 +207,99 @@ def read_ledger(path):
     return data
 
 
-def write_ledger(path, data):
-    handle, temp = tempfile.mkstemp(prefix=".spend-ledger.", suffix=".tmp", dir=os.path.dirname(path))
+def write_ledger(where, ledger):
+    body = json.dumps(ledger, sort_keys=True, indent=2).encode("utf-8") + b"\n"
+    descriptor, scratch = tempfile.mkstemp(prefix=".spend-ledger.", suffix=".tmp", dir=os.path.split(where)[0])
     try:
-        with os.fdopen(handle, "w", encoding="utf-8") as out:
-            json.dump(data, out, indent=2, sort_keys=True)
-            out.write("\n")
-            out.flush()
-            os.fsync(out.fileno())
-        os.replace(temp, path)
+        os.write(descriptor, body)
+        os.fsync(descriptor)
+        os.close(descriptor)
+        descriptor = None
+        os.replace(scratch, where)
     except BaseException:
-        try:
-            os.unlink(temp)
-        except OSError:
-            pass
+        if descriptor is not None:
+            os.close(descriptor)
+        if os.path.lexists(scratch):
+            os.unlink(scratch)
         raise
 
 
-class LedgerLock:
-    def __init__(self, path):
-        self.path = path
-        self.handle = None
-
-    def __enter__(self):
-        if fcntl is None:
-            raise GateError(EXIT_SETUP, "this computer offers no file locking (Windows, for example), so two "
-                            "agents could both take the last of the budget; nothing was recorded; use macOS or "
-                            "Linux, or keep the spreadsheet described in SKILL.md")
-        refuse_link(self.path, "lock file")
-        self.handle = open(self.path, "a")
-        fcntl.flock(self.handle.fileno(), fcntl.LOCK_EX)
-        return self
-
-    def __exit__(self, *exc):
-        fcntl.flock(self.handle.fileno(), fcntl.LOCK_UN)
-        self.handle.close()
-        return False
-
-
 def by_id(items, wanted, what):
-    for item in items:
-        if item["id"] == wanted:
-            return item
-    raise GateError(EXIT_REFUSED, "there is no %s called %s" % (what, wanted))
+    found = [item for item in items if item["id"] == wanted]
+    if not found:
+        raise GateError(EXIT_REFUSED, "there is no %s called %s" % (what, wanted))
+    return found[0]
 
 
-def projects_by_id(data):
-    return {p["id"]: p for p in data["projects"]}
+def project_table(data):
+    return dict((project["id"], project) for project in data["projects"])
 
 
-def charge_months(res):
-    return {month_of(to_day(c["date"], "payment date")) for c in res["charges"]}
+def first_month(item):
+    return month_of(to_day(item["date"], "reservation date"))
 
 
-def last_month_counted(res, project, today):
-    first = month_of(to_day(res["date"], "reservation date"))
-    if res["kind"] == "once":
-        return first
-    if res["status"] == "cancelled":
-        return max(first, month_of(to_day(res["cancelled_on"], "cancel date")))
-    return max(first, month_of(to_day(project["end"], "project end")), month_of(today))
+def paid_in(item, month):
+    return sum(paid["amount"] for paid in item["charges"] if month_of(to_day(paid["date"], "payment date")) == month)
 
 
-def cost_in_month(res, project, month, today):
-    first = month_of(to_day(res["date"], "reservation date"))
-    paid_here = sum(c["amount"] for c in res["charges"] if month_of(to_day(c["date"], "payment date")) == month)
-    if res["kind"] == "once":
-        if res["status"] == "cancelled" or month != first:
-            return paid_here
-        still_open = max(0, res["amount"] - sum(c["amount"] for c in res["charges"]))
-        return paid_here + still_open
-    planned = res["amount"] if first <= month <= last_month_counted(res, project, today) else 0
-    return max(planned, paid_here)
+def months_counted(item, project, today):
+    start = first_month(item)
+    if item["kind"] == "once":
+        return range(start, start + 1)
+    if item["status"] == "cancelled":
+        stop = month_of(to_day(item["cancelled_on"], "cancel date"))
+    else:
+        stop = max(month_of(to_day(project["end"], "project end")), month_of(today))
+    return range(start, max(start, stop) + 1)
 
 
-def months_touched(res, project, today):
-    first = month_of(to_day(res["date"], "reservation date"))
-    return set(range(first, last_month_counted(res, project, today) + 1)) | charge_months(res)
+def cost_in_month(item, project, month, today):
+    span = months_counted(item, project, today)
+    if month not in span or (item["status"] == "cancelled" and not item["charges"]):
+        return 0
+    if item["kind"] == "once":
+        paid_total = sum(paid["amount"] for paid in item["charges"])
+        return paid_total if item["status"] == "cancelled" else max(item["amount"], paid_total)
+    stray = sum(paid["amount"] for paid in item["charges"]
+                if month_of(to_day(paid["date"], "payment date")) not in span)
+    extra = stray if month == span[0] else 0
+    return max(item["amount"], paid_in(item, month) + extra)
+
+
+def held_now(item, today):
+    return item["status"] == "reserved" and first_month(item) > month_of(today)
 
 
 def committed_in_month(data, month, today):
-    projects = projects_by_id(data)
-    return sum(cost_in_month(entry, projects[entry["project"]], month, today) for entry in data["reservations"])
+    owners = project_table(data)
+    total = 0
+    for item in data["reservations"]:
+        total += cost_in_month(item, owners[item["project"]], month, today)
+        if month == month_of(today) and held_now(item, today):
+            total += item["amount"]
+    return total
 
 
 def committed_to_project(data, project, today):
     total = 0
-    for entry in data["reservations"]:
-        if entry["project"] == project["id"]:
-            total += sum(cost_in_month(entry, project, m, today) for m in months_touched(entry, project, today))
+    for item in data["reservations"]:
+        if item["project"] != project["id"]:
+            continue
+        for month in months_counted(item, project, today):
+            total += cost_in_month(item, project, month, today)
     return total
 
 
 def note_event(data, today, who, action, **details):
-    entry = {"on": today.isoformat(), "by": who, "action": action}
-    entry.update(details)
+    entry = dict(details, on=today.isoformat(), by=who, action=action)
     data["events"].append(entry)
 
 
 def do_open(args, budget, data, today):
     if not PLAIN_ID.fullmatch(args.id):
         raise GateError(EXIT_SETUP, "--id may hold letters, digits, dot, dash and underscore (up to 64)")
-    if any(p["id"] == args.id for p in data["projects"]):
+    if args.id in project_table(data):
         raise GateError(EXIT_REFUSED, "a project called %s already exists" % args.id)
     first, last = to_day(args.start, "--start"), to_day(args.end, "--end")
     if last < first:
@@ -321,9 +328,9 @@ def do_reserve(args, budget, data, today):
         raise GateError(EXIT_REFUSED, "the budget does not allow kind %s (allowed: %s)"
                         % (args.kind, ", ".join(budget["kinds"]) or "none"))
     described = ("%s %s" % (args.what, args.vendor)).lower()
-    for word in budget["never_for"]:
-        if word in described:
-            raise GateError(EXIT_REFUSED, "the budget never pays for anything described as '%s'" % word)
+    hits = [word for word in budget["never_for"] if word in described]
+    if hits:
+        raise GateError(EXIT_REFUSED, "the budget never pays for anything described as '%s'" % hits[0])
     amount = to_cents(args.amount, "--amount")
     if amount == 0:
         raise GateError(EXIT_SETUP, "--amount must be more than zero")
@@ -334,11 +341,12 @@ def do_reserve(args, budget, data, today):
         raise GateError(EXIT_REFUSED, "--date %s lies before project %s starts (%s)" % (start, args.project, first_day))
     if start > last_day:
         raise GateError(EXIT_REFUSED, "--date %s lies after project %s ends (%s)" % (start, args.project, last_day))
-    plan = list(range(month_of(start), (month_of(start) if args.kind == "once" else month_of(last_day)) + 1))
+    final = month_of(start) if args.kind == "once" else month_of(last_day)
+    plan = list(range(month_of(start), final + 1))
     for month in sorted(set(plan) | {month_of(today)}):
         used = committed_in_month(data, month, today)
         if used + amount > budget["month_limit"]:
-            why = "" if month in plan else " (an ALLOW can be paid at once, so the current month counts too)"
+            why = "" if month in plan else " (until it is paid, a later reservation holds room in the current month)"
             raise GateError(EXIT_REFUSED, "%s has %s %s left of its month limit; this needs %s%s"
                             % (month_name(month), shown(max(0, budget["month_limit"] - used)), budget["currency"],
                                shown(amount), why))
@@ -348,7 +356,7 @@ def do_reserve(args, budget, data, today):
         raise GateError(EXIT_REFUSED, "project %s has %s %s left; this plan needs %s over %d month(s)"
                         % (args.project, shown(max(0, budget["project_limit"] - used)), budget["currency"],
                            shown(needed), len(plan)))
-    earlier = [entry for entry in data["reservations"] if entry["project"] == args.project]
+    earlier = [item for item in data["reservations"] if item["project"] == args.project]
     rid = "%s/r%d" % (args.project, len(earlier) + 1)
     data["reservations"].append({"id": rid, "project": args.project, "what": args.what, "vendor": args.vendor,
                                  "kind": args.kind, "amount": amount, "date": start.isoformat(), "by": args.by,
@@ -360,50 +368,59 @@ def do_reserve(args, budget, data, today):
 
 
 def do_charge(args, budget, data, today):
-    res = by_id(data["reservations"], args.reservation, "reservation")
-    if res["status"] == "cancelled":
-        raise GateError(EXIT_REFUSED, "%s is cancelled; a payment on it must go to the budget owner" % res["id"])
+    item = by_id(data["reservations"], args.reservation, "reservation")
+    if item["status"] == "cancelled":
+        raise GateError(EXIT_REFUSED, "%s is cancelled; a payment on it must go to the budget owner" % item["id"])
     amount = to_cents(args.amount, "--amount")
     if amount == 0:
         raise GateError(EXIT_SETUP, "--amount must be more than zero")
     paid_on = to_day(args.date, "--date")
-    res["charges"].append({"amount": amount, "date": paid_on.isoformat(), "receipt": args.receipt, "by": args.by})
-    res["status"] = "charged"
-    note_event(data, today, args.by, "charge", reservation=res["id"], amount=amount)
-    project = projects_by_id(data)[res["project"]]
+    if paid_on > today:
+        raise GateError(EXIT_REFUSED, "--date %s lies in the future (today is %s); record a payment only once "
+                        "it has happened" % (paid_on, today))
+    item["charges"].append({"amount": amount, "date": paid_on.isoformat(), "receipt": args.receipt, "by": args.by})
+    item["status"] = "charged"
+    note_event(data, today, args.by, "charge", reservation=item["id"], amount=amount)
+    project = project_table(data)[item["project"]]
+    span = months_counted(item, project, today)
     notices = []
-    if paid_on < to_day(res["date"], "reservation date"):
+    if month_of(paid_on) not in span:
+        notices.append("the payment is dated %s, outside the month of its reservation (%s)"
+                       % (paid_on, month_name(span[0])))
+    elif paid_on < to_day(item["date"], "reservation date"):
         notices.append("the payment is dated before its reservation")
-    month = month_of(paid_on)
-    in_scope = res["charges"] if res["kind"] == "once" else [
-        c for c in res["charges"] if month_of(to_day(c["date"], "payment date")) == month]
-    if sum(c["amount"] for c in in_scope) > res["amount"]:
-        notices.append("more was paid than the %s reserved" % shown(res["amount"]))
-    if committed_in_month(data, month, today) > budget["month_limit"]:
-        notices.append("%s is now over its month limit" % month_name(month))
+    if item["kind"] == "once":
+        paid_so_far = sum(paid["amount"] for paid in item["charges"])
+    else:
+        paid_so_far = paid_in(item, month_of(paid_on))
+    if paid_so_far > item["amount"]:
+        notices.append("more was paid than the %s reserved" % shown(item["amount"]))
+    counted = month_of(paid_on) if month_of(paid_on) in span else span[0]
+    if committed_in_month(data, counted, today) > budget["month_limit"]:
+        notices.append("%s is now over its month limit" % month_name(counted))
     if committed_to_project(data, project, today) > budget["project_limit"]:
         notices.append("project %s is now over its limit" % project["id"])
     if notices:
         return EXIT_NOTICE, "recorded %s on %s, but %s; tell the budget owner" % (
-            shown(amount), res["id"], "; ".join(notices))
-    return EXIT_OK, "recorded %s %s on %s" % (shown(amount), budget["currency"], res["id"])
+            shown(amount), item["id"], "; ".join(notices))
+    return EXIT_OK, "recorded %s %s on %s" % (shown(amount), budget["currency"], item["id"])
 
 
 def do_cancel(args, budget, data, today):
-    res = by_id(data["reservations"], args.reservation, "reservation")
-    if res["status"] == "cancelled":
-        raise GateError(EXIT_REFUSED, "%s was already cancelled on %s" % (res["id"], res["cancelled_on"]))
+    item = by_id(data["reservations"], args.reservation, "reservation")
+    if item["status"] == "cancelled":
+        raise GateError(EXIT_REFUSED, "%s was already cancelled on %s" % (item["id"], item["cancelled_on"]))
     stop = to_day(args.date, "--date")
-    reserved_on = to_day(res["date"], "reservation date")
+    reserved_on = to_day(item["date"], "reservation date")
     if stop < reserved_on:
         raise GateError(EXIT_REFUSED, "--date %s lies before the reservation (%s); a cancel cannot be back-dated"
                         % (stop, reserved_on))
-    paid = [to_day(c["date"], "payment date") for c in res["charges"]]
-    if paid and stop < max(paid):
-        raise GateError(EXIT_REFUSED, "--date %s lies before a payment recorded on %s" % (stop, max(paid)))
-    res.update({"status": "cancelled", "cancelled_on": stop.isoformat(), "proof": args.evidence})
-    note_event(data, today, args.by, "cancel", reservation=res["id"])
-    return EXIT_OK, "cancelled %s from %s" % (res["id"], stop)
+    paid_days = [to_day(paid["date"], "payment date") for paid in item["charges"]]
+    if paid_days and stop < max(paid_days):
+        raise GateError(EXIT_REFUSED, "--date %s lies before a payment recorded on %s" % (stop, max(paid_days)))
+    item.update({"status": "cancelled", "cancelled_on": stop.isoformat(), "proof": args.evidence})
+    note_event(data, today, args.by, "cancel", reservation=item["id"])
+    return EXIT_OK, "cancelled %s from %s" % (item["id"], stop)
 
 
 def do_close(args, budget, data, today):
@@ -413,8 +430,8 @@ def do_close(args, budget, data, today):
     closed_on = to_day(args.date, "--date")
     project.update({"status": "closed", "closed_on": closed_on.isoformat(), "note": args.note or ""})
     note_event(data, today, args.by, "close", project=project["id"])
-    running = [entry["id"] for entry in data["reservations"] if entry["project"] == project["id"]
-               and entry["kind"] == "monthly" and entry["status"] != "cancelled"]
+    running = [item["id"] for item in data["reservations"] if item["project"] == project["id"]
+               and item["kind"] == "monthly" and item["status"] != "cancelled"]
     if running:
         return EXIT_NOTICE, "closed %s, but these monthly plans still run: %s; cancel them" % (
             project["id"], ", ".join(running))
@@ -431,29 +448,62 @@ def do_status(budget, data, today):
     if this_month > budget["month_limit"]:
         notices.append("%s is over its month limit" % month_name(now))
     projects = []
-    for p in data["projects"]:
-        total = committed_to_project(data, p, today)
-        projects.append({"id": p["id"], "status": p["status"], "committed": shown(total)})
-        lines.append("%s (%s, %s to %s): %s of %s" % (p["id"], p["status"], p["start"], p["end"], shown(total),
-                                                     shown(budget["project_limit"])))
+    for project in data["projects"]:
+        total = committed_to_project(data, project, today)
+        projects.append({"id": project["id"], "status": project["status"], "committed": shown(total)})
+        lines.append("%s (%s, %s to %s): %s of %s" % (project["id"], project["status"], project["start"],
+                                                     project["end"], shown(total), shown(budget["project_limit"])))
         if total > budget["project_limit"]:
-            notices.append("project %s is over its limit" % p["id"])
-        if p["status"] == "open" and to_day(p["end"], "project end") < today:
-            notices.append("project %s passed its end on %s; close it" % (p["id"], p["end"]))
-    owners = projects_by_id(data)
-    for entry in data["reservations"]:
-        p = owners[entry["project"]]
-        ended = p["status"] == "closed" or to_day(p["end"], "project end") < today
-        if entry["kind"] == "monthly" and entry["status"] != "cancelled" and ended:
-            notices.append("%s still runs after its project ended; cancel it" % entry["id"])
-    lines += ["needs the budget owner: " + n for n in notices]
+            notices.append("project %s is over its limit" % project["id"])
+        if project["status"] == "open" and to_day(project["end"], "project end") < today:
+            notices.append("project %s passed its end on %s; close it" % (project["id"], project["end"]))
+    owners = project_table(data)
+    for item in data["reservations"]:
+        owner = owners[item["project"]]
+        ended = owner["status"] == "closed" or to_day(owner["end"], "project end") < today
+        if item["kind"] == "monthly" and item["status"] != "cancelled" and ended:
+            notices.append("%s still runs after its project ended; cancel it" % item["id"])
+    lines += ["needs the budget owner: " + text for text in notices]
     extra = {"month": month_name(now), "month_committed": shown(this_month), "projects": projects}
     return (EXIT_NOTICE if notices else EXIT_OK), "\n".join(lines), extra
+
+
+class LedgerLock:
+    def __init__(self, lock_path):
+        self.lock_path = lock_path
+        self.stream = None
+
+    def __exit__(self, *problem):
+        try:
+            fcntl.flock(self.stream.fileno(), fcntl.LOCK_UN)
+        finally:
+            self.stream.close()
+        return False
+
+    def __enter__(self):
+        if fcntl is None:
+            raise GateError(EXIT_SETUP, "this computer offers no file locking (Windows, for example), so two "
+                            "agents could both take the last of the budget; nothing was recorded; use macOS or "
+                            "Linux, or keep the spreadsheet described in SKILL.md")
+        refuse_link(self.lock_path, "lock file")
+        self.stream = open(self.lock_path, "a")
+        fcntl.flock(self.stream.fileno(), fcntl.LOCK_EX)
+        return self
 
 
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         raise GateError(EXIT_SETUP, "%s (add --help to see the options)" % message)
+
+
+LAYOUT = (
+    ("open", do_open, ("id", "purpose", "owner", "start", "end", "expected", "stop"), ()),
+    ("reserve", do_reserve, ("project", "what", "vendor", "amount", "by"), ("date",)),
+    ("charge", do_charge, ("reservation", "amount", "date", "receipt", "by"), ()),
+    ("cancel", do_cancel, ("reservation", "date", "evidence", "by"), ()),
+    ("close", do_close, ("project", "date", "by"), ("note",)),
+    ("status", None, (), ()),
+)
 
 
 def build_parser():
@@ -462,23 +512,16 @@ def build_parser():
                         help="budget file (default: budget.json in the current folder, or $SPEND_GATE_BUDGET)")
     shared.add_argument("--json", help="answer in one line of JSON", action="store_true")
     top = Parser(description="Reserve money inside a budget before paying. The tool never pays.")
-    sub = top.add_subparsers(dest="command", required=True)
-    layout = [
-        ("open", do_open, ["id", "purpose", "owner", "start", "end", "expected", "stop"], []),
-        ("reserve", do_reserve, ["project", "what", "vendor", "amount", "by"], ["date"]),
-        ("charge", do_charge, ["reservation", "amount", "date", "receipt", "by"], []),
-        ("cancel", do_cancel, ["reservation", "date", "evidence", "by"], []),
-        ("close", do_close, ["project", "date", "by"], ["note"]),
-        ("status", None, [], []),
-    ]
-    for name, handler, needed, optional in layout:
-        piece = sub.add_parser(name, parents=[shared])
+    commands = top.add_subparsers(dest="command")
+    commands.required = True
+    for name, handler, needed, optional in LAYOUT:
+        piece = commands.add_parser(name, parents=[shared])
         for flag in needed:
             piece.add_argument("--" + flag, required=True)
         for flag in optional:
             piece.add_argument("--" + flag)
         if name == "reserve":
-            piece.add_argument("--kind", required=True, choices=KINDS)
+            piece.add_argument("--kind", choices=KINDS, required=True)
         piece.set_defaults(handler=handler)
     return top
 
@@ -503,29 +546,27 @@ def verdict_word(code, command):
     return {EXIT_SETUP: "ERROR", EXIT_REFUSED: "REFUSED", EXIT_NOTICE: "NOTICE"}.get(code, "ERROR")
 
 
-def main(argv=None):
-    if argv is None:
-        argv = sys.argv[1:]
-    argv = list(argv)
-    as_json, command, extra = "--json" in argv, None, {}
+def main(argv):
+    words = list(argv)
+    as_json, command, extra = "--json" in words, None, {}
     try:
-        args = build_parser().parse_args(argv)
-        as_json, command = args.json, args.command
-        code, text, extra = execute(args)
+        parsed = build_parser().parse_args(words)
+        as_json, command = parsed.json, parsed.command
+        outcome, text, extra = execute(parsed)
     except GateError as err:
-        code, text = err.code, err.text
+        outcome, text = err.code, err.text
     except Exception as err:
-        code, text = EXIT_SETUP, "stopped by an unexpected %s; do not pay" % type(err).__name__
-    word = verdict_word(code, command)
-    if not as_json:
-        plain_status = command == "status" and code in (EXIT_OK, EXIT_NOTICE)
-        print(text if plain_status else "%s: %s" % (word, text))
-    else:
-        answer = {"verdict": word, "exit": code, "message": text}
-        answer.update(extra)
+        outcome, text = EXIT_SETUP, "stopped by an unexpected %s; do not pay" % type(err).__name__
+    word = verdict_word(outcome, command)
+    if as_json:
+        answer = dict(extra, verdict=word, exit=outcome, message=text)
         print(json.dumps(answer, sort_keys=True))
-    return code
+    else:
+        plain_status = command == "status" and outcome in (EXIT_OK, EXIT_NOTICE)
+        print(text if plain_status else "%s: %s" % (word, text))
+    return outcome
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    exit_status = main(sys.argv[1:])
+    sys.exit(exit_status)

@@ -1,4 +1,4 @@
-"""Tests for spend_gate.py. Run: python3 -I -m unittest discover -v -s <this folder>
+"""Tests for spend_gate.py (SKILL.md names the command that runs them).
 
 The clock is pinned by replacing spend_gate.real_today, so every test knows what
 "today" is. Amounts are written without a currency on purpose.
@@ -17,6 +17,10 @@ from pathlib import Path
 TOOL = Path(__file__).resolve().with_name("spend_gate.py")
 
 
+def put_text(where, body):
+    Path(where).write_bytes(body.encode("utf-8"))
+
+
 def fresh_tool():
     module = types.ModuleType("spend_gate_under_test")
     module.__file__ = str(TOOL)
@@ -31,20 +35,22 @@ class GateCase(unittest.TestCase):
         self.tool = fresh_tool()
         self.scratch = tempfile.TemporaryDirectory()
         self.home = os.path.realpath(self.scratch.name)
-        self.budget = os.path.join(self.home, "budget.json")
-        self.ledger = os.path.join(self.home, "spend-ledger.json")
+        self.budget = self.inside("budget.json")
+        self.ledger = self.inside("spend-ledger.json")
         self.set_budget()
         self.set_today("2030-03-10")
 
     def tearDown(self):
         self.scratch.cleanup()
 
+    def inside(self, *parts):
+        return str(Path(self.home).joinpath(*parts))
+
     def set_budget(self, **changes):
         limits = {"currency": "EUR", "month_limit": 20, "project_limit": 15,
                   "kinds": ["once", "monthly"], "never_for": ["annual", "yearly"]}
         limits.update(changes)
-        with open(self.budget, "w", encoding="utf-8") as handle:
-            json.dump(limits, handle)
+        put_text(self.budget, json.dumps(limits))
 
     def set_today(self, text):
         day = datetime.date.fromisoformat(text)
@@ -76,10 +82,9 @@ class GateCase(unittest.TestCase):
                          "--receipt", "invoice 17", "--by", "agent")
 
     def reservations(self):
-        if not os.path.exists(self.ledger):
+        if not Path(self.ledger).exists():
             return []
-        with open(self.ledger, encoding="utf-8") as handle:
-            return json.load(handle)["reservations"]
+        return json.loads(Path(self.ledger).read_text(encoding="utf-8"))["reservations"]
 
     def assertRefused(self, result):
         code, answer = result
@@ -105,7 +110,7 @@ class Basics(GateCase):
         self.assertRefused(self.reserve("6"))
         self.assertEqual(len(self.reservations()), 1)
 
-    def test_monthly_plan_counts_every_month_to_the_planned_end(self):
+    def test_monthly_plan_counts_each_month_until_the_project_ends(self):
         self.open_project()
         self.assertRefused(self.reserve("6", kind="monthly"))
         self.assertEqual(self.reserve("5", kind="monthly")[0], 0)
@@ -143,14 +148,65 @@ class CaseADateDodge(GateCase):
         self.assertRefused(self.reserve("5", date="2030-02-27"))
         self.assertEqual(self.reservations(), [])
 
-    def test_a_charge_dated_today_on_next_months_reservation_is_flagged(self):
+    def test_a_payment_in_another_month_than_its_reservation_is_flagged(self):
         self.set_budget(project_limit=100)
         self.open_project()
         self.assertEqual(self.reserve("5", date="2030-04-02")[0], 0)
-        self.assertEqual(self.reserve("18")[0], 0)
         code, answer = self.charge("trial/r1", "5", "2030-03-10")
         self.assertEqual((code, answer["verdict"]), (4, "NOTICE"), answer)
-        self.assertIn("2030-03 is now over its month limit", answer["message"])
+        self.assertIn("outside the month of its reservation", answer["message"])
+
+
+class CaseA1ChargeDates(GateCase):
+    def test_a1_charge_dated_after_today_is_refused(self):
+        self.set_budget(month_limit=10, project_limit=100)
+        self.open_project()
+        self.assertEqual(self.reserve("6")[0], 0)
+        answer = self.assertRefused(self.charge("trial/r1", "6", "2030-05-20"))
+        self.assertIn("in the future", answer["message"])
+        self.assertEqual(self.reservations()[0]["charges"], [])
+        self.assertRefused(self.reserve("6"))
+
+    def test_a1_charge_dated_long_ago_keeps_the_reservation_in_its_month(self):
+        self.set_budget(month_limit=10, project_limit=100)
+        self.open_project()
+        self.assertEqual(self.reserve("6")[0], 0)
+        code, answer = self.charge("trial/r1", "6", "2000-01-15")
+        self.assertEqual((code, answer["verdict"]), (4, "NOTICE"), answer)
+        self.assertEqual(self.gate("status")[1]["month_committed"], "6.00")
+        self.assertRefused(self.reserve("6"))
+
+
+class CaseA2CancelledUnpaidPlan(GateCase):
+    def test_a2_unpaid_monthly_plan_cancelled_the_same_day_is_freed(self):
+        self.open_project()
+        self.assertEqual(self.reserve("5", kind="monthly")[0], 0)
+        code, answer = self.gate("cancel", "--reservation", "trial/r1", "--date", "2030-03-10",
+                                 "--evidence", "never signed up", "--by", "agent")
+        self.assertEqual(code, 0, answer)
+        self.assertEqual(self.reserve("5", kind="monthly")[0], 0)
+
+
+class CaseG5LaterMonthHoldsRoomNow(GateCase):
+    def test_g5_later_reservation_then_one_for_today_is_refused(self):
+        self.set_budget(project_limit=100)
+        self.open_project()
+        self.assertEqual(self.reserve("15", date="2030-04-02")[0], 0)
+        self.assertRefused(self.reserve("15"))
+
+    def test_g5_reservation_for_today_then_a_later_one_is_refused(self):
+        self.set_budget(project_limit=100)
+        self.open_project()
+        self.assertEqual(self.reserve("15")[0], 0)
+        self.assertRefused(self.reserve("15", date="2030-04-02"))
+
+    def test_g5_the_hold_ends_when_the_later_reservation_is_cancelled(self):
+        self.set_budget(project_limit=100)
+        self.open_project()
+        self.assertEqual(self.reserve("15", date="2030-04-02")[0], 0)
+        self.gate("cancel", "--reservation", "trial/r1", "--date", "2030-04-02",
+                  "--evidence", "plan dropped", "--by", "agent")
+        self.assertEqual(self.reserve("15")[0], 0)
 
 
 class CaseBProjectPastItsEnd(GateCase):
@@ -193,6 +249,7 @@ class CaseEBackDatedCancel(GateCase):
     def test_e_cancel_before_a_recorded_payment_is_refused(self):
         self.open_project()
         self.reserve("4", kind="monthly")
+        self.set_today("2030-04-03")
         self.charge("trial/r1", "4", "2030-04-02")
         self.assertRefused(self.gate("cancel", "--reservation", "trial/r1", "--date", "2030-03-20",
                                      "--evidence", "mail from the vendor", "--by", "agent"))
@@ -205,7 +262,7 @@ class CaseFChargeAboveReservation(GateCase):
     def test_f_monthly_charge_above_the_reservation_counts_the_larger(self):
         self.open_project(end="2030-04-30")
         self.assertEqual(self.reserve("4", kind="monthly")[0], 0)
-        code, answer = self.charge("trial/r1", "7", "2030-03-11")
+        code, answer = self.charge("trial/r1", "7", "2030-03-10")
         self.assertEqual(code, 4, answer)
         self.assertRefused(self.reserve("5"))
         code, answer = self.gate("status")
@@ -214,7 +271,7 @@ class CaseFChargeAboveReservation(GateCase):
     def test_f_once_charge_above_the_reservation_counts_the_larger(self):
         self.open_project()
         self.reserve("5")
-        self.charge("trial/r1", "9", "2030-03-11")
+        self.charge("trial/r1", "9", "2030-03-10")
         self.assertRefused(self.reserve("7"))
         self.assertEqual(self.reserve("6")[0], 0)
 
@@ -238,11 +295,11 @@ class CaseGOneLedgerPerBudget(GateCase):
         self.assertTrue(os.path.exists(self.ledger))
 
     def test_g_budget_reached_through_a_linked_folder_shares_the_ledger(self):
-        link = os.path.join(self.home, "alias")
-        os.mkdir(os.path.join(self.home, "real"))
-        os.symlink(os.path.join(self.home, "real"), link)
-        os.replace(self.budget, os.path.join(self.home, "real", "budget.json"))
-        direct = os.path.join(self.home, "real", "budget.json")
+        link = self.inside("alias")
+        os.mkdir(self.inside("real"))
+        os.symlink(self.inside("real"), link)
+        direct = self.inside("real", "budget.json")
+        os.replace(self.budget, direct)
         self.gate("open", "--id", "trial", "--purpose", "p", "--owner", "dana", "--start", "2030-03-01",
                   "--end", "2030-05-31", "--expected", "12", "--stop", "s", budget=direct)
         rest = ["--project", "trial", "--what", "w", "--vendor", "v", "--amount", "10", "--kind", "once",
@@ -258,8 +315,7 @@ class CaseGOneLedgerPerBudget(GateCase):
 
     def test_g_ledger_that_is_a_symlink_is_refused(self):
         target = os.path.join(self.home, "other-ledger.json")
-        with open(target, "w", encoding="utf-8") as handle:
-            handle.write("{}")
+        put_text(target, "{}")
         os.symlink(target, self.ledger)
         self.assertSetupError(self.gate("open", "--id", "x", "--purpose", "p", "--owner", "o", "--start",
                                         "2030-03-01", "--end", "2030-03-31", "--expected", "1", "--stop", "s"))
@@ -288,8 +344,7 @@ class CaseIOddInput(GateCase):
         for body in ("", "{\"format\": \"spend-gate/2\", \"projects\": [", "[]", "5",
                      "{\"format\": \"spend-gate/2\", \"projects\": [], \"reservations\": [{}], \"events\": []}"):
             with self.subTest(body=body):
-                with open(self.ledger, "w", encoding="utf-8") as handle:
-                    handle.write(body)
+                put_text(self.ledger, body)
                 self.assertSetupError(self.reserve("5"))
                 self.assertSetupError(self.gate("status"))
 
@@ -299,11 +354,9 @@ class CaseIOddInput(GateCase):
                      "{\"currency\": \"EUR\", \"month_limit\": -4, \"project_limit\": 3}",
                      "{\"currency\": 7, \"month_limit\": 4, \"project_limit\": 3}", ""):
             with self.subTest(body=body):
-                with open(self.budget, "w", encoding="utf-8") as handle:
-                    handle.write(body)
+                put_text(self.budget, body)
                 self.assertSetupError(self.gate("status"))
-        with open(self.budget, "wb") as handle:
-            handle.write(b"\xff\xfe{")
+        Path(self.budget).write_bytes(b"\xff\xfe{")
         self.assertSetupError(self.gate("status"))
 
     def test_i_budget_that_is_a_folder_is_a_plain_error(self):
@@ -327,7 +380,8 @@ class CaseJNeverForWords(GateCase):
         code, answer = self.gate("reserve", "--project", "trial", "--what", "team plan", "--vendor",
                                  "Yearly Tools Ltd", "--amount", "3", "--kind", "once", "--by", "agent")
         self.assertEqual(code, 3, answer)
-        self.assertEqual(self.reserve("3", what="12 months, paid up front")[0], 0)
+        code, answer = self.reserve("3", what="12 months, paid up front")
+        self.assertEqual("ALLOW", answer["verdict"])
 
 
 if __name__ == "__main__":
