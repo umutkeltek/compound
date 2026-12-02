@@ -1,12 +1,17 @@
 package work
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -401,24 +406,130 @@ func presubmitHolderExpiry(t *testing.T, s *Store, journal PresubmitExecutionRes
 	return expiresAt
 }
 
-func TestCloseGuardAndReleaseFinalizerBothFinish(t *testing.T) {
-	s, request, _, journal := expiredFailedPresubmitFixture(t, true)
-	resource := landlease.ProofResourceForIdentity(s.home, journal.ProofCoordination)
-	guardEntered := make(chan struct{})
-	var once sync.Once
-	closeGuardSlotReadStarted = func() { once.Do(func() { close(guardEntered) }) }
-	t.Cleanup(func() { closeGuardSlotReadStarted = nil })
-	insideFinalize := make(chan struct{})
-	releaseDone := make(chan error, 1)
-	go func() {
-		_, err := resource.ReleaseAfter(journal.Holder, time.Now(), func() error {
-			close(insideFinalize)
-			<-guardEntered
+const closeGuardHelperEnv = "COMPOUND_SYNTHETIC_CLOSE_GUARD_HELPER"
+
+type closeGuardHelperInput struct {
+	Mode         string
+	Home         string
+	Holder       string
+	LockPath     string
+	Coordination *landlease.ProofCoordinationIdentity
+}
+
+func TestCloseGuardLockHolderHelper(t *testing.T) {
+	raw := os.Getenv(closeGuardHelperEnv)
+	if raw == "" {
+		return
+	}
+	var input closeGuardHelperInput
+	if err := json.Unmarshal([]byte(raw), &input); err != nil {
+		os.Exit(2)
+	}
+	stdin := bufio.NewReader(os.Stdin)
+	switch input.Mode {
+	case "hold-lock":
+		file, err := os.OpenFile(input.LockPath, os.O_RDWR, 0)
+		if err != nil || syscall.Flock(int(file.Fd()), syscall.LOCK_EX) != nil {
+			os.Exit(3)
+		}
+		fmt.Println("locked")
+		_, _ = io.Copy(io.Discard, stdin)
+		os.Exit(0)
+	case "release-finalizer":
+		s, err := Open(input.Home)
+		if err != nil {
+			os.Exit(4)
+		}
+		resource := landlease.ProofResourceForIdentity(s.home, input.Coordination)
+		_, err = resource.ReleaseAfter(input.Holder, time.Now(), func() error {
+			fmt.Println("inside")
+			if _, readErr := stdin.ReadString('\n'); readErr != nil {
+				return readErr
+			}
 			return s.withLifecycleMutation(func() error { return nil })
 		})
-		releaseDone <- err
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(5)
+		}
+		os.Exit(0)
+	}
+	os.Exit(6)
+}
+
+type closeGuardHelper struct {
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	stderr *bytes.Buffer
+	done   chan error
+}
+
+func startCloseGuardHelper(t *testing.T, input closeGuardHelperInput, ready string) *closeGuardHelper {
+	t.Helper()
+	body, err := json.Marshal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestCloseGuardLockHolderHelper$", "-test.timeout=60s")
+	cmd.Env = append(os.Environ(), closeGuardHelperEnv+"="+string(body))
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	helper := &closeGuardHelper{cmd: cmd, stdin: stdin, stderr: &bytes.Buffer{}, done: make(chan error, 1)}
+	cmd.Stderr = helper.stderr
+	if err = cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = stdin.Close()
+		_ = cmd.Process.Kill()
+	})
+	seen := make(chan bool, 1)
+	go func() {
+		scanner := bufio.NewScanner(stdout)
+		found := false
+		for scanner.Scan() {
+			if !found && scanner.Text() == ready {
+				found = true
+				seen <- true
+			}
+		}
+		if !found {
+			seen <- false
+		}
+		helper.done <- cmd.Wait()
 	}()
-	<-insideFinalize
+	select {
+	case ok := <-seen:
+		if !ok {
+			t.Fatalf("lock helper ended before %q: %s", ready, helper.stderr.String())
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatalf("lock helper never reached %q", ready)
+	}
+	return helper
+}
+
+func legacySlotLockPath(t *testing.T, s *Store) string {
+	t.Helper()
+	path := filepath.Join(s.home, "lock", "land-lease.lock")
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("legacy proof slot lock missing: %v", err)
+	}
+	return path
+}
+
+func TestCloseGuardAndReleaseFinalizerInAnotherProcessBothFinish(t *testing.T) {
+	s, request, _, journal := expiredFailedPresubmitFixture(t, true)
+	helper := startCloseGuardHelper(t, closeGuardHelperInput{Mode: "release-finalizer", Home: s.home, Holder: journal.Holder, Coordination: journal.ProofCoordination}, "inside")
+	var once sync.Once
+	closeGuardSlotReadStarted = func() { once.Do(func() { _, _ = io.WriteString(helper.stdin, "go\n") }) }
+	t.Cleanup(func() { closeGuardSlotReadStarted = nil })
 	closeDone := make(chan error, 1)
 	go func() {
 		_, err := s.Close(request.WorkID, CloseInput{Outcome: "failed", MoveType: "audit_only", Actor: request.Actor, Summary: "close during release"}, time.Now())
@@ -429,19 +540,46 @@ func TestCloseGuardAndReleaseFinalizerBothFinish(t *testing.T) {
 	for pending := 2; pending > 0; pending-- {
 		select {
 		case closeErr = <-closeDone:
-		case releaseErr = <-releaseDone:
+		case releaseErr = <-helper.done:
 		case <-timeout:
-			t.Fatal("close and a release finalizer waited on each other's locks")
+			t.Fatal("close and a release finalizer in another process waited on each other's locks")
 		}
 	}
 	if closeErr == nil || !strings.Contains(closeErr.Error(), "busy") {
-		t.Fatalf("close under a held slot lock must refuse as busy and retryable: %v", closeErr)
+		t.Fatalf("close under a slot lock held by another process must refuse as busy and retryable: %v", closeErr)
 	}
 	if releaseErr != nil {
-		t.Fatalf("release finalizer: %v", releaseErr)
+		t.Fatalf("release finalizer process: %v %s", releaseErr, helper.stderr.String())
 	}
 	if holder := presubmitSlotHolder(t, s, journal); holder != "" {
 		t.Fatalf("release did not finish: %q", holder)
+	}
+}
+
+func TestCloseGuardBusySlotUsesRunAttemptIndex(t *testing.T) {
+	s, request, attemptID, _ := expiredFailedPresubmitFixture(t, true)
+	w, err := s.Get(request.WorkID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.RunAttemptIDs = slices.DeleteFunc(w.RunAttemptIDs, func(id string) bool { return id == attemptID })
+	if err = s.writeJSON(s.workPath(w.ID), &w); err != nil {
+		t.Fatal(err)
+	}
+	other := activeRecoveryWork(t, s, closedRecoveryActor)
+	helper := startCloseGuardHelper(t, closeGuardHelperInput{Mode: "hold-lock", LockPath: legacySlotLockPath(t, s)}, "locked")
+	_, err = s.Close(request.WorkID, CloseInput{Outcome: "failed", MoveType: "audit_only", Actor: request.Actor, Summary: "busy slot, unlinked presubmit attempt"}, time.Now())
+	if err == nil || !strings.Contains(err.Error(), "busy") {
+		t.Fatalf("busy slot with a presubmit attempt only in the run-attempt index must refuse: %v", err)
+	}
+	if _, err = s.Close(other.ID, CloseInput{Outcome: "cancelled", MoveType: "audit_only", Actor: closedRecoveryActor, Summary: "never ran a presubmit"}, time.Now()); err != nil {
+		t.Fatalf("work with no presubmit attempt anywhere must close while the slot is busy: %v", err)
+	}
+	_ = helper.stdin.Close()
+	select {
+	case <-helper.done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("lock helper did not exit")
 	}
 }
 

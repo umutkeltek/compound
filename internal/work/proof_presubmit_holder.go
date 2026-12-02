@@ -75,6 +75,15 @@ func (s *Store) mayHoldPresubmitSlot(w envelope.WorkEnvelope) bool {
 			return true
 		}
 	}
+	attempts, err := s.runAttempts().ForWork(w.ID)
+	if err != nil {
+		return true
+	}
+	for _, attempt := range attempts {
+		if attempt.Harness == "proof-check-presubmit" {
+			return true
+		}
+	}
 	return false
 }
 

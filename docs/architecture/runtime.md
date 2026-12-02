@@ -791,8 +791,9 @@ exact holder lease expired for at least ten quiet minutes. Any actor may run it 
 closed Work has no claim left; a remaining claim admits only the attempt's own actor
 holding that claim. Barrier, remote-fence and group checks are the same as above.
 The close guard reads the slots without waiting on a slot lock (a release holds that lock
-while it takes the lifecycle lock): a busy slot refuses the close as retryable. It matches
-the slot holder's own Work id. When that run's journal shows containment uncertainty or an
+while it takes the lifecycle lock): a busy or unreadable slot refuses the close, as
+retryable, when the Work's record or the run-attempt index shows a presubmit attempt for it.
+A readable slot is matched by the holder's own Work id. When that run's journal shows containment uncertainty or an
 unregistered launch, the close error says no recovery command can release the holder.
 Canonical admission names a presubmit predecessor and this door instead of calling the
 holder invalid; it still refuses until the holder is released.
