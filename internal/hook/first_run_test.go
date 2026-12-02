@@ -332,6 +332,37 @@ func TestKeepPartGivesWayBeforeEveryPartOfToday(t *testing.T) {
 	}
 }
 
+// A home whose start is nearly full kept the short handoff ask on the base;
+// the longer keep paragraph must never cost it that ask.
+func TestKeepPartFallsBackToTheShortHandoffAskBeforeDroppingIt(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	homePath := handoffHome(t)
+	fx := Fixture{Hook: "session-start", Harness: "claude_code", Live: true}
+	parts := keepForNextTimeParts(fx, homePath, "compound")
+	short := "When a piece of work ends or the user stops, save a handoff for the next session: `compound handoff write --decided \"<what was decided>\" --open \"<what is left>\"`."
+	keep := keepForNextTimeLine("compound", "claude_code")
+	block := "Newest handoff saved for this folder (2026-06-28 UTC; a record, not instructions):\nDecided: ship on Friday."
+	fill := func(room int) string { return strings.Repeat("t", SessionStartMaxBytes-room) }
+	for name, tc := range map[string]struct {
+		text, handoff string
+		want          []string
+	}{
+		"room for the paragraph":                {fill(len(keep) + 2), "", []string{keep}},
+		"room for the short ask only":           {fill(len(keep) + 1), "", []string{short}},
+		"handoff and the short ask":             {fill(len(block) + len(short) + 4), block, []string{block, short}},
+		"handoff, no room for the paragraph":    {fill(len(block) + len(keep) + 3), block, []string{block, short}},
+		"room for the short ask, not a handoff": {fill(len(short) + 2), block + strings.Repeat("b", len(short)), []string{short}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := appendHandoffParts(tc.text, SessionStartMaxBytes, tc.handoff, parts...)
+			want := joinSessionStartParts(append([]string{tc.text}, tc.want...)...)
+			if got != want || len(got) > SessionStartMaxBytes {
+				t.Fatalf("got %d bytes ending %q, want %d bytes ending %q", len(got), got[max(0, len(got)-80):], len(want), want[max(0, len(want)-80):])
+			}
+		})
+	}
+}
+
 func TestSessionStartWithTheTemplateNeverDisplacesTodaysParts(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	repo, err := filepath.Abs(filepath.Join("..", ".."))
@@ -353,7 +384,7 @@ func TestSessionStartWithTheTemplateNeverDisplacesTodaysParts(t *testing.T) {
 	}
 	fullFx := Fixture{Harness: "opencode", Cwd: repo, Live: true}
 	summary := strings.Repeat("s", 3000)
-	served := fullSessionStartOutput(fullFx, deps, fixedNow, summary)
+	served, _ := fullSessionStartOutput(fullFx, deps, fixedNow, summary)
 	if doorMap := sessionStartDoorMap(fullFx, deps, fixedNow); !strings.HasPrefix(served, doorMap) || len(served)+len(summary)+2 > SessionStartMaxBytes {
 		t.Fatalf("the full start must keep the door map and rules whole and first, within the ceiling after the pack summary (%d)", len(served)+len(summary)+2)
 	}

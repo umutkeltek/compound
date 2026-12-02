@@ -352,11 +352,20 @@ func rulesNotSetSentence(program string) string {
 	return "The user has not set their rules yet; their rules file is still the starting template. When it fits, offer to set it now: `" + program + " rules questions` prints the five questions."
 }
 
+// handoffSaveLine is the short ask the start text carried before the keep
+// paragraph. It is the last choice: a start with too little room for the
+// paragraph still asks for the handoff, as it did before.
+func handoffSaveLine(program string) string {
+	return "When a piece of work ends or the user stops, save a handoff for the next session: `" + program + " handoff write --decided \"<what was decided>\" --open \"<what is left>\"`."
+}
+
+// keepForNextTimeParts are the keep parts from longest to shortest; the start
+// text takes the first one that fits.
 func keepForNextTimeParts(fx Fixture, homePath, program string) []string {
 	harnessName, _ := pointerHarnessAndCwd(fx)
 	keep := keepForNextTimeLine(program, harnessName)
 	if tooltopology.OperatorModelIsTemplate(homePath) {
-		return []string{keep + " " + rulesNotSetSentence(program), keep}
+		return []string{keep + " " + rulesNotSetSentence(program), keep, handoffSaveLine(program)}
 	}
-	return []string{keep}
+	return []string{keep, handoffSaveLine(program)}
 }
