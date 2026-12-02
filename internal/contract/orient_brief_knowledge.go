@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"compound/internal/finding"
 )
@@ -55,6 +56,7 @@ const (
 	knowledgeGroupEvidence        = "evidence"
 	knowledgeGroupMethod          = "method"
 	knowledgeWhyWords             = "words"
+	knowledgeWhySource            = "source"
 	knowledgeWhyMeaning           = "meaning"
 	knowledgeRelatedThroughPrefix = "related through "
 )
@@ -303,6 +305,10 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 		return out
 	}
 	meaning, meaningZ := knowledgeMeaningScores(q.ctx, live, sem)
+	if q.stopped() {
+		return out
+	}
+	files := knowledgeTaskFiles(q.Task)
 	taskProducts := []string{}
 	for _, f := range task {
 		if f.dim == "product" {
@@ -370,7 +376,8 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 				}
 			}
 		}
-		s.hit.Parts.Word = words[e.ID]
+		word, sharesWord := words[e.ID]
+		s.hit.Parts.Word = word.score
 		s.hit.Parts.Meaning = meaning[e.ID]
 		tagged := false
 		for dim := range s.dims {
@@ -382,13 +389,17 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 		s.hit.areaTag = s.dims["area"]
 		operator := finding.IsOperatorKind(e.Knowledge)
 		openCommitment := e.Knowledge.Kind == finding.KindCommitment && e.Open
-		_, wordPass := words[e.ID]
 		meaningPass := meaningZ[e.ID] >= briefKnowledgeMeaningGate
 		s.byTag = tagged || (operator && product) || (openCommitment && product)
-		s.admitted = s.byTag || meaningPass
+		productPass := !s.byTag && product && sharesWord && meaningPass
+		sourcePass := !s.byTag && word.ranked && meaningPass && knowledgeSourceFileMatches(e.Knowledge.Source, files)
+		s.admitted = s.byTag || productPass || sourcePass
 		s.hit.Why = sortedDims(s.dims)
-		if wordPass {
+		if word.ranked || productPass {
 			s.hit.Why = append(s.hit.Why, knowledgeWhyWords)
+		}
+		if sourcePass {
+			s.hit.Why = append(s.hit.Why, knowledgeWhySource)
 		}
 		if meaningPass {
 			s.hit.Why = append(s.hit.Why, knowledgeWhyMeaning)
@@ -896,6 +907,31 @@ func knowledgeWords(text string) []string {
 	})
 }
 
+func knowledgeTaskFiles(task string) map[string]bool {
+	files := map[string]bool{}
+	for _, token := range strings.FieldsFunc(task, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '.' && r != '_' && r != '-'
+	}) {
+		name := strings.Trim(token, ".")
+		if filepath.Ext(name) != "" {
+			files[name] = true
+		}
+	}
+	return files
+}
+
+func knowledgeSourceFileMatches(source string, files map[string]bool) bool {
+	if len(files) == 0 {
+		return false
+	}
+	fields := strings.Fields(source)
+	if len(fields) == 0 {
+		return false
+	}
+	path, _, _ := strings.Cut(fields[0], ":")
+	return files[filepath.Base(path)]
+}
+
 func knowledgeDoc(e finding.KnowledgeEntry) briefDoc {
 	text := e.Body
 	if q := strings.TrimSpace(e.Knowledge.Quote); q != "" {
@@ -947,11 +983,17 @@ func knowledgeWordQuery(entries []finding.KnowledgeEntry, cat finding.FacetCatal
 	return query
 }
 
-func knowledgeWordScores(ctx context.Context, entries []finding.KnowledgeEntry, query map[string]bool) map[string]float64 {
+type knowledgeWordMatch struct {
+	score  float64
+	ranked bool
+}
+
+func knowledgeWordScores(ctx context.Context, entries []finding.KnowledgeEntry, query map[string]bool) map[string]knowledgeWordMatch {
 	if len(query) == 0 {
 		return nil
 	}
 	var candidates []briefDoc
+	out := map[string]knowledgeWordMatch{}
 	for _, e := range entries {
 		if ctx.Err() != nil {
 			return nil
@@ -960,12 +1002,12 @@ func knowledgeWordScores(ctx context.Context, entries []finding.KnowledgeEntry, 
 		for token := range briefTokens(d.title + " " + d.text) {
 			if query[token] {
 				candidates = append(candidates, d)
+				out[d.key] = knowledgeWordMatch{}
 				break
 			}
 		}
 	}
 	ranked := rankBriefDocs(candidates, query, briefRank{minShared: 2, normalize: true, corpusN: len(entries), ctx: ctx})
-	out := map[string]float64{}
 	if len(ranked) == 0 {
 		return out
 	}
@@ -975,7 +1017,7 @@ func knowledgeWordScores(ctx context.Context, entries []finding.KnowledgeEntry, 
 			return nil
 		}
 		if best > 0 {
-			out[d.key] = finite(math.Round(knowledgeWordWeight*d.score/best*1000) / 1000)
+			out[d.key] = knowledgeWordMatch{score: finite(math.Round(knowledgeWordWeight*d.score/best*1000) / 1000), ranked: true}
 		}
 	}
 	return out

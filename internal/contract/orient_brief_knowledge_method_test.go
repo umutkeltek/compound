@@ -82,10 +82,12 @@ func TestMethodAdmittedByHopGetsNoFloor(t *testing.T) {
 	}
 }
 
-func TestMethodAdmittedByMeaningOnlyGetsNoFloor(t *testing.T) {
+func TestMethodAdmittedByMeaningAndProductGetsNoFloor(t *testing.T) {
 	home := t.TempDir()
 	evidence := productEvidence(t, home, 11)
-	method := recordNote(t, home, "retention move", "When a user goes quiet: send one plain note.", methodKnowledge("retention_churn", nil))
+	method := recordNote(t, home, "retention move", "When a user goes quiet after opening the weekly email: send one plain note.", methodKnowledge("retention_churn", func(k *finding.Knowledge) {
+		k.Facets["product"] = []string{"example-lantern"}
+	}))
 	ix := &MeaningIndex{Dims: 1, pos: map[string]int{}}
 	for i, f := range append(append([]finding.Finding{}, evidence...), method) {
 		ix.pos[meaningKeyKnowledge+f.ID] = i
@@ -101,11 +103,11 @@ func TestMethodAdmittedByMeaningOnlyGetsNoFloor(t *testing.T) {
 	wide := recallKnowledge(home, q, sem)
 	hit, ok := hitByID(wide, method.ID)
 	if !ok || hit.areaTag || !strings.Contains(strings.Join(hit.Why, ","), knowledgeWhyMeaning) {
-		t.Fatalf("the fixture must admit the method by meaning only: %+v", wide.Hits)
+		t.Fatalf("the fixture must admit the method by meaning with the same product: %+v", wide.Hits)
 	}
 	q.Limit = orientBriefKnowledgeLimit
 	if hit, ok := hitByID(recallKnowledge(home, q, sem), method.ID); ok {
-		t.Fatalf("a method admitted by meaning alone must not take the floor: %+v", hit)
+		t.Fatalf("a method without an area match must not take the floor: %+v", hit)
 	}
 }
 
@@ -301,6 +303,83 @@ func TestAreaAliasesMapGrowthTasksAndLeaveEngineeringTasksAlone(t *testing.T) {
 	} {
 		if got := areas(task); len(got) != 0 {
 			t.Fatalf("engineering task %q must get no area, got %v", task, got)
+		}
+	}
+}
+
+func TestKnowledgeMeaningCannotAdmitAnUnrelatedProductOnSharedWords(t *testing.T) {
+	home := t.TempDir()
+	evidence := productEvidence(t, home, 12)
+	unrelated := recordNote(t, home, "landing components", "Remove the old landing components and update tests/pricing-copy.test.js.", finding.Knowledge{
+		Kind:   finding.KindObservation,
+		Facets: map[string][]string{"product": {"example-card"}},
+	})
+	ix := &MeaningIndex{Dims: 1, pos: map[string]int{}}
+	for i, f := range append(evidence, unrelated) {
+		ix.pos[meaningKeyKnowledge+f.ID] = i
+		ix.hashes = append(ix.hashes, f.ID)
+		score := float32(0)
+		if f.ID == unrelated.ID {
+			score = 1
+		}
+		ix.vecs = append(ix.vecs, score)
+	}
+	sem := briefSemantic{index: ix, query: []float32{1}}
+	q := KnowledgeQuery{
+		Task:   "fix a flaky Go test in the land lease package",
+		Facets: []string{"product=example-lantern", "channel=email"},
+		Now:    knowledgeTestNow, NoHop: true, Limit: 20,
+	}
+	if hit, ok := hitByID(recallKnowledge(home, q, sem), unrelated.ID); ok {
+		t.Fatalf("meaning exposed an unrelated product without a matching tag: %+v", hit)
+	}
+	q.Facets = append(q.Facets, "product=example-card")
+	if hit, ok := hitByID(recallKnowledge(home, q, sem), unrelated.ID); !ok ||
+		!strings.Contains(strings.Join(hit.Why, ", "), "product, words, meaning") {
+		t.Fatalf("a matching product and shared words should corroborate the meaning match: %+v", hit)
+	}
+}
+
+func TestKnowledgeMeaningNeedsWordsAndCorroboration(t *testing.T) {
+	home := t.TempDir()
+	evidence := productEvidence(t, home, 50)
+	note := func(topic, body, source, product string) finding.Finding {
+		t.Helper()
+		return recordNote(t, home, topic, body, finding.Knowledge{
+			Kind: finding.KindObservation, Source: source,
+			Facets: map[string][]string{"product": {product}},
+		})
+	}
+	relevant := note("clean funnel totals", "Exclude sample installs from the funnel counts.", "ops/tools/collector.py:118 parse", "example-studio")
+	local := note("first open review", "Compare the funnel with the reference rate.", "https://metrics.example/audit", "example-lantern")
+	coupon := note("lantern coupon sharing", "The app sends coupons as plain text.", "https://metrics.example/coupon", "example-lantern")
+	backup := note("old funnel counts", "Exclude sample installs from the funnel counts.", "ops/tools/collector.py.backup:128", "example-studio")
+	ix := &MeaningIndex{Dims: 1, pos: map[string]int{}}
+	for i, f := range append(evidence, relevant, local, coupon, backup) {
+		ix.pos[meaningKeyKnowledge+f.ID] = i
+		ix.hashes = append(ix.hashes, f.ID)
+		score := float32(0)
+		if f.ID == relevant.ID || f.ID == local.ID || f.ID == coupon.ID || f.ID == backup.ID {
+			score = 1
+		}
+		ix.vecs = append(ix.vecs, score)
+	}
+	sem := briefSemantic{index: ix, query: []float32{1}}
+	out := recallKnowledge(home, KnowledgeQuery{
+		Task:   "collector.py: exclude sample installs from lantern funnel counts",
+		Facets: []string{"product=example-lantern"},
+		Now:    knowledgeTestNow, NoHop: true, Limit: 20,
+	}, sem)
+	hit, ok := hitByID(out, relevant.ID)
+	if !ok || !strings.Contains(strings.Join(hit.Why, ", "), "source") {
+		t.Errorf("missing observation with a named source: %+v", hit)
+	}
+	if hit, ok := hitByID(out, local.ID); !ok || !strings.Contains(strings.Join(hit.Why, ", "), "product, words, meaning") {
+		t.Errorf("missing same-product note that shares one word: %+v", hit)
+	}
+	for _, f := range []finding.Finding{coupon, backup} {
+		if hit, ok := hitByID(out, f.ID); ok {
+			t.Errorf("admitted unrelated observation %s: %+v", f.Topic, hit)
 		}
 	}
 }
