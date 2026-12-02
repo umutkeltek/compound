@@ -905,6 +905,25 @@ func TestRecordReservedReceiptedActionReplaysCompletedOutcomeAfterLifecycleAdvan
 	if err := s.ReserveReceiptedAction(w.ID, in, authorizedAt, func() error { return nil }); err != nil {
 		t.Fatal(err)
 	}
+	checkIdentity := func(phase string) {
+		t.Helper()
+		reopened, err := Open(s.home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if matched, err := reopened.CheckReceiptedActionReservationOrCompletion(w.ID, in, authorizedAt); err != nil || !matched {
+			t.Fatalf("%s exact transaction: matched=%t, err=%v", phase, matched, err)
+		}
+		different := in
+		different.Summary = "different operation summary"
+		if matched, err := reopened.CheckReceiptedActionReservationOrCompletion(w.ID, different, authorizedAt); err == nil || matched {
+			t.Fatalf("%s accepted a different transaction body", phase)
+		}
+		if matched, err := reopened.CheckReceiptedActionReservationOrCompletion(w.ID, in, authorizedAt.Add(time.Second)); err == nil || matched {
+			t.Fatalf("%s accepted a different authorization time", phase)
+		}
+	}
+	checkIdentity("reserved")
 	first, err := s.RecordReservedReceiptedAction(w.ID, in, authorizedAt)
 	if err != nil {
 		t.Fatal(err)
@@ -912,6 +931,7 @@ func TestRecordReservedReceiptedActionReplaysCompletedOutcomeAfterLifecycleAdvan
 	if _, err := s.Advance(w.ID, AdvanceInput{To: "verifying", Actor: "operator:test"}, fixedNow.Add(3*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
+	checkIdentity("completed")
 	replay, err := s.RecordReservedReceiptedAction(w.ID, in, authorizedAt)
 	if err != nil {
 		t.Fatalf("replay finalized reservation after lifecycle advance: %v", err)
