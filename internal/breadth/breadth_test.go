@@ -708,6 +708,7 @@ func TestVectorQueryDegradesToLexicalWhenEmbedderUnavailable(t *testing.T) {
 			{ClaimID: "exact", Entity: "compound", ClaimType: "fact", Text: "compound memory"},
 		}},
 		{SchemaVersion: mem.ProtocolVersion, RequestID: "query", Op: mem.OpQuery, Text: "compound", Gate: mem.GateList, Allowlist: []string{"substring", "exact"}, K: 2},
+		{SchemaVersion: mem.ProtocolVersion, RequestID: "second", Op: mem.OpQuery, Text: "compound", Gate: mem.GateList, Allowlist: []string{"substring", "exact"}, K: 2},
 	} {
 		if err := enc.Encode(req); err != nil {
 			t.Fatal(err)
@@ -738,8 +739,15 @@ func TestVectorQueryDegradesToLexicalWhenEmbedderUnavailable(t *testing.T) {
 	if !seen["substring"] || !seen["exact"] {
 		t.Fatalf("degraded lexical query must preserve reference hits, got %+v", query.Hits)
 	}
-	if !bytes.Contains(stderr.Bytes(), []byte("vector lane degraded")) {
-		t.Fatalf("stderr missing degradation warning: %q", stderr.String())
+	var second mem.Response
+	if err := dec.Decode(&second); err != nil {
+		t.Fatal(err)
+	}
+	if second.RequestID != "second" || !second.OK || !reflect.DeepEqual(second.DegradedLanes, query.DegradedLanes) || !reflect.DeepEqual(second.Hits, query.Hits) {
+		t.Fatalf("second query no longer reports its degraded results: %+v", second)
+	}
+	if bytes.Count(stderr.Bytes(), []byte("vector lane degraded")) != 1 {
+		t.Fatalf("want one vector degradation warning per protocol session, got %q", stderr.String())
 	}
 }
 
