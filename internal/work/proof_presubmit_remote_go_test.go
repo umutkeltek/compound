@@ -23,26 +23,27 @@ import (
 )
 
 type presubmitRemoteGoFake struct {
-	t               *testing.T
-	home            string
-	commands        [][]string
-	gateArgs        [][]string
-	archives        []string
-	source          *gitrepository.Snapshot
-	diff            string
-	localVersion    string
-	probeOutput     string
-	probeExit       int
-	gateOutput      string
-	gateExit        int
-	localExit       int
-	localArgs       [][]string
-	localOutput     string
-	truncateArchive bool
-	gateBlock       bool
-	realArchive     bool
-	trackedTarBytes int64
-	tarEntries      map[string]presubmitRemoteGoTarEntry
+	t                 *testing.T
+	home              string
+	commands          [][]string
+	gateArgs          [][]string
+	archives          []string
+	source            *gitrepository.Snapshot
+	diff              string
+	localVersion      string
+	probeOutput       string
+	probeExit         int
+	gateOutput        string
+	gateExit          int
+	localExit         int
+	localArgs         [][]string
+	localOutput       string
+	truncateArchive   bool
+	gateBlock         bool
+	holdDuringArchive bool
+	realArchive       bool
+	trackedTarBytes   int64
+	tarEntries        map[string]presubmitRemoteGoTarEntry
 }
 
 func newPresubmitRemoteGoFake(t *testing.T) *presubmitRemoteGoFake {
@@ -74,6 +75,9 @@ func (f *presubmitRemoteGoFake) run(ctx context.Context, cmd *exec.Cmd) error {
 		_, _ = io.WriteString(cmd.Stdout, f.localVersion+"\n")
 	case args[0] == "git" && args[1] == "-C" && args[3] == "archive":
 		f.archives = append(f.archives, args[6])
+		if f.holdDuringArchive {
+			f.writeWorkerHold(`{"held":true}`)
+		}
 		if !slices.Equal(args[3:], []string{"archive", "--format=tar", "-o", args[6], f.source.HeadSHA}) {
 			f.t.Fatalf("archive is not pinned to the captured head: %q", args)
 		}
@@ -496,15 +500,28 @@ func TestPresubmitRemoteGoProbeFallback(t *testing.T) {
 	}
 }
 
+func (f *presubmitRemoteGoFake) writeWorkerHold(body string) {
+	f.t.Helper()
+	dir := filepath.Join(f.home, "state", "away")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "worker-hold.json"), []byte(body), 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
 func TestPresubmitRemoteGoWorkerHoldFallsBack(t *testing.T) {
 	for _, test := range []struct {
-		name       string
-		body       string
-		probeFirst bool
-		reason     string
+		name              string
+		body              string
+		probeFirst        bool
+		holdDuringArchive bool
+		reason            string
 	}{
 		{name: "held", body: `{"held":true}`, reason: "worker is held"},
 		{name: "held after a successful probe", body: `{"held":true}`, probeFirst: true, reason: "worker is held"},
+		{name: "held while preparing the archive", holdDuringArchive: true, reason: "worker is held"},
 		{name: "unreadable hold", body: `{"held":`, reason: "worker hold could not be read"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -520,12 +537,9 @@ func TestPresubmitRemoteGoWorkerHoldFallsBack(t *testing.T) {
 					t.Fatal("healthy worker route did not pass probation")
 				}
 			}
-			dir := filepath.Join(fake.home, "state", "away")
-			if err := os.MkdirAll(dir, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(dir, "worker-hold.json"), []byte(test.body), 0o600); err != nil {
-				t.Fatal(err)
+			fake.holdDuringArchive = test.holdDuringArchive
+			if !test.holdDuringArchive {
+				fake.writeWorkerHold(test.body)
 			}
 			report := fake.report(ctx, repo, steps, time.Minute)
 			probes := 0
@@ -535,7 +549,7 @@ func TestPresubmitRemoteGoWorkerHoldFallsBack(t *testing.T) {
 				}
 			}
 			wantProbes := 0
-			if test.probeFirst {
+			if test.probeFirst || test.holdDuringArchive {
 				wantProbes = 1
 			}
 			if report.Status != "ok" || probes != wantProbes || len(fake.gateArgs) != 0 ||
