@@ -1180,9 +1180,9 @@ func knowledgeLabel(e finding.KnowledgeEntry) (string, string, bool) {
 	switch {
 	case finding.IsOperatorKind(k):
 		if quote := finding.DisplayText(k.Quote); finding.Visible(quote) {
-			return "His words, " + date + ", " + operatorLabel(k) + ": ", quote, true
+			return "The user's words, " + date + ", " + operatorLabel(k) + ": ", quote, true
 		}
-		return "Recorded as his " + operatorLabel(k) + " without his words, " + date + ": ", text, false
+		return "Recorded as the user's " + operatorLabel(k) + " without their words, " + date + ": ", text, false
 	case k.Kind == finding.KindResult && k.Outcome == finding.OutcomeFailed:
 		return "Tried and failed, " + date + ": ", text, false
 	case k.Kind == finding.KindResult:
@@ -1384,7 +1384,7 @@ func knowledgeLine(h KnowledgeHit) string {
 		tail = knowledgeTail(clipBytes(h.ID, 40), why, compact)
 	}
 	if quoted && room() < need {
-		prefix = "Recorded as his " + operatorLabel(h.Entry.Knowledge) + ", quote too long for this line, " + knowledgeDate(h.Entry) + ": "
+		prefix = "Recorded as the user's " + operatorLabel(h.Entry.Knowledge) + ", quote too long for this line, " + knowledgeDate(h.Entry) + ": "
 		text, quoted, need = "", false, 0
 	}
 	body := ""

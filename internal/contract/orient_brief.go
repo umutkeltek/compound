@@ -333,7 +333,7 @@ func orientBriefMemory(in Input, pack envelope.ContextPack, recall OrientBriefRe
 		lines = append(lines, briefDecisionLine(d))
 	}
 	for _, r := range recall.Rules {
-		lines = append(lines, clipBytes(sanitizeBriefText("His standing rule: "+r.Text), briefRuleLineMax))
+		lines = append(lines, clipBytes(sanitizeBriefText(briefRuleLine(r)), briefRuleLineMax))
 	}
 	for _, l := range recall.Lessons {
 		lines = append(lines, briefLessonLine(l))
@@ -372,7 +372,7 @@ func orientBriefMemory(in Input, pack envelope.ContextPack, recall OrientBriefRe
 		}
 		lines = append(lines, n.text)
 	}
-	out := []string{"Memory for this task (his decisions and words, then lessons):"}
+	out := []string{"Memory for this task (the user's decisions and words, then lessons):"}
 	if len(lines) == 0 {
 		out[0] = "Memory: nothing task-matched for this task and repo."
 	}
@@ -389,6 +389,13 @@ func orientBriefMemory(in Input, pack envelope.ContextPack, recall OrientBriefRe
 		out = append(out, fmt.Sprintf("(+%d more matching memory items; `compound memory recall` or the full pack has them)", more))
 	}
 	return out
+}
+
+func briefRuleLine(r BriefMemoryItem) string {
+	if heading := strings.TrimSpace(r.Heading); heading != "" {
+		return "Rule (" + heading + "): " + r.Text
+	}
+	return "Rule: " + r.Text
 }
 
 // orientBriefNotes lists the matching notes per folder: the file and its
@@ -408,7 +415,7 @@ func dropLowestMemoryLine(memory []string) ([]string, bool) {
 	}{
 		{[]string{"- Tried before and failed:"}, 0},
 		{[]string{"- Lesson:", "- Agent-judged lesson:"}, 1},
-		{[]string{"- His standing rule:"}, 2},
+		{[]string{"- Rule (", "- Rule: "}, 2},
 	}
 	for _, g := range groups {
 		last, count := -1, 0

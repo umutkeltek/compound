@@ -210,13 +210,13 @@ func checkKnowledge(k Knowledge, cat FacetCatalog, in knowledgeCheck) (Knowledge
 	operator := k.By == ByOperator
 	if k.Kind != KindCommitment {
 		if operator && (!Visible(k.Quote) || !Visible(k.Source)) {
-			return k, refuse("a note by operator needs --quote (his exact words) and --source (where he said it), both visible")
+			return k, refuse("a note by operator needs --quote (the user's exact words) and --source (where they said it), both visible")
 		}
 		if operatorOnly[k.Kind] && !operator {
-			return k, refuse("kind %s is only for his own words: use --by operator with --quote and --source, or record a suggestion", k.Kind)
+			return k, refuse("kind %s is only for the user's own words: use --by operator with --quote and --source, or record a suggestion", k.Kind)
 		}
 		if k.Kind == KindSuggestion && operator {
-			return k, refuse("a suggestion is an agent's; his words are an idea, an instruction, an objective or a decision")
+			return k, refuse("a suggestion is an agent's; the user's words are an idea, an instruction, an objective or a decision")
 		}
 	}
 	k.Certainty = strings.ToLower(strings.TrimSpace(k.Certainty))

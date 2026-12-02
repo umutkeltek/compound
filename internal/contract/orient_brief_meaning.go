@@ -384,7 +384,7 @@ func briefRules(homePath string, query map[string]bool, sem briefSemantic) ([]Br
 		if i == briefRuleLimit {
 			return out, len(ranked) - i, problems
 		}
-		out = append(out, BriefMemoryItem{Ref: "rule", Text: d.text})
+		out = append(out, BriefMemoryItem{Ref: "rule", Text: d.text, Heading: d.title})
 	}
 	return out, 0, problems
 }

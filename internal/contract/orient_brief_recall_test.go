@@ -84,7 +84,7 @@ func TestOrientBriefServesHisDecisionsLessonsAndMatchingNotes(t *testing.T) {
 		t.Fatalf("brief is %d bytes, cap %d", len(out), OrientBriefMaxBytes)
 	}
 	for _, want := range []string{
-		"His decision [example-backups-ruling]: Backups move to the archive shelf with a checked copy. His words:",
+		"The user's decision [example-backups-ruling]: Backups move to the archive shelf with a checked copy. His words:",
 		"- Lesson: Check archive shelf space before moving backup files. (why: the archive shelf filled while copies ran)",
 		"- backup-shelf-rule.md: backup files move to the archive shelf with a checked copy",
 		"- example-app-backup-job.md: the example-app backup job writes archive files nightly",
@@ -98,7 +98,7 @@ func TestOrientBriefServesHisDecisionsLessonsAndMatchingNotes(t *testing.T) {
 			t.Fatalf("brief serves unrelated %q:\n%s", banned, out)
 		}
 	}
-	if strings.Index(out, "His decision") > strings.Index(out, "Lesson:") || strings.Index(out, "Lesson:") > strings.Index(out, "Notes for this task") {
+	if strings.Index(out, "The user's decision") > strings.Index(out, "Lesson:") || strings.Index(out, "Lesson:") > strings.Index(out, "Notes for this task") {
 		t.Fatalf("order must be decisions, lessons, then notes:\n%s", out)
 	}
 }

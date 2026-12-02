@@ -238,7 +238,7 @@ func (r PromptRecall) Render() string {
 	}
 	lines := []string{"Before acting on this message, check what already exists:"}
 	for _, w := range r.Words {
-		line := "- He said this before"
+		line := "- The user said this before"
 		if w.Day != "" {
 			line += " (" + w.Day + ")"
 		}

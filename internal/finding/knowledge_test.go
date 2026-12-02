@@ -60,8 +60,8 @@ func TestKnowledgeRefusesWhoMaySayWhatAndWritesNothing(t *testing.T) {
 	}{
 		{"operator without quote", knowledgeNote("t1", "b1", Knowledge{Kind: KindInstruction, By: ByOperator, Source: "chat:example"}), "needs --quote"},
 		{"operator without source", knowledgeNote("t2", "b2", Knowledge{Kind: KindInstruction, By: ByOperator, Quote: "do it"}), "--source"},
-		{"idea by an agent", knowledgeNote("t3", "b3", Knowledge{Kind: KindIdea}), "only for his own words"},
-		{"objective by an agent", knowledgeNote("t4", "b4", Knowledge{Kind: KindObjective}), "only for his own words"},
+		{"idea by an agent", knowledgeNote("t3", "b3", Knowledge{Kind: KindIdea}), "only for the user's own words"},
+		{"objective by an agent", knowledgeNote("t4", "b4", Knowledge{Kind: KindObjective}), "only for the user's own words"},
 		{"suggestion by operator", knowledgeNote("t5", "b5", Knowledge{Kind: KindSuggestion, By: ByOperator, Quote: "q", Source: "s"}), "a suggestion is an agent's"},
 		{"agent decision without scope", knowledgeNote("t6", "b6", Knowledge{Kind: KindDecision}), "--scope campaign:<name>"},
 		{"measured observation without source", knowledgeNote("t7", "b7", Knowledge{Kind: KindObservation, Certainty: CertaintyMeasured}), "needs --source or at least one --evidence"},

@@ -134,8 +134,9 @@ type OrientBriefRecall struct {
 
 // BriefMemoryItem is one decision or lesson line.
 type BriefMemoryItem struct {
-	Ref  string
-	Text string
+	Ref     string
+	Text    string
+	Heading string
 	// AgentJudged marks a lesson agents promoted under the two-judge rule,
 	// so it is never mistaken for the operator's own words.
 	AgentJudged bool

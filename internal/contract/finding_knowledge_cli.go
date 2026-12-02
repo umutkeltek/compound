@@ -230,7 +230,7 @@ func knowledgeShowText(s KnowledgeShown) string {
 	}
 	fmt.Fprintf(&b, "when: %s; review by: %s\n", knowledgeDate(e), review)
 	rows := []struct{ label, value string }{
-		{"scope", k.Scope}, {"outcome", k.Outcome}, {"his words", k.Quote}, {"source", k.Source}, {"wrong if", k.WrongIf},
+		{"scope", k.Scope}, {"outcome", k.Outcome}, {"their words", k.Quote}, {"source", k.Source}, {"wrong if", k.WrongIf},
 		{"evidence", strings.Join(e.EvidenceRefs, ", ")}, {"facets", knowledgeFacetText(k.Facets)},
 		{"disputes", strings.Join(k.Contradicts, ", ")}, {"supports", strings.Join(k.Supports, ", ")},
 	}

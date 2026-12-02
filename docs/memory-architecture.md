@@ -824,7 +824,7 @@ items and memory tree notes that match it, at most about 1,600 bytes, ending wit
 continue that one instead of starting something new." A short reply, injected text (system reminders, task
 notices, pasted blocks) and a home without config give nothing. Open work counts only when its short title or its
 done-test shares at least three words with the message, so incidental words in long briefs do not match.
-`--words` adds his earlier words from the his-words pages (`words_dirs`).
+`--words` adds the user's earlier words from the words pages (`words_dirs`).
 
 There is one per-message hook: the operator's private "said before" hook finds his earlier words and how that
 attempt ended, and when it speaks it calls this command for the matching open work and notes. Compound installs

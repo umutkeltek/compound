@@ -273,7 +273,7 @@ func agentPromoteContradictionReason(claims []Claim, c Candidate, file *agentPro
 	}
 	if len(missing) > 0 {
 		sort.Strings(missing)
-		return fmt.Sprintf("the verdict file carries no contradiction answer for his decision(s) %s; re-judge the candidate with those decisions listed, or park it", strings.Join(missing, ", "))
+		return fmt.Sprintf("the verdict file carries no contradiction answer for the user's decision(s) %s; re-judge the candidate with those decisions listed, or park it", strings.Join(missing, ", "))
 	}
 	var named []string
 	seen := map[string]bool{}

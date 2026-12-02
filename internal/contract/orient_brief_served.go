@@ -59,7 +59,7 @@ type BriefServedRecord struct {
 }
 
 func briefDecisionLine(d BriefMemoryItem) string {
-	return clipBytes(sanitizeBriefText("His decision ["+d.Ref+"]: "+d.Text), orientBriefDecisionLineMax)
+	return clipBytes(sanitizeBriefText("The user's decision ["+d.Ref+"]: "+d.Text), orientBriefDecisionLineMax)
 }
 
 func briefLessonLine(l BriefMemoryItem) string {

@@ -212,7 +212,7 @@ func TestKnowledgeRecallFlagsDisputedAndConflictingAcrossIndexAndFeed(t *testing
 	if !ok1 || !ok2 || strings.Join(feedHit.Flags, ";") != "disputed by "+study.ID || strings.Join(studyHit.Flags, ";") != "disputed by his:sc90f87a6" {
 		t.Fatalf("a dispute between a note and a feed line must flag both:\n%+v\n%+v", feedHit, studyHit)
 	}
-	if !strings.HasPrefix(feedHit.Line, `His words, date not known, decision: "keep the one-time price"`) {
+	if !strings.HasPrefix(feedHit.Line, `The user's words, date not known, decision: "keep the one-time price"`) {
 		t.Fatalf("feed decision line = %q", feedHit.Line)
 	}
 }
@@ -436,7 +436,7 @@ func TestKnowledgeRecallProductOnlyShowsHisWordsNotAgentNotes(t *testing.T) {
 		t.Fatalf("an agent note sharing only the product must not be shown: %+v", out.Hits)
 	}
 	h, ok := hitByID(out, his.ID)
-	if !ok || strings.Join(h.Why, ",") != "product" || !strings.HasPrefix(h.Line, `His words, date not known, instruction: "never put ads in the app" (chat:example)`) {
+	if !ok || strings.Join(h.Why, ",") != "product" || !strings.HasPrefix(h.Line, `The user's words, date not known, instruction: "never put ads in the app" (chat:example)`) {
 		t.Fatalf("his instruction for the product must be shown: %+v", out.Hits)
 	}
 	if other := recallFor(t, home, KnowledgeQuery{Task: "tidy the settings screen", Cwd: "/work/example-quill"}); len(other.Hits) != 0 {

@@ -1886,7 +1886,7 @@ func TestMCPFindingRecordKnowledgeRefusalCarriesTheMessage(t *testing.T) {
 	initBodyPackTestHome(t)
 	raw := json.RawMessage(`{"topic":"idea","body":"bundle the apps","knowledge":{"kind":"idea"}}`)
 	res, ok := mcpCallFindingRecord(raw).(mcpToolCallResult)
-	if !ok || !res.IsError || len(res.Content) != 1 || !strings.Contains(res.Content[0].Text, `"code":"knowledge_refused"`) || !strings.Contains(res.Content[0].Text, "only for his own words") {
+	if !ok || !res.IsError || len(res.Content) != 1 || !strings.Contains(res.Content[0].Text, `"code":"knowledge_refused"`) || !strings.Contains(res.Content[0].Text, "only for the user's own words") {
 		t.Fatalf("refusal = %+v", res)
 	}
 	ok2 := json.RawMessage(`{"topic":"bundle","body":"bundle the apps","knowledge":{"kind":"suggestion","facets":{"offer":["bundle"]}}}`)

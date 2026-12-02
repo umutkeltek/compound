@@ -75,7 +75,7 @@ func TestPromptRecallNamesHisEarlierWordsOpenWorkAndNotes(t *testing.T) {
 		t.Fatalf("notes = %+v", r.Notes)
 	}
 	out := r.Render()
-	for _, want := range []string{"He said this before (2026-08-10)", "Open work " + id + " (ready", "Note: Growth › Ads", "continue that one instead of starting something new"} {
+	for _, want := range []string{"The user said this before (2026-08-10)", "Open work " + id + " (ready", "Note: Growth › Ads", "continue that one instead of starting something new"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("render lacks %q:\n%s", want, out)
 		}

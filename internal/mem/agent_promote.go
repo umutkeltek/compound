@@ -127,11 +127,11 @@ func stampAgentPromotion(c *Candidate, basis AgentPromoteBasis, actor string) {
 // not promote even with a passing basis. Empty means the door may promote.
 func agentPromoteRefusal(c Candidate) string {
 	if c.PromotionBasis == candidates.BasisExplicitConfirmation {
-		return "the candidate claims the operator confirmed it; that needs his confirmation evidence, not judges"
+		return "the candidate claims the user confirmed it; that needs the user's confirmation evidence, not judges"
 	}
 	switch NormalizeClaimValue(c.ClaimType) {
 	case "decision":
-		return "decision-typed claims are the operator's recorded words; an agent never promotes one (record his words with `compound decisions record --kind ruling`)"
+		return "decision-typed claims are the user's recorded words; an agent never promotes one (record the user's words with `compound decisions record --kind ruling`)"
 	case ClaimTypeStatus:
 		return ErrStatusNeverPromotes.Error()
 	}

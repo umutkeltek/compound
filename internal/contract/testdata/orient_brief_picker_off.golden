@@ -1,7 +1,7 @@
 checkout (product repo): no sessions recorded for this checkout yet
 
-Memory for this task (his decisions and words, then lessons):
-- His standing rule: Store submission only with a QA PASS certificate for that exact build.
+Memory for this task (the user's decisions and words, then lessons):
+- Rule (Standing constraints for agents): Store submission only with a QA PASS certificate for that exact build.
 
 Notes for this task (open the file in <notes> before acting):
 - acme-release-steps.md: acme release steps: bump the build and run the tests

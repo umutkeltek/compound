@@ -1,6 +1,7 @@
 package contract
 
 import (
+	"compound/internal/envelope"
 	"context"
 	"encoding/json"
 	"net"
@@ -117,7 +118,30 @@ func buildMeaningIndex(t *testing.T, home string) {
 	}
 }
 
-const meaningShipRule = "His standing rule: Store submission only with a QA PASS certificate for that exact build."
+const meaningShipRule = "Rule (Standing constraints for agents): Store submission only with a QA PASS certificate for that exact build."
+
+func TestBriefRuleLinesCarryTheirSectionHeading(t *testing.T) {
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, "config"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rules := "# My rules\n\n## Ask me first\n- Deleting files that existed before this chat.\n\n## Done without asking\n- Read and summarize the files of this project.\n"
+	if err := os.WriteFile(filepath.Join(home, "config", "operator-model.md"), []byte(rules), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	items, _, problems := briefRules(home, briefQueryTokens(Input{Task: "delete the old files that existed before"}), briefSemantic{})
+	if len(problems) > 0 || len(items) == 0 {
+		t.Fatalf("no rule matched a delete task: %v %v", items, problems)
+	}
+	line := briefRuleLine(items[0])
+	if line != "Rule (Ask me first): Deleting files that existed before this chat." {
+		t.Fatalf("a quoted rules line must carry its heading: %q", line)
+	}
+	memory := orientBriefMemory(Input{Task: "delete the old files"}, envelope.ContextPack{}, OrientBriefRecall{Rules: items})
+	if !strings.Contains(strings.Join(memory, "\n"), "- Rule (Ask me first): Deleting files") {
+		t.Fatalf("the brief must show the heading next to the line:\n%s", strings.Join(memory, "\n"))
+	}
+}
 
 func TestOrientBriefServesAStandingRuleByMeaningWithNoSharedWord(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(conceptEmbedder{concepts: meaningTestConcepts}.handler))
