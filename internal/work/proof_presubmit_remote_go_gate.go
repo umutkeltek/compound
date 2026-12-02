@@ -76,6 +76,11 @@ func RunPresubmitRemoteGoGate(ctx context.Context, repo string, step ProofCheckS
 		return nil, evidence, err
 	}
 	evidence.TarBytes = info.Size()
+	if reason := state.workerHoldReason(); reason != "" {
+		state.localReason = reason
+		output, err := runLocal(ctx, repo, step)
+		return output, nil, err
+	}
 	route := state.route
 	args := []string{"sh", "-c", presubmitRemoteGoScript, "compound-presubmit", route.Root, runID,
 		strconv.FormatInt(evidence.TarBytes, 10), source.TreeSHA, strconv.Itoa(route.GateTimeout), route.Go, "--"}

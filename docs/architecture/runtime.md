@@ -1796,6 +1796,11 @@ Each remote gate transfers the tracked tree from the sealed HEAD to a locked
 slot with a private home. The reconstructed tree must match before any tests
 start. Changes caused by `.gitattributes` `export-ignore` or `export-subst`,
 submodules, or inputs Git does not ignore fail the tree check with exit 94.
+The probe checks the VM pool guard's `state/away/worker-hold.json` in the same
+Compound home. A held or unreadable record selects local fallback. The runner
+checks before later Go gates and immediately before opening SSH after archive
+preparation.
+
 The Linux run must return a result line for every package. After Linux succeeds,
 the same gate runs tests that only the local platform compiles and tests in
 files that branch on the platform locally. The local part also needs a result
