@@ -155,6 +155,23 @@ func recallKnowledgeCorrections(ctx context.Context, homePath string, cat FacetC
 	return edges, problems
 }
 
+func checkRebuiltKnowledgeCorrections(homePath string, cat FacetCatalog, rebuilt knowledgeCorrections, seen map[string]bool) error {
+	previous, _ := recallKnowledgeCorrections(context.Background(), homePath, cat)
+	if previous == nil {
+		previous = knowledgeCorrections{}
+	}
+	indexed, _ := LoadKnowledgeIndex(homePath, cat)
+	for _, row := range indexed {
+		previous.add(row)
+	}
+	for target, correction := range previous {
+		if !seen[target] || !seen[correction] || rebuilt[target] < correction {
+			return fmt.Errorf("cannot rebuild the knowledge index: missing previously indexed correction %s of %s", correction, target)
+		}
+	}
+	return nil
+}
+
 func legacyKnowledgeCorrections(ctx context.Context, homePath string, covered knowledgeIndexCoverage, cat FacetCatalog) (knowledgeCorrections, error) {
 	file, err := os.OpenFile(knowledgeIndexPath(homePath), os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if errors.Is(err, os.ErrNotExist) {

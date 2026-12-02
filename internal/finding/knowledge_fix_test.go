@@ -1,6 +1,7 @@
 package finding
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -903,5 +904,61 @@ func TestRebuildPreservesKnownCorrectionWhenItsRecordCannotBeRead(t *testing.T) 
 	rows, _ = LoadKnowledge(home, cat)
 	if state := KnowledgeStates(rows, cat, fixedNow)[original.ID]; state.SupersededBy != correction.ID {
 		t.Fatalf("after recovery: %+v", state)
+	}
+}
+
+func TestRebuildRetainsPublishedCorrectionsAcrossIncompleteRestores(t *testing.T) {
+	for _, mode := range []string{"missing correction", "missing target", "detached correction", "legacy index"} {
+		t.Run(mode, func(t *testing.T) {
+			home := t.TempDir()
+			prior := mustRecordKnowledge(t, home, knowledgeNote("sample count", "Include all samples.", Knowledge{Kind: KindSuggestion}))
+			corrected, err := Record(home, Finding{Topic: "correct count", Body: "Exclude duplicates.", Supersedes: prior.ID}, fixedNow)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := RebuildKnowledgeIndex(home); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(home, Subdir, corrected.ID+".json")
+			if mode == "missing target" {
+				path = filepath.Join(home, Subdir, prior.ID+".json")
+			}
+			original, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == "detached correction" {
+				corrected.Supersedes = ""
+				data, err := json.Marshal(corrected)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, data, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Rename(path, path+".saved"); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "legacy index" {
+				if err := os.Remove(knowledgeCorrectionsPath(home)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, err := os.ReadFile(knowledgeIndexPath(home))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, rebuildErr := RebuildKnowledgeIndex(home)
+			after, err := os.ReadFile(knowledgeIndexPath(home))
+			if err != nil || rebuildErr == nil || !bytes.Equal(before, after) {
+				t.Fatalf("rebuild = %v, index kept = %t, read error = %v", rebuildErr, bytes.Equal(before, after), err)
+			}
+			if err := os.WriteFile(path, original, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := RebuildKnowledgeIndex(home); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

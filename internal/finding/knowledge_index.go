@@ -506,6 +506,9 @@ func rebuildKnowledgeIndexEntriesLocked(homePath string, names []os.DirEntry) (i
 		buf.Write(line)
 		buf.WriteByte('\n')
 	}
+	if err := checkRebuiltKnowledgeCorrections(homePath, cat, corrections, seen); err != nil {
+		return len(typed), problems, seen, err
+	}
 	path := knowledgeIndexPath(homePath)
 	if err := publishKnowledgeFile(path, buf.Bytes()); err != nil {
 		return len(typed), problems, seen, err
