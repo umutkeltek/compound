@@ -476,13 +476,13 @@ and check each pinned member base with the same committed ancestry reader.
   compares generated agents against the operator overlay — it reds with an empty detail string
   without it), `docs_private/leak-tokens.txt`, and `docs_private/source-leak-tokens.txt` (the
   embedded baseline keeps the generic leak gate armed without them, but each operator overlay
-  carries its own product/tool-specific scan). A linked worktree carries none of them; since
-  2026-09-13 the battery takes any the caller's checkout lacks from the repository's main
-  checkout, and the caller's own copy still wins. Before that, each missing input was silently
-  skipped. Only a separate clone (the Codex-runtime shape below) still needs them copied in by
-  hand: APFS clones (`cp -Rc`), NOT `ln -s` — a `node_modules/` ignore pattern matches
-  directories only, so a symlink shows up as an untracked file and the redact gate EISDIRs
-  trying to read it.
+  carries its own product/tool-specific scan). The sealed battery can copy missing inputs from a
+  linked worktree's main checkout. The presubmit checks console prerequisites in the candidate
+  checkout before running its selected gates. If a selected gate needs the console, supply
+  `console/node_modules` there first. When both worktrees use the same dependency lockfile,
+  an APFS clone (`cp -Rc`) of the main checkout's dependency directory works. Otherwise install
+  the candidate's locked dependencies. A separate clone needs its own inputs. A symlink at
+  `console/node_modules` can appear as an untracked file during the redact scan.
 - **The Codex sandbox cannot run `git worktree add` against the main checkout** (observed
   2026-07-09: `.git` refs are read-only to it — `cannot lock ref`). Either the ORCHESTRATOR
   pre-creates the worktree before dispatching, or the executor falls back to a local clone
