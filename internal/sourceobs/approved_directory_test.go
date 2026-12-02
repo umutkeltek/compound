@@ -139,7 +139,7 @@ func TestApprovedDirectoryLargeLiveFileEarnsVersionsByGrowthOrQuiet(t *testing.T
 		t.Fatalf("first capture %+v versions %d", got, versions())
 	}
 	write(start + start/10) // a live session's next turns
-	if got := capture(time.Now()); got.Captured != 0 || got.Pending != 1 || versions() != 1 {
+	if got := capture(time.Now()); got.Captured != 0 || got.Settling != 1 || got.Pending != 0 || versions() != 1 {
 		t.Fatalf("small growth earned a version: %+v versions %d", got, versions())
 	}
 	if got := capture(time.Now().Add(2 * time.Hour)); got.Captured != 1 || versions() != 2 {

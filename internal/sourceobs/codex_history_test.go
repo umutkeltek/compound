@@ -146,11 +146,11 @@ func TestCodexHistoryScaleBackfillAndDailyReconcileResume(t *testing.T) {
 	// Same-width, same-update-ordinal changes require body reconciliation.
 	nativeSQL(t, db, `UPDATE thread_items SET item_json='{"type":"userMessage","id":"user-native","content":[{"type":"text","text":"Maple archive plan"}]}' WHERE item_id='user-native';`)
 	daily := captureCodex(t, hp, root, "", now.Add(24*time.Hour))
-	if daily.Pending == 0 || daily.NativeBodyRows > 32*512+8 {
+	if daily.Pending != 0 || daily.ReconcileDue == 0 || daily.NativeBodyRows > 32*512+8 {
 		t.Fatalf("daily full reconcile was not resumable: %+v", daily)
 	}
 	done := captureCodex(t, hp, root, "", now.Add(24*time.Hour))
-	if done.Pending != 0 || !strings.Contains(codexCurrentBody(t, hp, "semantic/thread-a/thread_items/0"), "Maple archive plan") {
+	if done.Pending != 0 || done.ReconcileDue != 0 || !strings.Contains(codexCurrentBody(t, hp, "semantic/thread-a/thread_items/0"), "Maple archive plan") {
 		t.Fatalf("daily body change was lost: %+v", done)
 	}
 	after, filesAfter := nativeArtifactTotals(t, hp)
@@ -549,5 +549,56 @@ UPDATE thread_history_projection_state SET next_rollout_ordinal=%d WHERE thread_
 	}
 	for n := 1; n <= 6; n++ {
 		codexCurrentBody(t, hp, fmt.Sprintf("semantic/thread-z%02d/thread_items/0", n))
+	}
+}
+
+func TestCodexHistoryBackfillGoesBeforeDailyRecheck(t *testing.T) {
+	hp, root := t.TempDir(), nativeRoot(t)
+	db := filepath.Join(root, "thread_history_1.sqlite")
+	nativeSQL(t, db, codexHistorySchema+`
+WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<300)
+INSERT INTO thread_history_projection_state SELECT 'small-'||printf('%03d',x),10,2 FROM n;
+INSERT INTO thread_items(thread_id,turn_id,item_id,rollout_ordinal,created_at_ms,item_json,item_type,updated_at_ordinal)
+SELECT thread_id,'turn','item',1,1,'{"type":"agentMessage","text":"small"}','agentMessage',1 FROM thread_history_projection_state WHERE thread_id LIKE 'small-%';
+`)
+	now := time.Now().UTC().Truncate(24 * time.Hour).Add(time.Hour)
+	for i := 0; ; i++ {
+		if r := captureCodex(t, hp, root, "", now); r.Pending == 0 && r.ReconcileDue == 0 {
+			break
+		} else if i > 30 {
+			t.Fatalf("day 0 capture did not finish: %+v", r)
+		}
+	}
+	nativeSQL(t, db, `
+WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<60)
+INSERT INTO thread_items(thread_id,turn_id,item_id,rollout_ordinal,created_at_ms,item_json,item_type,updated_at_ordinal)
+SELECT 'thread-b','turn-b','history-'||x,x*512,x,'{"type":"agentMessage","text":"history-'||x||'"}','agentMessage',x*512 FROM n;
+INSERT INTO thread_history_projection_state VALUES('thread-b',10,30721);`)
+	day := now.Add(24 * time.Hour)
+	first := captureCodex(t, hp, root, "", day)
+	if first.Pending != 1 || first.ReconcileDue == 0 {
+		t.Fatalf("first day-1 pass: %+v", first)
+	}
+	runs := 1
+	for r := first; r.Pending > 0; runs++ {
+		if runs > 3 {
+			t.Fatalf("backfill of one thread waited behind the re-check: %d runs, %+v", runs, r)
+		}
+		r = captureCodex(t, hp, root, "", day)
+	}
+	for i := 0; ; i++ {
+		r := captureCodex(t, hp, root, "", day)
+		if r.Pending != 0 {
+			t.Fatalf("finished backfill reopened: %+v", r)
+		}
+		if r.ReconcileDue == 0 {
+			break
+		}
+		if i > 30 {
+			t.Fatalf("re-check did not finish after backfill: %+v", r)
+		}
+	}
+	if !strings.Contains(codexCurrentBody(t, hp, "semantic/thread-b/thread_items/1"), "history-1") {
+		t.Fatal("thread-b history not captured")
 	}
 }

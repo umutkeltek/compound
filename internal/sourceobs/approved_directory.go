@@ -30,9 +30,11 @@ type CaptureBatchReport struct {
 	Deferred               int
 	Missing                int
 	SourceManifestReport
-	Captured  int
-	Unchanged int
-	Pending   int
+	Captured     int
+	Unchanged    int
+	Pending      int
+	ReconcileDue int
+	Settling     int
 }
 
 // CaptureApprovedDirectoryBatch prioritizes recent changes, bounds each pass,
@@ -84,7 +86,7 @@ func CaptureApprovedDirectoryBatchWithOptions(ctx context.Context, homePath, fam
 			return false
 		}
 		if old, ok := current[key]; ok && old.BodyPolicy == "owned_snapshot" && !(old.SourceFingerprint != "" && old.SourceFingerprint != sourceFingerprint(info) && old.BodyBytes == info.Size() && old.SnapshotTime == info.ModTime().UTC().Format(time.RFC3339Nano)) && !ownedVersionDue(old, info, now) {
-			result.Pending++
+			result.Settling++
 			return false
 		}
 		if selected >= 128 || (selected > 0 && selectedBytes+info.Size() > maxBatchBytes) {

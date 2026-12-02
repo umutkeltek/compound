@@ -59,6 +59,8 @@ type Coverage struct {
 	CapturedFiles      int    `json:"captured_files,omitempty"`
 	UnchangedFiles     int    `json:"unchanged_files,omitempty"`
 	PendingFiles       int    `json:"pending_files,omitempty"`
+	ReconcileDueFiles  int    `json:"reconcile_due_files,omitempty"`
+	SettlingFiles      int    `json:"settling_files,omitempty"`
 	Lane               string `json:"lane"`
 	Status             string `json:"status"`
 	CheckedAt          string `json:"checked_at,omitempty"`
@@ -234,6 +236,8 @@ func Refresh(ctx context.Context, homePath string, lanes []LaneConfig, factory E
 						captured.Captured += part.Captured
 						captured.Unchanged += part.Unchanged
 						captured.Pending += part.Pending
+						captured.ReconcileDue += part.ReconcileDue
+						captured.Settling += part.Settling
 						captured.ItemCount = part.ItemCount
 					}
 				}
@@ -261,6 +265,8 @@ func Refresh(ctx context.Context, homePath string, lanes []LaneConfig, factory E
 					c.CapturedFiles = captured.Captured
 					c.UnchangedFiles = captured.Unchanged
 					c.PendingFiles = captured.Pending
+					c.ReconcileDueFiles = captured.ReconcileDue
+					c.SettlingFiles = captured.Settling
 					c.CapturedAt = c.CheckedAt
 					c.Items = captured.ItemCount
 					c.InventoryKnown = true

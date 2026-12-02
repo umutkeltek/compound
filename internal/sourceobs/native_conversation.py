@@ -10,6 +10,7 @@ import sys
 MAX_SESSIONS = 2
 MAX_BYTES = 128 << 20
 MAX_SESSION_BYTES = 64 << 20
+DEFAULT_RECONCILE_BYTES = 32 << 20
 
 
 def canonical(value):
@@ -181,9 +182,9 @@ def row_identity(table, row):
 
 
 def capture_priority(session, previous):
-    sid = session[0]
+    sid, meta = session[0], session[1]
     fingerprint = previous.get(sid, "")
-    if not fingerprint:
+    if not fingerprint.startswith("native-session-v3:" + meta + ":"):
         return (0, 0, sid)
     try:
         epoch = int(fingerprint.rsplit(":", 1)[-1])
@@ -204,15 +205,21 @@ def main():
         for table in (mt, pt):
             if table and db.execute('SELECT 1 FROM "' + table + '" AS m LEFT JOIN "' + st + '" AS s ON s.id=m.session_id WHERE s.id IS NULL LIMIT 1').fetchone():
                 raise ValueError("native conversation rows have no owning session: " + table)
-    count, size, pending = 0, 0, 0
+    count, size, pending, reconcile_due, reread = 0, 0, 0, 0, 0
+    reconcile_bytes = int(request.get("reconcile_bytes") or DEFAULT_RECONCILE_BYTES)
     sessions = sorted(inventory(db, schema), key=lambda row: capture_priority(row, request["previous"]))
     for sid, meta, metadata_count in sessions:
         old = request["previous"].get(sid, "")
         result = {"session_id": sid, "metadata_rows": metadata_count}
-        if old.startswith("native-session-v3:" + meta + ":") and (not request["reconcile"] or old.endswith(":" + str(request["reconcile_epoch"]))):
+        captured = old.startswith("native-session-v3:" + meta + ":")
+        if captured and (not request["reconcile"] or old.endswith(":" + str(request["reconcile_epoch"]))):
             print(canonical(result), flush=True)
             continue
-        if count >= MAX_SESSIONS or size >= MAX_BYTES:
+        if captured and (reread >= reconcile_bytes or count >= MAX_SESSIONS or size >= MAX_BYTES):
+            reconcile_due += 1
+            print(canonical(result), flush=True)
+            continue
+        if not captured and (count >= MAX_SESSIONS or size >= MAX_BYTES):
             pending += 1
             print(canonical(result), flush=True)
             continue
@@ -241,6 +248,19 @@ def main():
         changed_projection = request["projection_hashes"].get(sid) != "sha256:" + digest(projection)
         if changed_projection:
             export_bytes += len(projection.encode())
+        if captured:
+            reread += len(original.encode())
+            if not row_exports and not changed_projection:
+                result["fingerprint"] = fingerprint
+                print(canonical(result), flush=True)
+                continue
+            if size + export_bytes > MAX_BYTES:
+                if changed_projection:
+                    pending += 1
+                else:
+                    reconcile_due += 1
+                print(canonical(result), flush=True)
+                continue
         count += 1
         if size + export_bytes > MAX_BYTES:
             pending += 1
@@ -254,7 +274,7 @@ def main():
         print(canonical(result), flush=True)
     db.rollback()
     db.close()
-    print(canonical({"complete": True, "pending": pending}), flush=True)
+    print(canonical({"complete": True, "pending": pending, "reconcile_due": reconcile_due}), flush=True)
 
 
 if __name__ == "__main__":

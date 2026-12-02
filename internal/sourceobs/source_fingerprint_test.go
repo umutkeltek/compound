@@ -64,7 +64,7 @@ func TestFingerprintDoesNotBypassLargeActiveTranscriptQuietWindow(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Captured != 0 || report.Pending != 1 {
+	if report.Captured != 0 || report.Settling != 1 || report.Pending != 0 {
 		t.Fatalf("fingerprint made every live turn a whole-body snapshot: %+v", report)
 	}
 }

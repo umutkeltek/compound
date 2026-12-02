@@ -210,12 +210,8 @@ INSERT INTO messages(id,session_id,role,content,timestamp) SELECT rowid,id,'user
 		}
 	}
 	before := nativeManifest(t, hp)
-	for i, count := range []int{2, 2, 1} {
-		pass := captureNative(t, hp, root, "hermes", now.Add(24*time.Hour))
-		pending := []int{3, 1, 0}[i]
-		if pass.NativeSessionBodies != count || pass.NativeBodyRows != 2*count || pass.Captured != 0 || pass.Pending != pending {
-			t.Fatalf("daily reconciliation pass %d: %+v", i, pass)
-		}
+	if pass := captureNative(t, hp, root, "hermes", now.Add(24*time.Hour)); pass.NativeSessionBodies != 5 || pass.NativeBodyRows != 10 || pass.Captured != 0 || pass.Pending != 0 || pass.ReconcileDue != 0 {
+		t.Fatalf("daily reconciliation pass: %+v", pass)
 	}
 	after := nativeManifest(t, hp)
 	bodies := map[string]string{}
@@ -246,9 +242,9 @@ INSERT INTO messages(id,session_id,role,content,timestamp) SELECT rowid,id,'user
 	now := time.Now().UTC().Truncate(24 * time.Hour).Add(time.Hour)
 	// Uncaptured sessions must receive the budget even when every pass starts
 	// a new daily reconciliation. Otherwise the same prefix can starve the tail.
-	for day, captured := range []int{2, 2, 1} {
+	for day, want := range [][4]int{{2, 2, 3, 0}, {2, 2, 1, 2}, {1, 5, 0, 0}} {
 		pass := captureNative(t, hp, root, "hermes", now.Add(time.Duration(day)*24*time.Hour))
-		if pass.Captured != captured || pass.NativeSessionBodies != 2 || pass.Pending != 3 {
+		if pass.Captured != want[0] || pass.NativeSessionBodies != want[1] || pass.Pending != want[2] || pass.ReconcileDue != want[3] {
 			t.Fatalf("cross-day backfill %d: %+v", day, pass)
 		}
 	}
@@ -262,17 +258,14 @@ INSERT INTO messages(id,session_id,role,content,timestamp) SELECT rowid,id,'user
 			t.Fatalf("cross-day projection for %s: %v", sid, got)
 		}
 	}
-	for i, pending := range []int{1, 0} {
-		pass := captureNative(t, hp, root, "hermes", now.Add(48*time.Hour))
-		if pass.Captured != 0 || pass.NativeSessionBodies != 2-i || pass.Pending != pending {
-			t.Fatalf("finish cross-day checkpoint %d: %+v", i, pass)
-		}
+	if pass := captureNative(t, hp, root, "hermes", now.Add(48*time.Hour)); pass.Captured != 0 || pass.NativeSessionBodies != 0 || pass.Pending != 0 || pass.ReconcileDue != 0 {
+		t.Fatalf("finish cross-day checkpoint: %+v", pass)
 	}
 	// Once backfill finishes, older checkpoint epochs must also precede newer
 	// ones across day changes, so daily reconciliation eventually reads the tail.
 	for day := 3; day <= 5; day++ {
 		pass := captureNative(t, hp, root, "hermes", now.Add(time.Duration(day)*24*time.Hour))
-		if pass.Captured != 0 || pass.NativeSessionBodies != 2 {
+		if pass.Captured != 0 || pass.NativeSessionBodies != 5 || pass.Pending != 0 || pass.ReconcileDue != 0 {
 			t.Fatalf("cross-day reconciliation %d: %+v", day, pass)
 		}
 	}
@@ -533,5 +526,62 @@ func TestNativePublicationRefusesNewerSessionCheckpoint(t *testing.T) {
 	retry := captureNative(t, hp, root, "hermes", now)
 	if retry.Captured != 1 {
 		t.Fatalf("retry after competing publication: %+v", retry)
+	}
+}
+
+func TestNativeRecheckOfCapturedSessionsIsSeparateAndFinishes(t *testing.T) {
+	hp, root := t.TempDir(), nativeRoot(t)
+	path := filepath.Join(root, "state.db")
+	nativeSQL(t, path, hermesNativeSchema+`
+WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<5)
+INSERT INTO sessions(id,source,started_at) SELECT printf('s%03d',i),'cli',i FROM n;
+INSERT INTO messages(id,session_id,role,content,timestamp) SELECT rowid,id,'user','Synthetic turn ' || id,started_at FROM sessions;
+`)
+	now := time.Now().UTC().Truncate(24 * time.Hour).Add(time.Hour)
+	for i, pending := range []int{3, 1, 0} {
+		if pass := captureNative(t, hp, root, "hermes", now); pass.Pending != pending || pass.ReconcileDue != 0 {
+			t.Fatalf("backfill pass %d: %+v", i, pass)
+		}
+	}
+	day := captureNative(t, hp, root, "hermes", now.Add(24*time.Hour))
+	if day.Pending != 0 || day.ReconcileDue != 0 || day.Captured != 0 || day.NativeSessionBodies != 5 {
+		t.Fatalf("re-check of captured sessions did not finish in one run: %+v", day)
+	}
+	if done := captureNative(t, hp, root, "hermes", now.Add(24*time.Hour+time.Minute)); done.NativeSessionBodies != 0 || done.Pending != 0 || done.ReconcileDue != 0 {
+		t.Fatalf("finished re-check repeated: %+v", done)
+	}
+	saved := nativeReconcileReadBytes
+	nativeReconcileReadBytes = 1
+	t.Cleanup(func() { nativeReconcileReadBytes = saved })
+	for i, due := range []int{4, 3, 2, 1, 0} {
+		pass := captureNative(t, hp, root, "hermes", now.Add(48*time.Hour+time.Duration(i)*time.Minute))
+		if pass.Pending != 0 || pass.ReconcileDue != due || pass.NativeSessionBodies != 1 {
+			t.Fatalf("bounded re-check pass %d: %+v", i, pass)
+		}
+	}
+	nativeReconcileReadBytes = saved
+	nativeSQL(t, path, "UPDATE messages SET content='Quiet edit s002' WHERE session_id='s002';")
+	edit := captureNative(t, hp, root, "hermes", now.Add(72*time.Hour))
+	if edit.Pending != 0 || edit.ReconcileDue != 0 || edit.Captured != 1 {
+		t.Fatalf("in-place edit not published by re-check: %+v", edit)
+	}
+	var currentBody string
+	for _, item := range nativeSessionItems(t, hp, "s002") {
+		if item.VersionState != "superseded" {
+			currentBody = nativeBody(t, hp, item)
+		}
+	}
+	if got := nativeProjectedMessages(t, currentBody); len(got) != 1 || got[0] != "Quiet edit s002" {
+		t.Fatalf("edited projection: %v", got)
+	}
+	nativeSQL(t, path, "UPDATE messages SET reasoning='filled later';")
+	for i, due := range []int{3, 1, 0} {
+		pass := captureNative(t, hp, root, "hermes", now.Add(96*time.Hour+time.Duration(i)*time.Minute))
+		if pass.Pending != 0 || pass.ReconcileDue != due || pass.NativeRowsCaptured != []int{2, 2, 1}[i] {
+			t.Fatalf("raw-row re-custody pass %d: %+v", i, pass)
+		}
+	}
+	if !strings.Contains(nativeRawBodies(t, hp, "s005"), "filled later") {
+		t.Fatal("raw-row change was not custodied")
 	}
 }

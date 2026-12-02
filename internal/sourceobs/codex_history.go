@@ -33,6 +33,7 @@ type codexHistoryRecord struct {
 	Rows          int      `json:"rows"`
 	Complete      bool     `json:"complete"`
 	Pending       int      `json:"pending"`
+	ReconcileDue  int      `json:"reconcile_due"`
 	Deferred      int      `json:"deferred"`
 	SeenThreads   []string `json:"seen_threads"`
 	MetadataRows  int      `json:"metadata_rows"`
@@ -257,14 +258,14 @@ func CaptureCodexHistory(ctx context.Context, homePath, family, root, database, 
 			result.Missing++
 		}
 	}
-	result.Pending, result.Deferred = complete.Pending, complete.Deferred
+	result.Pending, result.ReconcileDue, result.Deferred = complete.Pending, complete.ReconcileDue, complete.Deferred
 	result.NativeMetadataRows, result.NativeBodyRows, result.NativeBodyBytes = complete.MetadataRows, complete.BodyRows, complete.BodyBytes
 	result.NativeSessionBodies = complete.SessionBodies
 	status := "complete"
-	if result.Pending > 0 || result.Deferred > 0 {
+	if result.Pending > 0 || result.ReconcileDue > 0 || result.Deferred > 0 {
 		status = "pending"
 	}
-	inventoryBytes, _ := json.Marshal(map[string]any{"type": "native_inventory", "format": "codex-history", "missing_sessions": result.Missing, "pending": result.Pending, "deferred": result.Deferred, "next_thread": complete.NextThread})
+	inventoryBytes, _ := json.Marshal(map[string]any{"type": "native_inventory", "format": "codex-history", "missing_sessions": result.Missing, "pending": result.Pending, "reconcile_due": result.ReconcileDue, "deferred": result.Deferred, "next_thread": complete.NextThread})
 	inventoryBody := string(inventoryBytes) + "\n"
 	inventoryRow := codexHistoryRecord{Key: "inventory", Kind: "inventory", Table: "inventory", Body: inventoryBody, Fingerprint: fmt.Sprintf("codex-db-v2:%s:%d:%s:%s", identity, epoch, status, base64.RawURLEncoding.EncodeToString([]byte(complete.NextThread)))}
 	// The inventory uses a stable family key, not a fictitious native thread.

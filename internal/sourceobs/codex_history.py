@@ -77,6 +77,7 @@ def main():
     capacity_waiting = None
     fair_phase = False
     pending = 0
+    reconcile_due = 0
     deferred = 0
     seen = []
     body_threads = set()
@@ -378,36 +379,42 @@ def main():
     next_thread = req.get("next_thread","")
     start = next((i for i,info in enumerate(infos) if info["sid"]>=next_thread),0)
     ordered = infos[start:]+infos[:start]
-    actions = (backfill,updates,reconcile,tail,own_metadata)
+    recheck_open = False
+    def recheck(info):
+        return recheck_open and reconcile(info)
+    actions = (backfill,updates,recheck,tail,own_metadata)
     # Each visit completes at most one action. Class rotation protects history
     # against a continuously growing tail and updates against a long backfill.
-    for _ in range(MAX_PACKS*len(actions)+len(actions)):
-        progress = False
-        for index,info in enumerate(ordered):
-            if used_packs>=MAX_PACKS or pack_metadata_rows>=MAX_PACKS*WIDTH or used_bytes>=MAX_BYTES:
-                if capacity_waiting is None:
-                    capacity_waiting = info["sid"]
-                break
-            state = info["state"]
-            action_start = state.get("action",0)
-            for offset in range(len(actions)):
-                action_index = (action_start+offset)%len(actions)
-                if actions[action_index](info):
-                    state["action"] = (action_index+1)%len(actions)
-                    next_thread = ordered[(index+1)%len(ordered)]["sid"]
-                    progress = True
+    for recheck_open in (False, True):
+        for _ in range(MAX_PACKS*len(actions)+len(actions)):
+            progress = False
+            for index,info in enumerate(ordered):
+                if used_packs>=MAX_PACKS or pack_metadata_rows>=MAX_PACKS*WIDTH or used_bytes>=MAX_BYTES:
+                    if capacity_waiting is None:
+                        capacity_waiting = info["sid"]
                     break
-        if not progress or used_packs>=MAX_PACKS or pack_metadata_rows>=MAX_PACKS*WIDTH or used_bytes>=MAX_BYTES:
-            break
+                state = info["state"]
+                action_start = state.get("action",0)
+                for offset in range(len(actions)):
+                    action_index = (action_start+offset)%len(actions)
+                    if actions[action_index](info):
+                        state["action"] = (action_index+1)%len(actions)
+                        next_thread = ordered[(index+1)%len(ordered)]["sid"]
+                        progress = True
+                        break
+            if not progress or used_packs>=MAX_PACKS or pack_metadata_rows>=MAX_PACKS*WIDTH or used_bytes>=MAX_BYTES:
+                break
     next_thread = capacity_waiting or next_thread
     for info in infos:
         sid,state,prior = info["sid"],info["state"],info["prior"]
-        unfinished = (any(state["tables"][table]["last"]<info["maxima"][table] for table in TABLES)
+        uncaptured = (any(state["tables"][table]["last"]<info["maxima"][table] for table in TABLES)
                       or state["tables"]["thread_items"]["update"]<info["update"]
-                      or state.get("epoch",-1)<epoch or bool(state.get("tail_pending"))
-                      or metadata_due(info))
-        if unfinished:
+                      or bool(state.get("tail_pending"))
+                      or (metadata_db and state.get("metadata_owned")!=state.get("metadata")))
+        if uncaptured:
             pending += 1
+        elif state.get("epoch",-1)<epoch or metadata_due(info):
+            reconcile_due += 1
         # The small progress cursor must publish even when a metadata body is
         # too large/deferred. Its source ref points at separately owned metadata.
         if state!=prior:
@@ -425,7 +432,7 @@ def main():
                 emit(context_key,sid,"semantic_context","threads",body)
             elif old(context_key):
                 emit(context_key,sid,"cursor","threads",{"type":"native_context_without_items","thread_id":sid})
-    print(canonical({"complete":True,"pending":pending,"deferred":deferred,"seen_threads":seen,"next_thread":next_thread,"session_bodies":len(body_threads),**stats}),flush=True)
+    print(canonical({"complete":True,"pending":pending,"reconcile_due":reconcile_due,"deferred":deferred,"seen_threads":seen,"next_thread":next_thread,"session_bodies":len(body_threads),**stats}),flush=True)
     db.rollback()
     db.close()
 

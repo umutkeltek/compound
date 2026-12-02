@@ -21,6 +21,12 @@ type IndexingHealth struct {
 	IngestionLagStatus  string `json:"ingestion_lag_status"`
 	PendingFiles        int    `json:"pending_files"`
 	PendingChunks       int    `json:"index_pending_chunks"`
+	MissingFiles        int    `json:"missing_files"`
+	RefusedSymlinks     int    `json:"refused_symlinks"`
+	OversizedFiles      int    `json:"oversized_files"`
+	DeferredFiles       int    `json:"deferred_files"`
+	ReconcileDueFiles   int    `json:"reconcile_due_files"`
+	SettlingFiles       int    `json:"settling_files"`
 	CapturedFiles       int    `json:"captured_files"`
 	UnchangedFiles      int    `json:"unchanged_files"`
 	Items               int    `json:"items"`
@@ -88,19 +94,21 @@ func indexingHealth(homePath string, lanes []LaneConfig, now time.Time) (string,
 			check.IngestionLagSeconds = &age
 			check.IngestionLagStatus = "known"
 		}
-		if check.Status == "ok" || check.Status == "snapshot_only" {
+		allowedLimit := check.Status == "capture_incomplete" &&
+			check.MissingFiles+check.RefusedSymlinks+check.OversizedFiles+check.DeferredFiles > 0
+		if check.Status == "ok" || check.Status == "snapshot_only" || allowedLimit {
 			if check.IngestionLagSeconds == nil {
 				check.Freshness = "unknown"
 			} else if *check.IngestionLagSeconds > int64(indexingHealthStaleAfter/time.Second) {
 				check.Freshness = "stale"
 			}
 		}
-		switch check.Status {
-		case "ok", "empty", "snapshot_only":
+		switch {
+		case check.Status == "ok", check.Status == "empty", check.Status == "snapshot_only", allowedLimit:
 			if check.Freshness != "fresh" && overall == "ready" {
 				overall = "stale"
 			}
-		case "never_refreshed":
+		case check.Status == "never_refreshed":
 			if overall == "ready" {
 				overall = "stale"
 			}

@@ -2031,4 +2031,17 @@ reported byte/runtime costs, and age since the last successful index. Missing ti
 or cost counters remain unknown. Indexing degradation does not change backend readiness
 or its exit code, so the hourly disk guard can warn without restarting a healthy model.
 
+`pending_files` counts only sources whose content is not captured yet. Each lane also
+shows the limits it carries in the open: `missing_files` (deleted after capture),
+`refused_symlinks`, `oversized_files`, `deferred_files`, `reconcile_due_files` (captured
+and searchable sources whose periodic re-check did not fit this run) and `settling_files`
+(live files changed since capture whose next version waits until they go quiet). A
+`capture_incomplete` lane that names one of the first four limits reads like `ok`; one that
+names none reads `degraded`. Hard refresh failures, unknown statuses, unreadable reports,
+`pending_files` and unembedded chunks still read `degraded`. Native capture re-checks
+captured sessions under a separate re-read byte budget, so a daily pass is not held to the
+two-session publication budget; new and changed sessions are captured first. Codex history
+capture spends each run's pack budget on uncaptured history, updates, recent tails and
+changed metadata first; the daily re-check of fully captured threads takes what is left.
+
 Unfinished corpus coverage is interpreted against the same four-minute deadline used by the native refresh command. Readers report an expired or invalid `refreshing` attempt as `interrupted`, preserve prior observation counts and timestamps, and never rewrite the durable receipt during a read. The launch-lock regression exercises normal completion, a killed helper with its child still alive, orphan-child exit, and killing the native child: the lock remains held only while an actual owner is alive.

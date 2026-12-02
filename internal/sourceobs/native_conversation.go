@@ -87,6 +87,8 @@ func nativeDatabaseFingerprint(path string) (string, error) {
 	return strings.TrimPrefix(hashBytes([]byte(strings.Join(parts, ":"))), "sha256:"), nil
 }
 
+var nativeReconcileReadBytes int64 = 32 << 20
+
 type nativeSessionRecord struct {
 	Kind         string  `json:"kind"`
 	Table        string  `json:"table"`
@@ -96,6 +98,7 @@ type nativeSessionRecord struct {
 	Body         *string `json:"body"`
 	Complete     bool    `json:"complete"`
 	Pending      int     `json:"pending"`
+	ReconcileDue int     `json:"reconcile_due"`
 	MetadataRows int     `json:"metadata_rows"`
 	BodyRows     int     `json:"body_rows"`
 	BodyBytes    int64   `json:"body_bytes"`
@@ -177,7 +180,7 @@ func CaptureNativeConversations(ctx context.Context, homePath, family, root, for
 		result.SourceManifestReport = SourceManifestReport{ManifestID: existing.ID, ManifestPath: SourceManifestPath(homePath, family), AuthorityRef: SourceManifestAuthorityRef(family), ItemCount: len(existing.Items)}
 		return result, ctx.Err()
 	}
-	request, _ := json.Marshal(map[string]any{"database": path, "format": format, "previous": previous, "rows": rowFingerprints, "projection_hashes": projectionHashes, "reconcile": previousEpoch != epoch, "reconcile_epoch": epoch})
+	request, _ := json.Marshal(map[string]any{"database": path, "format": format, "previous": previous, "rows": rowFingerprints, "projection_hashes": projectionHashes, "reconcile": previousEpoch != epoch, "reconcile_epoch": epoch, "reconcile_bytes": nativeReconcileReadBytes})
 	spool, err := newSourceManifestSnapshotBatch(128)
 	if err != nil {
 		return result, err
@@ -227,7 +230,7 @@ func CaptureNativeConversations(ctx context.Context, homePath, family, root, for
 	seenRows := map[string]bool{}
 	err = readNativeSessions(ctx, request, func(row nativeSessionRecord) error {
 		if row.Complete {
-			result.Pending = row.Pending
+			result.Pending, result.ReconcileDue = row.Pending, row.ReconcileDue
 			return nil
 		}
 		if row.SessionID == "" || seen[row.SessionID] {
@@ -292,7 +295,7 @@ func CaptureNativeConversations(ctx context.Context, homePath, family, root, for
 			result.Missing++
 		}
 	}
-	if result.Pending == 0 {
+	if result.Pending == 0 && result.ReconcileDue == 0 {
 		// A commit during capture changes this BEFORE-transaction identity, so
 		// the following refresh rechecks it rather than skipping new rows.
 		body := fmt.Sprintf("{\"type\":\"native_inventory\",\"missing_sessions\":%d}\n", result.Missing)
