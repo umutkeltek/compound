@@ -123,10 +123,10 @@ func withHookAuthority(o *setupOptions, change func(publish func(hookplan.HookIn
 func installHooks(o *setupOptions, req hookplan.InstallRequest) (hookplan.HookInstallReport, error) {
 	return withHookAuthority(o, func(publish func(hookplan.HookInstallReport) error) (hookplan.HookInstallReport, error) {
 		if len(req.Harnesses) == 1 && req.Harnesses[0] == "oh-my-pi" {
-			return hookplan.InstallOhMyPiShimWithConfigDir(o.base, req.ConfigDir, o.check)
+			return hookplan.InstallOhMyPiShimWithConfigDir(o.base, req.ConfigDir, o.binary, o.check)
 		}
 		if len(req.Harnesses) == 1 && req.Harnesses[0] == "opencode" {
-			return hookplan.InstallOpenCodePlugin(o.base, o.check)
+			return hookplan.InstallOpenCodePlugin(o.base, o.binary, o.check)
 		}
 		return hookplan.InstallHooksWithRoster(o.base, o.binary, o.scope, req.Harnesses, req.ConfigDir, req.AllowedEvents, o.check, publish)
 	})

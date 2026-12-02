@@ -316,7 +316,7 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		}
 		// Whole-file harnesses by their config folder only (nil lookPath), the same rule as above,
 		// so the doctor never reports another machine's PATH.
-		if rows, rerr := hookplan.OwnedFileHarnessRows(base, nil); rerr != nil {
+		if rows, rerr := hookplan.OwnedFileHarnessRows(base, binary, nil); rerr != nil {
 			rep.HookHint = "could not read harness hook files: " + rerr.Error()
 		} else {
 			for _, e := range rows {

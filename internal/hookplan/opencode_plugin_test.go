@@ -38,7 +38,7 @@ func TestEmbeddedOpenCodePluginMatchesAdapterSource(t *testing.T) {
 
 func TestInstallOpenCodePluginWritesOwnedFileAndIsIdempotent(t *testing.T) {
 	base := t.TempDir()
-	rep, err := InstallOpenCodePlugin(base, false)
+	rep, err := InstallOpenCodePlugin(base, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,10 +60,10 @@ func TestInstallOpenCodePluginWritesOwnedFileAndIsIdempotent(t *testing.T) {
 	if !events["SessionStart"] || !events["UserPromptSubmit"] || !events["PostToolUse"] || events["SessionEnd"] || len(events) != 3 {
 		t.Fatalf("bindings must be exactly session start, prompt and post-tool: %v", events)
 	}
-	if rep, _ = InstallOpenCodePlugin(base, false); rep.Entries[0].Action != "ok" {
+	if rep, _ = InstallOpenCodePlugin(base, "", false); rep.Entries[0].Action != "ok" {
 		t.Fatalf("second install action = %s, want ok", rep.Entries[0].Action)
 	}
-	if rep, _ = InstallOpenCodePlugin(base, true); rep.Entries[0].Action != "ok" {
+	if rep, _ = InstallOpenCodePlugin(base, "", true); rep.Entries[0].Action != "ok" {
 		t.Fatalf("check after install action = %s, want ok", rep.Entries[0].Action)
 	}
 }
@@ -80,10 +80,10 @@ func TestInstallOpenCodePluginAdoptsTheLegacyUnmarkedCopy(t *testing.T) {
 	if err := os.WriteFile(target, []byte(legacy), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if rep, err := InstallOpenCodePlugin(base, true); err != nil || rep.Entries[0].Action != "drift" {
+	if rep, err := InstallOpenCodePlugin(base, "", true); err != nil || rep.Entries[0].Action != "drift" {
 		t.Fatalf("check on the legacy copy = %+v %v, want drift", rep.Entries, err)
 	}
-	rep, err := InstallOpenCodePlugin(base, false)
+	rep, err := InstallOpenCodePlugin(base, "", false)
 	if err != nil || rep.Entries[0].Action != "updated" {
 		t.Fatalf("install over the legacy copy = %+v %v, want updated", rep.Entries, err)
 	}
@@ -103,7 +103,7 @@ func TestInstallOpenCodePluginRefusesAForeignFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, check := range []bool{true, false} {
-		if _, err := InstallOpenCodePlugin(base, check); err == nil || !strings.Contains(err.Error(), "not compound-owned") {
+		if _, err := InstallOpenCodePlugin(base, "", check); err == nil || !strings.Contains(err.Error(), "not compound-owned") {
 			t.Fatalf("check=%v: expected a refusal, got %v", check, err)
 		}
 	}
@@ -121,7 +121,7 @@ func TestInstallOpenCodePluginRefusesAForeignFile(t *testing.T) {
 
 func TestInstallOpenCodePluginCheckWritesNothing(t *testing.T) {
 	base := t.TempDir()
-	rep, err := InstallOpenCodePlugin(base, true)
+	rep, err := InstallOpenCodePlugin(base, "", true)
 	if err != nil || rep.Entries[0].Action != "absent" {
 		t.Fatalf("check on an empty home = %+v %v, want absent", rep.Entries, err)
 	}
@@ -133,7 +133,7 @@ func TestInstallOpenCodePluginCheckWritesNothing(t *testing.T) {
 func TestOwnedHookSharesOpenCodeInstallerLock(t *testing.T) {
 	base := t.TempDir()
 	target := filepath.Join(base, OpenCodePluginRelPath)
-	if _, err := InstallOpenCodePlugin(base, false); err != nil {
+	if _, err := InstallOpenCodePlugin(base, "", false); err != nil {
 		t.Fatal(err)
 	}
 	lock, err := lockProfileSettings(filepath.Join(base, ".config", "opencode", ".compound-install.lock"))
@@ -141,13 +141,13 @@ func TestOwnedHookSharesOpenCodeInstallerLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lock.Close()
-	if _, err := InstallOpenCodePlugin(base, false); err == nil {
+	if _, err := InstallOpenCodePlugin(base, "", false); err == nil {
 		t.Fatal("native install entered a development installer transaction")
 	}
 	if _, err := openCodePluginFile().uninstall(target, false); err == nil {
 		t.Fatal("native uninstall consumed a plugin during development import")
 	}
-	if result, err := InstallOpenCodePlugin(base, true); err != nil || result.Entries[0].Action != "ok" {
+	if result, err := InstallOpenCodePlugin(base, "", true); err != nil || result.Entries[0].Action != "ok" {
 		t.Fatalf("read-only check: %v %v", result, err)
 	}
 }
@@ -155,7 +155,7 @@ func TestOwnedHookSharesOpenCodeInstallerLock(t *testing.T) {
 func TestOwnedHookRejectsChangedPreimageAndForeignMarker(t *testing.T) {
 	base := t.TempDir()
 	target := filepath.Join(base, OpenCodePluginRelPath)
-	if _, err := InstallOpenCodePlugin(base, false); err != nil {
+	if _, err := InstallOpenCodePlugin(base, "", false); err != nil {
 		t.Fatal(err)
 	}
 	before, info, err := readOwnedFile(target)
@@ -169,7 +169,7 @@ func TestOwnedHookRejectsChangedPreimageAndForeignMarker(t *testing.T) {
 	if err := publishOwnedFile(target, before, info, []byte("candidate")); err == nil {
 		t.Fatal("newer file was overwritten")
 	}
-	if _, err := InstallOpenCodePlugin(base, false); err == nil {
+	if _, err := InstallOpenCodePlugin(base, "", false); err == nil {
 		t.Fatal("quoted marker granted ownership")
 	}
 	if entry, err := openCodePluginFile().uninstall(target, false); err != nil || entry.Action != "absent" {

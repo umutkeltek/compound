@@ -35,8 +35,6 @@ A chat that was already open when you ran it does not get the start text describ
 
 Your assistant does not need `compound` on your search path: the hooks call the program by its
 full path, and when the bare name does not work, the start text tells the assistant the full path.
-OpenCode is the exception: it finds Compound through your search path, so add the line that
-`compound init` prints if you use OpenCode.
 
 ## 2. What your assistant reads when a chat starts
 

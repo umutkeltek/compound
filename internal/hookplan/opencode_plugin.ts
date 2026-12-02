@@ -1,10 +1,12 @@
-// compound-owned: opencode-plugin@1
+// compound-owned: opencode-plugin@2
 // OpenCode 2.x loads a plugin module's default export and requires the shape
 // `{ id, setup }` (or `{ id, effect }`); a bare plugin function is refused with
 // "Plugin must export a default definition with an id and an effect or setup
 // function". `setup` receives the promise-based plugin API and may return a
 // cleanup function. The types below describe only the parts of that API this
 // plugin uses, as the 2.x host passes them.
+
+import { existsSync } from "node:fs"
 
 type CompoundHookName = "session-start" | "user-prompt-submit" | "post-tool-use"
 
@@ -107,8 +109,12 @@ function timeoutMS(name: CompoundHookName): number {
   return Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_TIMEOUT_MS[name]
 }
 
+const INSTALLED_COMPOUND_BIN = ""
+
 function compoundBinary(): string {
-  return process.env.COMPOUND_BIN || Bun.which("compound") || "compound"
+  if (process.env.COMPOUND_BIN) return process.env.COMPOUND_BIN
+  if (INSTALLED_COMPOUND_BIN && existsSync(INSTALLED_COMPOUND_BIN)) return INSTALLED_COMPOUND_BIN
+  return Bun.which("compound") || "compound"
 }
 
 const runCompoundHook: HookRunner = async (name, input) => {

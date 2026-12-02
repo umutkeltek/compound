@@ -16,7 +16,7 @@ import (
 func TestOmpShimInstallsIntoProfileAgentDir(t *testing.T) {
 	base := t.TempDir()
 	profileDir := "claude/omp/profiles/example-lane/agent"
-	rep, err := InstallOhMyPiShimWithConfigDir(base, profileDir, false)
+	rep, err := InstallOhMyPiShimWithConfigDir(base, profileDir, "", false)
 	if err != nil {
 		t.Fatalf("install: %v", err)
 	}
@@ -38,7 +38,7 @@ func TestOmpShimInstallsIntoProfileAgentDir(t *testing.T) {
 		t.Fatalf("shim missing ownership marker %q", OmpShimMarker)
 	}
 	// Idempotent: same bytes -> ok, no churn.
-	rep, err = InstallOhMyPiShimWithConfigDir(base, profileDir, false)
+	rep, err = InstallOhMyPiShimWithConfigDir(base, profileDir, "", false)
 	if err != nil {
 		t.Fatalf("reinstall: %v", err)
 	}
@@ -48,7 +48,7 @@ func TestOmpShimInstallsIntoProfileAgentDir(t *testing.T) {
 
 	// Default path (empty configDir) is unchanged -- still baseDir-rooted.
 	base2 := t.TempDir()
-	rep2, err := InstallOhMyPiShimWithConfigDir(base2, "", false)
+	rep2, err := InstallOhMyPiShimWithConfigDir(base2, "", "", false)
 	if err != nil {
 		t.Fatalf("default install: %v", err)
 	}

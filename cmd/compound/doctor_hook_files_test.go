@@ -45,7 +45,7 @@ func TestDoctorListsWholeFileHarnessesByTheirFolder(t *testing.T) {
 	if !strings.Contains(strings.Join(rep.Warnings, "\n"), "harness opencode absent") {
 		t.Fatalf("an unwired installed harness must be a doctor warning, got %q", rep.Warnings)
 	}
-	if _, err := hookplan.InstallOpenCodePlugin(base, false); err != nil {
+	if _, err := hookplan.InstallOpenCodePlugin(base, "/usr/local/bin/compound", false); err != nil {
 		t.Fatal(err)
 	}
 	rep = report()

@@ -153,7 +153,9 @@ function strangerRun(binary, root, name, onPath, report) {
 
   const shim = path.join(userHome, '.omp', 'agent', 'hooks', 'pre', 'compound.ts');
   const shimText = fs.existsSync(shim) ? fs.readFileSync(shim, 'utf8') : '';
-  check('oh_my_pi_shim_calls_this_program', shimText.includes('const COMPOUND = `${homedir()}/.local/bin/compound`;') && shimText.includes('const HARNESS = "oh_my_pi";'), shim);
+  const shimBinary = /^const INSTALLED_COMPOUND_BIN = ("(?:[^"\\]|\\.)*");$/m.exec(shimText);
+  const shimProgram = shimBinary ? JSON.parse(shimBinary[1]) : '';
+  check('oh_my_pi_shim_calls_this_program', shimProgram !== '' && fs.existsSync(shimProgram) && fs.realpathSync(shimProgram) === fs.realpathSync(compound) && shimText.includes('const HARNESS = "oh_my_pi";'), shim);
   const full = JSON.parse(mustShell('full-shape session start (oh-my-pi shim call)', `${shellQuote(compound)} hook session-start --live --harness oh_my_pi`,
     JSON.stringify({session_id: `stranger-${name}-omp`, cwd: project})).stdout)?.hookSpecificOutput?.additionalContext ?? '';
   report.texts[`${name}: full-shape-session-start`] = full;

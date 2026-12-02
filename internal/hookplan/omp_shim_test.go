@@ -100,7 +100,7 @@ func TestOmpShimEnforcesOnlyPreToolUse(t *testing.T) {
 
 func TestInstallOhMyPiShimWritesOwnedFile(t *testing.T) {
 	base := t.TempDir()
-	rep, err := InstallOhMyPiShim(base, false)
+	rep, err := InstallOhMyPiShim(base, "", false)
 	if err != nil {
 		t.Fatalf("install: %v", err)
 	}
@@ -115,7 +115,7 @@ func TestInstallOhMyPiShimWritesOwnedFile(t *testing.T) {
 		t.Error("written shim lost the ownership marker")
 	}
 	// Idempotence: same bytes → ok, no churn.
-	rep, err = InstallOhMyPiShim(base, false)
+	rep, err = InstallOhMyPiShim(base, "", false)
 	if err != nil {
 		t.Fatalf("reinstall: %v", err)
 	}
@@ -133,7 +133,7 @@ func TestInstallOhMyPiShimRefusesForeignFile(t *testing.T) {
 	if err := os.WriteFile(target, []byte("export default function userHook() {}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, err := InstallOhMyPiShim(base, false)
+	_, err := InstallOhMyPiShim(base, "", false)
 	if err == nil || !strings.Contains(err.Error(), "not compound-owned") {
 		t.Fatalf("install over a foreign shim must fail closed, got %v", err)
 	}
@@ -141,7 +141,7 @@ func TestInstallOhMyPiShimRefusesForeignFile(t *testing.T) {
 
 func TestInstallOhMyPiShimCheckModeWritesNothing(t *testing.T) {
 	base := t.TempDir()
-	rep, err := InstallOhMyPiShim(base, true)
+	rep, err := InstallOhMyPiShim(base, "", true)
 	if err != nil {
 		t.Fatalf("check: %v", err)
 	}

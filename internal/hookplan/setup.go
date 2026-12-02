@@ -86,7 +86,7 @@ func InstallSetupHarnesses(baseDir, binaryPath string, names []string, check boo
 	report := HookInstallReport{Check: check, Scope: "global"}
 	var settings []string
 	for _, name := range names {
-		if _, _, owned := ownedFileHarness(name); !owned {
+		if _, _, owned := ownedFileHarness(name, ""); !owned {
 			settings = append(settings, name)
 		}
 	}
@@ -98,7 +98,7 @@ func InstallSetupHarnesses(baseDir, binaryPath string, names []string, check boo
 		report.Entries = append(report.Entries, settingsReport.Entries...)
 	}
 	for _, name := range names {
-		file, rel, owned := ownedFileHarness(name)
+		file, rel, owned := ownedFileHarness(name, binaryPath)
 		if !owned {
 			continue
 		}
@@ -115,10 +115,10 @@ func InstallSetupHarnesses(baseDir, binaryPath string, names []string, check boo
 // (its folder exists under baseDir or its command resolves through lookPath) with the
 // install check's action: ok, drift or absent, and "foreign" when a file Compound did not
 // write sits at the path. It writes nothing.
-func OwnedFileHarnessRows(baseDir string, lookPath func(string) (string, error)) ([]HookInstallEntry, error) {
+func OwnedFileHarnessRows(baseDir, binary string, lookPath func(string) (string, error)) ([]HookInstallEntry, error) {
 	var rows []HookInstallEntry
 	for _, h := range DetectSetupHarnesses(baseDir, lookPath) {
-		file, rel, owned := ownedFileHarness(h.Name)
+		file, rel, owned := ownedFileHarness(h.Name, binary)
 		if !owned || !h.Present {
 			continue
 		}
@@ -251,7 +251,7 @@ func UninstallHooks(
 		if len(want) > 0 && !want[name] {
 			continue
 		}
-		file, rel, _ := ownedFileHarness(name)
+		file, rel, _ := ownedFileHarness(name, "")
 		entry, err := file.uninstall(filepath.Join(baseDir, configDir, rel), check)
 		if err != nil {
 			return report, fmt.Errorf("%s: %w", name, err)

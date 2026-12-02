@@ -1,4 +1,4 @@
-// compound-owned: oh-my-pi-hook-shim@2
+// compound-owned: oh-my-pi-hook-shim@3
 /**
  * compound ↔ oh-my-pi hook shim (installed by `compound hook install --harness
  * oh-my-pi` into <agentDir>/hooks/pre/compound.ts).
@@ -68,7 +68,8 @@ interface CompoundHookDocument {
 	permissionDecisionReason?: string;
 }
 
-const COMPOUND = `${homedir()}/.local/bin/compound`;
+const INSTALLED_COMPOUND_BIN = "";
+const COMPOUND = INSTALLED_COMPOUND_BIN && existsSync(INSTALLED_COMPOUND_BIN) ? INSTALLED_COMPOUND_BIN : `${homedir()}/.local/bin/compound`;
 const HARNESS = "oh_my_pi";
 const CALL_TIMEOUT_MS = 8_000;
 

@@ -17,7 +17,7 @@ import (
 var openCodePluginSource string
 
 // OpenCodePluginMarker is the ownership line Compound writes at the top of the plugin.
-const OpenCodePluginMarker = "// compound-owned: opencode-plugin@1"
+const OpenCodePluginMarker = "// compound-owned: opencode-plugin@2"
 
 // OpenCodePluginRelPath is the plugin's location under the user's home folder.
 const OpenCodePluginRelPath = ".config/opencode/plugins/compound.ts"
@@ -31,9 +31,10 @@ const OpenCodePluginRelPath = ".config/opencode/plugins/compound.ts"
 // as compound-owned, so the first `compound init` after an upgrade refreshes it in place.
 func openCodePluginFile() ownedFile {
 	return ownedFile{
-		harness: "opencode",
-		marker:  OpenCodePluginMarker,
-		source:  openCodePluginSource,
+		harness:       "opencode",
+		marker:        OpenCodePluginMarker,
+		legacyMarkers: []string{"// compound-owned: opencode-plugin@1"},
+		source:        openCodePluginSource,
 		legacyRevisions: []string{
 			hookConfigRevision([]byte(strings.TrimPrefix(openCodePluginSource, OpenCodePluginMarker+"\n"))),
 			"sha256:bf3dab3cf5abb303035f0b62b293bb81b754d81cea4d4503af9150fab8475ff4",
@@ -50,11 +51,11 @@ func openCodePluginFile() ownedFile {
 	}
 }
 
-// InstallOpenCodePlugin writes the plugin under baseDir (the user's home folder), or with
-// check=true only reports. A foreign file at the path fails closed.
-func InstallOpenCodePlugin(baseDir string, check bool) (HookInstallReport, error) {
+// InstallOpenCodePlugin writes the plugin under baseDir (the user's home folder), with binary
+// as the program's full path, or with check=true only reports. A foreign file fails closed.
+func InstallOpenCodePlugin(baseDir, binary string, check bool) (HookInstallReport, error) {
 	if strings.TrimSpace(baseDir) == "" {
 		return HookInstallReport{Check: check, Scope: "global"}, fmt.Errorf("base dir required")
 	}
-	return openCodePluginFile().install(filepath.Join(baseDir, OpenCodePluginRelPath), check)
+	return openCodePluginFile().forBinary(binary).install(filepath.Join(baseDir, OpenCodePluginRelPath), check)
 }

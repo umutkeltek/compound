@@ -100,21 +100,21 @@ func TestInstallSetupHarnessesWiresSettingsAndFiles(t *testing.T) {
 
 func TestOwnedFileHarnessRowsListOnlyPresentHarnesses(t *testing.T) {
 	base := t.TempDir()
-	rows, err := OwnedFileHarnessRows(base, nil)
+	rows, err := OwnedFileHarnessRows(base, "", nil)
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("empty home must list nothing: %+v %v", rows, err)
 	}
 	if err := os.MkdirAll(filepath.Join(base, ".config", "opencode"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	rows, err = OwnedFileHarnessRows(base, nil)
+	rows, err = OwnedFileHarnessRows(base, "", nil)
 	if err != nil || len(rows) != 1 || rows[0].Harness != "opencode" || rows[0].Action != "absent" {
 		t.Fatalf("OpenCode folder without plugin = %+v %v, want one absent row", rows, err)
 	}
-	if _, err := InstallOpenCodePlugin(base, false); err != nil {
+	if _, err := InstallOpenCodePlugin(base, "", false); err != nil {
 		t.Fatal(err)
 	}
-	if rows, _ = OwnedFileHarnessRows(base, nil); rows[0].Action != "ok" {
+	if rows, _ = OwnedFileHarnessRows(base, "", nil); rows[0].Action != "ok" {
 		t.Fatalf("after install = %+v, want ok", rows)
 	}
 	shim := filepath.Join(base, OmpShimRelPath)
@@ -124,7 +124,7 @@ func TestOwnedFileHarnessRowsListOnlyPresentHarnesses(t *testing.T) {
 	if err := os.WriteFile(shim, []byte("// someone else's hook\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rows, err = OwnedFileHarnessRows(base, nil)
+	rows, err = OwnedFileHarnessRows(base, "", nil)
 	if err != nil || len(rows) != 2 || rows[1].Harness != "oh-my-pi" || rows[1].Action != "foreign" {
 		t.Fatalf("foreign shim must be reported, not fail the doctor: %+v %v", rows, err)
 	}
@@ -136,7 +136,7 @@ func TestOwnedFileHarnessRowsListOnlyPresentHarnesses(t *testing.T) {
 		}
 		return "", os.ErrNotExist
 	}
-	rows, err = OwnedFileHarnessRows(empty, onPath)
+	rows, err = OwnedFileHarnessRows(empty, "", onPath)
 	if err != nil || len(rows) != 1 || rows[0].Harness != "oh-my-pi" || rows[0].Action != "absent" {
 		t.Fatalf("omp on PATH = %+v %v, want one absent row", rows, err)
 	}

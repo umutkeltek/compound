@@ -1,11 +1,13 @@
 package hookplan
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -24,14 +26,29 @@ type ownedFile struct {
 	marker          string // ownership line the source starts with
 	source          string // the exact bytes to install
 	legacyRevisions []string
+	legacyMarkers   []string
 	bindings        []HookInstallBinding // what the file wires, for the report
+}
+
+const installedBinaryPlaceholder = `const INSTALLED_COMPOUND_BIN = ""`
+
+func (f ownedFile) forBinary(binary string) ownedFile {
+	if strings.TrimSpace(binary) == "" {
+		return f
+	}
+	quoted, err := json.Marshal(binary)
+	if err != nil {
+		return f
+	}
+	f.source = strings.Replace(f.source, installedBinaryPlaceholder, "const INSTALLED_COMPOUND_BIN = "+string(quoted), 1)
+	return f
 }
 
 // errForeignHookFile marks a file at an owned path that Compound did not write.
 var errForeignHookFile = errors.New("not compound-owned")
 
 func (f ownedFile) owns(existing string) bool {
-	if first, _, _ := strings.Cut(existing, "\n"); strings.TrimSuffix(first, "\r") == f.marker {
+	if first, _, _ := strings.Cut(existing, "\n"); strings.TrimSuffix(first, "\r") == f.marker || slices.Contains(f.legacyMarkers, strings.TrimSuffix(first, "\r")) {
 		return true
 	}
 	revision := hookConfigRevision([]byte(existing))
@@ -211,12 +228,12 @@ func (f ownedFile) uninstall(target string, check bool) (HookInstallEntry, error
 
 // ownedFileHarness returns the whole-file installer and the file's path under the user's
 // base folder for the harnesses that have one. Settings-style harnesses report ok=false.
-func ownedFileHarness(name string) (file ownedFile, relPath string, ok bool) {
+func ownedFileHarness(name, binary string) (file ownedFile, relPath string, ok bool) {
 	switch name {
 	case "oh-my-pi", "oh_my_pi":
-		return ompShimFile(), OmpShimRelPath, true
+		return ompShimFile().forBinary(binary), OmpShimRelPath, true
 	case "opencode":
-		return openCodePluginFile(), OpenCodePluginRelPath, true
+		return openCodePluginFile().forBinary(binary), OpenCodePluginRelPath, true
 	}
 	return ownedFile{}, "", false
 }
