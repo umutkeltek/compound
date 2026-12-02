@@ -5,6 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import {spawn, spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import {strangerCheck} from './stranger-check.mjs';
 
 const hash = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 export function createContinuityWorkerFixture(root) {
@@ -265,6 +266,9 @@ export async function acceptInstalled(bundle, commit, root, priorBundle, priorCo
     const safety = verifyInstalledSafety(bin, path.join(root, 'release-safety'));
     report.checks.push(...safety.checks);
     report.safety = {report: path.join(root, 'release-safety', 'safety-acceptance.json'), binary_sha256: safety.binary_sha256};
+    const stranger = strangerCheck(bin, path.join(root, 'stranger-check'));
+    assert.equal(stranger.status, 'passed', `stranger first-run check: ${stranger.error}`);
+    report.checks.push({gate: 'stranger_first_run', passed: true, report: path.join(stranger.root, 'stranger-check.json')});
     report.checks.push({gate: 'installation_first_use', passed: true, explicit_home: home});
 
     const sweepRefusal = cli('unsupported-sweep-disabled', ['work', 'sweep-stale', '--yes'], home, 'nonzero');
