@@ -3,6 +3,7 @@ package profiles
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -764,4 +765,143 @@ func isolatedCwd(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(nested)
+}
+
+func gitIn(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false"}, args...)...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+func mainCheckoutWithWorktree(t *testing.T, overlay []byte) (mainDir, worktreeDir, overlayPath string) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mainDir = filepath.Join(root, "main")
+	worktreeDir = filepath.Join(root, "wt")
+	if err := os.MkdirAll(mainDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, mainDir, "init", "-q")
+	gitIn(t, mainDir, "commit", "-q", "--allow-empty", "-m", "init")
+	gitIn(t, mainDir, "worktree", "add", "-q", "--detach", worktreeDir)
+	overlayPath = filepath.Join(mainDir, "docs_private", "profiles", "overlay.json")
+	if overlay != nil {
+		if err := os.MkdirAll(filepath.Dir(overlayPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(overlayPath, overlay, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return mainDir, worktreeDir, overlayPath
+}
+
+func bodyOverlay(t *testing.T, id, body string) []byte {
+	t.Helper()
+	data, err := json.Marshal(Overlay{Roles: []RoleOverlay{{ID: id, Body: &body}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func TestDefaultOverlayPathsFindsMainCheckoutOverlayFromLinkedWorktree(t *testing.T) {
+	t.Setenv("COMPOUND_PROFILES_OVERLAY", "")
+	t.Setenv("COMPOUND_HOME", "")
+	_, worktreeDir, overlayPath := mainCheckoutWithWorktree(t, []byte(`{"roles":[]}`))
+	nested := filepath.Join(worktreeDir, "internal", "x")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(nested)
+
+	got := DefaultOverlayPaths()
+	if len(got) != 1 || got[0] != overlayPath {
+		t.Fatalf("DefaultOverlayPaths() from a linked worktree = %v, want the main checkout's overlay [%s]", got, overlayPath)
+	}
+}
+
+func TestDefaultOverlayPathsLinkedWorktreeWithoutAnyOverlayStaysEmpty(t *testing.T) {
+	t.Setenv("COMPOUND_PROFILES_OVERLAY", "")
+	t.Setenv("COMPOUND_HOME", "")
+	_, worktreeDir, _ := mainCheckoutWithWorktree(t, nil)
+	t.Chdir(worktreeDir)
+
+	if got := DefaultOverlayPaths(); len(got) != 0 {
+		t.Fatalf("DefaultOverlayPaths() = %v, want empty: a public checkout without an overlay renders the defaults", got)
+	}
+	catalog, err := LoadCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if catalog.OverlayLoaded {
+		t.Fatalf("catalog loaded an overlay that does not exist: %s", catalog.OverlayPath)
+	}
+}
+
+func TestGenerateFromLinkedWorktreeKeepsFilesMadeWithMainOverlay(t *testing.T) {
+	t.Setenv("COMPOUND_PROFILES_OVERLAY", "")
+	t.Setenv("COMPOUND_HOME", "")
+	id := DefaultRoles()[0].ID
+	mainDir, worktreeDir, _ := mainCheckoutWithWorktree(t, bodyOverlay(t, id, "private lens body from the overlay"))
+	targets := TargetsForHome(t.TempDir())
+
+	t.Chdir(mainDir)
+	fromMain, err := LoadCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fromMain.OverlayLoaded {
+		t.Fatal("the main checkout did not load its own overlay")
+	}
+	if _, err := Sync(fromMain.Roles, targets, SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	before := map[string]string{}
+	for _, dir := range targets {
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			before[filepath.Join(dir, e.Name())] = string(data)
+		}
+	}
+	if len(before) == 0 {
+		t.Fatal("generate from the main checkout wrote no files")
+	}
+
+	t.Chdir(worktreeDir)
+	fromWorktree, err := LoadCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	check, err := Sync(fromWorktree.Roles, targets, SyncOptions{Check: true, InstalledOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if check.Drift != 0 {
+		t.Fatalf("check from a linked worktree reports %d drift on files made with the main overlay: %v", check.Drift, check.Summary)
+	}
+	if _, err := Sync(fromWorktree.Roles, targets, SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range before {
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != want {
+			t.Fatalf("generate from a linked worktree rewrote %s without the main checkout's overlay", path)
+		}
+	}
 }

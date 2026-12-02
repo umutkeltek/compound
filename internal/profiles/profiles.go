@@ -3,12 +3,15 @@
 package profiles
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 const GenMarker = "compound-profile: generated"
@@ -362,21 +365,44 @@ func loadOverlay(path string) (Overlay, bool, error) {
 }
 
 func findRepoOverlay() string {
-	dir, err := os.Getwd()
+	start, err := os.Getwd()
 	if err != nil {
 		return ""
 	}
-	for {
+	for dir := start; ; {
 		candidate := filepath.Join(dir, "docs_private", "profiles", "overlay.json")
 		if _, err := os.Stat(candidate); err == nil {
 			return candidate
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return ""
+			break
 		}
 		dir = parent
 	}
+	main := mainCheckout(start)
+	if main == "" {
+		return ""
+	}
+	candidate := filepath.Join(main, "docs_private", "profiles", "overlay.json")
+	if _, err := os.Stat(candidate); err != nil {
+		return ""
+	}
+	return candidate
+}
+
+func mainCheckout(dir string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
+	if err != nil {
+		return ""
+	}
+	commonDir := strings.TrimSpace(string(out))
+	if filepath.Base(commonDir) != ".git" {
+		return ""
+	}
+	return filepath.Dir(commonDir)
 }
 
 func applyRolePatch(role *Role, patch RoleOverlay) {
