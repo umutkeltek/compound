@@ -1,3 +1,6 @@
+labels:
+  host: worker
+
 when:
   - event: [manual, cron]
   - event: push
