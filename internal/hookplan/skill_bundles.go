@@ -1094,6 +1094,7 @@ func removeOwnManifestTemp(target skillsTarget) error {
 		if body, err := target.root.ReadFile(skillsManifestTemp); err == nil && isSkillsManifestBody(body) {
 			return target.root.Remove(skillsManifestTemp)
 		}
+		return fmt.Errorf("a run that stopped part way left a half-written file. Delete %s (it is safe to delete: Compound only keeps a temporary copy of its list there), then run this again", filepath.Join(target.dir, skillsManifestTemp))
 	}
 	return fmt.Errorf("%s is in the way and is not Compound's; move it away, then run this again", filepath.Join(target.dir, skillsManifestTemp))
 }

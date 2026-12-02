@@ -699,7 +699,7 @@ func TestSkillsAFileAtTheManifestTempNameThatIsNotOursIsKept(t *testing.T) {
 	mine := filepath.Join(dir, skillsManifestTemp)
 	writeFileForTest(t, mine, "my notes\n")
 	code, _, errOut := runSkillsForTest(t, set, "install", "kit", "--dir", dir)
-	if code != 1 || !strings.Contains(errOut, mine+" is in the way and is not Compound's") {
+	if code != 1 || !strings.Contains(errOut, "Delete "+mine+" (it is safe to delete") {
 		t.Fatalf("install exit %d, stderr %q", code, errOut)
 	}
 	if readFileForTest(t, mine) != "my notes\n" {
