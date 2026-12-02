@@ -562,3 +562,26 @@ func TestOlderDoorMapRefreshPreservesNewerObservations(t *testing.T) {
 		t.Fatalf("stale refresh replaced current: %+v, %v", got, err)
 	}
 }
+
+func TestDoorMapShowsToolVersionProofAndJobsFromTheDoctorReport(t *testing.T) {
+	report := []byte(`[
+	  {"door":"preview-tool","status":"PASS","version":"1.2.3","last_proof_at":"2026-10-20T15:05:00+03:00","jobs":["Image","video","image",""]},
+	  {"door":"frame-tool","status":"FAIL","version":"2.0.1","last_proof_at":"2026-10-19T10:00:00Z","jobs":["image"]},
+	  {"door":"mail-tool","status":"PASS","version":"5.1.0","last_proof_at":"tomorrow","jobs":["sign-in"]}
+	]`)
+	home := t.TempDir()
+	m, err := Refresh(home, Inputs{DoorsJSON: report}, doorNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, reading := range []string{ServeDoorMap(home, doorNow, 0), FormatDoorMap(m, doorNow)} {
+		for _, want := range []string{"preview-tool", "1.2.3", "2026-10-20", "2.0.1", "2026-10-19", "image: frame-tool, preview-tool", "video: preview-tool", "sign-in: mail-tool", "proof unknown"} {
+			if !strings.Contains(reading, want) {
+				t.Errorf("door map lacks %q:\n%s", want, reading)
+			}
+		}
+		if strings.Contains(reading, "tomorrow") {
+			t.Errorf("invalid proof stamp leaked: %s", reading)
+		}
+	}
+}

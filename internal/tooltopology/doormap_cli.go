@@ -158,7 +158,13 @@ func FormatDoorMap(m DoorMap, now time.Time) string {
 	b.WriteString("\n" + WiringHint)
 	b.WriteString("\n\n## Doors\n")
 	for _, d := range m.Doors {
-		fmt.Fprintf(&b, "- %s %s: %s\n    use: %s\n", strings.ToUpper(d.Status), d.Name, d.Detail, d.Use)
+		fmt.Fprintf(&b, "- %s %s: %s\n    use: %s\n", strings.ToUpper(d.Status), doorLabel(d), d.Detail, d.Use)
+	}
+	if jobs := renderDoorJobs(m.Doors, 0); len(jobs) > 0 {
+		b.WriteString("\n## Tools by job\n")
+		for _, job := range jobs {
+			fmt.Fprintf(&b, "- %s\n", job)
+		}
 	}
 	b.WriteString("\n## MCP servers (names only)\n")
 	for _, s := range m.MCP {
