@@ -218,6 +218,8 @@ func RunRulesCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 		return 1
 	}
 	switch {
+	case !found && verb == "add":
+		fmt.Fprintf(stdout, "no section named %q was found in %s; added the heading \"## %s\" at the end of %s with your line under it; the rest of the file is unchanged\n", name, path, name, path)
 	case !found:
 		fmt.Fprintf(stdout, "no section named %q was found in %s; added it at the end with the new text; the rest of the file is unchanged\n", name, path)
 	case verb == "add":
@@ -477,7 +479,7 @@ func editRulesSection(current []byte, name, body string, add bool) ([]byte, bool
 	if err != nil || strings.Join(headingTitles(after), "\n") != strings.Join(want, "\n") {
 		return nil, false, errors.New("the new text would change the file's headings (an open code block, or an underlined heading, in the text?); nothing was saved")
 	}
-	if add && (len(out) != len(text)+len(body)+len(eol) && len(out) != len(text)+len(body)+2*len(eol)) {
+	if add && !found && !strings.HasPrefix(out, text) || add && found && (len(out) != len(text)+len(body)+len(eol) && len(out) != len(text)+len(body)+2*len(eol)) {
 		return nil, false, errors.New("adding the line would change other text; nothing was saved")
 	}
 	return []byte(out), found, nil
