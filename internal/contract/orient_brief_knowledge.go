@@ -910,9 +910,9 @@ func knowledgeWords(text string) []string {
 func knowledgeTaskFiles(task string) map[string]bool {
 	files := map[string]bool{}
 	for _, token := range strings.FieldsFunc(task, func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '.' && r != '_' && r != '-'
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '.' && r != '_' && r != '-' && r != '/'
 	}) {
-		name := strings.Trim(token, ".")
+		name := filepath.Clean(strings.TrimRight(token, "."))
 		if filepath.Ext(name) != "" {
 			files[name] = true
 		}
@@ -929,7 +929,17 @@ func knowledgeSourceFileMatches(source string, files map[string]bool) bool {
 		return false
 	}
 	path, _, _ := strings.Cut(fields[0], ":")
-	return files[filepath.Base(path)]
+	path = filepath.Clean(path)
+	if files[path] || files[filepath.Base(path)] {
+		return true
+	}
+	for name := range files {
+		if !filepath.IsAbs(name) && strings.HasSuffix(path, "/"+name) ||
+			!filepath.IsAbs(path) && strings.HasSuffix(name, "/"+path) {
+			return true
+		}
+	}
+	return false
 }
 
 func knowledgeDoc(e finding.KnowledgeEntry) briefDoc {

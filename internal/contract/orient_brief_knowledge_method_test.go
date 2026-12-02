@@ -383,3 +383,10 @@ func TestKnowledgeMeaningNeedsWordsAndCorroboration(t *testing.T) {
 		}
 	}
 }
+
+func TestNamedSourceDirectoryDistinguishesMatchingBasenames(t *testing.T) {
+	files := knowledgeTaskFiles("Recount sample installs using billing/collector.py:118.")
+	if knowledgeSourceFileMatches("old/collector.py:25", files) || !knowledgeSourceFileMatches("/repo/billing/collector.py:33", files) {
+		t.Fatal("the task named a directory but an unrelated source matched or the named source was lost")
+	}
+}
