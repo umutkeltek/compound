@@ -1,6 +1,7 @@
 package contract
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -551,5 +552,188 @@ func TestOpenCommitmentOfAnotherProductNeedsTheProduct(t *testing.T) {
 	}
 	if out := recallFor(t, home, KnowledgeQuery{Task: "refresh the pricing page copy", Cwd: "/work/example-quill"}); len(out.Hits) != 1 {
 		t.Fatalf("the same row shows when the product matches: %+v", out.Hits)
+	}
+}
+
+func TestEmptyKnowledgeRecallReportsExpiredDeadline(t *testing.T) {
+	out := RecallKnowledge(t.TempDir(), KnowledgeQuery{
+		Task:     "plan a newsletter",
+		Deadline: time.Millisecond,
+		start:    time.Now().Add(-time.Second),
+	})
+	if !out.TimedOut || len(out.Hits) != 0 {
+		t.Fatalf("expired recall on an empty home was reported as successful: %+v", out)
+	}
+}
+
+type rankingDeadline struct {
+	context.Context
+	checks int
+}
+
+func (c *rankingDeadline) Err() error {
+	c.checks++
+	if c.checks >= 8 {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+func TestKnowledgeDeadlineStopsInsideWordRanking(t *testing.T) {
+	ctx := &rankingDeadline{Context: t.Context()}
+	docs := make([]briefDoc, 50)
+	for i := range docs {
+		docs[i] = briefDoc{key: fmt.Sprint(i), title: "a weekly newsletter"}
+	}
+	query := briefTokens("weekly newsletter")
+	if got := rankBriefDocs(docs, query, briefRank{minShared: 2, ctx: ctx}); len(got) != 0 || ctx.checks != 8 {
+		t.Fatalf("ranking did not stop inside the corpus pass: %d checks, %d hits", ctx.checks, len(got))
+	}
+}
+
+func TestBlockedKnowledgeReadReturnsBeforeReleaseAndCountsCutoff(t *testing.T) {
+	home := t.TempDir()
+	q := KnowledgeQuery{Deadline: 120 * time.Millisecond}
+	cancel := q.begin()
+	defer cancel()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	defer close(release)
+	done := make(chan KnowledgeRecall, 1)
+	go func() {
+		done <- recallKnowledgeWithinDeadline(q, func() KnowledgeRecall {
+			close(started)
+			<-release
+			return KnowledgeRecall{Hits: []KnowledgeHit{{ID: "find_000000000001"}}}
+		})
+	}()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("recall did not enter the blocked read")
+	}
+	var recall KnowledgeRecall
+	select {
+	case recall = <-done:
+	case <-time.After(time.Second):
+		t.Fatal("recall waited for the blocked read to complete")
+	}
+	if !recall.TimedOut || len(recall.Hits) != 0 {
+		t.Fatalf("blocked recall was not reported as a cutoff: %+v", recall)
+	}
+	in := OrientBriefInput{
+		HomePath: home, Input: Input{Harness: "codex", Cwd: "/work/x", Task: "t"}, Now: knowledgeTestNow,
+		Pack:   envelope.ContextPack{Header: envelope.Header{ID: "ctx_00000000000000aa"}},
+		Recall: &OrientBriefRecall{Knowledge: recall.Hits, KnowledgeTimedOut: recall.TimedOut, KnowledgeProblems: recall.Problems},
+	}
+	brief, served := RenderOrientBriefServed(in)
+	if err := AppendBriefServed(home, NewBriefServedRecord(in, served, brief)); err != nil {
+		t.Fatal(err)
+	}
+	summary, err := SummarizeKnowledgeServed(home, knowledgeTestNow.Add(-time.Hour), "")
+	if err != nil || summary.Briefs != 1 || summary.TimedOut != 1 {
+		t.Fatalf("recall cutoff did not reach the served counter: %+v (%v)", summary, err)
+	}
+}
+
+func TestElapsedKnowledgeDeadlineNeedsNoTimerNotification(t *testing.T) {
+	q := KnowledgeQuery{Deadline: time.Millisecond, start: time.Now().Add(-time.Second), ctx: context.Background()}
+	out := recallKnowledgeWithinDeadline(q, func() KnowledgeRecall {
+		t.Error("elapsed recall started with a late timer")
+		return KnowledgeRecall{}
+	})
+	if !out.TimedOut || q.ctx.Err() != nil {
+		t.Fatalf("elapsed deadline did not cut recall off with its timer still pending: %+v", out)
+	}
+}
+
+func TestKnowledgeOrderingStopsDuringMerge(t *testing.T) {
+	hits := make([]KnowledgeHit, 3000)
+	for i := range hits {
+		hits[i] = KnowledgeHit{ID: fmt.Sprintf("find_%012x", i), Score: float64(i % 7)}
+	}
+	calls := 0
+	got := sortBriefWithinDeadline(hits, func(a, b KnowledgeHit) bool {
+		calls++
+		return knowledgeLess(a, b)
+	}, func() bool { return calls >= 90 })
+	if got || calls != 90 {
+		t.Fatalf("ranking finished after the deadline: complete=%t, comparisons=%d", got, calls)
+	}
+}
+
+func TestCorrectionOutsideKnowledgeWindowStillHidesItsNote(t *testing.T) {
+	home := t.TempDir()
+	original := recordNote(t, home, "email count", "The original email count was 20.", finding.Knowledge{
+		Kind: finding.KindObservation, Facets: map[string][]string{"channel": {"email"}},
+	})
+	correction, err := finding.Record(home, finding.Finding{
+		Topic: "email count correction", Body: "The correct count is 12.", Supersedes: original.ID,
+	}, knowledgeTestNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, filepath.FromSlash(finding.KnowledgeIndexRelPath))
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[1], correction.ID) {
+		t.Fatalf("expected both the note and its correction in the original index, got %d lines", len(lines))
+	}
+	spacer := strings.Repeat(strings.Repeat(" ", (1<<20)-1)+"\n", 5)
+	if err := os.WriteFile(path, []byte(lines[1]+"\n"+spacer+lines[0]+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cat, _ := finding.LoadFacetCatalog(home)
+	window, _ := finding.LoadKnowledgeIndex(home, cat)
+	if len(window) != 1 || window[0].ID != original.ID {
+		t.Fatalf("fixture must keep only the original in the note window: %+v", window)
+	}
+	rec := recallFor(t, home, KnowledgeQuery{Facets: []string{"channel=email"}})
+	if _, ok := hitByID(rec, original.ID); ok {
+		t.Fatalf("the brief resurrected a corrected note: %+v", rec)
+	}
+	shown, _, ok := KnowledgeShow(home, &original, original.ID, knowledgeTestNow)
+	if !ok || shown.State.Status != finding.StatusSuperseded || shown.State.SupersededBy != correction.ID {
+		t.Fatalf("finding show lost the old correction: %+v", shown)
+	}
+}
+
+func TestFindingListAndDoctorCountFeedOnlyDisputes(t *testing.T) {
+	home := t.TempDir()
+	local := recordNote(t, home, "trial email delivery", "Delivery reached twenty readers.", finding.Knowledge{
+		Kind: finding.KindObservation, Facets: map[string][]string{"channel": {"email"}},
+	})
+	const feedID = "his:delivery-correction"
+	writeFeed(t, home, []string{fmt.Sprintf(`{"id":%q,"topic":"Delivery","body":"Count again.","knowledge":{"kind":"instruction","by":"operator","quote":"I counted twelve.","source":"chat:fixture","facets":{"channel":["email"]},"contradicts":[%q]}}`, feedID, local.ID)})
+	var out, stderr bytes.Buffer
+	if code := FindingKnowledgeCLI(home, []string{"list", "--knowledge", "--json"}, &out, &stderr, knowledgeTestNow); code != 0 {
+		t.Fatalf("finding list exited %d: %s", code, stderr.String())
+	}
+	var listed []finding.KnowledgeListItem
+	if err := json.Unmarshal(out.Bytes(), &listed); err != nil || len(listed) != 1 ||
+		listed[0].Entry.ID != local.ID || listed[0].State.Status != finding.StatusDisputed ||
+		strings.Join(listed[0].State.DisputedBy, ",") != feedID {
+		t.Fatalf("finding list should show its one local note disputed by the feed: %s (%v)", &out, err)
+	}
+	report, err := finding.Doctor(home, knowledgeTestNow, 0)
+	if err != nil || report.Knowledge == nil || report.Knowledge.Notes != 1 ||
+		strings.Join(report.Knowledge.Disputed, ",") != local.ID {
+		t.Fatalf("finding doctor should report the local note's feed dispute: %+v (%v)", report.Knowledge, err)
+	}
+}
+
+func TestFindingDoctorReportsFeedProblemsWithoutLocalNotes(t *testing.T) {
+	home := t.TempDir()
+	writeFeed(t, home, []string{"malformed fixture row"})
+	report, err := finding.Doctor(home, knowledgeTestNow, 0)
+	if err != nil || report.Knowledge == nil || report.Knowledge.Notes != 0 ||
+		!strings.Contains(strings.Join(report.Knowledge.Problems, ";"), finding.KnowledgeFeedRelPath+" line 1") {
+		t.Fatalf("finding doctor lost the feed-only problem: %+v (%v)", report.Knowledge, err)
+	}
+	if text := report.Knowledge.Text(); !strings.Contains(text, "problem: "+finding.KnowledgeFeedRelPath+" line 1 is not valid JSON") {
+		t.Fatalf("rendered finding doctor lost the feed-only path and line: %s", text)
 	}
 }

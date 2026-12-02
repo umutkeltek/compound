@@ -82,10 +82,12 @@ func TestMethodAdmittedByHopGetsNoFloor(t *testing.T) {
 	}
 }
 
-func TestMethodAdmittedByMeaningOnlyGetsNoFloor(t *testing.T) {
+func TestMethodAdmittedByMeaningAndProductGetsNoFloor(t *testing.T) {
 	home := t.TempDir()
 	evidence := productEvidence(t, home, 11)
-	method := recordNote(t, home, "retention move", "When a user goes quiet: send one plain note.", methodKnowledge("retention_churn", nil))
+	method := recordNote(t, home, "retention move", "When a user goes quiet after opening the weekly email: send one plain note.", methodKnowledge("retention_churn", func(k *finding.Knowledge) {
+		k.Facets["product"] = []string{"example-lantern"}
+	}))
 	ix := &MeaningIndex{Dims: 1, pos: map[string]int{}}
 	for i, f := range append(append([]finding.Finding{}, evidence...), method) {
 		ix.pos[meaningKeyKnowledge+f.ID] = i
@@ -101,11 +103,11 @@ func TestMethodAdmittedByMeaningOnlyGetsNoFloor(t *testing.T) {
 	wide := recallKnowledge(home, q, sem)
 	hit, ok := hitByID(wide, method.ID)
 	if !ok || hit.areaTag || !strings.Contains(strings.Join(hit.Why, ","), knowledgeWhyMeaning) {
-		t.Fatalf("the fixture must admit the method by meaning only: %+v", wide.Hits)
+		t.Fatalf("the fixture must admit the method by meaning with the same product: %+v", wide.Hits)
 	}
 	q.Limit = orientBriefKnowledgeLimit
 	if hit, ok := hitByID(recallKnowledge(home, q, sem), method.ID); ok {
-		t.Fatalf("a method admitted by meaning alone must not take the floor: %+v", hit)
+		t.Fatalf("a method without an area match must not take the floor: %+v", hit)
 	}
 }
 
@@ -301,6 +303,231 @@ func TestAreaAliasesMapGrowthTasksAndLeaveEngineeringTasksAlone(t *testing.T) {
 	} {
 		if got := areas(task); len(got) != 0 {
 			t.Fatalf("engineering task %q must get no area, got %v", task, got)
+		}
+	}
+}
+
+func TestKnowledgeMeaningCannotAdmitAnUnrelatedProductOnSharedWords(t *testing.T) {
+	home := t.TempDir()
+	evidence := productEvidence(t, home, 12)
+	unrelated := recordNote(t, home, "landing components", "Remove the old landing components and update tests/pricing-copy.test.js.", finding.Knowledge{
+		Kind:   finding.KindObservation,
+		Facets: map[string][]string{"product": {"example-card"}},
+	})
+	ix := &MeaningIndex{Dims: 1, pos: map[string]int{}}
+	for i, f := range append(evidence, unrelated) {
+		ix.pos[meaningKeyKnowledge+f.ID] = i
+		ix.hashes = append(ix.hashes, f.ID)
+		score := float32(0)
+		if f.ID == unrelated.ID {
+			score = 1
+		}
+		ix.vecs = append(ix.vecs, score)
+	}
+	sem := briefSemantic{index: ix, query: []float32{1}}
+	q := KnowledgeQuery{
+		Task:   "fix a flaky Go test in the land lease package",
+		Facets: []string{"product=example-lantern", "channel=email"},
+		Now:    knowledgeTestNow, NoHop: true, Limit: 20,
+	}
+	if hit, ok := hitByID(recallKnowledge(home, q, sem), unrelated.ID); ok {
+		t.Fatalf("meaning exposed an unrelated product without a matching tag: %+v", hit)
+	}
+	otherProduct := q
+	otherProduct.Task = "fix pricing tests in the land lease package"
+	if hit, ok := hitByID(recallKnowledge(home, otherProduct, sem), unrelated.ID); ok {
+		t.Fatalf("a path in another product mentioned generic test terms: %+v", hit)
+	}
+	q.Facets = append(q.Facets, "product=example-card")
+	if hit, ok := hitByID(recallKnowledge(home, q, sem), unrelated.ID); !ok ||
+		!strings.Contains(strings.Join(hit.Why, ", "), "product, words, meaning") {
+		t.Fatalf("a matching product and shared words should corroborate the meaning match: %+v", hit)
+	}
+}
+
+func TestKnowledgeMeaningNeedsWordsAndCorroboration(t *testing.T) {
+	home := t.TempDir()
+	evidence := productEvidence(t, home, 50)
+	note := func(topic, body, source, product string) finding.Finding {
+		t.Helper()
+		return recordNote(t, home, topic, body, finding.Knowledge{
+			Kind: finding.KindObservation, Source: source,
+			Facets: map[string][]string{"product": {product}},
+		})
+	}
+	relevant := note("clean funnel totals", "Exclude sample installs from the funnel counts.", "ops/tools/collector.py:118 parse", "example-studio")
+	local := note("first open review", "Compare the funnel with the reference rate.", "https://metrics.example/audit", "example-lantern")
+	coupon := note("lantern coupon sharing", "The app sends coupons as plain text.", "https://metrics.example/coupon", "example-lantern")
+	backup := note("old funnel counts", "Exclude sample installs from the funnel counts.", "ops/tools/collector.py.backup:128", "example-studio")
+	ix := &MeaningIndex{Dims: 1, pos: map[string]int{}}
+	for i, f := range append(evidence, relevant, local, coupon, backup) {
+		ix.pos[meaningKeyKnowledge+f.ID] = i
+		ix.hashes = append(ix.hashes, f.ID)
+		score := float32(0)
+		if f.ID == relevant.ID || f.ID == local.ID || f.ID == coupon.ID || f.ID == backup.ID {
+			score = 1
+		}
+		ix.vecs = append(ix.vecs, score)
+	}
+	sem := briefSemantic{index: ix, query: []float32{1}}
+	out := recallKnowledge(home, KnowledgeQuery{
+		Task:   "collector.py: exclude sample installs from lantern funnel counts",
+		Facets: []string{"product=example-lantern"},
+		Now:    knowledgeTestNow, NoHop: true, Limit: 20,
+	}, sem)
+	hit, ok := hitByID(out, relevant.ID)
+	if !ok || !strings.Contains(strings.Join(hit.Why, ", "), "source") {
+		t.Errorf("missing observation with a named source: %+v", hit)
+	}
+	if hit, ok := hitByID(out, local.ID); !ok || !strings.Contains(strings.Join(hit.Why, ", "), "product, words, meaning") {
+		t.Errorf("missing same-product note that shares one word: %+v", hit)
+	}
+	for _, f := range []finding.Finding{coupon, backup} {
+		if hit, ok := hitByID(out, f.ID); ok {
+			t.Errorf("admitted unrelated observation %s: %+v", f.Topic, hit)
+		}
+	}
+}
+
+func TestMethodBriefUsesRuleRoomForThreeOwnResults(t *testing.T) {
+	home := t.TempDir()
+	rule := "When an upgrade prompt interrupts the first task: let the reader finish it before explaining the upgrade offer."
+	method := recordNote(t, home, "trial offer", rule+" Evidence: Detailed fixture study.", methodKnowledge("monetization_free_tier", func(k *finding.Knowledge) {
+		k.Source = "experiment: https://study.example/trial-method (read from a longer source description)"
+	}))
+	for i := 0; i < 3; i++ {
+		result := finding.Knowledge{Kind: finding.KindResult, Outcome: finding.OutcomeFailed, Facets: map[string][]string{"experiment": {fmt.Sprintf("trial-%d", i)}}}
+		if i == 0 {
+			result.Outcome, result.Supports = finding.OutcomeWorked, []string{method.ID}
+		} else {
+			result.Contradicts = []string{method.ID}
+		}
+		recordNote(t, home, fmt.Sprintf("trial result %d", i), fmt.Sprintf("The trial result number %d.", i), result)
+	}
+	q := KnowledgeQuery{Task: "set the free trial offer", Limit: 20}
+	h, ok := hitByID(recallFor(t, home, q), method.ID)
+	if !ok || !strings.Contains(h.Line, rule) || !strings.Contains(h.Line, "held in 1 of 3 own tests") ||
+		strings.Contains(h.Line, "disputed by") || !strings.Contains(h.Line, "study.example/trial-method") || len(h.Line)+2 > knowledgeLineMax {
+		t.Fatalf("own results should leave room for the method rule: %q", h.Line)
+	}
+	external := recordNote(t, home, "external objection", "An observation disputes the method.",
+		finding.Knowledge{Kind: finding.KindObservation, Contradicts: []string{method.ID}})
+	other := recordNote(t, home, "another external objection", "Another observation disputes the method.",
+		finding.Knowledge{Kind: finding.KindObservation, Contradicts: []string{method.ID}})
+	h, ok = hitByID(recallFor(t, home, q), method.ID)
+	if !ok || !strings.Contains(h.Line, rule) || !strings.Contains(h.Line, "held in 1 of 3 own tests") ||
+		!strings.Contains(h.Line, "disputed by") || !strings.Contains(h.Line, external.ID) || !strings.Contains(h.Line, other.ID) {
+		t.Fatalf("both complete objections and the rule should stay visible: %q", h.Line)
+	}
+}
+
+func TestMethodLineKeepsRuleAndSourcesUnderPressure(t *testing.T) {
+	const rule = "When you set a free-trial length: A/B test a shorter trial against the current one; do not assume longer wins."
+	const evidence = " Evidence: A randomized field test compared multiple trial lengths in a controlled setting."
+	const count = "held in 1 of 3 own tests"
+	const first = "find_aaaaaaaaaaaa"
+	const second = "find_bbbbbbbbbbbb"
+	for _, tc := range []struct {
+		name, rule, source string
+		objections         bool
+		keep               []string
+	}{
+		{"grade", rule, "experiment: https://study.example/trial-method (read 2026-01-01)", false, []string{"experiment: study.example/trial-method"}},
+		{"full rule with objections", strings.Replace(rule, "longer wins.", "the longer trial wins.", 1), "", true, []string{first, second}},
+		{"just fits", rule, "https://study.example/controlled-trial-with-holdout", false, []string{"study.example/controlled-trial-with-holdout"}},
+		{"drop secondary reason", rule, "https://study.example/controlled-trial-with-a-holdout", false, []string{"study.example/controlled-trial-with-a-holdout"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			k := methodKnowledge("monetization_free_tier", func(k *finding.Knowledge) { k.Source = tc.source })
+			h := KnowledgeHit{ID: "find_cccccccccccc", Kind: finding.KindMethod, Entry: finding.KnowledgeEntry{
+				Body: tc.rule + evidence, Knowledge: k,
+			}, Why: []string{"area", "words"}, Flags: []string{count}}
+			if tc.objections {
+				h.Flags = append([]string{"disputed by " + first + ", " + second}, h.Flags...)
+			}
+			line := knowledgeLine(h)
+			for _, want := range append([]string{tc.rule, h.ID, count}, tc.keep...) {
+				if !strings.Contains(line, want) {
+					t.Errorf("missing %q in %q", want, line)
+				}
+			}
+			if len(line)+len("- ") > knowledgeLineMax {
+				t.Fatalf("method line exceeds %d bytes: %q", knowledgeLineMax, line)
+			}
+		})
+	}
+}
+func TestNamedSourceDirectoryDistinguishesMatchingBasenames(t *testing.T) {
+	files := knowledgeTaskFiles("Recount sample installs using billing/collector.py:118.")
+	if knowledgeSourceFileMatches("old/collector.py:25", files) || !knowledgeSourceFileMatches("/repo/billing/collector.py:33", files) {
+		t.Fatal("the task named a directory but an unrelated source matched or the named source was lost")
+	}
+}
+
+func TestMethodPressureKeepsDisputeIDsAndOverdueDate(t *testing.T) {
+	const rule = "When comparing trial lengths, compare both groups after every participant has had time to renew once."
+	const warnings = "disputed by find_aaaaaaaaaaaa, find_bbbbbbbbbbbb"
+	h := KnowledgeHit{ID: "find_cccccccccccc", Kind: finding.KindMethod, Entry: finding.KnowledgeEntry{
+		Body: rule, Knowledge: methodKnowledge("monetization_free_tier", nil),
+	}, Why: []string{"area", "words"}, Flags: []string{"may be out of date (review was due 2026-10-01)", warnings, "held in 1 of 3 own tests"}}
+	line := knowledgeLine(h)
+	for _, want := range []string{rule, "2026-10-01", warnings, "held in 1 of 3 own tests"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("missing %q in %q", want, line)
+		}
+	}
+}
+
+func TestLongExternalObjectionKeepsMethodRuleAndCount(t *testing.T) {
+	const rule = "When comparing trial lengths, compare both groups after every participant has had time to renew once."
+	h := KnowledgeHit{ID: "find_cccccccccccc", Kind: finding.KindMethod, Entry: finding.KnowledgeEntry{
+		Body: rule, Knowledge: methodKnowledge("monetization_free_tier", nil),
+	}, Flags: []string{"disputed by his:" + strings.Repeat("a", 110) + ", row:" + strings.Repeat("b", 110), "held in 1 of 3 own tests"}}
+	line := knowledgeLine(h)
+	for _, want := range []string{h.ID, rule, "disputed", "held in 1 of 3 own tests"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("missing %q in %q", want, line)
+		}
+	}
+}
+
+func TestMeaningKeepsCorroboratedOperationalNotesAcrossTopics(t *testing.T) {
+	home := t.TempDir()
+	evidence := productEvidence(t, home, 50)
+	makeNote := func(title, body, source string) finding.Finding {
+		return recordNote(t, home, title, body, finding.Knowledge{Kind: finding.KindObservation, Source: source})
+	}
+	disk := makeNote("Archive disk capacity", "Moving the archive to cold storage freed disk space.", "metrics.example/capacity")
+	decision := makeNote("Earlier reading decision", "The analyst accepted the comparison for this audit, as recorded in reports/retention-cohort-review/decision.md.", "session:prior")
+	alarm := makeNote("Alarm job rule", "The alarm owner is checked when the listener changes.", "jobs.py (owner_check, alarm_log)")
+	scoped := func(topic, body string) finding.Finding {
+		return recordNote(t, home, topic, body, finding.Knowledge{Kind: finding.KindObservation, Facets: map[string][]string{"product": {"legacy-label"}}})
+	}
+	report := scoped("Earlier measurement", "The conversion report counts published changes across products.")
+	check := scoped("A small display exposed the issue", "Nightlamp inspection: three runs per build. Larger devices missed the failure.")
+	for _, tc := range []struct {
+		task string
+		note finding.Finding
+	}{
+		{"Free disk space by moving the archive to cold storage", disk},
+		{"Read the retention cohort article and audit the comparison", decision},
+		{"Review alarm owner changes in the listener", alarm},
+		{"Read the conversion report and compare the changes", report},
+		{"Nightlamp mobile screens, inspection and build", check},
+	} {
+		ix := &MeaningIndex{Dims: 1, pos: map[string]int{}}
+		for i, f := range append(append([]finding.Finding{}, evidence...), disk, decision, alarm, report, check) {
+			ix.pos[meaningKeyKnowledge+f.ID] = i
+			ix.hashes = append(ix.hashes, f.ID)
+			score := float32(0)
+			if f.ID == tc.note.ID {
+				score = 1
+			}
+			ix.vecs = append(ix.vecs, score)
+		}
+		hits := recallKnowledge(home, KnowledgeQuery{Task: tc.task, Now: knowledgeTestNow, NoHop: true, Limit: 20}, briefSemantic{index: ix, query: []float32{1}})
+		if _, ok := hitByID(hits, tc.note.ID); !ok {
+			t.Errorf("lost an independently corroborated note for %q", tc.task)
 		}
 	}
 }

@@ -36,22 +36,44 @@ experiment note inside its scope, hides superseded notes, flags stale, disputed
 and conflicting notes, flags notes from another product, and mixes the result
 so his statements cannot crowd out evidence. A line is shown only when it shares
 a tag with the work (a `pipeline` value counts only when the caller names it),
-is one hop from such a line, or meaning admits it: shared words alone never show
-a line, they only rank the lines that were admitted.
+is one hop from such a line, or has a meaning match above the threshold,
+with independent evidence. A shared product and a word from the note can
+confirm a meaning match. A word-ranked note can also match a named source file.
+When the task gives a directory, its path must agree. Without a named file,
+a ranked note can match two words in its topic or cited path, a topic word
+and two source terms, the same opening word plus a second term in the opening
+clause, or a consecutive pair of task
+words in its body. The last group applies only within the task's named product
+boundary. The served record identifies the reason for each match.
 
 The brief shows these notes in their own section with a reason per line
 (240 bytes at most; the body gives way first, then the source, never the id,
-the reason or a warning), inside their own 1,500-byte room; the brief cap rises
+the reason or a warning for most notes). A method line keeps its rule and
+complete objections before secondary reasons, and compacts a study citation
+with its evidence grade. If long objection identifiers crowd out the rule, the
+line shows a dispute warning and the structured flags retain the identifiers. The notes use their own 1,500-byte room; the brief cap rises
 from 6,000 to 7,500 bytes by exactly that room. Inside its limit of 6 the brief
 keeps at most 2 of his statements and 2 open commitments, and at least 1 open
 commitment (overdue first), 1 failed result and 2 evidence lines when they
 exist. With no matching note the brief is byte-for-byte what it was. Each brief
 logs which notes it showed, why, the recall time and the bytes added.
 
+The latest correction for each note is also projected to
+`indexes/finding-knowledge-corrections.json`. Recall and `finding show` read the
+whole map so older corrections still apply beyond the 4 MiB note-body window.
+Readers also check published corrections with pending markers while an index
+rebuild holds the writer lock.
+The existing reindex job rebuilds both projections from the finding records.
+The map records which index prefix it covers. Recall reads any uncovered
+corrections that would fall outside the note window. An older home without a
+map uses the full legacy index for those edges until the job rebuilds it.
+
 The brief and prompt-check never build the index: with no index they show no
-notes and log one problem. The writer builds it when it is missing, and the
-meaning-index job rebuilds it when it is missing or older than the newest
-finding. Reads refuse anything but a regular file and stop at 4 MiB (the newest
+notes and log one problem. A writer can initialize a missing index from at most
+16 directory entries. Writers wait up to 200 ms for the index lock and check
+only the last 128 KiB when appending. A busy lock or a larger missing index
+leaves the new finding durable with its pending marker. The meaning-index job
+owns the full rebuild when the index is missing or older than the newest finding. Reads refuse anything but a regular file and stop at 4 MiB (the newest
 part of the index). Recall has a deadline (300 ms in the brief, 150 ms in
 prompt-check) and shows nothing past it, with the reason in the served record.
 Before it publishes a note that changes recall (a typed note, or a finding that
@@ -61,7 +83,9 @@ makes the job rebuild the index, so an interrupted correction is repaired within
 one cycle whatever is written after it, and `finding doctor` lists such markers.
 Above 3 MiB the index warns that older notes will soon fall outside the read
 window. Feed rows pass the same typed rules as a record and can never supersede
-a finding. Note text enters the meaning index only when the embedder runs on
+a finding. The feed participates in local-note status for the brief,
+`finding list --knowledge`, and `finding doctor`. The doctor reports malformed
+feed rows even when the home has no local findings. Note text enters the meaning index only when the embedder runs on
 this machine (a loopback address), through a client that follows no redirect
 and checks the address it actually dials.
 

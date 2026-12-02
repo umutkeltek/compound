@@ -1,6 +1,7 @@
 package finding
 
 import (
+	"context"
 	_ "embed"
 	"fmt"
 	"math"
@@ -365,6 +366,9 @@ func normalizeFacets(in map[string][]string, cat FacetCatalog) (map[string][]str
 				return nil, refuse("%v", err)
 			}
 			out[dim] = appendUnique(out[dim], value)
+			if len(out[dim]) > maxFacetValuesPerDim {
+				return nil, refuse("facet %s has %d values; at most %d", dim, len(out[dim]), maxFacetValuesPerDim)
+			}
 		}
 	}
 	for dim := range out {
@@ -518,6 +522,13 @@ var (
 )
 
 func LoadFacetCatalog(homePath string) (FacetCatalog, error) {
+	return LoadFacetCatalogContext(context.Background(), homePath)
+}
+
+func LoadFacetCatalogContext(ctx context.Context, homePath string) (FacetCatalog, error) {
+	if err := ctx.Err(); err != nil {
+		return FacetCatalog{}, err
+	}
 	embeddedCatalogOnce.Do(func() {
 		embeddedCatalogErr = yaml.Unmarshal(embeddedFacetCatalog, &embeddedCatalog)
 	})
@@ -529,7 +540,7 @@ func LoadFacetCatalog(homePath string) (FacetCatalog, error) {
 	if strings.TrimSpace(homePath) == "" {
 		return cat, nil
 	}
-	data, present, err := readRegularCapped(filepath.Join(homePath, filepath.FromSlash(FacetCatalogRelPath)), FacetCatalogRelPath, facetCatalogMaxBytes, false)
+	data, present, err := readRegularCappedContext(ctx, filepath.Join(homePath, filepath.FromSlash(FacetCatalogRelPath)), FacetCatalogRelPath, facetCatalogMaxBytes, false)
 	if !present {
 		return cat, nil
 	}

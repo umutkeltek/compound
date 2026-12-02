@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"compound/internal/candidates"
+	"compound/internal/finding"
 	"compound/internal/mem"
 )
 
@@ -1179,5 +1180,92 @@ func TestGrowthAreaTextCapsUnblocks(t *testing.T) {
 	}
 	if got := line(4); got != four {
 		t.Fatalf("4 areas: %q", got)
+	}
+}
+
+func TestGrowthAreaBriefShowsCurrentMethodsWithFeedTestCount(t *testing.T) {
+	home := t.TempDir()
+	store, err := mem.Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Apply(home, store, registryBundle("product:alpha_app", "Alpha App"), "alpha.yaml", tProduct); err != nil {
+		t.Fatal(err)
+	}
+	writeGrowthSignals(t, home, growthDaily("product:alpha-app", "app_store_connect_impressions", 5, 0, 10)...)
+	opts := growthOpts()
+	opts.ProductID, opts.Area = "alpha-app", "monetization_free_tier"
+	recordMethod := func(title, rule, area, scope string, products ...string) finding.Finding {
+		t.Helper()
+		method := finding.Finding{Topic: title, Body: rule + " Evidence: fixture evidence.", Knowledge: &finding.Knowledge{
+			Kind: finding.KindMethod, Certainty: finding.CertaintyObserved, Source: "experiment: https://study.example/trial",
+			ReviewBy: growthDay(30), WrongIf: "A repeated trial shows the opposite.", Scope: scope, Facets: map[string][]string{"area": {area}},
+		}}
+		if len(products) > 0 {
+			method.Knowledge.Facets["product"] = products
+		}
+		row, err := finding.Record(home, method, opts.Now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	const rule = "When comparing trial lengths: check if more readers reach their first goal."
+	current := recordMethod("current trial", rule, opts.Area, "", "beta")
+	scoped := recordMethod("alias trial", "When showing a trial: check the app's local results.", opts.Area, "product:alpha-app")
+	objection, err := finding.Record(home, finding.Finding{Topic: "trial objection", Body: "A test disagreed.", Knowledge: &finding.Knowledge{
+		Kind: finding.KindObservation, Contradicts: []string{scoped.ID},
+	}}, opts.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retired := recordMethod("superseded trial", "When trial starts drop: lengthen the trial.", opts.Area, "")
+	otherArea := recordMethod("landing", "When readers leave: simplify the page.", "acquisition_landing", "")
+	otherScope := recordMethod("other product", "When the other product changes: check first-day use.", opts.Area, "product:beta")
+	if _, err := finding.Record(home, finding.Finding{Topic: "correction", Body: "Withdraw the old trial method.", Supersedes: retired.ID}, opts.Now); err != nil {
+		t.Fatal(err)
+	}
+	feed := filepath.Join(home, filepath.FromSlash(finding.KnowledgeFeedRelPath))
+	if err := os.MkdirAll(filepath.Dir(feed), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	line := fmt.Sprintf(`{"id":"try:trial","topic":"Trial result","body":"The method held.","knowledge":{"kind":"result","outcome":"worked","certainty":"measured","facets":{"experiment":["trial"]},"supports":[%q]}}`+"\n", current.ID)
+	if err := os.WriteFile(feed, []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := BuildGrowthArea(home, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	RenderGrowthAreaText(&out, result)
+	if !strings.Contains(out.String(), "[product: beta]") {
+		t.Errorf("a transferable method lost the product its evidence came from: %s", out.String())
+	}
+	if !strings.Contains(out.String(), rule) || !strings.Contains(out.String(), "[experiment, held in 1 of 1 own tests]") ||
+		!strings.Contains(out.String(), current.ID) || strings.Contains(out.String(), "fixture evidence") {
+		t.Fatalf("growth area loses the current rule, grade, or own-test count:\n%s", out.String())
+	}
+	if result.ProductID != "product:alpha_app" || !strings.Contains(out.String(), scoped.ID) {
+		t.Errorf("growth area lost its alias-scoped method:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "review was due "+growthDay(30)) ||
+		!strings.Contains(out.String(), "disputed by "+objection.ID) {
+		t.Errorf("growth area lost method warnings:\n%s", out.String())
+	}
+	methods := map[string]GrowthAreaMethod{}
+	for _, method := range result.Methods {
+		methods[method.ID] = method
+	}
+	if stale := methods[current.ID]; stale.Status != finding.StatusStale || stale.ReviewDue != growthDay(30) {
+		t.Errorf("structured overdue warning = %+v", stale)
+	}
+	if disputed := methods[scoped.ID]; disputed.Status != finding.StatusDisputed || !containsString(disputed.DisputedBy, objection.ID) {
+		t.Errorf("structured dispute warning = %+v", disputed)
+	}
+	for _, excluded := range []finding.Finding{retired, otherArea, otherScope} {
+		if strings.Contains(out.String(), excluded.ID) {
+			t.Fatalf("growth area included an inapplicable note: %s", excluded.ID)
+		}
 	}
 }

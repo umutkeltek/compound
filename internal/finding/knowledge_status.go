@@ -1,6 +1,7 @@
 package finding
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"sort"
@@ -86,9 +87,24 @@ func conflictKey(f map[string][]string) string {
 }
 
 func KnowledgeStates(entries []KnowledgeEntry, cat FacetCatalog, now time.Time) map[string]KnowledgeState {
+	return knowledgeStates(context.Background(), entries, cat, now, false)
+}
+
+func KnowledgeBriefStatesContext(ctx context.Context, entries []KnowledgeEntry, cat FacetCatalog, now time.Time) map[string]KnowledgeState {
+	return knowledgeStates(ctx, entries, cat, now, true)
+}
+
+func knowledgeStates(ctx context.Context, entries []KnowledgeEntry, cat FacetCatalog, now time.Time, compactMethods bool) map[string]KnowledgeState {
+	var methodMisses map[string]map[string]bool
+	if compactMethods {
+		methodMisses = map[string]map[string]bool{}
+	}
 	states := make(map[string]KnowledgeState, len(entries))
 	supersededBy := map[string]string{}
 	for _, e := range entries {
+		if ctx.Err() != nil {
+			return nil
+		}
 		if s := strings.TrimSpace(e.Supersedes); s != "" {
 			if prior, ok := supersededBy[s]; !ok || prior < e.ID {
 				supersededBy[s] = e.ID
@@ -97,6 +113,9 @@ func KnowledgeStates(entries []KnowledgeEntry, cat FacetCatalog, now time.Time) 
 	}
 	today := now.UTC().Format(knowledgeDayLayout)
 	for _, e := range entries {
+		if ctx.Err() != nil {
+			return nil
+		}
 		if e.Edge {
 			continue
 		}
@@ -116,8 +135,11 @@ func KnowledgeStates(entries []KnowledgeEntry, cat FacetCatalog, now time.Time) 
 			}
 		}
 		states[e.ID] = st
+		if compactMethods && e.Knowledge.Kind == KindMethod {
+			methodMisses[e.ID] = nil
+		}
 	}
-	countTests(entries, states)
+	countTests(ctx, entries, states, methodMisses)
 	disputes := map[string]map[string]bool{}
 	link := func(a, b string) {
 		if disputes[a] == nil {
@@ -126,6 +148,9 @@ func KnowledgeStates(entries []KnowledgeEntry, cat FacetCatalog, now time.Time) 
 		disputes[a][b] = true
 	}
 	for _, e := range entries {
+		if ctx.Err() != nil {
+			return nil
+		}
 		if e.Edge || !states[e.ID].Current() {
 			continue
 		}
@@ -137,12 +162,22 @@ func KnowledgeStates(entries []KnowledgeEntry, cat FacetCatalog, now time.Time) 
 		}
 	}
 	for id, set := range disputes {
+		if ctx.Err() != nil {
+			return nil
+		}
 		st := states[id]
+		st.Status = StatusDisputed
+		for result := range methodMisses[id] {
+			delete(set, result)
+		}
 		st.DisputedBy, st.DisputedMore = firstIDs(set)
 		states[id] = st
 	}
 	groups := map[string]map[string][]string{}
 	for _, e := range entries {
+		if ctx.Err() != nil {
+			return nil
+		}
 		if e.Edge || e.Knowledge.Kind != KindResult || e.Knowledge.Outcome == "" || !states[e.ID].Current() {
 			continue
 		}
@@ -156,6 +191,9 @@ func KnowledgeStates(entries []KnowledgeEntry, cat FacetCatalog, now time.Time) 
 		groups[key][e.Knowledge.Outcome] = append(groups[key][e.Knowledge.Outcome], e.ID)
 	}
 	for _, byOutcome := range groups {
+		if ctx.Err() != nil {
+			return nil
+		}
 		if len(byOutcome) < 2 {
 			continue
 		}
@@ -179,9 +217,12 @@ func KnowledgeStates(entries []KnowledgeEntry, cat FacetCatalog, now time.Time) 
 		}
 	}
 	for id, st := range states {
+		if ctx.Err() != nil {
+			return nil
+		}
 		if st.Current() {
 			switch {
-			case len(st.DisputedBy) > 0 || len(st.ConflictsWith) > 0:
+			case st.Status == StatusDisputed || len(st.ConflictsWith) > 0:
 				st.Status = StatusDisputed
 			case st.ReviewDue != "":
 				st.Status = StatusStale
@@ -192,8 +233,11 @@ func KnowledgeStates(entries []KnowledgeEntry, cat FacetCatalog, now time.Time) 
 	return states
 }
 
-func countTests(entries []KnowledgeEntry, states map[string]KnowledgeState) {
+func countTests(ctx context.Context, entries []KnowledgeEntry, states map[string]KnowledgeState, methodMisses map[string]map[string]bool) {
 	for _, e := range entries {
+		if ctx.Err() != nil {
+			return
+		}
 		if e.Edge || e.Knowledge.Kind != KindResult || !states[e.ID].Current() {
 			continue
 		}
@@ -210,6 +254,13 @@ func countTests(entries []KnowledgeEntry, states map[string]KnowledgeState) {
 					st.Held++
 				} else {
 					st.Missed++
+					if results, method := methodMisses[id]; method {
+						if results == nil {
+							results = map[string]bool{}
+							methodMisses[id] = results
+						}
+						results[e.ID] = true
+					}
 				}
 				states[id] = st
 			}
@@ -332,7 +383,7 @@ func ListKnowledge(homePath string, filter KnowledgeFilter, now time.Time) ([]Kn
 	if err != nil {
 		return nil, nil, err
 	}
-	entries, problems := LoadKnowledgeIndex(homePath, cat)
+	entries, problems := LoadKnowledge(homePath, cat)
 	want := map[string][]string{}
 	for _, raw := range filter.Facets {
 		dim, value, err := ParseFacet(raw)
@@ -344,7 +395,7 @@ func ListKnowledge(homePath string, filter KnowledgeFilter, now time.Time) ([]Kn
 	states := KnowledgeStates(entries, cat, now)
 	var out []KnowledgeListItem
 	for _, e := range entries {
-		if e.Edge {
+		if e.Edge || e.Feed {
 			continue
 		}
 		st := states[e.ID]
@@ -439,7 +490,10 @@ func knowledgeDoctor(homePath string, all []Finding, now time.Time) *KnowledgeDo
 		}
 	}
 	ids, present, err := KnowledgeIndexIDs(homePath)
-	if len(home) == 0 && len(ids) == 0 && err == nil && len(KnowledgeMarkersOlderThan(homePath, KnowledgePendingMaxAge, now)) == 0 {
+	pending := KnowledgeMarkersOlderThan(homePath, KnowledgePendingMaxAge, now)
+	cat, catalogErr := LoadFacetCatalog(homePath)
+	feed, feedProblems := LoadKnowledgeFeed(homePath, cat)
+	if len(home) == 0 && len(ids) == 0 && err == nil && len(pending) == 0 && len(feedProblems) == 0 {
 		return nil
 	}
 	rep := &KnowledgeDoctor{Notes: len(home), ByKind: map[string]int{}, ByCertainty: map[string]int{}, IndexLines: len(ids), IndexPresent: present}
@@ -456,21 +510,19 @@ func knowledgeDoctor(homePath string, all []Finding, now time.Time) *KnowledgeDo
 	sort.Strings(rep.Missing)
 	sort.Strings(rep.Unknown)
 	rep.IndexParity = present && len(rep.Missing) == 0 && len(rep.Unknown) == 0
-	rep.Unfinished = KnowledgeMarkersOlderThan(homePath, KnowledgePendingMaxAge, now)
+	rep.Unfinished = pending
 	if info, statErr := os.Lstat(knowledgeIndexPath(homePath)); statErr == nil && info.Size() > knowledgeIndexWarnSize {
 		rep.Problems = append(rep.Problems, KnowledgeIndexNearCap)
 	}
 	if err != nil {
 		rep.Problems = append(rep.Problems, "knowledge index unreadable: "+err.Error())
 	}
-	cat, err := LoadFacetCatalog(homePath)
-	if err != nil {
-		rep.Problems = append(rep.Problems, err.Error())
+	if catalogErr != nil {
+		rep.Problems = append(rep.Problems, catalogErr.Error())
 	}
 	rep.Problems = append(rep.Problems, cat.Problems()...)
-	_, feedProblems := LoadKnowledgeFeed(homePath, cat)
 	rep.Problems = append(rep.Problems, feedProblems...)
-	states := KnowledgeStates(entries, cat, now)
+	states := KnowledgeStates(append(entries, feed...), cat, now)
 	for _, e := range entries {
 		if e.Edge {
 			continue
@@ -505,7 +557,9 @@ func (r *KnowledgeDoctor) Text() string {
 	if !r.IndexParity {
 		parity = fmt.Sprintf("DOES NOT match (%d missing, %d unknown); run `compound finding reindex`", len(r.Missing), len(r.Unknown))
 	}
-	fmt.Fprintf(&b, "- index: %d notes for %d in the home (%s)\n", r.IndexLines, r.Notes, parity)
+	if r.IndexPresent || r.Notes > 0 {
+		fmt.Fprintf(&b, "- index: %d notes for %d in the home (%s)\n", r.IndexLines, r.Notes, parity)
+	}
 	if len(r.Unfinished) > 0 {
 		fmt.Fprintf(&b, "- unfinished writes older than 2 minutes: %d (%s); the meaning-index job or `compound finding reindex` repairs them\n", len(r.Unfinished), strings.Join(r.Unfinished, ", "))
 	}

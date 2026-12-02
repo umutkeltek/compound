@@ -1,9 +1,11 @@
 package finding
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -477,5 +479,395 @@ func TestWriterMarksARecallChangingFindingBeforePublishing(t *testing.T) {
 	}
 	if left := KnowledgeMarkersOlderThan(home, 0, time.Now().Add(time.Hour)); len(left) != 0 {
 		t.Fatalf("finished writes must remove their markers: %v", left)
+	}
+}
+
+type slowKnowledgeInput struct {
+	calls int
+}
+
+func (r *slowKnowledgeInput) Read(p []byte) (int, error) {
+	r.calls++
+	time.Sleep(time.Millisecond)
+	clear(p)
+	return len(p), nil
+}
+
+func TestKnowledgeDeadlineStopsWhileReadingChunks(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Millisecond)
+	defer cancel()
+	src := &slowKnowledgeInput{}
+	const fullReadCalls = 128
+	limit := int64(fullReadCalls * (64 << 10))
+	_, err := io.Copy(io.Discard, io.LimitReader(knowledgeReader{ctx: ctx, Reader: src}, limit))
+	if !errors.Is(err, context.DeadlineExceeded) || src.calls == 0 || src.calls >= fullReadCalls {
+		t.Fatalf("deadline did not stop the slow read inside the stage: %d reads, %v", src.calls, err)
+	}
+}
+
+func TestCorrectionProjectionSurvivesMissingNoteIndex(t *testing.T) {
+	home := t.TempDir()
+	original := mustRecordKnowledge(t, home, knowledgeNote("count", "Initial count.", Knowledge{Kind: KindSuggestion}))
+	typed := knowledgeNote("typed correction", "Fix the count.", Knowledge{Kind: KindSuggestion, Correction: "A fresh read."})
+	typed.Supersedes = " " + original.ID + " "
+	correction := mustRecordKnowledge(t, home, typed)
+	check := func(want string) {
+		t.Helper()
+		projection, exists, err := readKnowledgeCorrections(home)
+		if err != nil || !exists || len(projection.Corrections) != 1 || projection.Corrections[original.ID] != want {
+			t.Fatalf("correction projection = %v (present %t, error %v); want %s", projection, exists, err, want)
+		}
+	}
+	check(correction.ID)
+	plain, err := Record(home, Finding{Topic: "plain correction", Body: "Fix the count again.", Supersedes: original.ID}, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	winner := max(plain.ID, correction.ID)
+	check(winner)
+	if err := os.Remove(knowledgeIndexPath(home)); err != nil {
+		t.Fatal(err)
+	}
+	cat := mustCatalog(t, home)
+	entries, _ := LoadKnowledge(home, cat)
+	state := KnowledgeStates(append(entries, KnowledgeEntryOf(original)), cat, fixedNow)[original.ID]
+	if state.Status != StatusSuperseded || state.SupersededBy != winner {
+		t.Fatalf("the note index is missing but the complete correction map exists: %+v", state)
+	}
+	if _, _, err := RebuildKnowledgeIndex(home); err != nil {
+		t.Fatal(err)
+	}
+	check(winner)
+}
+
+func TestOldCorrectionProjectionDoesNotHideNewerIndexEdges(t *testing.T) {
+	home := t.TempDir()
+	original := mustRecordKnowledge(t, home, knowledgeNote("count", "Initial count.", Knowledge{Kind: KindSuggestion}))
+	stale, exists, err := readKnowledgeCorrections(home)
+	if err != nil || !exists {
+		t.Fatalf("initial map is unavailable: %v", err)
+	}
+	correction, err := Record(home, Finding{Topic: "fix", Body: "Correct count.", Supersedes: original.ID}, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeKnowledgeCorrections(home, stale); err != nil {
+		t.Fatal(err)
+	}
+	path := knowledgeIndexPath(home)
+	index, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spacer := strings.Repeat(strings.Repeat(" ", (1<<20)-1)+"\n", 5)
+	_, writeErr := index.WriteString(spacer)
+	if err := errors.Join(writeErr, index.Close()); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := LoadKnowledge(home, mustCatalog(t, home))
+	st := KnowledgeStates(append(entries, KnowledgeEntryOf(original)), mustCatalog(t, home), fixedNow)[original.ID]
+	if st.Status != StatusSuperseded || st.SupersededBy != correction.ID {
+		t.Fatalf("an old valid map lost an index edge after it left the tail: %+v", st)
+	}
+	if stale, err := KnowledgeIndexStale(home); err != nil || !stale {
+		t.Fatalf("legacy writes outside coverage must trigger repair: stale=%t, %v", stale, err)
+	}
+}
+
+func TestCorruptCorrectionProjectionDoesNotBlockPlainCorrection(t *testing.T) {
+	home := t.TempDir()
+	original := mustRecordKnowledge(t, home, knowledgeNote("count", "Initial count.", Knowledge{Kind: KindSuggestion}))
+	if err := os.WriteFile(knowledgeCorrectionsPath(home), []byte("corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plain := Finding{Topic: "plain", Body: "Correct count.", Supersedes: original.ID}
+	correction, err := Record(home, plain, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Record(home, plain, fixedNow); err != nil {
+		t.Fatal(err)
+	}
+	cat := mustCatalog(t, home)
+	entries, problems := LoadKnowledge(home, cat)
+	winner := KnowledgeStates(entries, cat, fixedNow)[original.ID]
+	if winner.SupersededBy != correction.ID || !strings.Contains(strings.Join(problems, ";"), knowledgeCorrectionsRelPath) {
+		t.Fatalf("corrupt map blocked or hid the new indexed correction: %+v %v", winner, problems)
+	}
+}
+
+func TestFailedIndexAppendStillProjectsTheDurableCorrection(t *testing.T) {
+	home := t.TempDir()
+	original := mustRecordKnowledge(t, home, knowledgeNote("count", "Initial count.", Knowledge{Kind: KindSuggestion}))
+	path := knowledgeIndexPath(home)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	revision, err := Record(home, Finding{Topic: "fix", Body: "Correct count.", Supersedes: original.ID}, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat := mustCatalog(t, home)
+	entries, _ := LoadKnowledge(home, cat)
+	if st := KnowledgeStates(append(entries, KnowledgeEntryOf(original)), cat, fixedNow)[original.ID]; st.SupersededBy != revision.ID {
+		t.Fatalf("successful correction was lost after the index append failed: %+v", st)
+	}
+}
+
+func TestDifferentIndexGenerationDoesNotApplyNewerProjection(t *testing.T) {
+	home := t.TempDir()
+	original := mustRecordKnowledge(t, home, knowledgeNote("count", "Initial count.", Knowledge{Kind: KindSuggestion}))
+	path := knowledgeIndexPath(home)
+	older, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	correction, err := Record(home, Finding{Topic: "fix", Body: "Correct count.", Supersedes: original.ID}, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(home, Subdir, correction.ID+".json")); err != nil {
+		t.Fatal(err)
+	}
+	cat := mustCatalog(t, home)
+	for _, large := range []bool{false, true} {
+		image := older
+		if large {
+			image = append([]byte(strings.Repeat(strings.Repeat(" ", (1<<20)-1)+"\n", 5)), older...)
+		}
+		if err := publishKnowledgeFile(path, image); err != nil {
+			t.Fatal(err)
+		}
+		entries, _ := LoadKnowledge(home, cat)
+		if st := KnowledgeStates(entries, cat, fixedNow)[original.ID]; st.Status != StatusCurrent {
+			t.Fatalf("restored index inherited a correction absent from the restored findings (large=%t): %+v", large, st)
+		}
+	}
+}
+
+func TestLegacyCorrectionScanMatchesRegularRowValidation(t *testing.T) {
+	home := t.TempDir()
+	target := "find_000000000001"
+	valid := KnowledgeEntry{ID: "find_000000000002", Supersedes: target, Edge: true}
+	truncatedPadded, err := json.Marshal(valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid.Body = strings.Repeat("x", knowledgeLineMaxBytes-len(truncatedPadded))
+	row, err := json.Marshal(valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if extra := len(row) - knowledgeLineMaxBytes; extra > 0 {
+		valid.Body = valid.Body[extra:]
+		row, err = json.Marshal(valid)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(row) != knowledgeLineMaxBytes {
+		t.Fatalf("fixture must be exactly one valid max-sized row, got %d", len(row))
+	}
+	invalid := KnowledgeEntry{ID: "find_000000000003", Supersedes: target, Knowledge: Knowledge{Kind: "not-a-kind"}}
+	bad, err := json.Marshal(invalid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeKnowledgeFile(t, home, KnowledgeIndexRelPath, string(row)+"\n"+string(bad)+"\n")
+	corrections, err := legacyKnowledgeCorrections(context.Background(), home, knowledgeIndexCoverage{}, mustCatalog(t, home))
+	if err != nil || len(corrections) != 1 || corrections[target] != valid.ID {
+		t.Fatalf("expected only the valid maximum-size correction: %v (%v)", corrections, err)
+	}
+}
+
+func TestLargeMissingKnowledgeIndexDefersTwoWriters(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, Subdir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const oldNotes = 5000
+	for i := range oldNotes {
+		id := fmt.Sprintf("find_%012x", i)
+		f := Finding{ID: id, Topic: "Earlier email reading", Body: "The newsletter reached readers.", CreatedAt: fixedNow.Format(time.RFC3339),
+			Knowledge: &Knowledge{Kind: KindObservation, By: "agent:fixture", Certainty: CertaintyObserved}}
+		raw, err := json.Marshal(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, id+".json"), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const bothWritersBound = 2 * time.Second
+	start := time.Now()
+	done := make(chan error, 2)
+	for i := range 2 {
+		go func() {
+			f := knowledgeNote(fmt.Sprintf("new-%d", i), "A new email count.", Knowledge{Kind: KindSuggestion})
+			_, err := Record(home, f, fixedNow)
+			done <- err
+		}()
+	}
+	timer := time.NewTimer(bothWritersBound)
+	defer timer.Stop()
+	for range 2 {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-timer.C:
+			t.Fatalf("writers did not finish within %v", bothWritersBound)
+		}
+	}
+	t.Logf("two writers on %d older notes took %v", oldNotes, time.Since(start))
+	if _, err := os.Stat(knowledgeIndexPath(home)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a writer rebuilt the large missing index: %v", err)
+	}
+	if pending := KnowledgeMarkersOlderThan(home, 0, time.Now().Add(time.Second)); len(pending) != 2 {
+		t.Fatalf("deferred writers lost recovery markers: %v", pending)
+	}
+	if state, _, err := RefreshKnowledgeIndex(home); err != nil || state != "rebuilt: 5002 notes" {
+		t.Fatalf("refresh did not pick up both authoritative writes: %q (%v)", state, err)
+	}
+}
+
+func TestKnowledgeWriterRecordsBeforeHeldIndexLockReleases(t *testing.T) {
+	home := t.TempDir()
+	base := mustRecordKnowledge(t, home, knowledgeNote("old", "Earlier reading.", Knowledge{Kind: KindSuggestion}))
+	unlock, err := lockKnowledge(home, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if unlock != nil {
+			unlock()
+		}
+	}()
+	type response struct {
+		record RecordResult
+		err    error
+	}
+	done := make(chan response, 1)
+	go func() {
+		rec, err := RecordWithStatus(home, knowledgeNote("new", "New reading.", Knowledge{Kind: KindSuggestion}), fixedNow)
+		done <- response{rec, err}
+	}()
+	var reply response
+	select {
+	case reply = <-done:
+	case <-time.After(knowledgeWriterLockWait + time.Second):
+		t.Fatal("writer did not finish while another process held the index lock")
+	}
+	if reply.err != nil || reply.record.Status != StatusRecorded {
+		t.Fatalf("writer could not publish its authoritative finding: %+v", reply)
+	}
+	entries, _ := LoadKnowledgeIndex(home, mustCatalog(t, home))
+	if len(entries) != 1 || entries[0].ID != base.ID {
+		t.Fatalf("contended writer changed the existing projection: %+v", entries)
+	}
+	if _, err := os.Stat(knowledgeMarkerPath(home, reply.record.Finding.ID)); err != nil {
+		t.Fatalf("deferral did not preserve a recovery marker: %v", err)
+	}
+	unlock()
+	unlock = nil
+	if n, _, err := RebuildKnowledgeIndex(home); err != nil || n != 2 {
+		t.Fatalf("background rebuild did not restore the deferred record: %d (%v)", n, err)
+	}
+}
+
+func TestRebuildPreservesOldMarkerForFindingPublishedAfterEnumeration(t *testing.T) {
+	home := t.TempDir()
+	original := mustRecordKnowledge(t, home, knowledgeNote("original", "Initial count.", Knowledge{Kind: KindSuggestion}))
+	var correction Finding
+	err := withKnowledgeLock(home, func() error {
+		names, err := os.ReadDir(filepath.Join(home, Subdir))
+		if err != nil {
+			return err
+		}
+		correction, err = Record(home, Finding{Topic: "correction", Body: "The count fell.", Supersedes: original.ID}, fixedNow)
+		if err != nil {
+			return err
+		}
+		old := time.Now().Add(-2 * KnowledgePendingMaxAge)
+		if err := os.Chtimes(knowledgeMarkerPath(home, correction.ID), old, old); err != nil {
+			return err
+		}
+		_, _, seen, err := rebuildKnowledgeIndexEntriesLocked(home, names)
+		if err == nil {
+			clearCoveredMarkers(home, seen, time.Now())
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := KnowledgeMarkersOlderThan(home, KnowledgePendingMaxAge, time.Now()); len(got) != 1 || got[0] != correction.ID {
+		t.Fatalf("rebuild lost a marker for a published correction it did not see: %v", got)
+	}
+	if state, _, err := RefreshKnowledgeIndex(home); err != nil || !strings.HasPrefix(state, "rebuilt:") {
+		t.Fatalf("ordinary refresh skipped the late correction: %q (%v)", state, err)
+	}
+	cat := mustCatalog(t, home)
+	entries, _ := LoadKnowledgeIndex(home, cat)
+	if st := KnowledgeStates(entries, cat, fixedNow)[original.ID]; st.SupersededBy != correction.ID {
+		t.Fatalf("the deferred correction was not restored: %+v", st)
+	}
+}
+
+func TestDuplicateRepairsSmallTruncationAndDefersInconclusiveLargeMiss(t *testing.T) {
+	home := t.TempDir()
+	f := knowledgeNote("earlier", "Initial count.", Knowledge{Kind: KindSuggestion})
+	saved := mustRecordKnowledge(t, home, f)
+	path := knowledgeIndexPath(home)
+	if err := os.Truncate(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := RecordWithStatus(home, f, fixedNow); err != nil || result.Status != StatusDuplicate {
+		t.Fatalf("retry: %+v (%v)", result, err)
+	}
+	rows, err := os.ReadFile(path)
+	if err != nil || !indexHolds(rows, KnowledgeEntryOf(saved)) {
+		t.Fatalf("retry did not repair small index truncation: %v", err)
+	}
+	if err := writeKnowledgeMarker(home, saved.ID); err != nil {
+		t.Fatal(err)
+	}
+	before := string(rows) + strings.Repeat(" \n", knowledgeAppendTailBytes)
+	if err := os.WriteFile(path, []byte(before), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RecordWithStatus(home, f, fixedNow); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := os.ReadFile(path); err != nil || string(after) != before {
+		t.Fatalf("an inconclusive lookup replaced or duplicated an older row: %v", err)
+	}
+	if _, err := os.Stat(knowledgeMarkerPath(home, saved.ID)); err != nil {
+		t.Fatalf("inconclusive retry lost its recovery marker: %v", err)
+	}
+}
+
+func TestPendingCorrectionDisputesIndexedOriginalBeforeRebuild(t *testing.T) {
+	home := t.TempDir()
+	original := mustRecordKnowledge(t, home, knowledgeNote("count", "Earlier count.", Knowledge{Kind: KindSuggestion}))
+	unlock, err := lockKnowledge(home, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	correction, err := Record(home, Finding{Topic: "correct count", Body: "The count changed.", Supersedes: original.ID}, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat := mustCatalog(t, home)
+	entries, _ := LoadKnowledge(home, cat)
+	state := KnowledgeStates(entries, cat, fixedNow)[original.ID]
+	if state.Status != StatusSuperseded || state.SupersededBy != correction.ID {
+		t.Fatalf("a recorded correction left its indexed original current until rebuild: %+v", state)
 	}
 }
