@@ -130,12 +130,14 @@ type PermissionApplyReserve func(PermissionApplyOutcome, PermissionApplyAuthoriz
 // restored the pre-publication state.
 type PermissionApplyAbort func(PermissionApplyOutcome) error
 
+type PermissionApplyReservationCheck func(PermissionApplyOutcome) (bool, error)
+
 type PermissionApplyFinalizationPendingError struct {
 	Cause error
 }
 
 func (e *PermissionApplyFinalizationPendingError) Error() string {
-	return fmt.Sprintf("permission outcome is published with exact identity pending finalization: %v", e.Cause)
+	return fmt.Sprintf("permission apply is pending finalization: %v", e.Cause)
 }
 
 func (e *PermissionApplyFinalizationPendingError) Unwrap() error { return e.Cause }
@@ -406,7 +408,7 @@ func permissionApplyPendingExists(path string) (bool, error) {
 // revision/content hash. The lock serializes Compound writers; the preimage CAS
 // refuses a concurrent manual edit. An interrupted transaction stays visible to
 // drift and is recovered before the next apply.
-func ApplyPermissions(homePath string, approved PermissionRender, action envelope.ActionIntent, decision envelope.PolicyDecision, authorize PermissionApplyAuthorization, reserve PermissionApplyReserve, abort PermissionApplyAbort, finalize PermissionApplyFinalize) (PermissionRender, error) {
+func ApplyPermissions(homePath string, approved PermissionRender, action envelope.ActionIntent, decision envelope.PolicyDecision, authorize PermissionApplyAuthorization, reserve PermissionApplyReserve, abort PermissionApplyAbort, finalize PermissionApplyFinalize, checkReservation PermissionApplyReservationCheck) (PermissionRender, error) {
 	if authorize == nil {
 		return PermissionRender{}, fmt.Errorf("permission apply authorization revalidation is required")
 	}
@@ -419,13 +421,16 @@ func ApplyPermissions(homePath string, approved PermissionRender, action envelop
 	if finalize == nil {
 		return PermissionRender{}, fmt.Errorf("permission apply outcome finalization is required")
 	}
+	if checkReservation == nil {
+		return PermissionRender{}, fmt.Errorf("permission apply reservation check is required")
+	}
 	harnessName := strings.TrimSpace(approved.Artifact.Harness)
 	if !validPermissionLeaf(harnessName) {
 		return PermissionRender{}, fmt.Errorf("permission apply harness must be a local leaf")
 	}
 	var render PermissionRender
 	err := withPermissionApplyLock(homePath, func() error {
-		recovered, ok, err := recoverPermissionApplyPending(homePath, harnessName, abort, finalize)
+		recovered, ok, err := recoverPermissionApplyPending(homePath, harnessName, abort, finalize, checkReservation)
 		if err != nil {
 			return err
 		}
@@ -561,7 +566,7 @@ func WithPermissionPostureLock(homePath string, fn func() error) error {
 	return withPermissionApplyLock(homePath, fn)
 }
 
-func recoverPermissionApplyPending(homePath, harness string, abort PermissionApplyAbort, finalize PermissionApplyFinalize) (PermissionApplyOutcome, bool, error) {
+func recoverPermissionApplyPending(homePath, harness string, abort PermissionApplyAbort, finalize PermissionApplyFinalize, checkReservation PermissionApplyReservationCheck) (PermissionApplyOutcome, bool, error) {
 	var zero PermissionApplyOutcome
 	path, exists, err := ProbePermissionApplyRecovery(homePath, harness)
 	if err != nil {
@@ -595,9 +600,9 @@ func recoverPermissionApplyPending(homePath, harness string, abort PermissionApp
 	}
 	if currentIsIntended && manifestIsIntended {
 		if !outcome.Changed {
-			wasReserved, err := permissionApplyNoOpWasReserved(homePath, outcome)
+			wasReserved, err := checkReservation(outcome)
 			if err != nil {
-				return zero, false, fmt.Errorf("verify pending permission apply reservation: %w", err)
+				return zero, false, &PermissionApplyFinalizationPendingError{Cause: fmt.Errorf("verify pending permission apply reservation: %w", err)}
 			}
 			if !wasReserved {
 				return zero, false, removePermissionPending(path)
@@ -675,45 +680,6 @@ func recoverPermissionApplyPending(homePath, harness string, abort PermissionApp
 		return zero, false, err
 	}
 	return zero, false, nil
-}
-
-var permissionApplyNoOpWasReserved = func(homePath string, outcome PermissionApplyOutcome) (bool, error) {
-	workID, actionID := outcome.Action.IDs.WorkID, outcome.Action.ID
-	if !validPermissionLeaf(workID) || !validPermissionLeaf(actionID) {
-		return false, fmt.Errorf("permission apply reservation identity is invalid")
-	}
-	for _, path := range []string{
-		filepath.Join(homePath, "work", "receipted-action-reservations", workID+".json"),
-		filepath.Join(homePath, "work", "receipted-action-completions", workID, actionID+".json"),
-	} {
-		body, err := os.ReadFile(path)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return false, err
-		}
-		var identity struct {
-			WorkID       string `json:"work_id"`
-			ActionID     string `json:"action_intent_id"`
-			DecisionID   string `json:"policy_decision_id"`
-			AuthorizedAt string `json:"authorized_at"`
-		}
-		if err := json.Unmarshal(body, &identity); err != nil {
-			return false, err
-		}
-		if identity.WorkID != workID || identity.ActionID == "" {
-			return false, fmt.Errorf("permission apply reservation identity is invalid")
-		}
-		if identity.ActionID != actionID {
-			continue
-		}
-		if identity.DecisionID != outcome.Decision.ID || identity.AuthorizedAt != outcome.AuthorizedAt {
-			return false, fmt.Errorf("permission apply reservation differs from the pending outcome")
-		}
-		return true, nil
-	}
-	return false, nil
 }
 
 func validPermissionLeaf(name string) bool {

@@ -225,6 +225,32 @@ func (s *Store) ReadReceiptedActionReservationInput(workID, actionID string) (Re
 	return *reservation.Input, authorizedAt, true, nil
 }
 
+func (s *Store) CheckReceiptedActionReservationOrCompletion(workID string, in ReceiptedActionInput, authorizedAt time.Time) (bool, error) {
+	expected, err := newReceiptedActionReservation(workID, in, authorizedAt)
+	if err != nil {
+		return false, err
+	}
+	reservation, present, _, err := s.preflightReceiptedActionReservation(workID)
+	if err != nil {
+		return false, err
+	}
+	reserved := present && reservation.ActionID == expected.ActionID
+	if reserved && !receiptedActionReservationEqual(reservation, expected) {
+		return false, fmt.Errorf("work %s reservation conflicts with receipted action %s", workID, expected.ActionID)
+	}
+	completion, completed, _, err := s.preflightReceiptedActionCompletion(workID, expected.ActionID)
+	if err != nil {
+		return false, err
+	}
+	if !completed {
+		return reserved, nil
+	}
+	if !receiptedActionReservationEqual(completion.reservation(), expected) {
+		return false, fmt.Errorf("work %s completion conflicts with receipted action %s", workID, expected.ActionID)
+	}
+	return true, nil
+}
+
 // RecordReservedReceiptedAction finalizes only the exact admitted transaction.
 // The blocker is removed after the receipt, transition, work link, and event
 // have converged durably.

@@ -171,7 +171,14 @@ func runHarnessGenerateApply(args []string, stdout, stderr io.Writer, now time.T
 		receipted = result
 		return nil
 	}
-	_, err = applyHarnessPermissions(homePath, render, action, decision, authorize, reserve, abort, finalize)
+	checkReservation := func(outcome harness.PermissionApplyOutcome) (bool, error) {
+		input, authorizedAt, err := harnessPermissionReceiptedActionInput(outcome)
+		if err != nil {
+			return false, err
+		}
+		return store.CheckReceiptedActionReservationOrCompletion(outcome.Action.IDs.WorkID, input, authorizedAt)
+	}
+	_, err = applyHarnessPermissions(homePath, render, action, decision, authorize, reserve, abort, finalize, checkReservation)
 	if err != nil {
 		if harness.IsPermissionApplyFinalizationPending(err) {
 			fmt.Fprintln(stderr, "error: permission mutation is pending finalization and will recover its exact outcome:", err)

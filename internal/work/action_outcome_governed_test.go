@@ -658,6 +658,20 @@ func TestReceiptedActionReservationSchemaVersionsRecoveryEvidence(t *testing.T) 
 		}
 	})
 
+	t.Run("reservation cannot mask unreadable completion", func(t *testing.T) {
+		s, w, in, at, _ := newReservation(t)
+		_, _, path, err := s.preflightReceiptedActionCompletion(w.ID, in.Action.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if matched, err := s.CheckReceiptedActionReservationOrCompletion(w.ID, in, at); err == nil || matched {
+			t.Fatalf("reservation masked an unreadable completion: matched=%t, err=%v", matched, err)
+		}
+	})
+
 	t.Run("authentic v0.1 remains convergent", func(t *testing.T) {
 		s, w, in, authorizedAt, path := newReservation(t)
 		body, err := os.ReadFile(path)
@@ -677,6 +691,13 @@ func TestReceiptedActionReservationSchemaVersionsRecoveryEvidence(t *testing.T) 
 		}
 		if err := os.WriteFile(path, body, 0o644); err != nil {
 			t.Fatal(err)
+		}
+		reopened, err := Open(s.home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if matched, err := reopened.CheckReceiptedActionReservationOrCompletion(w.ID, in, authorizedAt); err != nil || !matched {
+			t.Fatalf("legacy reservation after reopen: matched=%t, err=%v", matched, err)
 		}
 		if result, err := s.RecordReservedReceiptedAction(w.ID, in, authorizedAt); err != nil || result.Decision.ID != in.PreEvaluatedDecision.ID {
 			t.Fatalf("authentic v0.1 reservation did not converge: result=%+v err=%v", result, err)
@@ -884,6 +905,25 @@ func TestRecordReservedReceiptedActionReplaysCompletedOutcomeAfterLifecycleAdvan
 	if err := s.ReserveReceiptedAction(w.ID, in, authorizedAt, func() error { return nil }); err != nil {
 		t.Fatal(err)
 	}
+	checkIdentity := func(phase string) {
+		t.Helper()
+		reopened, err := Open(s.home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if matched, err := reopened.CheckReceiptedActionReservationOrCompletion(w.ID, in, authorizedAt); err != nil || !matched {
+			t.Fatalf("%s exact transaction: matched=%t, err=%v", phase, matched, err)
+		}
+		different := in
+		different.Summary = "different operation summary"
+		if matched, err := reopened.CheckReceiptedActionReservationOrCompletion(w.ID, different, authorizedAt); err == nil || matched {
+			t.Fatalf("%s accepted a different transaction body", phase)
+		}
+		if matched, err := reopened.CheckReceiptedActionReservationOrCompletion(w.ID, in, authorizedAt.Add(time.Second)); err == nil || matched {
+			t.Fatalf("%s accepted a different authorization time", phase)
+		}
+	}
+	checkIdentity("reserved")
 	first, err := s.RecordReservedReceiptedAction(w.ID, in, authorizedAt)
 	if err != nil {
 		t.Fatal(err)
@@ -891,6 +931,7 @@ func TestRecordReservedReceiptedActionReplaysCompletedOutcomeAfterLifecycleAdvan
 	if _, err := s.Advance(w.ID, AdvanceInput{To: "verifying", Actor: "operator:test"}, fixedNow.Add(3*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
+	checkIdentity("completed")
 	replay, err := s.RecordReservedReceiptedAction(w.ID, in, authorizedAt)
 	if err != nil {
 		t.Fatalf("replay finalized reservation after lifecycle advance: %v", err)

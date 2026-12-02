@@ -987,6 +987,7 @@ func TestApplyPermissionsPersistsPendingBeforeReservationAdmission(t *testing.T)
 		},
 		func(PermissionApplyOutcome) error { aborted = true; return nil },
 		finalizePermissionApply,
+		unreservedPermissionApply,
 	)
 	if !errors.Is(err, injected) {
 		t.Fatalf("ApplyPermissionsReserved error = %v", err)
@@ -1039,6 +1040,7 @@ func TestApplyPermissionsAbortsReservationAfterSafePublicationRollback(t *testin
 			return nil
 		},
 		finalizePermissionApply,
+		unreservedPermissionApply,
 	)
 	if !errors.Is(err, injected) {
 		t.Fatalf("ApplyPermissionsReserved error = %v", err)
@@ -1133,7 +1135,7 @@ func TestApplyPermissionsRetainsReservationForAmbiguousBeginPublication(t *testi
 		return ambiguousPermissionRootedCAS{}, injected
 	}
 	t.Cleanup(func() { beginPermissionRootedFileCAS = previousBegin })
-	_, err = ApplyPermissions(homePath, approved, action, decision, allowPermissionApply, reserve, abort, finalize)
+	_, err = ApplyPermissions(homePath, approved, action, decision, allowPermissionApply, reserve, abort, finalize, unreservedPermissionApply)
 	if !errors.Is(err, injected) || !IsPermissionApplyFinalizationPending(err) {
 		t.Fatalf("ApplyPermissions error = %v, want ambiguous publication pending recovery", err)
 	}
@@ -1151,7 +1153,7 @@ func TestApplyPermissionsRetainsReservationForAmbiguousBeginPublication(t *testi
 	rejected := errors.New("stop after recovering ambiguous publication")
 	_, err = ApplyPermissions(homePath, approved, action, decision, func(envelope.ActionIntent, envelope.PolicyDecision, time.Time) error {
 		return rejected
-	}, reserve, abort, finalize)
+	}, reserve, abort, finalize, unreservedPermissionApply)
 	if !errors.Is(err, rejected) {
 		t.Fatalf("recovery retry error = %v", err)
 	}
@@ -1562,6 +1564,7 @@ func applyPermissionsForTest(homePath string, approved PermissionRender, action 
 		},
 		func(PermissionApplyOutcome) error { return nil },
 		finalize,
+		unreservedPermissionApply,
 	)
 }
 
@@ -1636,3 +1639,5 @@ func assertPermissionDrift(t *testing.T, homePath string, want bool, detail stri
 		t.Fatalf("details=%v want %q", report.Details, detail)
 	}
 }
+
+func unreservedPermissionApply(PermissionApplyOutcome) (bool, error) { return false, nil }
