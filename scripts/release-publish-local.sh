@@ -6,10 +6,26 @@ fail() { printf 'release-publish: %s\n' "$*" >&2; exit 1; }
 version_re='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 changelog_section() {
   awk -v want="## [$2]" '
-    index($0, "```") == 1 { fence = !fence }
-    !fence && index($0, "## [") == 1 { if (found) exit; found = (index($0, want) == 1); next }
+    {
+      indent = match($0, /[^ ]/) - 1
+      text = substr($0, indent + 1)
+      mark = substr(text, 1, 1)
+      run = 0
+      if (indent >= 0 && indent <= 3 && (mark == "`" || mark == "~")) while (substr(text, run + 1, 1) == mark) run++
+      rest = substr(text, run + 1)
+      if (fence == "") {
+        if (run >= 3 && !(mark == "`" && index(rest, "`"))) { fence = mark; fence_run = run }
+      } else if (mark == fence && run >= fence_run && rest ~ /^[ \t\r]*$/) {
+        fence = ""
+      }
+    }
+    fence == "" && index($0, "## [") == 1 { if (found) exit; found = (index($0, want) == 1); next }
     found { line[++n] = $0; if ($0 ~ /[^[:space:]]/) { if (!first) first = n; last = n } }
-    END { if (!first) exit 1; for (i = first; i <= last; i++) print line[i] }
+    END {
+      if (fence != "") { print "release-publish: CHANGELOG.md has a code fence that is never closed" > "/dev/stderr"; exit 1 }
+      if (!first) exit 1
+      for (i = first; i <= last; i++) print line[i]
+    }
   ' "$1"
 }
 write_release_notes() {

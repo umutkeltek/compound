@@ -244,16 +244,74 @@ func TestReleaseNotesComeFromTheVersionChangelogSection(t *testing.T) {
 }
 
 func TestReleaseNotesKeepHeadingsInsideCodeFences(t *testing.T) {
-	changelog := "# Changelog\n\n## [0.2.0] - 2030-01-02\n\nExample:\n\n```md\n## [not a heading] inside code\n```\nafter the code block\n\n## [0.1.9]\n- old\n"
-	notes, err := runNotesOnly(t, changelog, "0.2.0")
+	for name, section := range map[string]string{
+		"back-ticks":                "Example:\n\n```md\n## [not a heading] inside code\n```\nafter the code block",
+		"tildes":                    "Example:\n\n~~~md\n## [not a heading] inside code\n~~~\nafter the code block",
+		"indented fence":            "- item\n  ```sh\n## [at column 0 inside an indented fence]\n   ```\nafter the code block",
+		"four ticks around three":   "````md\n```\n## [inside the outer fence]\n```\n````\nafter the code block",
+		"closing line with spaces":  "```\n## [not a heading]\n```   \nafter the code block",
+		"ticks inside an info line": "```inline``` starts a prose line\nafter it",
+	} {
+		t.Run(name, func(t *testing.T) {
+			notes, err := runNotesOnly(t, "# Changelog\n\n## [0.2.0] - 2030-01-02\n\n"+section+"\n\n## [0.1.9]\n- old\n", "0.2.0")
+			if err != nil {
+				t.Fatalf("notes builder failed: %v\n%s", err, notes)
+			}
+			if !strings.HasPrefix(notes, section+"\n\n## Install\n") || strings.Contains(notes, "- old") {
+				t.Fatalf("the section was cut or ran on:\n%s", notes)
+			}
+		})
+	}
+}
+
+func TestReleaseNotesRefuseACodeFenceThatIsNeverClosed(t *testing.T) {
+	for name, section := range map[string]string{
+		"back-ticks":               "```md\n## [not a heading]\nlast line",
+		"closed by a shorter run":  "````md\n## [not a heading]\n```\nlast line",
+		"closed by the other mark": "~~~\n## [not a heading]\n```\nlast line",
+	} {
+		t.Run(name, func(t *testing.T) {
+			output, err := runNotesOnly(t, "# Changelog\n\n## [0.2.0] - 2030-01-02\n\n"+section+"\n\n## [0.1.9]\n- old\n", "0.2.0")
+			if err == nil || !strings.Contains(output, "CHANGELOG.md has a code fence that is never closed") || strings.Contains(output, "## Install") {
+				t.Fatalf("an unclosed code fence was not refused: %v\n%s", err, output)
+			}
+		})
+	}
+}
+
+func TestReleaseNotesFromTheRealChangelogAreUnchanged(t *testing.T) {
+	body, err := os.ReadFile("../../CHANGELOG.md")
 	if err != nil {
-		t.Fatalf("notes builder failed: %v\n%s", err, notes)
+		t.Fatal(err)
 	}
-	if !strings.HasPrefix(notes, "Example:\n\n```md\n## [not a heading] inside code\n```\nafter the code block\n\n## Install\n") {
-		t.Fatalf("a heading inside a code fence ended the section:\n%s", notes)
+	var section []string
+	found := false
+	for _, line := range strings.Split(string(body), "\n") {
+		if strings.HasPrefix(strings.TrimLeft(line, " "), "```") || strings.HasPrefix(strings.TrimLeft(line, " "), "~~~") {
+			t.Fatalf("CHANGELOG.md now holds a code fence; build the expected 0.1.2 notes another way: %q", line)
+		}
+		if strings.HasPrefix(line, "## [") {
+			if found {
+				break
+			}
+			found = strings.HasPrefix(line, "## [0.1.2]")
+			continue
+		}
+		if found {
+			section = append(section, line)
+		}
 	}
-	if strings.Contains(notes, "- old") {
-		t.Fatalf("notes ran into the next section:\n%s", notes)
+	plain := "## [0.1.2]\n" + strings.Join(section, "\n") + "\n"
+	want, err := runNotesOnly(t, plain, "0.1.2")
+	if err != nil {
+		t.Fatalf("notes from the plain 0.1.2 section: %v\n%s", err, want)
+	}
+	got, err := runNotesOnly(t, string(body), "0.1.2")
+	if err != nil {
+		t.Fatalf("notes from CHANGELOG.md: %v\n%s", err, got)
+	}
+	if got != want || !strings.HasPrefix(got, strings.TrimSpace(strings.Join(section, "\n"))+"\n\n## Install\n") {
+		t.Fatalf("0.1.2 notes from CHANGELOG.md differ from its section:\n%s", got)
 	}
 }
 
