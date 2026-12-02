@@ -27,7 +27,6 @@
 #
 # Then `claude-zai`, `claude-minimax`, `claude-qwen`, etc. become commands.
 
-set -eu
 
 if [ -z "${LANE_LAUNCHER_FILE:-}" ]; then
   echo "lane-launcher.sh: set LANE_LAUNCHER_FILE before sourcing" >&2
@@ -37,8 +36,8 @@ _LL_DIR=$(CDPATH= dirname -- "$LANE_LAUNCHER_FILE")
 
 LANES_SH="${LANES_SH:-$_LL_DIR/lanes.sh}"
 LANE_IT2_SH="${LANE_IT2_SH:-$_LL_DIR/lane-it2.sh}"
-. "$LANES_SH"
-. "$LANE_IT2_SH"
+. "$LANES_SH" || return 1
+. "$LANE_IT2_SH" || return 1
 unset _LL_DIR LANE_LAUNCHER_FILE
 
 # Locator for the per-lane settings/profile dir. Honors a user-set env var
@@ -46,8 +45,16 @@ unset _LL_DIR LANE_LAUNCHER_FILE
 _lane_profile_dir() {
   _var_name="$1"
   _fallback="$2"
-  if [ -n "$_var_name" ] && [ -n "${!_var_name:-}" ]; then
-    printf '%s\n' "${!_var_name}"
+  _override=""
+  if [ -n "$_var_name" ]; then
+    if [ -n "${ZSH_VERSION:-}" ]; then
+      _override=${(P)_var_name:-}
+    else
+      _override=${!_var_name:-}
+    fi
+  fi
+  if [ -n "$_override" ]; then
+    printf '%s\n' "$_override"
   elif [ -n "$_fallback" ]; then
     # Expand ${HOME} placeholders in the registry value without eval. Only the literal
     # ${HOME} substring is replaced; no other shell expansion or command substitution
@@ -59,7 +66,7 @@ _lane_profile_dir() {
     done
     printf '%s\n' "$_fallback"
   fi
-  unset _var_name _fallback _prefix _suffix
+  unset _var_name _fallback _prefix _suffix _override
 }
 
 # Validate that a tap bind is host:port with a numeric port. Empty is allowed (native
@@ -166,17 +173,8 @@ _launch_codex_lane() {
 # split on newlines (unlike bash). A loop reading newline-delimited lines is
 # portable across both shells.
 _lane_list=$(lane_list)
-# In zsh, `for x in $var` does NOT split on whitespace even when IFS
-# contains newline; that option is controlled by SH_WORD_SPLIT, which by
-# default is OFF in zsh (and ON in bash). Enable it explicitly so this loop
-# iterates one lane per iteration under both shells.
-if [ -n "${ZSH_VERSION:-}" ]; then
-  setopt local_options sh_word_split 2>/dev/null || true
-fi
-_old_IFS=${IFS:- }
-IFS='
-'
-for _l in $_lane_list; do
+while IFS= read -r _l; do
+  [ -n "$_l" ] || continue
   _fam=$(lane_field "$_l" family)
 
   # Decide (a) the launcher to use and (b) the set of command names to define.
@@ -217,9 +215,10 @@ EOF
   done <<EOF
 $_names
 EOF
-done
-IFS=$_old_IFS
-unset _l _fam _gen _launcher _lane_list _old_IFS _names _aliases _prefix _a _add_name
+done <<EOF
+$_lane_list
+EOF
+unset _l _fam _gen _launcher _lane_list _names _aliases _prefix _a _add_name
 
 # Also expose `lane-use <id>` for ad-hoc switching of the current pane
 # (sets env + iTerm2 visuals without launching a binary).

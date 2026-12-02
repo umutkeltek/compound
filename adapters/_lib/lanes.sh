@@ -13,7 +13,6 @@
 #
 # Requires: jq. On macOS: brew install jq (or use the system jq present at /usr/bin/jq).
 
-set -eu
 
 # Source this file with its absolute path OR set LANES_SH to the file's path.
 # LANES_SH is preferred; LANES_SH_FILE is accepted as an alias.

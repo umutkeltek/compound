@@ -334,6 +334,17 @@ LANE_LAUNCHER_FILE="$LIB_DIR/lane-launcher.sh" \
   '
 
 echo ""
+for shell in bash zsh; do
+  LANE_LAUNCHER_FILE="$LIB_DIR/lane-launcher.sh" "$shell" -c '
+    before=$-
+    . "$LANE_LAUNCHER_FILE"
+    [ "$before" = "$-" ] || exit 1
+    LANE_FIXTURE_PROFILE="folder with spaces"
+    [ "$(_lane_profile_dir LANE_FIXTURE_PROFILE fallback)" = "$LANE_FIXTURE_PROFILE" ] || exit 1
+    [ "$(_lane_profile_dir LANE_FIXTURE_MISSING fallback)" = fallback ] || exit 1
+  ' || exit 1
+done
+
 echo "==> lane-launcher.sh: profile expansion and tap bind validation (bash)"
 LANE_LAUNCHER_FILE="$LIB_DIR/lane-launcher.sh" \
   bash -c '
