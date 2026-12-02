@@ -38,6 +38,13 @@ for tagged releases, subject to the public-alpha compatibility policy in
   architecture doctor's doc-leak check refuses common written forms of money amounts, e-mail and IP addresses,
   private host names (`.local`, `.internal`, `.lan`, `.home.arpa`, `.ts.net`), personal home or drive paths and
   phone numbers in that folder; a plain number with no currency is not read as money.
+- `compound skills list|install|remove`: the `working-methods` and `product-pipeline` bundles are built into the
+  program, so a user who has only the installed program can add them. `install <bundle>` writes each skill folder,
+  with its templates and scripts, into Claude Code's personal skills folder (`~/.claude/skills`, or `skills` under
+  `CLAUDE_CONFIG_DIR` when that is set); `--dir PATH` writes the plain files to any folder. A list of what it wrote
+  (`.compound-skills.json` beside the skills) lets it never overwrite or remove a file it did not write, and
+  `remove` leaves a file you changed after the install. For other agents it prints where the plain files are.
+  The build ceremonies in `skills/` are not offered.
 
 ### Changed
 - `compound home doctor` on a release build no longer requires Go: Go is only needed to build from source. An

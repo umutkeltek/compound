@@ -19,7 +19,10 @@ overlay.
 ## For your own work (optional bundles)
 
 These bundles are for the work you do with agents, not ceremonies for building Compound.
-Nothing loads them automatically: copy or import the skills you want.
+Nothing loads them automatically. `compound skills list` shows them, and
+`compound skills install <bundle>` adds one to Claude Code (`--dir PATH` writes the plain
+files to any folder; `compound skills remove <bundle>` takes them out again). You can also
+copy or import the skills you want by hand.
 
 | Bundle | For | Start here |
 |---|---|---|

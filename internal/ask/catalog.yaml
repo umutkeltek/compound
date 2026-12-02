@@ -534,6 +534,27 @@ entries:
       - reconnect compound
       - connect compound to my assistant
     aliases: [turn on, reconnect, connect again, switch on]
+  - id: skills.list
+    command: skills
+    line: compound skills list
+    run: true
+    summary: the skill bundles you can add to your agent, one line per skill
+    questions:
+      - how do I add the skills
+      - which skills can I install
+      - what skills come with compound
+    aliases: [skills, skill bundle, working methods, product pipeline]
+  - id: skills.install
+    command: skills
+    line: compound skills install working-methods
+    run: false
+    note: writes skill files into your agent's skills folder; run it yourself
+    summary: add a skill bundle to Claude Code, or to any folder with --dir; never overwrites a file it did not write
+    questions:
+      - install the working methods skills
+      - add the skill bundle to claude code
+      - how do I remove the skills
+    aliases: [install skills, add skills, remove skills]
   - id: transition
     command: transition
     line: compound transition show <id>
