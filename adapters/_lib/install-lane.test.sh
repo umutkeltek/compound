@@ -348,7 +348,7 @@ done
 mkdir -p "$TMPDIR/launch-home/.local/bin"
 cat > "$TMPDIR/launch-home/.local/bin/claude" <<'PROBE'
 #!/bin/sh
-printf '%s\n' "${LANE_ID:-missing}" "${CLAUDE_CONFIG_DIR:-missing}" > "$LANE_PROBE"
+printf '%s\n' "${LANE_ID:-missing}" "${CLAUDE_CONFIG_DIR:-missing}" "${ANTHROPIC_BASE_URL:-missing}" "${CODEX_HOME:-missing}" > "$LANE_PROBE"
 exit 37
 PROBE
 chmod +x "$TMPDIR/launch-home/.local/bin/claude"
@@ -358,6 +358,8 @@ for shell in bash zsh; do
     LANE_LAUNCHER_FILE="$LIB_DIR/lane-launcher.sh" TERM_PROGRAM="$terminal" HOME="$TMPDIR/launch-home" \
       LANE_PROBE="$TMPDIR/launch-result" PATH="$FAKE_BIN:$PATH" "$shell" -c '
         . "$LANE_LAUNCHER_FILE" || exit 1
+        export LANE_ID=caller CODEX_HOME="$HOME/caller-codex" CLAUDE_CONFIG_DIR="$HOME/caller-claude"
+        export ANTHROPIC_BASE_URL="https://caller.invalid"
         profile_var=$(lane_field zai profile_dir_var)
         export "$profile_var=$HOME/isolated profile"
         if claude-zai fixture >/dev/null; then rc=0; else rc=$?; fi
@@ -367,6 +369,15 @@ for shell in bash zsh; do
         if codex-native fixture >/dev/null; then rc=0; else rc=$?; fi
         [ "$rc" = 37 ] || { echo "$TERM_PROGRAM Codex returned $rc, expected 37"; exit 1; }
         [ "$(sed -n 1p "$LANE_PROBE")" = codex-native ] || exit 1
+        [ "$(sed -n 4p "$LANE_PROBE")" != "$HOME/caller-codex" ] || exit 1
+        if claude-native fixture >/dev/null; then rc=0; else rc=$?; fi
+        [ "$rc" = 37 ] || exit 1
+        [ "$(sed -n 2p "$LANE_PROBE")" = "$HOME/caller-claude" ] || { echo "native inherited the preceding lane profile"; exit 1; }
+        [ "$(sed -n 3p "$LANE_PROBE")" = "https://caller.invalid" ] || exit 1
+        if command codex fixture >/dev/null; then rc=0; else rc=$?; fi
+        [ "$rc" = 37 ] || exit 1
+        [ "$(sed -n 1p "$LANE_PROBE")" = caller ] || exit 1
+        [ "$(sed -n 4p "$LANE_PROBE")" = "$HOME/caller-codex" ] || { echo "plain command inherited the temporary home"; exit 1; }
       ' || exit 1
   done
 done

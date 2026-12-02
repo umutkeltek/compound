@@ -92,7 +92,7 @@ _lane_tap_bind_is_valid() {
 # Claude Code binary with passthrough args.
 #
 # `claude-zai`, `claude-minimax`, etc. are wrappers around this.
-_launch_claude_lane() {
+_launch_claude_lane() (
   local _lane profile_dir
   _lane="$1"; shift
   eval "$(lane_emit_sh "$_lane")"
@@ -125,7 +125,7 @@ _launch_claude_lane() {
     echo "claude binary not found in PATH" >&2
     return 127
   fi
-}
+)
 
 # codex-family launcher: keeps Codex's full TUI but applies the lane's color
 # and badge so visually it doesn't collide with the Claude lanes.
@@ -139,7 +139,7 @@ _launch_claude_lane() {
 # temp dir is left for OS temp-rotation to reclaim; if mktemp fails the
 # launcher proceeds without isolation (worst case: weaker, but the lane
 # still runs).
-_launch_codex_lane() {
+_launch_codex_lane() (
   local _lane _codex_home
   _lane="$1"; shift
   eval "$(lane_emit_sh "$_lane")"
@@ -161,7 +161,7 @@ _launch_codex_lane() {
     echo "codex binary not found in PATH" >&2
     return 127
   fi
-}
+)
 
 # Auto-generate per-lane functions. `claude-zai`, `claude-minimax`, etc.
 #

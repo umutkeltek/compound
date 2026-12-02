@@ -24,7 +24,7 @@ parameterized by lane.
 3. Run `adapters/claude-<id>/install.sh`.
 4. Source `lane-launcher.sh` from your zshrc — you get `claude-<id>`
    automatically with the right tab color, badge, tap URL, and isolated
-   profile dir. The launcher returns the child command’s exit status.
+   profile dir. The launcher returns the child command’s exit status. Its profile, routing settings and lane identity apply only to that invocation. Use `lane-use` to change the current shell’s lane.
 
 That is the entire changelog per new lane.
 
