@@ -57,9 +57,11 @@ corrections that would fall outside the note window. An older home without a
 map uses the full legacy index for those edges until the job rebuilds it.
 
 The brief and prompt-check never build the index: with no index they show no
-notes and log one problem. The writer builds it when it is missing, and the
-meaning-index job rebuilds it when it is missing or older than the newest
-finding. Reads refuse anything but a regular file and stop at 4 MiB (the newest
+notes and log one problem. A writer can initialize a missing index from at most
+16 directory entries. Writers wait up to 200 ms for the index lock and check
+only the last 128 KiB when appending. A busy lock or a larger missing index
+leaves the new finding durable with its pending marker. The meaning-index job
+owns the full rebuild when the index is missing or older than the newest finding. Reads refuse anything but a regular file and stop at 4 MiB (the newest
 part of the index). Recall has a deadline (300 ms in the brief, 150 ms in
 prompt-check) and shows nothing past it, with the reason in the served record.
 Before it publishes a note that changes recall (a typed note, or a finding that

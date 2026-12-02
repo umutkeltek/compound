@@ -89,15 +89,12 @@ func writeKnowledgeCorrections(homePath string, projection knowledgeCorrectionPr
 	return publishKnowledgeFile(knowledgeCorrectionsPath(homePath), data)
 }
 
-func projectKnowledgeCorrection(homePath string, row KnowledgeEntry, indexLost bool) error {
+func projectKnowledgeCorrection(homePath string, row KnowledgeEntry) error {
 	if row.Supersedes == "" {
 		return nil
 	}
 	projection, exists, err := readKnowledgeCorrections(homePath)
 	if err != nil || !exists {
-		if indexLost {
-			return errors.Join(errors.New("correction was recorded and awaits knowledge reindex"), err)
-		}
 		return nil
 	}
 	if !projection.Corrections.add(row) {

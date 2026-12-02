@@ -17,18 +17,22 @@ import (
 )
 
 const (
-	KnowledgeIndexRelPath  = "indexes/finding-knowledge.jsonl"
-	KnowledgeFeedRelPath   = "state/knowledge-projection.jsonl"
-	knowledgeLockRelPath   = "indexes/finding-knowledge.lock"
-	knowledgeBodyClip      = 600
-	KnowledgeFeedMaxBytes  = 4 << 20
-	KnowledgeIndexMaxBytes = 4 << 20
-	knowledgeLineMaxBytes  = 1 << 20
-	KnowledgeIndexMissing  = "knowledge index missing; `compound finding reindex` builds it (the meaning-index job also does)"
-	KnowledgeIndexNearCap  = "the index is near its read limit: older note bodies will stop being shown"
-	knowledgePendingRelDir = "indexes/finding-knowledge.pending"
-	KnowledgePendingMaxAge = 2 * time.Minute
-	knowledgeIndexWarnSize = 3 << 20
+	KnowledgeIndexRelPath      = "indexes/finding-knowledge.jsonl"
+	KnowledgeFeedRelPath       = "state/knowledge-projection.jsonl"
+	knowledgeLockRelPath       = "indexes/finding-knowledge.lock"
+	knowledgeBodyClip          = 600
+	KnowledgeFeedMaxBytes      = 4 << 20
+	KnowledgeIndexMaxBytes     = 4 << 20
+	knowledgeLineMaxBytes      = 1 << 20
+	KnowledgeIndexMissing      = "knowledge index missing; `compound finding reindex` builds it (the meaning-index job also does)"
+	KnowledgeIndexNearCap      = "the index is near its read limit: older notes will stop being shown; build the complete correction map"
+	knowledgePendingRelDir     = "indexes/finding-knowledge.pending"
+	KnowledgePendingMaxAge     = 2 * time.Minute
+	knowledgeIndexWarnSize     = 3 << 20
+	knowledgeWriterLockWait    = 200 * time.Millisecond
+	knowledgeWriterLockPoll    = 10 * time.Millisecond
+	knowledgeBootstrapMaxFiles = 16
+	knowledgeAppendTailBytes   = 128 << 10
 )
 
 type KnowledgeEntry struct {
@@ -158,51 +162,87 @@ func readProblem(err error) (string, bool) {
 	return err.Error(), errors.As(err, &capped)
 }
 
-func withKnowledgeLock(homePath string, fn func() error) error {
+var errKnowledgeIndexDeferred = errors.New("knowledge index update deferred")
+
+func lockKnowledge(homePath string, wait time.Duration) (func(), error) {
 	dir := filepath.Join(homePath, "indexes")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
+		return nil, err
 	}
 	lock, err := os.OpenFile(filepath.Join(homePath, filepath.FromSlash(knowledgeLockRelPath)), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
+		return nil, err
+	}
+	fd := int(lock.Fd())
+	if err := acquireKnowledgeLock(fd, wait); err != nil {
+		lock.Close()
+		return nil, err
+	}
+	return func() {
+		_ = syscall.Flock(fd, syscall.LOCK_UN)
+		_ = lock.Close()
+	}, nil
+}
+
+func acquireKnowledgeLock(fd int, wait time.Duration) error {
+	if wait == 0 {
+		return syscall.Flock(fd, syscall.LOCK_EX)
+	}
+	deadline := time.Now().Add(wait)
+	for {
+		err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil || (!errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR)) {
+			return err
+		}
+		left := time.Until(deadline)
+		if left <= 0 {
+			return errKnowledgeIndexDeferred
+		}
+		time.Sleep(min(left, knowledgeWriterLockPoll))
+	}
+}
+
+func withKnowledgeLock(homePath string, fn func() error) error {
+	unlock, err := lockKnowledge(homePath, 0)
+	if err != nil {
 		return err
 	}
-	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-		return err
-	}
-	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+	defer unlock()
 	return fn()
 }
 
-func appendKnowledgeRow(homePath string, row KnowledgeEntry) error {
-	return withKnowledgeLock(homePath, func() error {
-		err := appendKnowledgeRowLocked(homePath, row)
-		if err == nil {
-			return projectKnowledgeCorrection(homePath, row, false)
-		}
-		if rmErr := os.Remove(knowledgeIndexPath(homePath)); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-			return fmt.Errorf("knowledge index: %w (and the stale index could not be removed: %v)", err, rmErr)
-		}
-		return projectKnowledgeCorrection(homePath, row, true)
-	})
-}
-
-func appendKnowledgeRowLocked(homePath string, row KnowledgeEntry) error {
-	path := knowledgeIndexPath(homePath)
-	existing, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		_, _, seen, err := rebuildKnowledgeIndexLocked(homePath)
-		if err == nil {
-			clearCoveredMarkers(homePath, seen, time.Now())
-		}
+func updateKnowledgeRowLocked(homePath string, row KnowledgeEntry, retry bool) error {
+	err := appendKnowledgeRowLocked(homePath, row, retry)
+	if err == nil {
+		return projectKnowledgeCorrection(homePath, row)
+	}
+	if errors.Is(err, errKnowledgeIndexDeferred) {
 		return err
 	}
-	if err != nil {
+	if rmErr := os.Remove(knowledgeIndexPath(homePath)); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+		return fmt.Errorf("knowledge index: %w (and the stale index could not be removed: %v)", err, rmErr)
+	}
+	if err := projectKnowledgeCorrection(homePath, row); err != nil {
+		return err
+	}
+	return errKnowledgeIndexDeferred
+}
+
+func appendKnowledgeRowLocked(homePath string, row KnowledgeEntry, retry bool) error {
+	path := knowledgeIndexPath(homePath)
+	existing, present, err := readRegularCapped(path, KnowledgeIndexRelPath, knowledgeAppendTailBytes, true)
+	if !present {
+		return bootstrapKnowledgeIndexLocked(homePath)
+	}
+	_, capped := readProblem(err)
+	if err != nil && !capped {
 		return err
 	}
 	if indexHolds(existing, row) {
 		return nil
+	}
+	if retry && capped {
+		return errKnowledgeIndexDeferred
 	}
 	line, err := json.Marshal(row)
 	if err != nil {
@@ -227,9 +267,9 @@ func appendKnowledgeRowLocked(homePath string, row KnowledgeEntry) error {
 	return file.Close()
 }
 
-func indexAfterPublish(homePath string, f Finding) error {
+func indexAfterPublishLocked(homePath string, f Finding, retry bool) error {
 	if f.Knowledge != nil {
-		return appendKnowledgeRow(homePath, KnowledgeEntryOf(f))
+		return updateKnowledgeRowLocked(homePath, KnowledgeEntryOf(f), retry)
 	}
 	prior := strings.TrimSpace(f.Supersedes)
 	if prior == "" || validID(prior) != nil {
@@ -245,7 +285,53 @@ func indexAfterPublish(homePath string, f Finding) error {
 	if json.Unmarshal(data, &target) != nil || target.Knowledge == nil {
 		return nil
 	}
-	return appendKnowledgeRow(homePath, KnowledgeEntry{ID: f.ID, CreatedAt: f.CreatedAt, Supersedes: prior, Edge: true})
+	return updateKnowledgeRowLocked(homePath, KnowledgeEntry{ID: f.ID, CreatedAt: f.CreatedAt, Supersedes: prior, Edge: true}, retry)
+}
+
+func bootstrapKnowledgeIndexLocked(homePath string) error {
+	dir, err := os.Open(filepath.Join(homePath, Subdir))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	names, err := dir.ReadDir(knowledgeBootstrapMaxFiles + 1)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	if len(names) > knowledgeBootstrapMaxFiles {
+		return errKnowledgeIndexDeferred
+	}
+	_, _, seen, err := rebuildKnowledgeIndexEntriesLocked(homePath, names)
+	if err == nil {
+		clearCoveredMarkers(homePath, seen, time.Now())
+	}
+	return err
+}
+
+func finishKnowledgeWriteLocked(homePath string, f Finding, retry bool) error {
+	err := indexAfterPublishLocked(homePath, f, retry)
+	if errors.Is(err, errKnowledgeIndexDeferred) {
+		return writeKnowledgeMarker(homePath, f.ID)
+	}
+	if err == nil {
+		clearKnowledgeMarker(homePath, f.ID)
+	}
+	return err
+}
+
+func retryKnowledgeWrite(homePath string, f Finding) error {
+	if f.Knowledge == nil && strings.TrimSpace(f.Supersedes) == "" {
+		return nil
+	}
+	unlock, err := lockKnowledge(homePath, knowledgeWriterLockWait)
+	if errors.Is(err, errKnowledgeIndexDeferred) {
+		return writeKnowledgeMarker(homePath, f.ID)
+	}
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return finishKnowledgeWriteLocked(homePath, f, true)
 }
 
 func RebuildKnowledgeIndex(homePath string) (int, []string, error) {
@@ -284,7 +370,15 @@ func writeKnowledgeMarker(homePath, id string) error {
 	if err := os.MkdirAll(filepath.Join(homePath, filepath.FromSlash(knowledgePendingRelDir)), 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(knowledgeMarkerPath(homePath, id), []byte(id+"\n"), 0o600)
+	file, err := os.OpenFile(knowledgeMarkerPath(homePath, id), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, writeErr := file.WriteString(id + "\n")
+	return errors.Join(writeErr, file.Close())
 }
 
 func clearKnowledgeMarker(homePath, id string) {
@@ -307,17 +401,30 @@ func KnowledgeMarkersOlderThan(homePath string, age time.Duration, now time.Time
 }
 
 func clearCoveredMarkers(homePath string, seen map[string]bool, now time.Time) {
-	entries, err := os.ReadDir(filepath.Join(homePath, filepath.FromSlash(knowledgePendingRelDir)))
+	markers, err := os.ReadDir(filepath.Join(homePath, filepath.FromSlash(knowledgePendingRelDir)))
 	if err != nil {
 		return
 	}
-	for _, de := range entries {
-		info, err := de.Info()
-		if err != nil || de.IsDir() {
+	for _, marker := range markers {
+		if marker.IsDir() {
 			continue
 		}
-		if seen[de.Name()] || now.Sub(info.ModTime()) >= KnowledgePendingMaxAge {
-			clearKnowledgeMarker(homePath, de.Name())
+		id := marker.Name()
+		if seen[id] {
+			clearKnowledgeMarker(homePath, id)
+			continue
+		}
+		info, err := marker.Info()
+		if err != nil || now.Sub(info.ModTime()) < KnowledgePendingMaxAge {
+			continue
+		}
+		findingPath := filepath.Join(homePath, Subdir, id+".json")
+		if _, err := os.Stat(findingPath); !errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		clearKnowledgeMarker(homePath, id)
+		if _, err := os.Stat(findingPath); err == nil {
+			_ = writeKnowledgeMarker(homePath, id)
 		}
 	}
 }
@@ -328,6 +435,11 @@ func rebuildKnowledgeIndexLocked(homePath string) (int, []string, map[string]boo
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return 0, nil, nil, err
 	}
+	return rebuildKnowledgeIndexEntriesLocked(homePath, names)
+}
+
+func rebuildKnowledgeIndexEntriesLocked(homePath string, names []os.DirEntry) (int, []string, map[string]bool, error) {
+	dir := filepath.Join(homePath, Subdir)
 	var rows, edges []KnowledgeEntry
 	var problems []string
 	typed, seen := map[string]bool{}, map[string]bool{}
@@ -437,8 +549,17 @@ func KnowledgeIndexStale(homePath string) (bool, error) {
 		current.Bytes-projection.Coverage.Bytes >= KnowledgeIndexMaxBytes {
 		return true, nil
 	}
-	if len(KnowledgeMarkersOlderThan(homePath, KnowledgePendingMaxAge, time.Now())) > 0 {
+	if dir, err := os.Stat(filepath.Join(homePath, Subdir)); err == nil && dir.ModTime().After(index.ModTime()) {
 		return true, nil
+	}
+	for _, id := range KnowledgeMarkersOlderThan(homePath, KnowledgePendingMaxAge, time.Now()) {
+		_, err := os.Stat(filepath.Join(homePath, Subdir, id+".json"))
+		switch {
+		case err == nil:
+			return true, nil
+		case !errors.Is(err, os.ErrNotExist):
+			return false, err
+		}
 	}
 	for _, de := range entries {
 		if de.IsDir() || !strings.HasSuffix(de.Name(), ".json") {

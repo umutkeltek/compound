@@ -682,3 +682,172 @@ func TestLegacyCorrectionScanMatchesRegularRowValidation(t *testing.T) {
 		t.Fatalf("expected only the valid maximum-size correction: %v (%v)", corrections, err)
 	}
 }
+
+func TestLargeMissingKnowledgeIndexDefersTwoWriters(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, Subdir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const oldNotes = 5000
+	for i := range oldNotes {
+		id := fmt.Sprintf("find_%012x", i)
+		f := Finding{ID: id, Topic: "Earlier email reading", Body: "The newsletter reached readers.", CreatedAt: fixedNow.Format(time.RFC3339),
+			Knowledge: &Knowledge{Kind: KindObservation, By: "agent:fixture", Certainty: CertaintyObserved}}
+		raw, err := json.Marshal(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, id+".json"), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const bothWritersBound = 2 * time.Second
+	start := time.Now()
+	done := make(chan error, 2)
+	for i := range 2 {
+		go func() {
+			f := knowledgeNote(fmt.Sprintf("new-%d", i), "A new email count.", Knowledge{Kind: KindSuggestion})
+			_, err := Record(home, f, fixedNow)
+			done <- err
+		}()
+	}
+	timer := time.NewTimer(bothWritersBound)
+	defer timer.Stop()
+	for range 2 {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-timer.C:
+			t.Fatalf("writers did not finish within %v", bothWritersBound)
+		}
+	}
+	t.Logf("two writers on %d older notes took %v", oldNotes, time.Since(start))
+	if _, err := os.Stat(knowledgeIndexPath(home)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a writer rebuilt the large missing index: %v", err)
+	}
+	if pending := KnowledgeMarkersOlderThan(home, 0, time.Now().Add(time.Second)); len(pending) != 2 {
+		t.Fatalf("deferred writers lost recovery markers: %v", pending)
+	}
+	if state, _, err := RefreshKnowledgeIndex(home); err != nil || state != "rebuilt: 5002 notes" {
+		t.Fatalf("refresh did not pick up both authoritative writes: %q (%v)", state, err)
+	}
+}
+
+func TestKnowledgeWriterRecordsBeforeHeldIndexLockReleases(t *testing.T) {
+	home := t.TempDir()
+	base := mustRecordKnowledge(t, home, knowledgeNote("old", "Earlier reading.", Knowledge{Kind: KindSuggestion}))
+	unlock, err := lockKnowledge(home, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if unlock != nil {
+			unlock()
+		}
+	}()
+	type response struct {
+		record RecordResult
+		err    error
+	}
+	done := make(chan response, 1)
+	go func() {
+		rec, err := RecordWithStatus(home, knowledgeNote("new", "New reading.", Knowledge{Kind: KindSuggestion}), fixedNow)
+		done <- response{rec, err}
+	}()
+	var reply response
+	select {
+	case reply = <-done:
+	case <-time.After(knowledgeWriterLockWait + time.Second):
+		t.Fatal("writer did not finish while another process held the index lock")
+	}
+	if reply.err != nil || reply.record.Status != StatusRecorded {
+		t.Fatalf("writer could not publish its authoritative finding: %+v", reply)
+	}
+	entries, _ := LoadKnowledgeIndex(home, mustCatalog(t, home))
+	if len(entries) != 1 || entries[0].ID != base.ID {
+		t.Fatalf("contended writer changed the existing projection: %+v", entries)
+	}
+	if _, err := os.Stat(knowledgeMarkerPath(home, reply.record.Finding.ID)); err != nil {
+		t.Fatalf("deferral did not preserve a recovery marker: %v", err)
+	}
+	unlock()
+	unlock = nil
+	if n, _, err := RebuildKnowledgeIndex(home); err != nil || n != 2 {
+		t.Fatalf("background rebuild did not restore the deferred record: %d (%v)", n, err)
+	}
+}
+
+func TestRebuildPreservesOldMarkerForFindingPublishedAfterEnumeration(t *testing.T) {
+	home := t.TempDir()
+	original := mustRecordKnowledge(t, home, knowledgeNote("original", "Initial count.", Knowledge{Kind: KindSuggestion}))
+	var correction Finding
+	err := withKnowledgeLock(home, func() error {
+		names, err := os.ReadDir(filepath.Join(home, Subdir))
+		if err != nil {
+			return err
+		}
+		correction, err = Record(home, Finding{Topic: "correction", Body: "The count fell.", Supersedes: original.ID}, fixedNow)
+		if err != nil {
+			return err
+		}
+		old := time.Now().Add(-2 * KnowledgePendingMaxAge)
+		if err := os.Chtimes(knowledgeMarkerPath(home, correction.ID), old, old); err != nil {
+			return err
+		}
+		_, _, seen, err := rebuildKnowledgeIndexEntriesLocked(home, names)
+		if err == nil {
+			clearCoveredMarkers(home, seen, time.Now())
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := KnowledgeMarkersOlderThan(home, KnowledgePendingMaxAge, time.Now()); len(got) != 1 || got[0] != correction.ID {
+		t.Fatalf("rebuild lost a marker for a published correction it did not see: %v", got)
+	}
+	if state, _, err := RefreshKnowledgeIndex(home); err != nil || !strings.HasPrefix(state, "rebuilt:") {
+		t.Fatalf("ordinary refresh skipped the late correction: %q (%v)", state, err)
+	}
+	cat := mustCatalog(t, home)
+	entries, _ := LoadKnowledgeIndex(home, cat)
+	if st := KnowledgeStates(entries, cat, fixedNow)[original.ID]; st.SupersededBy != correction.ID {
+		t.Fatalf("the deferred correction was not restored: %+v", st)
+	}
+}
+
+func TestDuplicateRepairsSmallTruncationAndDefersInconclusiveLargeMiss(t *testing.T) {
+	home := t.TempDir()
+	f := knowledgeNote("earlier", "Initial count.", Knowledge{Kind: KindSuggestion})
+	saved := mustRecordKnowledge(t, home, f)
+	path := knowledgeIndexPath(home)
+	if err := os.Truncate(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := RecordWithStatus(home, f, fixedNow); err != nil || result.Status != StatusDuplicate {
+		t.Fatalf("retry: %+v (%v)", result, err)
+	}
+	rows, err := os.ReadFile(path)
+	if err != nil || !indexHolds(rows, KnowledgeEntryOf(saved)) {
+		t.Fatalf("retry did not repair small index truncation: %v", err)
+	}
+	if err := writeKnowledgeMarker(home, saved.ID); err != nil {
+		t.Fatal(err)
+	}
+	before := string(rows) + strings.Repeat(" \n", knowledgeAppendTailBytes)
+	if err := os.WriteFile(path, []byte(before), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RecordWithStatus(home, f, fixedNow); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := os.ReadFile(path); err != nil || string(after) != before {
+		t.Fatalf("an inconclusive lookup replaced or duplicated an older row: %v", err)
+	}
+	if _, err := os.Stat(knowledgeMarkerPath(home, saved.ID)); err != nil {
+		t.Fatalf("inconclusive retry lost its recovery marker: %v", err)
+	}
+}

@@ -166,18 +166,11 @@ func RecordWithStatus(homePath string, f Finding, now time.Time) (RecordResult, 
 	// return the existing record as a duplicate. We never overwrite an existing record; the
 	// staged-file + hard-link path below is the only publication channel.
 	target := filepath.Join(dir, f.ID+".json")
-	if existing, err := os.ReadFile(target); err == nil {
-		var kept Finding
-		if uerr := json.Unmarshal(existing, &kept); uerr != nil {
-			return RecordResult{}, fmt.Errorf("finding %s existing record is malformed: %w", f.ID, uerr)
+	if duplicate, present, err := findRecordDuplicate(target, f); present || err != nil {
+		if err != nil {
+			return duplicate, err
 		}
-		applyClassificationDefaults(&kept)
-		if err := validateExistingFinding(kept, f.Topic, f.Body); err != nil {
-			return RecordResult{}, fmt.Errorf("finding %s existing record invariants violated: %w", f.ID, err)
-		}
-		return duplicateAfterDirectorySync(dir, kept)
-	} else if !os.IsNotExist(err) {
-		return RecordResult{}, err
+		return duplicate, retryKnowledgeWrite(homePath, duplicate.Finding)
 	}
 	data, err := json.MarshalIndent(&f, "", "  ")
 	if err != nil {
@@ -213,15 +206,24 @@ func RecordWithStatus(homePath string, f Finding, now time.Time) (RecordResult, 
 		return RecordResult{}, err
 	}
 	marked := f.Knowledge != nil || strings.TrimSpace(f.Supersedes) != ""
+	var lockErr error
+	var unlock func()
 	if marked {
+		unlock, lockErr = lockKnowledge(homePath, knowledgeWriterLockWait)
+		if unlock != nil {
+			defer unlock()
+		}
+		if duplicate, present, err := findRecordDuplicate(target, f); present || err != nil {
+			if err == nil && unlock != nil {
+				err = finishKnowledgeWriteLocked(homePath, duplicate.Finding, true)
+			}
+			return duplicate, err
+		}
 		if err := writeKnowledgeMarker(homePath, f.ID); err != nil {
 			return RecordResult{}, fmt.Errorf("mark knowledge index update: %w", err)
 		}
 	}
 	if err := linkFindingFile(tmpPath, target); err != nil {
-		if marked {
-			clearKnowledgeMarker(homePath, f.ID)
-		}
 		// The link failed: best-effort inline cleanup of the staged file. If that also fails
 		// (and the file still exists), the deferred last-resort cleanup runs and we report
 		// the publish error so the caller does NOT observe a silent `recorded`.
@@ -233,20 +235,16 @@ func RecordWithStatus(homePath string, f Finding, now time.Time) (RecordResult, 
 			return RecordResult{}, errors.Join(fmt.Errorf("publish finding: %w", err), fmt.Errorf("remove staged finding: %w", removeErr))
 		}
 		if os.IsExist(err) {
-			// A concurrent writer won the race. Re-validate and report duplicate.
-			existing, rerr := os.ReadFile(target)
-			if rerr != nil {
-				return RecordResult{}, rerr
+			duplicate, present, readErr := findRecordDuplicate(target, f)
+			if readErr != nil {
+				return duplicate, readErr
 			}
-			var kept Finding
-			if uerr := json.Unmarshal(existing, &kept); uerr != nil {
-				return RecordResult{}, fmt.Errorf("finding %s existing record is malformed: %w", f.ID, uerr)
+			if present {
+				if unlock != nil {
+					readErr = finishKnowledgeWriteLocked(homePath, duplicate.Finding, true)
+				}
+				return duplicate, readErr
 			}
-			applyClassificationDefaults(&kept)
-			if verr := validateExistingFinding(kept, f.Topic, f.Body); verr != nil {
-				return RecordResult{}, fmt.Errorf("finding %s existing record invariants violated: %w", f.ID, verr)
-			}
-			return duplicateAfterDirectorySync(dir, kept)
 		}
 		return RecordResult{}, fmt.Errorf("publish finding: %w", err)
 	}
@@ -266,11 +264,12 @@ func RecordWithStatus(homePath string, f Finding, now time.Time) (RecordResult, 
 	if err := syncFindingDirectoryFunc(dir); err != nil {
 		syncErr = fmt.Errorf("sync finding directory: %w", err)
 	}
-	indexErr := indexAfterPublish(homePath, f)
-	if marked && indexErr == nil {
-		clearKnowledgeMarker(homePath, f.ID)
+	if unlock != nil {
+		lockErr = finishKnowledgeWriteLocked(homePath, f, false)
+	} else if errors.Is(lockErr, errKnowledgeIndexDeferred) {
+		lockErr = writeKnowledgeMarker(homePath, f.ID)
 	}
-	return result, errors.Join(cleanupErr, syncErr, indexErr)
+	return result, errors.Join(cleanupErr, syncErr, lockErr)
 }
 
 // syncDir dir.Sync so a successful Put means the name-to-inode link is durable across a
@@ -303,13 +302,30 @@ func applyClassificationDefaults(f *Finding) {
 	}
 }
 
+func findRecordDuplicate(path string, requested Finding) (RecordResult, bool, error) {
+	existing, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return RecordResult{}, false, nil
+	}
+	if err != nil {
+		return RecordResult{}, false, err
+	}
+	var kept Finding
+	if err := json.Unmarshal(existing, &kept); err != nil {
+		return RecordResult{}, true, fmt.Errorf("finding %s existing record is malformed: %w", requested.ID, err)
+	}
+	applyClassificationDefaults(&kept)
+	if err := validateExistingFinding(kept, requested.Topic, requested.Body); err != nil {
+		return RecordResult{}, true, fmt.Errorf("finding %s existing record invariants violated: %w", requested.ID, err)
+	}
+	result, err := duplicateAfterDirectorySync(filepath.Dir(path), kept)
+	return result, true, err
+}
+
 func duplicateAfterDirectorySync(dir string, kept Finding) (RecordResult, error) {
 	result := RecordResult{Status: StatusDuplicate, Finding: kept}
 	if err := syncFindingDirectoryFunc(dir); err != nil {
 		return result, fmt.Errorf("sync finding directory for duplicate: %w", err)
-	}
-	if kept.Knowledge != nil || strings.TrimSpace(kept.Supersedes) != "" {
-		return result, indexAfterPublish(filepath.Dir(filepath.Dir(dir)), kept)
 	}
 	return result, nil
 }
