@@ -261,6 +261,7 @@ use. It prints one line per harness. With only Claude Code installed, the output
 
 ```text
 Compound home: ~/.compound (ready)
+Records: light (no text of your documents; step records older than 30 days are removed). See or change: compound records show
 Claude Code: wired (~/.claude/settings.json)
 Codex: not found
 OpenCode: not found
@@ -516,6 +517,29 @@ stops and says why.
 
 `compound home backup` saves your Compound home to one archive. Restore, upgrade and rollback are in
 [Recovery](operations/recovery.md). A verified archive and a tested restore are separate checks.
+
+### What Compound keeps about your work
+
+While Claude Code or Codex works, Compound writes one record per step (each file write, edit,
+command or search) to `~/.compound/observed/hook-spool/`, one file per day. With every harness its
+other records (receipts, the event log) keep file paths and fingerprints, not the text of your
+files. A home that `compound init` creates keeps **light** step records:
+
+- Kept as they are: the tool name, the time, the chat id, the folder, file paths, a search pattern,
+  a web address, and the first 300 characters of a command.
+- Kept only as a fingerprint and a size: everything else, such as the text written to a file, the
+  text it replaced, a notebook cell or a message.
+- Day files older than 30 days are removed by the hooks themselves. Receipts, notes, decisions,
+  lessons and rules are never removed by this.
+
+`compound records show` says which kind is active and where the files are. `compound records steps`
+prints the newest steps. `compound records light` or `compound records full` switches;
+`--keep-days N` sets how many days to keep (0 keeps them until you delete them). Switching does not
+rewrite records already written; to remove those, delete the day files in that folder.
+
+A home made before this change keeps **full** records (each step's whole input, kept until you
+delete it) until you switch it. `compound init` on such a home changes nothing and prints which
+kind is active.
 
 ## Next steps
 

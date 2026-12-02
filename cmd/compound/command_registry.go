@@ -75,6 +75,7 @@ func compoundCommandRegistry() map[string]compoundCommand {
 		"ask":       readCommand(func(args []string) { askcli.Run(args, firstPartyCommandCatalog()) }),
 		"init":      registeredCommand(policy.FirstPartyCommandInstall, cmdInit),
 		"receipt":   readCommand(cmdReceipt),
+		"records":   registeredCommand(policy.FirstPartyCommandInstall, func(args []string) { cmdInit(append([]string{"records"}, args...)) }).withSubcommandAdmission("show", policy.FirstPartyCommandRead).withSubcommandAdmission("steps", policy.FirstPartyCommandRead),
 		"handoff":   readCommand(cmdHandoff).withSubcommandAdmission("show", policy.FirstPartyCommandRead).withSubcommandAdmission("write", policy.FirstPartyCommandGoverned),
 		"rules":     readCommand(tooltopology.RulesCommand).withSubcommandAdmission("set", policy.FirstPartyCommandGoverned),
 		"skills":    registeredCommand(policy.FirstPartyCommandInstall, cmdSkills).withSubcommandAdmission("list", policy.FirstPartyCommandRead),

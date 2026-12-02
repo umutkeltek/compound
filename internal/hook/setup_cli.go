@@ -277,6 +277,9 @@ func printHookReport(stdout io.Writer, asJSON bool, head string, report hookplan
 
 // RunInitCommand is `compound init`, the one command a new user runs after `make install`.
 func RunInitCommand(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "records" {
+		return RunRecordsCommand(args[1:], stdout, stderr)
+	}
 	flags, o := setupFlagSet("init", stderr)
 	only := flags.String("harness", "", "")
 	if code, stop := parseSetupArgs(flags, args, stdout, stderr, InitUsage); stop {
@@ -317,6 +320,7 @@ func RunInitCommand(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	fmt.Fprintf(stdout, "Compound home: %s (%s)\n", homePath, homeState)
+	initRecordsLine(stdout, homePath, homeState == "created", needsInit)
 	if !needsInit && !o.check {
 		seedFirstRun(homePath, time.Now(), stdout, stderr)
 	}

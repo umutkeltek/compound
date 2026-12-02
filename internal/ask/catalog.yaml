@@ -455,6 +455,27 @@ entries:
       - show the newest receipt
       - what did the last closed work item change
     aliases: [receipt, last session]
+  - id: records.show
+    command: records
+    line: compound records show
+    run: true
+    summary: what Compound keeps about each step of your assistant (light or full), where, for how long, and how to change it
+    questions:
+      - what does compound record
+      - what does compound keep about my work
+      - does compound store the text of my files
+      - how long does compound keep step records
+    aliases: [records, step records, privacy, what is stored, document text, retention of steps]
+  - id: records.light
+    command: records
+    line: compound records light
+    run: false
+    summary: keep less - store only file paths, tool names and short commands, other text only as a fingerprint, and remove step records after 30 days
+    questions:
+      - keep less
+      - stop compound from storing my document text
+      - make compound record less
+    aliases: [keep less, record less, light records, forget text, stop storing]
   - id: handoff.show
     command: handoff
     line: compound handoff show
