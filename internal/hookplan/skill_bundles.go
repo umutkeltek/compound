@@ -825,7 +825,8 @@ func removeSkillBundle(bundle skillBundle, target skillsTarget, stdout, stderr i
 	view := viewSkillsManifest(manifest, bundle)
 	reportIgnoredLines(view, target, bundle.name, stdout)
 	code := 0
-	removedSkills := 0
+	removedSkills, removedFiles := 0, 0
+	var keptSkills []string
 	for _, skill := range bundle.skills {
 		name := skill.name
 		shown := filepath.Join(target.dir, name)
@@ -871,7 +872,7 @@ func removeSkillBundle(bundle skillBundle, target skillsTarget, stdout, stderr i
 			continue
 		}
 		var kept []string
-		removed := 0
+		removed, files := 0, 0
 		for _, rel := range rels {
 			entry := manifest.Files[rel]
 			if entry.Pending {
@@ -898,8 +899,10 @@ func removeSkillBundle(bundle skillBundle, target skillsTarget, stdout, stderr i
 				}
 				delete(manifest.Files, rel)
 				removed++
+				files++
 			}
 		}
+		removedFiles += files
 		for _, dir := range dirs {
 			if !isRealFolder(root, dir) {
 				delete(manifest.Dirs, dir)
@@ -915,7 +918,12 @@ func removeSkillBundle(bundle skillBundle, target skillsTarget, stdout, stderr i
 			return 1
 		}
 		_, folderErr := root.Lstat(name)
+		if len(kept) > 0 {
+			keptSkills = append(keptSkills, name)
+		}
 		switch {
+		case len(kept) > 0 && files > 0:
+			fmt.Fprintf(stdout, "  %-10s %s: you changed %s after it was installed, so it stays; removed the other %s Compound wrote there\n", "partly", name, strings.Join(kept, ", "), fileCount(files))
 		case len(kept) > 0:
 			fmt.Fprintf(stdout, "  %-10s %s: you changed %s after it was installed; left as it is\n", "kept", name, strings.Join(kept, ", "))
 		case removed == 0 && folderErr != nil:
@@ -930,15 +938,30 @@ func removeSkillBundle(bundle skillBundle, target skillsTarget, stdout, stderr i
 			fmt.Fprintf(stdout, "  %-10s %s\n", "removed", name)
 		}
 	}
-	switch {
-	case removedSkills == 0:
-		fmt.Fprintf(stdout, "Nothing removed: Compound has no unchanged files of %s in %s.\n", bundle.name, target.dir)
-	case target.claude:
-		fmt.Fprintf(stdout, "Done: removed %s of %s from %s. Next: start a new Claude Code session so it stops loading them.\n", skillCount(removedSkills), bundle.name, target.dir)
-	default:
-		fmt.Fprintf(stdout, "Done: removed %s of %s from %s.\n", skillCount(removedSkills), bundle.name, target.dir)
+	if removedSkills == 0 && removedFiles == 0 {
+		fmt.Fprintf(stdout, "Nothing removed: no file of %s in %s was taken out; the lines above say why.\n", bundle.name, target.dir)
+		return code
 	}
+	what := skillCount(removedSkills)
+	if removedSkills == 0 {
+		what = fileCount(removedFiles)
+	}
+	summary := fmt.Sprintf("Done: removed %s of %s from %s.", what, bundle.name, target.dir)
+	if len(keptSkills) > 0 {
+		summary += fmt.Sprintf(" Kept what you changed in %s.", strings.Join(keptSkills, ", "))
+	}
+	if target.claude && removedSkills > 0 {
+		summary += " Next: start a new Claude Code session so it stops loading them."
+	}
+	fmt.Fprintln(stdout, summary)
 	return code
+}
+
+func fileCount(n int) string {
+	if n == 1 {
+		return "1 file"
+	}
+	return fmt.Sprintf("%d files", n)
 }
 
 func skillCount(n int) string {
