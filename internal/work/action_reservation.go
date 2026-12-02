@@ -234,15 +234,16 @@ func (s *Store) CheckReceiptedActionReservationOrCompletion(workID string, in Re
 	if err != nil {
 		return false, err
 	}
-	if present && reservation.ActionID == expected.ActionID {
-		if !receiptedActionReservationEqual(reservation, expected) {
-			return false, fmt.Errorf("work %s reservation conflicts with receipted action %s", workID, expected.ActionID)
-		}
-		return true, nil
+	reserved := present && reservation.ActionID == expected.ActionID
+	if reserved && !receiptedActionReservationEqual(reservation, expected) {
+		return false, fmt.Errorf("work %s reservation conflicts with receipted action %s", workID, expected.ActionID)
 	}
-	completion, present, _, err := s.preflightReceiptedActionCompletion(workID, expected.ActionID)
-	if err != nil || !present {
+	completion, completed, _, err := s.preflightReceiptedActionCompletion(workID, expected.ActionID)
+	if err != nil {
 		return false, err
+	}
+	if !completed {
+		return reserved, nil
 	}
 	if !receiptedActionReservationEqual(completion.reservation(), expected) {
 		return false, fmt.Errorf("work %s completion conflicts with receipted action %s", workID, expected.ActionID)

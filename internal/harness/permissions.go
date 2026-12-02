@@ -137,7 +137,7 @@ type PermissionApplyFinalizationPendingError struct {
 }
 
 func (e *PermissionApplyFinalizationPendingError) Error() string {
-	return fmt.Sprintf("permission outcome is published with exact identity pending finalization: %v", e.Cause)
+	return fmt.Sprintf("permission apply is pending finalization: %v", e.Cause)
 }
 
 func (e *PermissionApplyFinalizationPendingError) Unwrap() error { return e.Cause }
@@ -602,7 +602,7 @@ func recoverPermissionApplyPending(homePath, harness string, abort PermissionApp
 		if !outcome.Changed {
 			wasReserved, err := checkReservation(outcome)
 			if err != nil {
-				return zero, false, fmt.Errorf("verify pending permission apply reservation: %w", err)
+				return zero, false, &PermissionApplyFinalizationPendingError{Cause: fmt.Errorf("verify pending permission apply reservation: %w", err)}
 			}
 			if !wasReserved {
 				return zero, false, removePermissionPending(path)

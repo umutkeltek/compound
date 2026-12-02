@@ -153,6 +153,27 @@ func TestPermissionApplyRecoversLegacyNullFilesChanged(t *testing.T) {
 	pendingPath := PermissionApplyPendingPath(homePath, "claude_code")
 	pending := newPermissionApplyPending(attempted)
 	pending.FilesChanged = nil
+	writeTestJSON(t, pendingPath, pending)
+	readErr := errors.New("store temporarily unavailable")
+	before, err := os.ReadFile(pendingPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, recovered, err := recoverPermissionApplyPending(homePath, "claude_code", abort, func(PermissionApplyOutcome) error {
+		t.Fatal("interrupted lookup reached the finalizer")
+		return nil
+	}, func(PermissionApplyOutcome) (bool, error) { return false, readErr })
+	if recovered || !errors.Is(err, readErr) || !IsPermissionApplyFinalizationPending(err) {
+		t.Fatalf("interrupted lookup lost its pending disposition: recovered=%t err=%v", recovered, err)
+	}
+	after, err := os.ReadFile(pendingPath)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("interrupted lookup changed its pending record: %v", err)
+	}
+	store, err = work.Open(homePath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var receiptID string
 	for _, phase := range []string{"reserved", "already finalized"} {
 		writeTestJSON(t, pendingPath, pending)
@@ -198,7 +219,7 @@ func TestPermissionApplyRecoversLegacyNullFilesChanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeTestJSON(t, pendingPath, pending)
-	_, recovered, err := recoverPermissionApplyPending(homePath, "claude_code", func(PermissionApplyOutcome) error {
+	_, recovered, err = recoverPermissionApplyPending(homePath, "claude_code", func(PermissionApplyOutcome) error {
 		t.Fatal("unreserved outcome reached the abort hook")
 		return nil
 	}, func(PermissionApplyOutcome) error {
