@@ -45,7 +45,9 @@ a ranked note can match two words in its topic or cited path, a topic word
 and two source terms, the same opening word plus a second term in the opening
 clause, or a consecutive pair of task
 words in its body. The last group applies only within the task's named product
-boundary. The served record identifies the reason for each match.
+boundary. A note filed under a different product can still match when its body
+explicitly names the requested product and repeats four consecutive task words,
+including three search terms. The served record identifies the reason for each match.
 
 The brief shows these notes in their own section with a reason per line
 (240 bytes at most; the body gives way first, then the source, never the id,

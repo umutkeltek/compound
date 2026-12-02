@@ -389,6 +389,40 @@ func TestKnowledgeMeaningNeedsWordsAndCorroboration(t *testing.T) {
 	}
 }
 
+func TestNamedProductCanRecoverItsRequestFiledAgainstAnotherProduct(t *testing.T) {
+	home := t.TempDir()
+	evidence := productEvidence(t, home, 60)
+	const title = "Night sky viewing guide"
+	makeNote := func(body string) finding.Finding {
+		return recordNote(t, home, title, body, finding.Knowledge{
+			Kind: finding.KindObservation, Facets: map[string][]string{"product": {"example-scope"}},
+		})
+	}
+	relevant := makeNote("Use the night sky viewing guide from example-lantern to build the map.")
+	other := makeNote("Use the night sky viewing guide to build the map for example-scope.")
+	generic := makeNote("The example-lantern team wants to build the map in a different style.")
+	ix := &MeaningIndex{Dims: 1, pos: map[string]int{}}
+	for i, f := range append(evidence, relevant, other, generic) {
+		ix.pos[meaningKeyKnowledge+f.ID] = i
+		ix.hashes = append(ix.hashes, f.ID)
+		value := float32(0)
+		if i >= len(evidence) {
+			value = 1
+		}
+		ix.vecs = append(ix.vecs, value)
+	}
+	q := KnowledgeQuery{Task: "Use the night sky viewing guide with example-lantern fixtures", Facets: []string{"product=example-lantern"}, NoHop: true, Limit: 20}
+	hits := recallKnowledge(home, q, briefSemantic{index: ix, query: []float32{1}})
+	if _, ok := hitByID(hits, relevant.ID); !ok {
+		t.Error("lost the request that names the product and repeats the task phrase")
+	}
+	for _, note := range []finding.Finding{other, generic} {
+		if _, ok := hitByID(hits, note.ID); ok {
+			t.Errorf("unrelated note %s entered the brief", note.ID)
+		}
+	}
+}
+
 func TestQualifiedKnowledgeSourceRequiresDirectoryEvidence(t *testing.T) {
 	files := knowledgeTaskFiles("Recount sample installs using billing/collector.py:118.")
 	if knowledgeSourceFileMatches("collector.py:12", files) {

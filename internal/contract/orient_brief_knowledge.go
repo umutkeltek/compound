@@ -313,11 +313,13 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 	}
 	signals := knowledgeTaskSignals(q.Task, queryWords)
 	taskProducts := []string{}
-	productNamed := false
+	var namedProducts []string
 	for _, f := range task {
 		if f.dim == "product" {
 			taskProducts = append(taskProducts, f.value)
-			productNamed = productNamed || f.explicit || knowledgeTaskNames(q.Task, f.value)
+			if f.explicit || knowledgeTaskNames(q.Task, f.value) {
+				namedProducts = append(namedProducts, f.value)
+			}
 		}
 	}
 	type scored struct {
@@ -399,8 +401,11 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 		productPass := !s.byTag && product && sharesWord && meaningPass
 		corroboration := ""
 		if !s.byTag && !productPass && word.ranked && meaningPass {
-			allowTerms := !productNamed || product || len(e.Knowledge.Facets["product"]) == 0
-			corroboration = signals.corroboration(e, allowTerms)
+			if len(namedProducts) > 0 && !product && len(e.Knowledge.Facets["product"]) > 0 && len(signals.files) == 0 {
+				corroboration = signals.crossProductPhrase(e.Body, namedProducts)
+			} else {
+				corroboration = signals.corroboration(e)
+			}
 		}
 		s.admitted = s.byTag || productPass || corroboration != ""
 		s.hit.Why = sortedDims(s.dims)
@@ -954,14 +959,15 @@ func knowledgeSourceFileMatches(source string, files map[string]bool) bool {
 }
 
 type knowledgeTextSignals struct {
-	files map[string]bool
-	words map[string]bool
-	first string
-	pairs map[[2]string]bool
+	files   map[string]bool
+	words   map[string]bool
+	first   string
+	pairs   map[[2]string]bool
+	phrases map[[4]string]bool
 }
 
 func knowledgeTaskSignals(task string, words map[string]bool) knowledgeTextSignals {
-	s := knowledgeTextSignals{files: knowledgeTaskFiles(task), words: words, pairs: map[[2]string]bool{}}
+	s := knowledgeTextSignals{files: knowledgeTaskFiles(task), words: words, pairs: map[[2]string]bool{}, phrases: map[[4]string]bool{}}
 	tokens := knowledgeWords(task)
 	if len(tokens) > 0 && words[briefStem(tokens[0])] {
 		s.first = tokens[0]
@@ -971,17 +977,35 @@ func knowledgeTaskSignals(task string, words map[string]bool) knowledgeTextSigna
 			s.pairs[[2]string{tokens[i-1], tokens[i]}] = true
 		}
 	}
+	for i := 0; i+4 <= len(tokens); i++ {
+		phrase := [4]string(tokens[i : i+4])
+		if words[briefStem(phrase[0])] && words[briefStem(phrase[3])] && (words[briefStem(phrase[1])] || words[briefStem(phrase[2])]) {
+			s.phrases[phrase] = true
+		}
+	}
 	return s
 }
 
-func (s knowledgeTextSignals) corroboration(e finding.KnowledgeEntry, allowTerms bool) string {
+func (s knowledgeTextSignals) crossProductPhrase(body string, namedProducts []string) string {
+	tokens := knowledgeWords(body)
+	for i := 0; i+4 <= len(tokens); i++ {
+		if s.phrases[[4]string(tokens[i:i+4])] {
+			for _, product := range namedProducts {
+				if knowledgeTaskNames(body, product) {
+					return "phrase"
+				}
+			}
+			break
+		}
+	}
+	return ""
+}
+
+func (s knowledgeTextSignals) corroboration(e finding.KnowledgeEntry) string {
 	if len(s.files) > 0 {
 		if knowledgeSourceFileMatches(e.Knowledge.Source, s.files) {
 			return knowledgeWhySource
 		}
-		return ""
-	}
-	if !allowTerms {
 		return ""
 	}
 	shared := func(text string) int {
