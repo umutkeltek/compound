@@ -21,16 +21,17 @@ customer or the public. Smaller jobs: just do them.
 Write these before starting. Five minutes of answers settle how many agents to use.
 
 ```text
-Who gains           When this is finished, who can do what they cannot do today?
-Boundaries          Which files, inputs and actions belong to whom? What is off limits?
-Looks right, isn't  Which result would pass a quick glance and still let that person down?
-Done means          Which check, run at the end, proves it finished, and fails on that result?
-Handed back         What comes back at the end, and who takes over from there?
-Second agent if     Which visible failure, or which separate piece of work, justifies a helper?
+Who gains             When this is finished, who can do what they cannot do today?
+Boundaries            Which files, inputs and actions belong to whom? What is off limits?
+Wrong but looks done  Which result would pass a quick glance and still let that person down?
+Done means            Which check, run at the end, proves it finished, and fails on that result?
+Handed back           What comes back at the end, and who takes over from there?
+Second agent if       Which visible failure, or which separate piece of work, justifies a helper?
 ```
 
 Exactly one owner, a person or one agent, keeps the final result and talks to whoever
-asked for the work. Helpers send their work and their proof to that owner, never around.
+asked for the work. Helpers hand their work and their proof to that owner and to nobody
+else.
 
 ## Pick the arrangement
 
@@ -55,7 +56,9 @@ A helper knows only what its brief says. These items prevent the usual failures:
   exactly and finish the rest."
 - **The bar, set before any review**, as a number or a check result. Reviews always find
   one more thing, so "until the reviewer is happy" never ends. Limit the rounds (see
-  [maker-critic-check](../maker-critic-check/SKILL.md)).
+  [maker-critic-check](../maker-critic-check/SKILL.md)). A helper may run the check it was
+  given and repair its work until it passes; it never writes or edits the check that
+  approves its own work.
 - **What comes back:** the result, the check's output, what is unfinished, and a short
   handoff file that lets someone restart a stopped helper within minutes.
 
@@ -106,7 +109,7 @@ A two-person software team adds export to its invoicing tool. The owner writes:
 - Who gains: a user downloads this month's invoices as a spreadsheet and as PDF files.
 - Boundaries: helper A owns the spreadsheet export, helper B the PDF export; the owner
   owns the shared invoice model and the joint test.
-- Looks right, isn't: spreadsheet totals that differ from the PDFs by rounding.
+- Wrong but looks done: spreadsheet totals that differ from the PDFs by rounding.
 - Done means: a test exports the same ten invoices both ways and compares every total.
 - Handed back: each helper returns its code, its own test output and open questions.
 - Second agent if: the two exports do not depend on each other, so two helpers save time.

@@ -7,9 +7,10 @@ description of when to use it) and loads the rest when a task matches. A person 
 the same file as a one-page guide.
 
 None of the methods needs a paid service, an account or one particular agent. One role
-works best with a second company's assistant: the critic in maker-critic-check, which is
-optional. Three methods come with extras: a template to fill in, two page templates, or
-a small script you can run.
+works best with a second company's assistant: the critic in maker-critic-check. It may be
+left out only for a job whose registry row says it runs without one (a low-stakes job
+the team chose to run with maker and check alone). Three methods come with extras: a
+template to fill in, two page templates, or a small script you can run.
 
 ## The eight skills
 
@@ -19,7 +20,7 @@ a small script you can run.
 | [plain-writing](plain-writing/SKILL.md) | Six rules for answers a busy person can act on, a shape for work reports, and a before-and-after example. | |
 | [only-three-things-reach-me](only-three-things-reach-me/SKILL.md) | What may interrupt you (a payment outside your budget, an action with no way back, a decision or step only you can take) and what an agent settles alone. Three modes: parked, draft first, agreed. | |
 | [maker-critic-check](maker-critic-check/SKILL.md) | A repeated job gets a maker, a critic from a different AI company, and a fixed check that can say no. Nothing goes out without a PASS. | [recipe](maker-critic-check/recipe-template.md), [registry](maker-critic-check/registry-template.md) |
-| [reserve-before-paying](reserve-before-paying/SKILL.md) | A spending gate: a budget file, "reserve first, pay only after ALLOW", and a record of every payment. | [script](reserve-before-paying/spend_gate.py), [example budget](reserve-before-paying/budget.example.json) (invented numbers) |
+| [reserve-before-paying](reserve-before-paying/SKILL.md) | A spending gate: a budget file, a reservation that must be granted before any payment, and a record of every payment. | [script](reserve-before-paying/spend_gate.py), [example budget](reserve-before-paying/budget.example.json) (invented numbers) |
 | [save-what-the-work-taught](save-what-the-work-taught/SKILL.md) | When and how to leave a short note the next agent can use: what is known, how sure you are, where it came from, which result would disprove it. | |
 | [when-to-add-a-second-agent](when-to-add-a-second-agent/SKILL.md) | When one agent is enough, when a helper pays off, and what a helper's brief must hold; also with a single chat assistant. | |
 | [judgment-rules](judgment-rules/SKILL.md) | Twenty rules of good judgment for agents: look before you say "missing", reproduce before you fix, match care to risk, and more. | |
@@ -38,19 +39,21 @@ a small script you can run.
   `go run ./scripts/skillmanifest --root skills/working-methods`. Importing them into a
   Compound home is a separate, deliberate step.
 
-Each method works on its own. Some point to others where they fit together:
-only-three-things-reach-me uses reserve-before-paying for payments and my-rules for the
-budget; reserve-before-paying sends refusals the way only-three-things-reach-me says;
-plain-writing uses only-three-things-reach-me to decide when to wait;
-when-to-add-a-second-agent limits review rounds the way maker-critic-check does;
+Each method works on its own, with one exception: the rule in only-three-things-reach-me
+that lets an agent pay inside a budget without asking assumes the reservation step of
+reserve-before-paying (its script or its spreadsheet). The other links between methods
+are pointers for further reading: reserve-before-paying and save-what-the-work-taught
+point to only-three-things-reach-me, plain-writing names its three kinds and links it,
+when-to-add-a-second-agent points to maker-critic-check for review rounds, and
 judgment-rules points to plain-writing and my-rules.
 
 ## Planned, not built yet
 
 These need more code than a skill file, so they are listed here and not shipped:
 
-- **"Said before" reminder:** when you ask for something you asked for earlier, the agent
-  is shown the earlier attempt and how it ended, instead of starting over.
+- **"Said before" reminder:** when a request repeats one you made before, the agent first
+  learns what became of the first request, and picks up from there rather than starting
+  a second try.
 - **How sessions ended:** a short report of how recent agent sessions finished (done,
   stopped at a limit, left a question open) and what happened next.
 - **Door check:** a health check that tells an agent which tools and machine features it

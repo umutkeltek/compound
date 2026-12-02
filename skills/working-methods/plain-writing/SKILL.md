@@ -20,9 +20,10 @@ shape get them there.
 3. **Settle what you can; ask only what you cannot.** Check facts at their source
    instead of asking for them. When the reader has to choose, ask one question that a yes
    or a no answers, and give your recommendation. Then say what happens if no answer
-   comes: for the three kinds of
-   [only-three-things-reach-me](../only-three-things-reach-me/SKILL.md), you wait;
-   for anything else, name what you will do and by when.
+   comes. For a payment beyond the budget, a step with no way back, or a decision only
+   the reader can take, you wait (see
+   [only-three-things-reach-me](../only-three-things-reach-me/SKILL.md)); for anything
+   else, name what you will do and by when.
 4. **Use the reader's own words.** Short sentences. Call things what the reader calls
    them, not by project code names, file names, status codes or ticket numbers. A
    technical term that cannot be avoided gets explained in the same sentence.
@@ -63,9 +64,9 @@ Leo, an office manager, asks: "Did the printer order go through?"
 > Thursday? It stays a draft until you say yes.
 
 What changed: the answer moved to line one; the status code became everyday words; three
-options became one yes/no question with a recommendation; the default carries a day and
-an hour and waits where the step is the reader's to take; "might or might not" became
-what was actually checked.
+options became a single yes/no question plus a recommendation; the reply now says what
+happens on Thursday at 10:00 without an answer, and the message in Leo's name waits for
+Leo's yes; "might or might not" became what was actually checked.
 
 ## Sixty seconds before you send
 

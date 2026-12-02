@@ -17,12 +17,11 @@ that author and not a claim that the method was tested as they describe it.
   [2611.05417](https://arxiv.org/abs/2611.05417). It shaped one idea: judge a team by
   the output of the whole group, not by each member's skill, and measure that output as
   you add members.
-- **"Rethinking Claude Code Best Practices"**, a talk on working with coding agents,
-  reported as published on the AI Engineer channel on YouTube (reported speaker: Lydia
-  Hallie). No official page or recording was found, so no link is given. Three ideas
-  here follow ideas reported in published notes on this talk: name the wrong result that
-  could look finished, keep instructions lean, and give every worker the same check for
-  "done".
+- **"Rethinking Claude Code Best Practices"**, a talk by Lydia Hallie (Anthropic) on
+  working with coding agents, published by AI Engineer on its
+  [talk page](https://ai.engineer/talks/vlfCjWuv4es-rethinking-claude-code-best-practices).
+  It shaped three ideas: name the wrong result that could look finished, keep
+  instructions lean, and give every worker the same check for "done".
 
 ## Everything else
 
