@@ -1204,7 +1204,8 @@ func knowledgeMethodLine(h KnowledgeHit, prefix, text string, budget int) string
 	rule, _, _ := strings.Cut(text, " Evidence:")
 	need := min(len(rule), knowledgeMethodRuleRoom)
 	why := h.Why
-	tail := knowledgeTail(h.ID, why, h.Flags)
+	flags := h.Flags
+	tail := knowledgeTail(h.ID, why, flags)
 	room := func(tail, source string) int {
 		return budget - len(prefix) - len(tail) - len(source) - 1
 	}
@@ -1216,7 +1217,7 @@ func knowledgeMethodLine(h KnowledgeHit, prefix, text string, budget int) string
 		if room(tail, "") >= need {
 			break
 		}
-		flags := make([]string, 0, len(h.Flags))
+		flags = make([]string, 0, len(h.Flags))
 		for _, flag := range h.Flags {
 			if day, ok := strings.CutPrefix(flag, "may be out of date (review was due "); ok {
 				flag = "review due " + strings.TrimSuffix(day, ")")
@@ -1225,6 +1226,14 @@ func knowledgeMethodLine(h KnowledgeHit, prefix, text string, budget int) string
 				flag = clipBytes(flag, limit)
 			}
 			flags = append(flags, flag)
+		}
+		tail = knowledgeTail(h.ID, why, flags)
+	}
+	if room(tail, "") < min(need, 100) {
+		for i, flag := range flags {
+			if strings.HasPrefix(flag, "disputed by ") {
+				flags[i] = "disputed"
+			}
 		}
 		tail = knowledgeTail(h.ID, why, flags)
 	}
@@ -1242,7 +1251,7 @@ func knowledgeMethodLine(h KnowledgeHit, prefix, text string, budget int) string
 				break
 			}
 			shorter = shorter[:len(shorter)-1]
-			candidateTail = knowledgeTail(h.ID, shorter, h.Flags)
+			candidateTail = knowledgeTail(h.ID, shorter, flags)
 		}
 	}
 	if source == "" && grade != "" {

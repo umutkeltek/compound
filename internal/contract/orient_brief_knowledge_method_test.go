@@ -472,3 +472,16 @@ func TestMethodPressureKeepsDisputeIDsAndOverdueDate(t *testing.T) {
 		}
 	}
 }
+
+func TestLongExternalObjectionKeepsMethodRuleAndCount(t *testing.T) {
+	const rule = "When comparing trial lengths, compare both groups after every participant has had time to renew once."
+	h := KnowledgeHit{ID: "find_cccccccccccc", Kind: finding.KindMethod, Entry: finding.KnowledgeEntry{
+		Body: rule, Knowledge: methodKnowledge("monetization_free_tier", nil),
+	}, Flags: []string{"disputed by his:" + strings.Repeat("a", 110) + ", row:" + strings.Repeat("b", 110), "held in 1 of 3 own tests"}}
+	line := knowledgeLine(h)
+	for _, want := range []string{h.ID, rule, "disputed", "held in 1 of 3 own tests"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("missing %q in %q", want, line)
+		}
+	}
+}
