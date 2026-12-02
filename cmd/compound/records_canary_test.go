@@ -185,6 +185,11 @@ func TestReadAdmittedRecordsCallsNeverChangeTheSetting(t *testing.T) {
 			}
 		}
 	}
+	homePath := filepath.Join(t.TempDir(), "home")
+	t.Setenv("COMPOUND_HOME", homePath)
+	if err := home.Init(homePath, "test", cliTestNow); err != nil {
+		t.Fatal(err)
+	}
 	read := 0
 	for _, args := range lists {
 		sub := ""
@@ -202,11 +207,6 @@ func TestReadAdmittedRecordsCallsNeverChangeTheSetting(t *testing.T) {
 			continue
 		}
 		read++
-		homePath := filepath.Join(t.TempDir(), "home")
-		t.Setenv("COMPOUND_HOME", homePath)
-		if err := home.Init(homePath, "test", cliTestNow); err != nil {
-			t.Fatal(err)
-		}
 		var stdout, stderr bytes.Buffer
 		hook.RunRecordsCommand(args, &stdout, &stderr)
 		if _, err := os.Stat(hook.RecordsSettingPath(homePath)); err == nil {
