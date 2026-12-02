@@ -13,13 +13,9 @@ Claude Code, Codex, OpenCode and oh-my-pi. Compound does not yet prove that your
 curl -fsSL https://raw.githubusercontent.com/umutkeltek/compound/main/scripts/get.sh | sh
 ```
 
-**Not a terminal person?** Read [Compound in plain words](docs/plain-guide.md) first. It says who
-can use Compound, what it records and how to stop it again. The ordinary chat of the Claude app or of
-a web browser cannot install or run it; you need an assistant that works in a folder on your
-computer, such as the Code tab of the Claude desktop app. There, paste this sentence. It asks your
-assistant to explain the install first and to ask you before it runs anything:
-
-> Before you install anything, read the install script at https://raw.githubusercontent.com/umutkeltek/compound/main/scripts/get.sh (project page: https://github.com/umutkeltek/compound) without running it. Tell me in plain words what it downloads, what it adds or changes on this computer, which assistants it connects, and how I can turn it off again. Then ask me whether to run it.
+**Not a terminal person?** Start with [Compound in plain words](docs/plain-guide.md). It says who can
+use Compound, what it records, and the sentence that asks your assistant to explain the install before
+anything runs.
 
 This works on macOS 15 or newer with an Apple chip, and on Linux on x86-64 (Intel or AMD
 64-bit). Windows is not supported yet. You need no Go, no account and no cloud service. The script:
@@ -53,7 +49,8 @@ Now start your harness in any project, the way you always do. At session start, 
 agent how to get a briefing for its task. While the agent works, Compound records each tool call.
 When the session ends, Compound writes a receipt: the record of what the session did. OpenCode has
 no session-end event, so OpenCode sessions get the briefing and the tool record but no receipt.
-Everything stays in `~/.compound`.
+Compound sends nothing anywhere; what it keeps is in `~/.compound`. The agent reads your rules
+and notes into the chat, and the chat goes to the agent's company as always.
 
 - `compound receipt last` shows what the last session did.
 - `compound init --check` checks the setup again. It changes nothing, and exits 1 if something still

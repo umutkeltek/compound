@@ -59,13 +59,16 @@ for tagged releases, subject to the public-alpha compatibility policy in
   (a linked skills folder itself is fine), and a second run at the same time waits, then says one is in progress.
   For other agents it prints where the plain files are. The build ceremonies in `skills/` are not offered.
 - `docs/plain-guide.md`, "Compound in plain words": a short guide for people who use an AI assistant for office
-  work and never open a terminal. It first says who can use Compound (computer, assistant, cost), then what
-  Compound records for each step the assistant takes, what installing changes (every supported assistant found
-  is connected), a sentence that asks the assistant to read and explain the install script before it asks
-  whether to run it, what to say to the assistant, and how to turn Compound off for every assistant at once and
-  remove it. The README's install heading now names the supported systems, its "Not a terminal person?" block
-  carries the same read-first sentence, and "Irreversible actions stay with you." became an exact sentence:
-  as installed, Compound never asks for approval before an action; the harness's permission settings decide.
+  work and never open a terminal. It first says who can use Compound (computer, assistant, cost), what Compound
+  records for each step the assistant takes and what installing changes (every supported assistant found is
+  connected). Only then does it give the sentence to paste: the assistant downloads the install script into a
+  file, reads and explains that file, and asks; the reply "Yes, run the copy you just read." runs that same file.
+  Then come a check the reader does alone (save a note, read it back in a new chat), what to say for notes, rules
+  and records, turning Compound off for every assistant at once, and removal only after the assistant lists what it
+  would delete. The README's install heading names the supported systems, its "Not a terminal person?" block
+  points to the guide, "Everything stays in `~/.compound`" now says that the chat still goes to the agent's
+  company, and "Irreversible actions stay with you." became an exact sentence: as installed, Compound never asks
+  for approval before an action; the harness's permission settings decide.
 
 ### Changed
 - `compound home doctor` on a release build no longer requires Go: Go is only needed to build from source. An

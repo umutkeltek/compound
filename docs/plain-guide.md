@@ -11,8 +11,8 @@ Read the first part before you install anything. It tells you whether Compound c
 - **Your assistant.** One that works in a folder on your computer and can run commands there:
   Claude Code, Codex, OpenCode or oh-my-pi. In the Claude desktop app, Claude Code is the **Code**
   tab. The ordinary chat where you write letters cannot do this, in the app or in a web browser.
-- **Cost.** Compound is free and open source. Your assistant needs its own plan: Claude Code needs
-  a paid Claude plan ([Claude's guide](https://code.claude.com/docs/en/desktop-quickstart.md)).
+- **Cost.** Compound is free; the assistant needs its own plan (Claude Code needs a paid Claude
+  plan, says [Claude's guide](https://code.claude.com/docs/en/desktop-quickstart.md)).
 
 Compound has been tested with Claude Code and Codex started from a terminal (the text window where
 programmers type commands), not yet in the Claude desktop app. Claude's documentation says the Code
@@ -25,67 +25,79 @@ text: your list of rules, and the newest note saved for the folder you work in, 
 A note says what you decided and what is still left to do. The assistant saves one when you ask;
 it is also asked to save one when a piece of work ends. Do not count on a note being there: ask.
 
-Your rules list starts with examples: what may be done without asking, what must wait for your yes,
-how to write to you. The assistant reads it at the start of each chat. It is an instruction, not a
-lock: what really waits for your yes is set by your assistant's own permission questions.
+Your rules list starts with one paragraph: unless you wrote otherwise, ask for your yes before
+spending money, sending or publishing in your name, deleting or overwriting files that were already
+there, or doing anything that cannot be undone. The rest is empty for you to fill. The assistant
+reads the list at the start of each chat. It is an instruction, not a lock: what really waits for
+your yes is set by your assistant's own permission questions.
 
 ## What Compound records
 
-While it is connected, Compound keeps a record of each step your assistant takes: the time, the
-folder, the kind of step, the names of the files it opens or writes, and the exact request, such as
-a command's text or **the full text the assistant writes into a file**. It does not copy what a file
-says when the assistant only reads it, what a command prints, or the assistant's answers to you. The
-chat stays where your assistant keeps it; Compound notes only where that is. If you write
-confidential letters, their text can be in this record until you delete it (see the end).
+Compound writes down each step your assistant takes: the time, the kind of step, the folder, the
+names of the files it opens or changes (in any folder), and the beginning of each command, up to
+the first quoted text. It does not keep the words of your letters or documents, what a command
+prints, or the assistant's answers. It deletes these step records after 30 days, when it records a
+new step. Its own small log of chats can hold folder and file names, never document text, and stays
+until you delete Compound's folder. If Compound was first installed by an older version, it keeps
+each step's whole text until you say **"Run compound records light."**
 
 ## What installing changes
 
-- It downloads Compound from the project page and checks that it is genuine; if not, it stops.
+- It downloads Compound from the project page and checks its signature; if that fails, it stops.
 - It puts one program file on your computer and makes a hidden folder, `.compound`, in your home
-  folder, where your notes, rules and records stay. Compound works without the internet and has no
-  account to send them to. Your assistant still sends your chats to its company, as before.
+  folder, for your notes, rules and records. Compound sends nothing anywhere. The assistant reads
+  your rules and notes into the chat, and the chat goes to the assistant's company, as before.
 - It connects **every** supported assistant it finds on this computer, not only the one you use: a
   few lines in the settings of Claude Code and Codex, a small file for OpenCode or oh-my-pi.
-- Nothing runs in the background. Compound runs only when a connected assistant calls it.
+- Nothing runs in the background. With Claude Code, Codex and oh-my-pi you set nothing up in a
+  terminal. OpenCode finds Compound only after a terminal setting that this page does not cover.
 
 ## How to install
 
-1. In the Claude desktop app, click **Code**. Under the box where you type, choose **Local**, click
-   the folder button beside it, choose **Open folder…** and pick a folder you work in. Another
-   assistant: open it in a folder you work in.
+1. Open your assistant in a folder you work in. In the Claude desktop app: click **Code**; under the
+   box where you type, choose **Local**, click the folder button beside it, choose **Open folder…**
+   and pick the folder.
 2. Paste this sentence and send it:
 
-> Before you install anything, read the install script at https://raw.githubusercontent.com/umutkeltek/compound/main/scripts/get.sh (project page: https://github.com/umutkeltek/compound) without running it. Tell me in plain words what it downloads, what it adds or changes on this computer, which assistants it connects, and how I can turn it off again. Then ask me whether to run it.
+> Before you install anything, download the install script from https://raw.githubusercontent.com/umutkeltek/compound/main/scripts/get.sh (project page: https://github.com/umutkeltek/compound) into a file without running it, and read that file. Tell me in plain words what it downloads, what it adds or changes on this computer, which assistants it connects, and how I can turn it off again. Then ask me whether to run that same file.
 
-3. Compare the answer with the list above. If you do not want Compound, stop: nothing has changed.
-4. To install, send: **"Yes, install it."** The assistant runs the install and tells you which
-   assistants it connected.
-5. Start a new chat in the same folder and ask: **"Did Compound give you a starting text in this
-   chat?"** If the answer is no, turn Compound off (below).
+3. Compare the answer with "What installing changes" above. If you do not want Compound, stop here:
+   only the downloaded file is new.
+4. To install, send: **"Yes, run the copy you just read."** It downloads Compound, checks it, and
+   names the assistants it connected.
+5. Check it yourself. Send: **"Save a note with compound handoff write: my test phrase is green
+   teapot."** Start a new chat in the same folder and ask: **"Quote the note Compound gave you at
+   the start of this chat, without running anything."** If the words do not match, do not rely on
+   the notes.
 
 ## Things to say to your assistant
 
-- **"Is there a saved note for this folder? Run compound handoff show and read it to me."**
-- **"Save a note for next time: we decided ..., and ... is still left to do."**
-- **"Ask me the questions that set my rules."** Each answer is saved on your yes. **"Show my rules."**
+- **"Run compound handoff show and read me the note for this folder."**
+- **"Save a note with compound handoff write: we decided ..., and ... is still left to do."**
+- **"Run compound rules questions and ask me the five questions for my rules."**
+- **"Add to my rules with compound rules add: ..."** The assistant shows you the line first.
+- **"Run compound rules show and read me my rules."**
+- **"Run compound records show and tell me what Compound keeps."**
+- **"Run compound init --check and tell me where Compound's folder is."**
 
 Compound also has eight working methods for Claude Code: short written instructions, for example on
 plain writing, when to interrupt you, and keeping a budget record before anyone pays (with a small
 program that only keeps that record). None of them sends anything or spends money by itself. Say
-**"Add Compound's working methods for me."** They apply from the next chat on.
+**"Run compound skills install working-methods."** They apply from the next chat on.
 
 ## How to turn it off
 
-Paste this sentence. It turns Compound off for every connected assistant at once:
+If you only want Compound to stop, turn it off and delete nothing. Paste this sentence:
 
 > Turn off Compound for every assistant: run "compound hook uninstall" with nothing after it, then run "compound init --check" and tell me what it says.
 
 Each assistant should then be listed as "not wired", the program's word for not connected. Your
-other settings, notes and rules stay as they were. To connect again, say **"Run compound init."**
+other settings, notes and rules stay. To connect again, say **"Run compound init."**
 
-To remove Compound completely: if you added the working methods, first say **"Run compound skills
-remove working-methods."** Then turn Compound off as above. Then ask your assistant to delete the
-program file `.local/bin/compound` and the `.compound` folder in your home folder, unless someone
-set up other places for you. Deleting the folder deletes your notes, rules and records. A few empty
-files stay next to the assistants' settings; they do nothing. None of this touches what your
-assistant's company keeps. If you work in a terminal, read [Getting started](getting-started.md).
+To remove Compound for good, turn it off first, then paste:
+
+> Show me exactly which files and folders you would delete to remove Compound: the program file, Compound's folder as "compound init --check" names it, and the working methods if I added them ("compound skills remove working-methods"). Say what I would lose with each. Delete nothing until I say yes.
+
+Deleting Compound's folder deletes your notes, rules and records for every folder. A few empty files
+stay next to the assistants' settings; they do nothing. None of this changes what your assistant's
+company keeps. If you work in a terminal, read [Getting started](getting-started.md).

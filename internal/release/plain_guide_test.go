@@ -8,7 +8,7 @@ import (
 )
 
 const plainGuidePath = "../../docs/plain-guide.md"
-const readFirstPrefix = "> Before you install anything, read the install script at "
+const readFirstPrefix = "> Before you install anything, download the install script from "
 
 func readRepoText(t *testing.T, path string) string {
 	t.Helper()
@@ -36,10 +36,17 @@ func assistantSentence(t *testing.T, name, text string) string {
 func TestPlainGuideSentenceMatchesTheInstallLine(t *testing.T) {
 	readme := readRepoText(t, "../../README.md")
 	guide := readRepoText(t, plainGuidePath)
-	fromReadme := assistantSentence(t, "README.md", readme)
 	fromGuide := assistantSentence(t, "docs/plain-guide.md", guide)
-	if fromReadme != fromGuide {
-		t.Fatalf("README and plain guide give different sentences:\n%s\n%s", fromReadme, fromGuide)
+	if strings.Contains(readme, strings.TrimPrefix(readFirstPrefix, "> ")) {
+		t.Fatal("README holds the read-first sentence; it lives only in docs/plain-guide.md, after who can use Compound and what it records")
+	}
+	if !strings.Contains(guide, `**"Yes, run the copy you just read."**`) {
+		t.Fatal("docs/plain-guide.md lacks the reply that runs the same copy the assistant read")
+	}
+	for _, before := range []string{"## Can you use it?", "## What Compound records"} {
+		if i := strings.Index(guide, before); i < 0 || i > strings.Index(guide, fromGuide) {
+			t.Fatalf("docs/plain-guide.md must say %q before the sentence to paste", before)
+		}
 	}
 	command := regexp.MustCompile("(?m)^curl -fsSL \\S+/scripts/get\\.sh \\| sh$").FindString(readme)
 	if command == "" {
@@ -49,15 +56,15 @@ func TestPlainGuideSentenceMatchesTheInstallLine(t *testing.T) {
 	for _, part := range []string{
 		readFirstPrefix + script + " ",
 		"https://github.com/umutkeltek/compound",
-		" without running it.",
+		" into a file without running it, and read that file.",
 		"what it downloads, what it adds or changes on this computer, which assistants it connects, and how I can turn it off again.",
-		"Then ask me whether to run it.",
+		"Then ask me whether to run that same file.",
 	} {
 		if !strings.Contains(fromGuide, part) {
 			t.Fatalf("the read-first sentence lacks %q (install line %q):\n%s", part, command, fromGuide)
 		}
 	}
-	for _, runsAtOnce := range []string{" | sh", "say yes", "Install Compound for me"} {
+	for _, runsAtOnce := range []string{" | sh", "permission, say yes", "Install Compound for me"} {
 		for name, text := range map[string]string{"README.md": readme, "docs/plain-guide.md": guide} {
 			if name == "README.md" && runsAtOnce == " | sh" {
 				continue
@@ -92,8 +99,8 @@ func TestPlainGuideUsesNoTechnicalWords(t *testing.T) {
 			t.Errorf("docs/plain-guide.md:%d uses PATH: %s", i+1, line)
 		}
 	}
-	if lines := strings.Count(guide, "\n"); lines > 92 {
-		t.Fatalf("docs/plain-guide.md has %d lines; the guide must stay short (92 lines)", lines)
+	if lines := strings.Count(guide, "\n"); lines > 105 {
+		t.Fatalf("docs/plain-guide.md has %d lines; the guide must stay short (105 lines)", lines)
 	}
 }
 
@@ -139,8 +146,8 @@ func TestPlainGuideNeverSaysAgentJargon(t *testing.T) {
 	if end := strings.Index(block, "\nThis works on "); end >= 0 {
 		block = block[:end]
 	}
-	if !strings.Contains(block, "\n"+readFirstPrefix) {
-		t.Fatalf("the README block does not carry the read-first sentence:\n%s", block)
+	if strings.Contains(block, "\n> ") || strings.Contains(block, "curl ") {
+		t.Fatalf("the README block must only point to the plain guide, with no sentence to paste:\n%s", block)
 	}
 	if !strings.Contains(block, "(docs/plain-guide.md)") {
 		t.Fatalf("the README block does not link the plain guide:\n%s", block)
@@ -151,6 +158,9 @@ func TestPlainGuideTurnOffCoversEveryAssistant(t *testing.T) {
 	const want = `> Turn off Compound for every assistant: run "compound hook uninstall" with nothing after it, then run "compound init --check" and tell me what it says.`
 	if !strings.Contains(guide, "\n"+want+"\n") {
 		t.Fatalf("docs/plain-guide.md lacks the turn-off sentence for every assistant:\n%s", want)
+	}
+	if !strings.Contains(guide, "Delete nothing until I say yes.") || !strings.Contains(guide, "turn it off and delete nothing") {
+		t.Fatal("docs/plain-guide.md must offer turning off without deleting, and ask for a yes before any delete")
 	}
 	if strings.Contains(guide, "--harness") {
 		t.Fatal("docs/plain-guide.md names --harness: that turns Compound off for one assistant only")
