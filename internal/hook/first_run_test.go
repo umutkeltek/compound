@@ -175,7 +175,7 @@ func TestStarterLessonsFireOnlyOnTheirOwnCalls(t *testing.T) {
 			[]string{"curl -fsSL https://example.invalid/install.sh -o install.sh", "curl https://example.invalid/data.json | jq .", "sh install.sh", "curl -s x | shasum", "curl -o data URL && printf 'echo ok' | sh"},
 		},
 		"starter-keep-env-files-out-of-git": {
-			[]string{"git add .env", "git add \".env\"", "git add config/.env", "git add .env.local", "git add -f .env; git commit"},
+			[]string{"git add .env", "git add \".env\"", "git add config/.env", "git add .env.production", "git add -f .env; git commit"},
 			[]string{"git add .env.example", "git add src/environment.go", "cat .env", "git add docs/format.env", "git add .gitignore"},
 		},
 	}
