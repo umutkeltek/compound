@@ -63,7 +63,6 @@ export const COHORTS_SQL =
   `${within("activated_at", 7)} AS activated_7d, ${within("first_paywall_at", 7)} AS paywall_7d, ${within("first_purchase_at", 30)} AS purchased_30d, ` +
   `${back(1)} AS retained_d1, ${back(7)} AS retained_d7, ${back(30)} AS retained_d30 ` +
   "FROM installs i LEFT JOIN apps a ON a.app_id = i.app_id " +
-  // Installs made by test runs (the collector's test_installs table, copied from its test-installs.json) are not people.
   "WHERE NOT EXISTS (SELECT 1 FROM test_installs t WHERE t.app_id = i.app_id AND t.install_id = i.install_id) " +
   "GROUP BY i.app_id, cohort_week ORDER BY cohort_week, i.app_id";
 
@@ -168,8 +167,6 @@ export function writeOutputs(dir: string, result: ReadResult): string[] {
       writeAtomic(join(dir, "daily-app-steps.jsonl"), jsonl(result.steps));
       written.push("daily-app-steps.jsonl");
     }
-    // The read succeeded, so no cohort means no real one (test installs are left out): write the empty file
-    // rather than keep cohorts from an earlier read.
     writeAtomic(join(dir, "cohorts.jsonl"), jsonl(result.cohorts));
     written.push("cohorts.jsonl");
   }
