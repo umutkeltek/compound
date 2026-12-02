@@ -6,6 +6,7 @@ Set up
   compound init                 connect Compound to the coding agents on this computer
   compound init --check         show what is connected; changes nothing
   compound doctor               check that the setup works
+  compound hook uninstall       turn Compound off for every connected agent (init turns it on)
 
 Day to day (your agent runs most commands for you)
   compound receipt last         what the last session did

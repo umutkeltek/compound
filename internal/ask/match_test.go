@@ -71,6 +71,15 @@ func TestParaphrasedQuestionsReachTheRightCommand(t *testing.T) {
 		{"what did we decide in the last session", "handoff.show"},
 		{"what is still left to do here", "handoff.show"},
 		{"what did the last session do", "receipt"},
+		{"is there a saved note for this folder", "handoff.show"},
+		{"what did we decide last time", "handoff.show"},
+		{"turn off compound", "hook.uninstall"},
+		{"uninstall compound", "hook.uninstall"},
+		{"remove compound", "hook.uninstall"},
+		{"how do I turn Compound off", "hook.uninstall"},
+		{"turn compound on again", "init.connect"},
+		{"connect compound again", "init.connect"},
+		{"remember this decision for next time", "rules.add"},
 	}
 	for _, tc := range cases {
 		got := m.Match(tc.question)

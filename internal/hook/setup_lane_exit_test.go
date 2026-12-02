@@ -24,7 +24,8 @@ func TestHookInstallFailsOnABrokenLaneOnlyWhenTheLanesAreNamed(t *testing.T) {
 	uninstall := func(a []string, o, e *bytes.Buffer) int { return RunUninstallCommand(a, o, e) }
 	for name, cmd := range map[string]func([]string, *bytes.Buffer, *bytes.Buffer) int{"install": install, "uninstall": uninstall} {
 		code, out, errOut := m.run(t, cmd, "--check")
-		if code != 0 || !strings.Contains(out, "- kimi: error -> "+lane) || !strings.Contains(out, "claude-code:") {
+		claude := map[string]string{"install": "claude-code:", "uninstall": "Claude Code:"}[name]
+		if code != 0 || !strings.Contains(out, "- kimi: error -> "+lane) || !strings.Contains(out, claude) {
 			t.Fatalf("%s --check with every harness = %d\n%s%s", name, code, out, errOut)
 		}
 		if code, out, errOut := m.run(t, cmd, "--check", "--harness", "claude-provider-lanes"); code != 1 || !strings.Contains(out, "- kimi: error") {

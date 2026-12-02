@@ -232,7 +232,7 @@ func TestHookUninstallCommandLeavesUnrelatedKeys(t *testing.T) {
 	}
 	uninstall := func(a []string, o, e *bytes.Buffer) int { return RunUninstallCommand(a, o, e) }
 	code, out, errOut := m.run(t, uninstall, "--harness", "claude-code")
-	if code != 0 || !strings.Contains(out, "- claude-code: removed") {
+	if code != 0 || !strings.Contains(out, "- Claude Code: removed -> ") {
 		t.Fatalf("uninstall (exit %d):\n%s%s", code, out, errOut)
 	}
 	var settings map[string]any
@@ -261,7 +261,7 @@ func TestPathAdviceNamesTheUsersShellAndProfile(t *testing.T) {
 	userHome := t.TempDir()
 	dir := filepath.Join(userHome, ".local", "bin")
 	cases := []struct{ shell, goos, want string }{
-		{"/bin/zsh", "darwin", "Add this line to ~/.zshrc, then open a new terminal:\n  export PATH=\"$HOME/.local/bin:$PATH\""},
+		{"/bin/zsh", "darwin", "Your coding agent does not need it: Compound connects it by the program's full path.\nOnly to type `compound` in a terminal yourself, add this line to ~/.zshrc, then open a new terminal:\n  export PATH=\"$HOME/.local/bin:$PATH\""},
 		{"/bin/bash", "darwin", "~/.bash_profile"},
 		{"/usr/bin/bash", "linux", "~/.bashrc"},
 		{"/usr/bin/fish", "linux", "fish_add_path $HOME/.local/bin"},

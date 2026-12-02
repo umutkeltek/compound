@@ -465,7 +465,8 @@ entries:
       - what did we decide last time
       - what is left to do from the last session
       - what did the previous session leave open
-    aliases: [handoff, where were we, left to do, decided last time]
+      - is there a saved note for this folder
+    aliases: [handoff, where were we, left to do, decided last time, saved note]
   - id: handoff.write
     command: handoff
     line: compound handoff write --decided "<text>" --open "<text>"
@@ -497,6 +498,42 @@ entries:
       - help me write my rules
       - fill in my rules file
     aliases: [set my rules, rules questions, change my rules]
+  - id: rules.add
+    command: rules
+    line: compound rules add --section 4 "<one line>"
+    run: false
+    note: writes to your rules file; run it after the person says yes
+    summary: add one line to a section of your rules file, for example a decision that should hold in later chats (section 4, Already decided)
+    questions:
+      - remember this decision for later chats
+      - add a line to my rules
+      - save a decision so it holds next time
+    aliases: [add rule, add to my rules, remember decision]
+  - id: hook.uninstall
+    command: hook
+    line: compound hook uninstall
+    run: false
+    note: changes your assistants' settings; run it yourself
+    summary: turn Compound off; disconnects it from every assistant it is connected to (`compound init` connects them again)
+    questions:
+      - turn off compound
+      - uninstall compound
+      - remove compound
+      - disconnect compound from my assistant
+      - stop compound
+    aliases: [turn off, uninstall, disconnect, remove compound, switch off]
+  - id: init.connect
+    command: init
+    line: compound init
+    run: false
+    note: install command; run it yourself
+    summary: connect Compound to the assistants on this computer, or connect them again after turning it off
+    questions:
+      - turn compound on again
+      - connect compound again
+      - reconnect compound
+      - connect compound to my assistant
+    aliases: [turn on, reconnect, connect again, switch on]
   - id: transition
     command: transition
     line: compound transition show <id>

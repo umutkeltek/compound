@@ -593,14 +593,14 @@ func TestGetScriptInstallsAValidReleaseAndSummarizesWhatInitWired(t *testing.T) 
 		want, unwanted []string
 	}{
 		{"codex wired", initWiredCodex,
-			[]string{"Next: open your coding agent in any project and work as usual.\n", "Remove Compound's connection:    ~/.local/bin/compound hook uninstall --harness codex\n"},
+			[]string{"Next: start a new chat with your assistant in any folder and work as usual.\n", "Remove Compound's connection:    ~/.local/bin/compound hook uninstall --harness codex\nTurn it off for every assistant: ~/.local/bin/compound hook uninstall\n"},
 			[]string{"claude-code", "install a supported coding agent"}},
 		{"two wired", initWiredTwo,
-			[]string{"Next: open your coding agent in any project and work as usual.\n", "Remove Compound's connection:    ~/.local/bin/compound hook uninstall --harness claude-code\n                                 ~/.local/bin/compound hook uninstall --harness codex\n"},
+			[]string{"Next: start a new chat with your assistant in any folder and work as usual.\n", "Remove Compound's connection:    ~/.local/bin/compound hook uninstall --harness claude-code\n                                 ~/.local/bin/compound hook uninstall --harness codex\nTurn it off for every assistant: ~/.local/bin/compound hook uninstall\n"},
 			[]string{"install a supported coding agent"}},
 		{"nothing wired", initWiredNothing,
 			[]string{"Next: install a supported coding agent (Claude Code, Codex, OpenCode or oh-my-pi), open it once, then run: ~/.local/bin/compound init\n"},
-			[]string{"Remove Compound's connection", "open your coding agent in any project"}},
+			[]string{"Remove Compound's connection", "start a new chat with your assistant", "Turn it off for every assistant"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			run := runGetScript(t, script, getScriptStubs(t, "Linux", "x86_64"), "COMPOUND_GET_DIR="+dir, "INIT_OUTPUT="+writeInitOutput(t, tc.init))
@@ -827,6 +827,7 @@ func TestGetScriptReadsTheAgentLinesInitPrints(t *testing.T) {
 	key := newTestReleaseKey(t, "release@example.invalid")
 	script := getScriptForKey(t, key.fingerprint)
 	dir := signedGetDir(t, key, key.signers, stubInstaller)
+	removes.WriteString("Turn it off for every assistant: ~/.local/bin/compound hook uninstall\n")
 	run := runGetScript(t, script, getScriptStubs(t, "Linux", "x86_64"), "COMPOUND_GET_DIR="+dir, "INIT_OUTPUT="+writeInitOutput(t, wired.String()))
 	if run.err != nil || !strings.HasSuffix(run.output, removes.String()) {
 		t.Fatalf("get.sh does not name every agent init reports as wired (%v); want the summary to end with:\n%s\ngot:\n%s", run.err, removes.String(), run.output)

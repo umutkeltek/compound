@@ -60,7 +60,7 @@ func TestInitWiresOpenCodeAndOhMyPiFromTheirFolders(t *testing.T) {
 
 	uninstall := func(a []string, o, e *bytes.Buffer) int { return RunUninstallCommand(a, o, e) }
 	code, out, errOut = m.run(t, uninstall, "--harness", "opencode")
-	if code != 0 || !strings.Contains(out, "opencode: removed") {
+	if code != 0 || !strings.Contains(out, "- OpenCode: removed -> ") {
 		t.Fatalf("uninstall opencode (exit %d):\n%s%s", code, out, errOut)
 	}
 	if _, err := os.Stat(plugin); !os.IsNotExist(err) {

@@ -229,7 +229,7 @@ print_summary() {
   if [ "${COMPOUND_NO_INIT:-}" = 1 ]; then
     next_step "Connect your coding agents:" "$cmd init"
   elif [ -n "$wired" ]; then
-    out "Next: open your coding agent in any project and work as usual."
+    out "Next: start a new chat with your assistant in any folder and work as usual."
   else
     out "Next: install a supported coding agent (Claude Code, Codex, OpenCode or oh-my-pi), open it once, then run: $cmd init"
   fi
@@ -244,6 +244,9 @@ print_summary() {
     next_step "$label" "$cmd hook uninstall --harness $harness"
     label=
   done
+  if [ -n "$wired" ]; then
+    next_step "Turn it off for every assistant:" "$cmd hook uninstall"
+  fi
 }
 
 main() {

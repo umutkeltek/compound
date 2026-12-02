@@ -34,7 +34,8 @@ const (
 		"  --scope project wires the current project (its .claude local settings file) unless --base names another folder.\n" +
 		"  claude-provider-lanes (also part of all) gives every other launcher Claude profile a record-only hook set."
 	HookUninstallUsage = "usage: compound hook uninstall [--harness claude-code|claude-zai|claude-minimax|claude-qwen|claude-unattended|claude-provider-lanes|codex|opencode|oh-my-pi|all] [--scope global|project] [--config-dir DIR] [--base DIR] [--check] [--json]\n" +
-		"  removes only Compound's hook entries (or, for OpenCode and oh-my-pi, Compound's own hook file); every other setting and hook stays as it was."
+		"  removes only Compound's hook entries (or, for OpenCode and oh-my-pi, Compound's own hook file); every other setting and hook stays as it was.\n" +
+		"  With no --harness it turns Compound off for every assistant it is connected to; `compound init` connects them again."
 	InitUsage = "usage: compound init [--harness claude-code|codex|opencode|oh-my-pi] [--check] [--base DIR] [--binary PATH]\n" +
 		"  sets Compound up for this user: creates the Compound home if it is missing, wires the hooks of every\n" +
 		"  supported harness found here (Claude Code, Codex, OpenCode, oh-my-pi), and checks that `compound` is on PATH.\n" +
@@ -204,8 +205,47 @@ func RunUninstallCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "error:", err)
 		return 1
 	}
-	printHookReport(stdout, o.json, "hook uninstall", report)
+	if o.json {
+		printHookReport(stdout, true, "hook uninstall", report)
+	} else {
+		printUninstallReport(stdout, report)
+	}
 	return laneExit(strings.TrimSpace(*harnessFlag), report)
+}
+
+func printUninstallReport(stdout io.Writer, report hookplan.HookInstallReport) {
+	shown := 0
+	for _, e := range report.Entries {
+		label := hookplan.SetupHarnessLabel(e.Harness)
+		switch {
+		case e.Action != "absent":
+			fmt.Fprintf(stdout, "- %s: %s -> %s\n", label, e.Action, e.ConfigPath)
+		case pathExists(e.ConfigPath):
+			fmt.Fprintf(stdout, "- %s: was not connected (%s)\n", label, e.ConfigPath)
+		default:
+			continue
+		}
+		shown++
+	}
+	for _, p := range report.LaneProblems {
+		if p.ConfigPath == "" || !pathExists(p.ConfigPath) {
+			continue
+		}
+		fmt.Fprintf(stdout, "- %s: %s -> %s (%s)\n", p.Label, p.State, p.ConfigPath, p.Detail)
+		shown++
+	}
+	if shown == 0 {
+		fmt.Fprintln(stdout, "Compound is not connected to any assistant here; nothing to remove.")
+		return
+	}
+	if !report.Check {
+		fmt.Fprintln(stdout, "To connect again: compound init")
+	}
+}
+
+func pathExists(path string) bool {
+	_, err := os.Stat(path)
+	return path != "" && err == nil
 }
 
 func printHookReport(stdout io.Writer, asJSON bool, head string, report hookplan.HookInstallReport) {
@@ -354,6 +394,7 @@ func RunInitCommand(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, "and records its tool calls; it has no session-end event, so it writes no session receipt.")
 		}
 		fmt.Fprintf(stdout, "Check: compound init --check   Last session: compound receipt last   Undo: compound hook uninstall --harness %s\n", next)
+		fmt.Fprintln(stdout, "Turn Compound off for every connected assistant: compound hook uninstall")
 	}
 	if needsInit || notWorking {
 		return 1
@@ -446,7 +487,8 @@ func pathAdvice(dir, pathEnv, shell, userHome, goos string) string {
 	case onPath:
 		return fmt.Sprintf("PATH: ok in this terminal. If a new terminal cannot find `compound`, add this line to %s:\n  %s", profile, line)
 	}
-	return fmt.Sprintf("PATH: %s is not on your PATH. Add this line to %s, then open a new terminal:\n  %s", dir, profile, line)
+	return fmt.Sprintf("PATH: %s is not on your PATH. Your coding agent does not need it: Compound connects it by the program's full path.\n"+
+		"Only to type `compound` in a terminal yourself, add this line to %s, then open a new terminal:\n  %s", dir, profile, line)
 }
 
 // RunReceiptCommand is `compound receipt last`: the newest receipt in the home's event store.
