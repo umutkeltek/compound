@@ -19,7 +19,9 @@ what runs where (`host_bindings`). No memory, no hooks, no legacy index.
 
 ## P1 — envelope schemas
 Go structs + JSON validation + round-trip tests for every envelope in `../architecture/runtime.md`.
-**Proof:** `compound schema doctor`; `compound envelope validate fixtures/envelopes/*.json` — typed before clever.
+Verify a named schema with `compound schema validate work_envelope fixtures/envelopes/work.valid.json`.
+Run `compound envelope validate fixtures/envelopes/*.valid.json` for the valid examples. The
+`work.invalid.json` fixture must fail when validated separately.
 
 ## P2 — EffectiveContract + ContextPack  (orientation coherence)
 `compound contract compile --harness --cwd --task`; `compound orient`. **Proof:** the contract lists active
@@ -47,7 +49,8 @@ live UserPromptSubmit → redacted ContextRequest + EffectiveContract + ContextP
 Capability-aware per harness (a `HarnessRegistry` records what each actually supports).
 
 ## P6 — memory candidate / adjudication  (memory is ONE slice, now)
-`compound memory candidate/adjudicate/promote/timeline/doctor`. Inputs: the typed distillation roles —
+Use `compound memory candidate` to submit evidence and `compound memory adjudicate` to record the verdict.
+Inspect the result with `compound memory timeline` and `compound memory doctor`. Inputs: the typed distillation roles —
 **SELECT** (user decisions/constraints/preferences), **SEE** (user questions/reactions/uncertainty),
 **TELL** (agent conclusions), **EXECUTE** (evidence of performed work) — plus CONTRADICTIONS, taste,
 skills, outcomes. These fan out to MemoryCandidate / SkillCandidate / DecisionCandidate / FailurePattern /
@@ -105,9 +108,7 @@ adds a `missed_when` / `false_triggered_by` edge, evidenced repeated success add
 capability gets `retired_by` — so the graph *learns which capability fits which context* instead of a static
 list. **Auto-surface, never auto-execute:** a match surfaces capabilities into the ContextPack; execution still
 requires WorkEnvelope + ActionIntent + PolicyDecision (no chain auto-runs from a match). **Proof:** `compound
-capability query --task "…"` returns relevant capabilities, required tools, MCP-vs-CLI recommendation,
-model/harness constraints, cost/risk, counter-skills, and excluded capabilities with reasons (loaded on demand,
-not all-by-default) — **without executing them**; and a missed/false trigger recorded as a CapabilityObservation
+capability resolve --harness codex "…"` reports matching offers and the route for that request; and a missed/false trigger recorded as a CapabilityObservation
 changes future surfacing probability.
 
 ## P9 — product loop

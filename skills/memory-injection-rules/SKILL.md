@@ -112,8 +112,7 @@ confirmatory window. (See "What didn't fire" below.)
 - **Evidence floor:** 30/31 ON sessions in the confirmatory window show consumed_count=0
   (96.8%). The single consuming session (rec_396a4e3ccee2) was the temperature-chain proof
   work, where consumption was the test artifact. 5+ distinct sessions, confirmatory window.
-- **Named consumer:** the ContextPack compiler (`compound context pack build` /
-  `internal/packgraph`) — its default for `active_memory` should be empty unless the
+- **Named consumer:** the ContextPack compiler in `internal/contract`, called by `compound orient` — its default for `active_memory` should be empty unless the
   caller explicitly requests a class.
 - **Verdict:** **adopt** — P-waste fires; 96.8% zero-consumption is overwhelming.
 
