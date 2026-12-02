@@ -201,9 +201,9 @@ rule (`export-ignore` or `export-subst`), a submodule, or an input that Git
 does not ignore changes the reconstructed tree, the gate fails with exit 94.
 
 The local execution barrier proves local quiescence. The slot lock, SSH
-lifeline, and host-side time limit bound work on Linux. Configure the host's
-`sshd` with `ClientAliveInterval` to drop dead clients. The lifeline sees a
-client disappear when the connection closes. Certifying readers do not accept
+lifeline, and host-side time limit bound work on Linux. The client sends a byte
+every 10 seconds after the archive. The Linux gate stops the test process group
+on EOF or after 45 seconds without a byte. Certifying readers do not accept
 `presubmit_remote` evidence.
 
 The verdict field before `out=` is `go_test_host=remote` for routed gates,
