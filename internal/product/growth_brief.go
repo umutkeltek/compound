@@ -103,12 +103,17 @@ func BuildGrowthArea(homePath string, opts GrowthOptions) (GrowthAreaBrief, erro
 		return GrowthAreaBrief{}, &GrowthUsageError{msg}
 	}
 	opts.catalog = cat
-	model, err := BuildGrowth(homePath, opts)
+	opts = normalizeGrowthOptions(opts)
+	if err := opts.Validate(); err != nil {
+		return GrowthAreaBrief{}, err
+	}
+	world, err := loadGrowthWorld(homePath, opts)
 	if err != nil {
 		return GrowthAreaBrief{}, err
 	}
+	model := world.build(opts)
 	app := model.Apps[0]
-	ctx := growthCtx{opts: normalizeGrowthOptions(opts), cat: cat}
+	ctx := growthCtx{opts: opts, cat: cat}
 	audit := map[string]GrowthAudit{}
 	for _, a := range app.Audit {
 		audit[a.AreaID] = a
@@ -143,7 +148,7 @@ func BuildGrowthArea(homePath string, opts GrowthOptions) (GrowthAreaBrief, erro
 			b.Unblocks = append(b.Unblocks, ref(id))
 		}
 	}
-	b.Methods, b.MethodProblems = growthAreaMethods(homePath, app, area.ID, ctx.opts.Now)
+	b.Methods, b.MethodProblems = growthAreaMethods(homePath, world, area.ID, ctx.opts.Now)
 	b.Record = fmt.Sprintf("Record what you find as a learned fact with area: %s (at, fact, evidence_ref) in the product contract, then run compound product import <product.yaml>.", area.ID)
 	if len(record) > 0 {
 		b.Record += " This area also reads " + strings.Join(record, ", ") + " from the product contract."
@@ -151,7 +156,7 @@ func BuildGrowthArea(homePath string, opts GrowthOptions) (GrowthAreaBrief, erro
 	return b, nil
 }
 
-func growthAreaMethods(homePath string, app GrowthApp, areaID string, now time.Time) ([]GrowthAreaMethod, []string) {
+func growthAreaMethods(homePath string, world *growthWorld, areaID string, now time.Time) ([]GrowthAreaMethod, []string) {
 	cat, err := finding.LoadFacetCatalog(homePath)
 	problems := cat.Problems()
 	if err != nil {
@@ -167,8 +172,8 @@ func growthAreaMethods(homePath string, app GrowthApp, areaID string, now time.T
 			continue
 		}
 		if dim, scope := finding.ScopeParts(k.Scope); scope != "" {
-			id := "product:" + scope
-			if dim != "product" || (id != app.ProductID && !containsString(app.Aliases, id)) {
+			group, _ := growthProductGroup(world.all, scope)
+			if dim != "product" || group != world.groups[0] {
 				continue
 			}
 		}

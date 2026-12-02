@@ -698,21 +698,11 @@ func loadGrowthWorld(homePath string, opts GrowthOptions) (*growthWorld, error) 
 
 	all := groups
 	if opts.ProductID != "" {
-		var picked []*growthGroup
-		q := strings.ToLower(opts.ProductID)
-		qk := identityKey(opts.ProductID)
-		for _, g := range groups {
-			if g.tokens[q] || (qk != "" && g.tokens[qk]) {
-				picked = append(picked, g)
-			}
+		picked, err := growthProductGroup(groups, opts.ProductID)
+		if err != nil {
+			return nil, err
 		}
-		if len(picked) == 0 {
-			return nil, fmt.Errorf("no product matches %q", opts.ProductID)
-		}
-		if len(picked) > 1 {
-			return nil, fmt.Errorf("%q names more than one product", opts.ProductID)
-		}
-		groups = picked
+		groups = []*growthGroup{picked}
 	}
 	stores, err := scanStoreReports(homePath, opts.AsOf)
 	if err != nil {
@@ -722,6 +712,24 @@ func loadGrowthWorld(homePath string, opts GrowthOptions) (*growthWorld, error) 
 }
 
 // build turns what the home holds into the growth projection.
+func growthProductGroup(groups []*growthGroup, query string) (*growthGroup, error) {
+	token, key := strings.ToLower(query), identityKey(query)
+	var picked *growthGroup
+	for _, group := range groups {
+		if !group.tokens[token] && (key == "" || !group.tokens[key]) {
+			continue
+		}
+		if picked != nil {
+			return nil, fmt.Errorf("%q names more than one product", query)
+		}
+		picked = group
+	}
+	if picked == nil {
+		return nil, fmt.Errorf("no product matches %q", query)
+	}
+	return picked, nil
+}
+
 func (w *growthWorld) build(opts GrowthOptions) Growth {
 	cat, groups, asOfStr := w.cat, w.groups, growthDayStr(opts.AsOf)
 	out := Growth{

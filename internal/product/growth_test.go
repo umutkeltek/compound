@@ -1189,7 +1189,10 @@ func TestGrowthAreaBriefShowsCurrentMethodsWithFeedTestCount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Apply(home, store, registryBundle("product:alpha_app", "Alpha App"), "alpha.yaml", tProduct); err != nil {
+	if _, err := Apply(home, store, registryBundle("product:alpha_app", "Alpha App", "example-brand", "shared-brand"), "alpha.yaml", tProduct); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Apply(home, store, registryBundle("product:beta", "Beta", "shared-brand"), "beta.yaml", tProduct); err != nil {
 		t.Fatal(err)
 	}
 	writeGrowthSignals(t, home, growthDaily("product:alpha-app", "app_store_connect_impressions", 5, 0, 10)...)
@@ -1213,6 +1216,9 @@ func TestGrowthAreaBriefShowsCurrentMethodsWithFeedTestCount(t *testing.T) {
 	const rule = "When comparing trial lengths: check if more readers reach their first goal."
 	current := recordMethod("current trial", rule, opts.Area, "", "beta")
 	scoped := recordMethod("alias trial", "When showing a trial: check the app's local results.", opts.Area, "product:alpha-app")
+	unobservedSpelling := recordMethod("canonical scope spelling", "When checking the app: use its own result.", opts.Area, "product:alphaapp")
+	alias := recordMethod("unique registry alias", "When reviewing the trial: measure the outcome.", opts.Area, "product:example-brand")
+	ambiguous := recordMethod("shared registry alias", "When reviewing the trial: measure separately.", opts.Area, "product:shared-brand")
 	objection, err := finding.Record(home, finding.Finding{Topic: "trial objection", Body: "A test disagreed.", Knowledge: &finding.Knowledge{
 		Kind: finding.KindObservation, Contradicts: []string{scoped.ID},
 	}}, opts.Now)
@@ -1257,13 +1263,19 @@ func TestGrowthAreaBriefShowsCurrentMethodsWithFeedTestCount(t *testing.T) {
 	for _, method := range result.Methods {
 		methods[method.ID] = method
 	}
+	if _, ok := methods[unobservedSpelling.ID]; !ok {
+		t.Fatal("the area command omitted a method scoped to another accepted spelling of this product")
+	}
+	if _, ok := methods[alias.ID]; !ok {
+		t.Fatal("the area command omitted a method scoped to a unique product alias")
+	}
 	if stale := methods[current.ID]; stale.Status != finding.StatusStale || stale.ReviewDue != growthDay(30) {
 		t.Errorf("structured overdue warning = %+v", stale)
 	}
 	if disputed := methods[scoped.ID]; disputed.Status != finding.StatusDisputed || !containsString(disputed.DisputedBy, objection.ID) {
 		t.Errorf("structured dispute warning = %+v", disputed)
 	}
-	for _, excluded := range []finding.Finding{retired, otherArea, otherScope} {
+	for _, excluded := range []finding.Finding{retired, otherArea, otherScope, ambiguous} {
 		if strings.Contains(out.String(), excluded.ID) {
 			t.Fatalf("growth area included an inapplicable note: %s", excluded.ID)
 		}
