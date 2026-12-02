@@ -826,7 +826,7 @@ notices, pasted blocks) and a home without config give nothing. Open work counts
 done-test shares at least three words with the message, so incidental words in long briefs do not match.
 `--words` adds the user's earlier words from the words pages (`words_dirs`).
 
-There is one per-message hook: the operator's private "said before" hook finds his earlier words and how that
+There is one per-message hook: the operator's private "said before" hook finds earlier words of the operator and how that
 attempt ended, and when it speaks it calls this command for the matching open work and notes. Compound installs
 no second per-message hook for claude_code; Codex keeps its full per-message pack.
 
