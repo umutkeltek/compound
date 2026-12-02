@@ -1,0 +1,59 @@
+package operatornotice
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestReturnQueueAckReasonAndManualReopen(t *testing.T) {
+	homePath := t.TempDir()
+	entry := ReturnQueueEntry{ID: "rq_example", Status: ReturnQueueQueued}
+	phone := ReturnQueueEntry{ID: "rq_phone", Status: ReturnQueueAcked, Phone: &PhoneQuestion{}}
+	writeQueueLines(t, homePath, entry, phone)
+	if code, _, stderr := runRQ(t, homePath, fixedNow, "ack", entry.ID, "--by", "lane:test", "--reason", "   "); code != 2 {
+		t.Fatalf("blank reason exit %d: %s", code, stderr)
+	}
+	if code, _, stderr := runRQ(t, homePath, fixedNow, "ack", entry.ID, "--by", "lane:test", "--reason", "The question was handled."); code != 0 {
+		t.Fatalf("ack exit %d: %s", code, stderr)
+	}
+	if code, _, stderr := runRQ(t, homePath, fixedNow, "ack", entry.ID, "--by", "lane:second", "--reason", "Duplicate."); code != 0 {
+		t.Fatalf("repeated ack exit %d: %s", code, stderr)
+	}
+	if code, _, stderr := runRQ(t, homePath, fixedNow, "reopen", phone.ID); code != 1 {
+		t.Fatalf("phone reopen exit %d: %s", code, stderr)
+	}
+	if code, _, stderr := runRQ(t, homePath, fixedNow, "reopen", entry.ID); code != 0 {
+		t.Fatalf("reopen exit %d: %s", code, stderr)
+	}
+	code, out, stderr := runRQ(t, homePath, fixedNow, "show", entry.ID)
+	if code != 0 || !strings.Contains(out, `"status": "queued"`) ||
+		!strings.Contains(out, `"acked_by": "lane:test"`) || !strings.Contains(out, `"ack_reason": "The question was handled."`) {
+		t.Fatalf("reopen must preserve prior acknowledgement: exit %d\n%s\n%s", code, out, stderr)
+	}
+}
+
+func TestAwayFlushReopensAnAcknowledgedAskAfterItReturns(t *testing.T) {
+	homePath := seedHeldHome(t, "work_recurring_ask")
+	installPresence(t, homePath, awayFrom, awayWindowEnd)
+	group := needsYouGroup("example-review", "work_recurring_ask", true)
+	frontier := reportWith(group)
+	captureCards(t, homePath, frontier, fixedNow)
+	entry := readQueue(t, homePath)[0]
+	if code, _, stderr := runRQ(t, homePath, fixedNow.Add(time.Minute), "ack", entry.ID, "--by", "lane:test"); code != 0 {
+		t.Fatalf("ack exit %d: %s", code, stderr)
+	}
+	captureCards(t, homePath, frontier, fixedNow.Add(2*time.Minute))
+	if current := readQueue(t, homePath)[0]; current.Status != ReturnQueueAcked {
+		t.Fatalf("same outstanding ask was re-queued: %+v", current)
+	}
+	captureCards(t, homePath, reportWith(), fixedNow.Add(3*time.Minute))
+	group.OperatorSummary = "The review question came back."
+	captureCards(t, homePath, reportWith(group), fixedNow.Add(4*time.Minute))
+	captureCards(t, homePath, reportWith(group), fixedNow.Add(5*time.Minute))
+	entries := readQueue(t, homePath)
+	if len(entries) != 1 || entries[0].ID != entry.ID || entries[0].Status != ReturnQueueQueued ||
+		entries[0].Summary != group.OperatorSummary || entries[0].At != entry.At || entries[0].AckedBy != "lane:test" {
+		t.Fatalf("returning ask must reopen the same row once: %+v", entries)
+	}
+}

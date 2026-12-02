@@ -37,6 +37,12 @@ cycle. Omitted groups remain ledger-visible and are not re-presented in that
 cycle; authoritative counts and review state stay in `compound attention`.
 This is decision compression, not hidden approval or deletion.
 
+For a deferred ask, `compound notice return-queue ack <id> --by <actor>
+[--reason TEXT]` keeps the reason on the row. `return-queue reopen <id>`
+puts it back in the queue and preserves its last acknowledgement. An away
+flush also reopens the same row if the ask returns after a later flush saw
+it absent. An ask that stays continuously visible keeps its acknowledgement.
+
 An agent holding a work lease can stage a phone question with
 `compound notice return-queue phone stage WORK ACTOR FILE`. The private JSON
 file names the attention item and gives one question, a consequence for each

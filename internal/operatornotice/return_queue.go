@@ -17,8 +17,8 @@ package operatornotice
 // it before the operator is back.
 //
 // `compound notice return-queue list` is the first thing to run on return;
-// `ack <id> --by <actor>` marks an entry handled and prints the stored decide
-// command, which is the command the card would have carried.
+// `ack <id> --by <actor> [--reason TEXT]` marks an entry handled and prints
+// its decide command. Reopen it explicitly or when an away flush sees it return.
 
 import (
 	"bufio"
@@ -78,6 +78,8 @@ type ReturnQueueEntry struct {
 	Status          string         `json:"status"`
 	AckedAt         string         `json:"acked_at,omitempty"`
 	AckedBy         string         `json:"acked_by,omitempty"`
+	AckReason       string         `json:"ack_reason,omitempty"`
+	AbsentSince     string         `json:"absent_since,omitempty"`
 	Hold            *WorkHold      `json:"work_hold,omitempty"`
 	Phone           *PhoneQuestion `json:"phone,omitempty"`
 }
@@ -153,9 +155,9 @@ func governedAwayHold(homePath, workID, through string, now time.Time) *WorkHold
 	return hold
 }
 
-// queueAsksForReturn upserts one entry per ask under the queue lock. A new
-// entry is parked through holdFn; a known one only moves last_seen and the
-// window end, so re-notifying never duplicates and never re-advances work.
+// queueAsksForReturn tracks the away frontier under the queue lock. A new
+// or re-raised entry is parked through holdFn; a continuously present ask
+// keeps its existing row and acknowledgement.
 func queueAsksForReturn(homePath string, asks []attention.Group, through string, now time.Time) (int, error) {
 	stamp := now.UTC().Format(time.RFC3339)
 	queued := 0
@@ -168,15 +170,26 @@ func queueAsksForReturn(homePath string, asks []attention.Group, through string,
 		for i, e := range entries {
 			index[e.ID] = i
 		}
+		present := make(map[string]bool, len(asks))
 		for _, g := range asks {
 			workID := firstWorkID(g.ItemIDs)
 			if workID == "" {
 				continue
 			}
 			id := ReturnQueueIDFor(workID, g.Kind)
+			present[id] = true
 			if i, ok := index[id]; ok {
-				entries[i].LastSeen = stamp
-				entries[i].PresenceThrough = through
+				entry := &entries[i]
+				if entry.Status == ReturnQueueAcked && queueObservationAfter(now, entry.AbsentSince) {
+					reopenReturnQueueEntry(entry)
+					entry.HoldID = HoldIDFor(g)
+					entry.Summary = askSummary(g)
+					entry.DecideCommand = decideCommand(g)
+					entry.Hold = holdFn(homePath, workID, through, now)
+					queued++
+				}
+				entry.LastSeen = stamp
+				entry.PresenceThrough = through
 				continue
 			}
 			entry := ReturnQueueEntry{
@@ -196,9 +209,22 @@ func queueAsksForReturn(homePath string, asks []attention.Group, through string,
 			entries = append(entries, entry)
 			queued++
 		}
+		for i := range entries {
+			entry := &entries[i]
+			if entry.Status == ReturnQueueAcked && entry.Phone == nil && !present[entry.ID] &&
+				entry.AbsentSince == "" && queueObservationAfter(now, entry.AckedAt) &&
+				(entry.LastSeen == "" || queueObservationAfter(now, entry.LastSeen)) {
+				entry.AbsentSince = now.UTC().Format(time.RFC3339Nano)
+			}
+		}
 		return writeReturnQueue(homePath, entries)
 	})
 	return queued, err
+}
+
+func queueObservationAfter(now time.Time, stamp string) bool {
+	at, err := time.Parse(time.RFC3339Nano, stamp)
+	return err == nil && now.After(at)
 }
 
 func askSummary(g attention.Group) string {
@@ -304,7 +330,8 @@ func sortOldestFirst(entries []ReturnQueueEntry) {
 
 const returnQueueUsage = "usage: compound notice return-queue list [--json] [--home P]\n" +
 	"       compound notice return-queue show <id> [--home P]\n" +
-	"       compound notice return-queue ack <id> --by <actor> [--home P]\n" +
+	"       compound notice return-queue ack <id> --by <actor> [--reason TEXT] [--home P]\n" +
+	"       compound notice return-queue reopen <id> [--home P]\n" +
 	"       compound notice return-queue phone stage|list|take|reply|withdraw"
 
 func runReturnQueueCLI(homePath string, args []string, stdout, stderr io.Writer, now time.Time) int {
@@ -360,12 +387,12 @@ func runReturnQueueCLI(homePath string, args []string, stdout, stderr io.Writer,
 		fmt.Fprintf(stderr, "error: no return-queue entry %s\n", args[1])
 		return 1
 	case "ack":
-		id, by, ok := parseAckArgs(args[1:])
+		id, by, reason, ok := parseAckArgs(args[1:])
 		if !ok {
 			fmt.Fprintln(stderr, returnQueueUsage)
 			return 2
 		}
-		acked, err := ackReturnQueue(homePath, id, by, now)
+		acked, err := ackReturnQueue(homePath, id, by, reason, now)
 		if err != nil {
 			fmt.Fprintln(stderr, "error:", err)
 			return 1
@@ -377,59 +404,99 @@ func runReturnQueueCLI(homePath string, args []string, stdout, stderr io.Writer,
 			fmt.Fprintln(stdout, "decide: (none stored; this ask carried no adjudicating command)")
 		}
 		return 0
+	case "reopen":
+		if len(args) != 2 {
+			fmt.Fprintln(stderr, returnQueueUsage)
+			return 2
+		}
+		entry, err := updateReturnQueueEntry(homePath, args[1], reopenReturnQueueEntry)
+		if err != nil {
+			fmt.Fprintln(stderr, "error:", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "%s %s (work=%s)\n", entry.Status, entry.ID, entry.WorkID)
+		return 0
 	default:
 		fmt.Fprintln(stderr, returnQueueUsage)
 		return 2
 	}
 }
 
-func parseAckArgs(args []string) (id, by string, ok bool) {
+func parseAckArgs(args []string) (id, by, reason string, ok bool) {
 	for i := 0; i < len(args); i++ {
 		switch {
-		case args[i] == "--by" && i+1 < len(args):
+		case args[i] == "--by" && i+1 < len(args) && by == "":
 			by = strings.TrimSpace(args[i+1])
+			if by == "" || strings.HasPrefix(by, "--") {
+				return "", "", "", false
+			}
+			i++
+		case args[i] == "--reason" && i+1 < len(args) && reason == "":
+			reason = strings.TrimSpace(args[i+1])
+			if reason == "" || strings.HasPrefix(reason, "--") {
+				return "", "", "", false
+			}
 			i++
 		case strings.HasPrefix(args[i], "--"):
-			return "", "", false
+			return "", "", "", false
 		case id == "":
 			id = strings.TrimSpace(args[i])
 		default:
-			return "", "", false
+			return "", "", "", false
 		}
 	}
-	return id, by, id != "" && by != ""
+	return id, by, reason, id != "" && by != ""
 }
 
-// ackReturnQueue marks one entry acked. Acking an acked entry keeps the first
-// ack's who/when and still returns the entry, so the command can be reprinted.
-func ackReturnQueue(homePath, id, by string, now time.Time) (ReturnQueueEntry, error) {
-	var acked ReturnQueueEntry
+func ackReturnQueue(homePath, id, by, reason string, now time.Time) (ReturnQueueEntry, error) {
+	return updateReturnQueueEntry(homePath, id, func(entry *ReturnQueueEntry) bool {
+		if entry.Status == ReturnQueueAcked {
+			return false
+		}
+		entry.Status = ReturnQueueAcked
+		entry.AckedAt = now.UTC().Format(time.RFC3339Nano)
+		entry.AckedBy = by
+		entry.AckReason = reason
+		entry.AbsentSince = ""
+		return true
+	})
+}
+
+func reopenReturnQueueEntry(entry *ReturnQueueEntry) bool {
+	if entry.Status != ReturnQueueAcked {
+		return false
+	}
+	entry.Status = ReturnQueueQueued
+	entry.AbsentSince = ""
+	return true
+}
+
+func updateReturnQueueEntry(homePath, id string, update func(*ReturnQueueEntry) bool) (ReturnQueueEntry, error) {
+	var updated ReturnQueueEntry
 	err := withReturnQueueLock(homePath, func() error {
 		entries, err := readReturnQueue(homePath)
 		if err != nil {
 			return err
 		}
 		for i := range entries {
-			if entries[i].ID != id {
+			entry := &entries[i]
+			if entry.ID != id {
 				continue
 			}
-			if entries[i].Phone != nil {
+			if entry.Phone != nil {
 				return fmt.Errorf("phone questions close by reply, withdrawal, or their deadline")
 			}
-			if entries[i].Status != ReturnQueueAcked {
-				entries[i].Status = ReturnQueueAcked
-				entries[i].AckedAt = now.UTC().Format(time.RFC3339)
-				entries[i].AckedBy = by
+			if update(entry) {
 				if err := writeReturnQueue(homePath, entries); err != nil {
 					return err
 				}
 			}
-			acked = entries[i]
+			updated = *entry
 			return nil
 		}
 		return fmt.Errorf("no return-queue entry %s", id)
 	})
-	return acked, err
+	return updated, err
 }
 
 func returnQueueDisplayStatus(e ReturnQueueEntry, now time.Time) string {
@@ -465,7 +532,7 @@ func printReturnQueue(w io.Writer, entries []ReturnQueueEntry) {
 			fmt.Fprintf(w, "    work held from %s (%s)\n", e.Hold.FromState, e.Hold.Reason)
 		}
 	}
-	fmt.Fprintln(w, "next: compound notice return-queue show <id> | ack <id> --by <actor>")
+	fmt.Fprintln(w, "next: compound notice return-queue show <id> | ack <id> --by <actor> | reopen <id>")
 }
 
 func writeJSON(stdout, stderr io.Writer, v any) int {
