@@ -498,7 +498,9 @@ entries:
       - save a handoff for the next session
       - how do I leave notes for the next session
       - record what we decided before stopping
-    aliases: [save handoff, leave notes, write handoff]
+      - save a note for next time
+      - leave a note for the next chat
+    aliases: [save handoff, leave notes, write handoff, save a note, note for next time]
   - id: rules.show
     command: rules
     line: compound rules show
@@ -874,7 +876,10 @@ entries:
     questions:
       - where is the compound home
       - which COMPOUND_HOME am I using
-    aliases: [compound home, home folder, state folder]
+      - where is compound's folder
+      - where does compound keep its files
+      - where is the compound folder on this computer
+    aliases: [compound home, home folder, state folder, compound folder, compound's folder, compound files]
   - id: home.doctor
     command: home
     line: compound home doctor
