@@ -33,7 +33,7 @@ const (
 	followUpOtherWordsMax    = 140
 	recentAsksMaxFileBytes   = 4 << 20
 	followUpStampLayout      = "2006-01-02 15:04 UTC"
-	followUpQuestionSentence = "Ask him one short question: which task or chat does he mean?"
+	followUpQuestionSentence = "Ask the user one short question: which task or chat do they mean?"
 )
 
 type RecentAsk struct {
@@ -73,13 +73,14 @@ type FollowUpAsk struct {
 }
 
 type FollowUp struct {
-	Message     string        `json:"message"`
-	Cwd         string        `json:"cwd"`
-	Contexts    []string      `json:"contexts"`
-	GeneratedAt string        `json:"generated_at,omitempty"`
-	Problem     string        `json:"problem,omitempty"`
-	Stale       string        `json:"stale,omitempty"`
-	Asks        []FollowUpAsk `json:"asks"`
+	Message          string        `json:"message"`
+	Cwd              string        `json:"cwd"`
+	Contexts         []string      `json:"contexts"`
+	GeneratedAt      string        `json:"generated_at,omitempty"`
+	Problem          string        `json:"problem,omitempty"`
+	Stale            string        `json:"stale,omitempty"`
+	Asks             []FollowUpAsk `json:"asks"`
+	recordFileAbsent bool
 }
 
 var followUpWords = wordSet(`
@@ -204,18 +205,19 @@ func FollowUpFor(homePath, cwd, message string, now time.Time) FollowUp {
 	out := FollowUp{Message: strings.TrimSpace(promptRecallText(message)), Cwd: cwd, Contexts: FollowUpContexts(cwd)}
 	record, err := LoadRecentAsks(homePath)
 	if errors.Is(err, fs.ErrNotExist) {
-		out.Problem = "the record of his recent asks (" + RecentAsksRelPath + ") is missing"
+		out.Problem = "the record of recent asks (" + RecentAsksRelPath + ") is missing"
+		out.recordFileAbsent = true
 		return out
 	}
 	if err != nil {
-		out.Problem = "the record of his recent asks is unreadable: " + err.Error()
+		out.Problem = "the record of recent asks is unreadable: " + err.Error()
 		return out
 	}
 	out.GeneratedAt = record.GeneratedAt
 	if at, err := time.Parse(time.RFC3339, strings.TrimSpace(record.GeneratedAt)); err != nil {
-		out.Stale = "the record of his recent asks has no valid time"
+		out.Stale = "the record of recent asks has no valid time"
 	} else if age := now.Sub(at); age > followUpStaleAfter {
-		out.Stale = fmt.Sprintf("the record of his recent asks is %d hours old (as of %s): a newer ask may be missing", int(age.Hours()), at.UTC().Format(followUpStampLayout))
+		out.Stale = fmt.Sprintf("the record of recent asks is %d hours old (as of %s): a newer ask may be missing", int(age.Hours()), at.UTC().Format(followUpStampLayout))
 	}
 	type scored struct {
 		ask    FollowUpAsk
@@ -312,7 +314,7 @@ func (f FollowUp) Render() string {
 	said := clip(sanitizeBriefText(f.Message), 60)
 	if len(f.Asks) == 0 {
 		lines := []string{
-			fmt.Sprintf("His message %q names no task, and no ask of his from the last %d days was made in this folder.", said, int(followUpWindow.Hours()/24)),
+			fmt.Sprintf("The message %q names no task, and no ask from the last %d days was made in this folder.", said, int(followUpWindow.Hours()/24)),
 			"Do not guess from other folders or chats. " + followUpQuestionSentence,
 		}
 		if f.Problem != "" {
@@ -322,11 +324,11 @@ func (f FollowUp) Render() string {
 		}
 		return clip(strings.Join(lines, "\n"), FollowUpMaxBytes)
 	}
-	head := fmt.Sprintf("His message %q names no task. What he last asked for in this folder (from his chats; check the chat before you rely on it):", said)
+	head := fmt.Sprintf("The message %q names no task. What the user last asked for in this folder (from their chats; check the chat before you rely on it):", said)
 	first := f.Asks[0]
 	main := []string{
 		fmt.Sprintf("1. Asked %s in chat %q%s", first.At.UTC().Format(followUpStampLayout), followUpField(first.Chat), followUpRef(first.ChatRef)),
-		fmt.Sprintf("   - His words: %q", clip(sanitizeBriefText(first.Words), followUpWordsMax)),
+		fmt.Sprintf("   - The user's words: %q", clip(sanitizeBriefText(first.Words), followUpWordsMax)),
 	}
 	began := ""
 	if fw := sanitizeBriefText(first.FirstWords); fw != "" && fw != sanitizeBriefText(first.Words) {
@@ -363,9 +365,9 @@ func (f FollowUp) Render() string {
 		lines = append(lines, tail...)
 		lines = append(lines, others...)
 		if len(others) > 0 && first.At.Sub(f.Asks[1].At) <= followUpCloseAsks {
-			lines = append(lines, "Ask 1 is the most likely, but ask 2 here is less than an hour older: ask him one short question naming ask 1 and ask 2 before you act.")
+			lines = append(lines, "Ask 1 is the most likely, but ask 2 here is less than an hour older: ask the user one short question naming ask 1 and ask 2 before you act.")
 		} else {
-			lines = append(lines, "Answer about ask 1: what changed since the outcome above. If it does not fit, ask him one short question naming it.")
+			lines = append(lines, "Answer about ask 1: what changed since the outcome above. If it does not fit, ask the user one short question naming it.")
 		}
 		if note != "" {
 			lines = append(lines, note)
@@ -440,7 +442,11 @@ func followUpBriefLines(in OrientBriefInput) []string {
 	if !BareFollowUp(in.Input.Task) {
 		return nil
 	}
-	text := FollowUpFor(in.HomePath, in.Input.Cwd, in.Input.Task, in.Now).Render()
+	f := FollowUpFor(in.HomePath, in.Input.Cwd, in.Input.Task, in.Now)
+	if f.recordFileAbsent {
+		return nil
+	}
+	text := f.Render()
 	if text == "" {
 		return nil
 	}

@@ -10,8 +10,8 @@ import (
 
 const MemoryPromptCheckUsage = "usage: compound memory prompt-check [--words] [--json] [--fresh [--cwd DIR]] < message\n" +
 	"  reads one operator message on stdin and prints the open work items, memory tree notes and typed knowledge notes (at most 3) that match it (at most 1,600 bytes; nothing for a short reply)\n" +
-	"  --words  also his earlier words from the his-words pages (words_dirs); off by default because the per-message hook already carries them\n" +
-	"  --fresh  the message is the first one of a new chat: a message that names no task (\"what about now?\") gets the asks he last made in --cwd (default: this folder) with owner, state and outcome from " + RecentAsksRelPath + ", or one short question when none was made there"
+	"  --words  also the user's earlier words from the words pages (words_dirs); off by default because the per-message hook already carries them\n" +
+	"  --fresh  the message is the first one of a new chat: a message that names no task (\"what about now?\") gets the asks the user last made in --cwd (default: this folder) with owner, state and outcome from " + RecentAsksRelPath + ", or one short question when none was made there"
 
 func RunMemoryPromptCheckCLI(homePath string, args []string, stdin io.Reader, stdout, stderr io.Writer, now time.Time) int {
 	asJSON, words, fresh, cwd := false, false, false, ""

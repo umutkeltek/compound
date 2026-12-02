@@ -2,8 +2,12 @@ package contract
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -122,7 +126,7 @@ func TestFollowUpAsksWhichOneWhenTwoAsksHereAreMinutesApart(t *testing.T) {
 {"roots":[%q],"asked_at":"2026-03-04T11:40:00Z","words":"switch off the page tool on the helper seats","chat":"Seats"},
 {"roots":[%q],"asked_at":"2026-03-04T11:20:00Z","words":"finish the five red lines","chat":"Red lines"}]}`, repo, repo))
 	out := FollowUpFor(homePath, repo, "what about now?", briefTestNow).Render()
-	if !strings.Contains(out, "ask him one short question naming ask 1 and ask 2") || !strings.Contains(out, "2. Also asked here") || !strings.Contains(out, "finish the five red lines") {
+	if !strings.Contains(out, "ask the user one short question naming ask 1 and ask 2") || !strings.Contains(out, "2. Also asked here") || !strings.Contains(out, "finish the five red lines") {
 		t.Fatalf("two asks minutes apart must lead to one narrow question naming both:\n%s", out)
 	}
 }
@@ -186,5 +190,28 @@ func TestPromptCheckCLIServesTheFollowUpOnlyForTheFirstMessageOfANewChat(t *test
 	}
 	if code, out := run("--bogus"); code != 2 || !strings.Contains(out, "usage: compound memory prompt-check") {
 		t.Fatalf("an unknown flag must print usage and exit 2 (exit %d):\n%s", code, out)
+	}
+}
+
+func TestFollowUpTextsSayTheUserNotHeOrHim(t *testing.T) {
+	pronoun := regexp.MustCompile(`(?i)\b(he|him|his)\b`)
+	for _, file := range []string{"followup.go", "prompt_check_cli.go"} {
+		parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tags := map[*ast.BasicLit]bool{}
+		ast.Inspect(parsed, func(n ast.Node) bool {
+			if field, ok := n.(*ast.Field); ok && field.Tag != nil {
+				tags[field.Tag] = true
+			}
+			return true
+		})
+		ast.Inspect(parsed, func(n ast.Node) bool {
+			if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING && !tags[lit] && pronoun.MatchString(lit.Value) {
+				t.Errorf("%s: %s", file, lit.Value)
+			}
+			return true
+		})
 	}
 }

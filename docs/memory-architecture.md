@@ -842,14 +842,16 @@ and `compound orient --brief` with such a task then serve the asks from the opti
 `$COMPOUND_HOME/state/recent-asks.json` record (`{schema_version, generated_at, asks: [{roots[], asked_at,
 words, first_words, chat, chat_ref, owner, state, outcome, outcome_at, work_ids[], row}]}`). An ask is shown
 when one of its roots contains the cwd or, from a linked worktree, its main checkout (an ask made in the same
-worktree comes first). At most three asks from the last 14 days are shown, newest first: the first with his
-words, how the chat began, the latest owner, the state and the outcome so far; each work id is joined to the
-live work record (its state and its lease holder, or "no such work record here"). When two asks are less than
+worktree comes first). At most three asks from the last 14 days are shown, newest first: the first with the
+user's words, how the chat began, the latest owner, the state and the outcome so far; each work id is joined to
+the live work record (its state and its lease holder, or "no such work record here"). When two asks are less than
 an hour apart the agent is told to ask one short question naming both. A folder with no ask gets one short
-question and no guess; a missing record says so, so it never reads as "no ask here"; a record older than six
-hours says how old it is. The text is at most 2,000 bytes. Every other task gets the same brief as before.
+question and no guess; a record older than six hours says how old it is. The text is at most 2,000 bytes.
+When the record file does not exist (a home where nothing writes it), `orient --brief` adds nothing, so the
+brief is the same as for any other task, while `prompt-check --fresh` says the record is missing, so it never
+reads as "no ask here". Every other task gets the same brief as before.
 
-Compound only reads the record: a private writer builds it from the operator's own chat store (his typed
+Compound only reads the record: a private writer builds it from the operator's own chat store (typed
 messages only, top-level chats, last 14 days), and the operator's per-message hook refreshes it when it is
 older than two minutes before it asks `prompt-check --fresh`. A stored ask (ingestion) and a shown ask (recall)
 are separate facts: the record being fresh does not prove the right ask is served, and the tests check the

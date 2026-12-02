@@ -86,3 +86,47 @@ func TestOrientBriefForAnOrdinaryTaskIsUnchangedByTheAskRecord(t *testing.T) {
 		}
 	}
 }
+
+func TestOrientBriefForAFollowUpIsSilentWhenTheAskRecordFileDoesNotExist(t *testing.T) {
+	homePath, repo := t.TempDir(), t.TempDir()
+	in := func(task string) OrientBriefInput {
+		return OrientBriefInput{HomePath: homePath, Input: Input{Cwd: repo, Task: task, RepoKind: "product"}, Pack: briefTestPack(), Now: briefTestNow}
+	}
+	ordinary := RenderOrientBrief(in("tidy the project notes"))
+	for _, task := range []string{"where were we", "what about now?"} {
+		got := RenderOrientBrief(in(task))
+		block := FollowUpFor(homePath, repo, task, briefTestNow).Render()
+		if block == "" {
+			t.Fatalf("prompt-check must still report the missing record for %q", task)
+		}
+		if withoutBlock := strings.TrimPrefix(got, block+"\n\n"); got != withoutBlock {
+			t.Fatalf("the brief for %q must be the brief with the follow-up lines removed:\n%s", task, got)
+		}
+		for _, word := range []string{"names no task", "recent-asks", "recent asks", "one short question"} {
+			if strings.Contains(got, word) {
+				t.Fatalf("the brief for %q carries %q without an ask record:\n%s", task, word, got)
+			}
+		}
+		if got != ordinary {
+			t.Fatalf("the brief for %q must be byte-identical to an ordinary task's brief in this home:\ngot:\n%s\nordinary:\n%s", task, got, ordinary)
+		}
+	}
+}
+
+func TestOrientBriefForAFollowUpStillShowsTheBlockWhenTheAskRecordExists(t *testing.T) {
+	repo := t.TempDir()
+	cases := []struct{ name, record, want string }{
+		{"unreadable", `{not json`, "is unreadable"},
+		{"stale", `{"generated_at":"2026-03-03T12:00:00Z","asks":[{"roots":["` + repo + `"],"asked_at":"2026-03-03T11:00:00Z","words":"ship it","chat":"Ship"}]}`, "24 hours old"},
+		{"no ask here", `{"generated_at":"2026-03-04T11:59:00Z","asks":[]}`, "one short question"},
+		{"asks found", `{"generated_at":"2026-03-04T11:59:00Z","asks":[{"roots":["` + repo + `"],"asked_at":"2026-03-04T11:00:00Z","words":"set the lantern price","chat":"Lantern price"}]}`, "set the lantern price"},
+	}
+	for _, c := range cases {
+		homePath := t.TempDir()
+		writeRecentAsksJSON(t, homePath, c.record)
+		out := RenderOrientBrief(OrientBriefInput{HomePath: homePath, Input: Input{Cwd: repo, Task: "where were we", RepoKind: "product"}, Pack: briefTestPack(), Now: briefTestNow})
+		if !strings.Contains(out, "names no task") || !strings.Contains(out, c.want) {
+			t.Fatalf("%s: a present record must still give the follow-up block with %q:\n%s", c.name, c.want, out)
+		}
+	}
+}

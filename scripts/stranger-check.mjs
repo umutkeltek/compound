@@ -133,6 +133,14 @@ function strangerRun(binary, root, name, onPath, report) {
   }
   runNamed('minimal', first, fullPath);
 
+  const brief = mustShell('brief for "where were we"', asAssistant(`compound orient --harness claude_code --cwd ${shellQuote(project)} --task 'where were we' --brief`, fullPath)).stdout;
+  report.texts[`${name}: brief-where-were-we`] = brief;
+  check('brief_where_were_we_has_text', brief.trim() !== '', 'the brief must print something');
+  for (const word of [/names no task/i, /recent-asks/i, /\bhis\b/i, /\bhim\b/i]) {
+    const line = brief.split('\n').find(l => word.test(l));
+    check(`brief_where_were_we_no_${word.source}`, line === undefined, line ?? '');
+  }
+
   const questions = mustShell('rules questions', asAssistant('compound rules questions', fullPath)).stdout;
   const addLine = questions.match(/^\s*(compound rules add --section <number> "<one line>")/m)?.[1] ?? '';
   check('questions_name_rules_add', addLine !== '', questions.slice(0, 400));
