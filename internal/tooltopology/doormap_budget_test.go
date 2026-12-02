@@ -76,3 +76,24 @@ func TestOperatorModelWithinRoomKeepsEveryHeadingAndNamesRulesLeftOut(t *testing
 		}
 	}
 }
+
+func TestCompactDoorMapKeepsProofIdentityOrOmitsProof(t *testing.T) {
+	at := doorNow.Truncate(time.Second)
+	d := Door{Name: "browser-signed-in", Status: StatusPass, Version: "2.0", ProofVersion: "1.0",
+		LastProofAt: at.Format(time.RFC3339Nano), ProofSource: "receipt:browser", Use: strings.Repeat("run ", 30)}
+	for room := 40; room <= 110; room++ {
+		pass := strings.Join(shortPassLines([]Door{d}, room), "\n")
+		if len(pass) > room || (strings.Contains(pass, "proof") && !strings.Contains(pass, "on 1.0")) {
+			t.Errorf("at %d bytes compact pass printed a partial identity: %q", room, pass)
+		}
+	}
+	d.Status = StatusFail
+	d.Version = strings.Repeat("version-", 6)
+	d.Detail = strings.Repeat("failure ", 20)
+	for room := 96; room <= 170; room++ {
+		fail := strings.Join(fitBadLines([]Door{d}, room), "\n")
+		if len(fail) > room || (strings.Contains(fail, "proof") && !strings.Contains(fail, "on 1.0")) {
+			t.Errorf("at %d bytes compact failure printed a partial identity: %q", room, fail)
+		}
+	}
+}

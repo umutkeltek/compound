@@ -41,7 +41,7 @@ func (d SessionDoorMap) Floor() int {
 	n := len(fleetHeader(d.m, d.now, d.observed)) + 1 + len(DoorMapShortenedLine)
 	for _, door := range d.m.Doors {
 		if isDoorNotice(door) {
-			n += len(truncBytes(nonPassLine(door), badLineBytes)) + 1
+			n += len(compactDoorLine(door, firstNonEmpty(door.Detail, doorUse(door)), badLineBytes)) + 1
 		}
 	}
 	if full := len(d.Full()); full < n {
@@ -132,7 +132,7 @@ func renderDoorMapShort(m DoorMap, now, observed time.Time, budget int) (string,
 	if badLines == nil && len(bad) > 0 {
 		complete = false
 		for i, door := range bad {
-			line := truncBytes(nonPassLine(door), badLineBytes)
+			line := compactDoorLine(door, firstNonEmpty(door.Detail, doorUse(door)), badLineBytes)
 			more := fmt.Sprintf(DoorMapMoreLinePrefix, len(bad)-i)
 			if linesBytes(badLines)+len(line)+1+len(more)+1 > room {
 				badLines = append(badLines, more)
@@ -162,7 +162,7 @@ func fitBadLines(bad []Door, room int) []string {
 	for _, width := range shortBadCaps {
 		lines := make([]string, 0, len(bad))
 		for _, door := range bad {
-			lines = append(lines, truncBytes(nonPassLine(door), width))
+			lines = append(lines, compactDoorLine(door, firstNonEmpty(door.Detail, doorUse(door)), width))
 		}
 		if linesBytes(lines) <= room {
 			return lines
@@ -187,6 +187,14 @@ func passNamesReserve(good []Door) int {
 	return n
 }
 
+func compactDoorLine(d Door, recipe string, width int) string {
+	status := strings.ToUpper(d.Status) + " "
+	if len(status)+len(doorLabel(d)) > width {
+		return status + truncBytes(d.Name, width-len(status))
+	}
+	return doorLineAtWidth(d, recipe, width)
+}
+
 // shortPassLines fits passing doors into room bytes: whole recipes when they
 // all fit, recipes cut to an equal share when that share is useful, else one
 // line of names.
@@ -197,7 +205,7 @@ func shortPassLines(good []Door, room int) []string {
 	whole := make([]string, 0, len(good))
 	names := make([]string, 0, len(good))
 	for _, door := range good {
-		whole = append(whole, strings.ToUpper(door.Status)+" "+doorLabel(door)+": "+door.Use)
+		whole = append(whole, strings.ToUpper(door.Status)+" "+doorLabel(door)+": "+doorUse(door))
 		name := door.Name
 		if door.Status == StatusListed {
 			name += " (listed)"
@@ -212,8 +220,8 @@ func shortPassLines(good []Door, room int) []string {
 			per = maxRecipeBytes
 		}
 		cut := make([]string, 0, len(good))
-		for _, line := range whole {
-			cut = append(cut, truncBytes(line, per))
+		for _, door := range good {
+			cut = append(cut, compactDoorLine(door, doorUse(door), per))
 		}
 		if linesBytes(cut) <= room {
 			return cut

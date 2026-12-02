@@ -246,10 +246,16 @@ one-line pointer to `compound doors serve` in their compiled instruction block.
   job options. A completed check can carry a passing or failing status with its time and source.
   For the same tool, version and check scope, the latest comparable check supplies the status and
   diagnostic. The newest inventory supplies membership, installed versions, recipes and job options.
+  A recipe can bind to the status it came with. The served view omits it if a later check supplied
+  a different status. The original recipe remains in the JSON snapshot.
+- The scheduled publisher stamps the first row with `report_observed_at` before publishing. A
+  stamped report keeps that observation time across copies and supersedes file timestamps as the
+  inventory clock. Legacy reports can still contribute valid evidence for surviving doors.
 - Successful proof requires the exact tested version, time and source. A delayed report can add a
   newer valid proof to a surviving door, including when its refresh began before the scheduled
   refresh. Each check and proof must fit its own report's observation time. A dated failure can
-  carry an earlier success as history. The compact view links to the full map when space runs out.
+  carry earlier success as history, and proof from a different build keeps its own identity.
+  The compact view shows the whole build qualifier or leaves proof detail to the full map.
 - The MCP files come from the harness registry's wiring facts (`compound harness map`), read by the
   registry's one reader, plus each signed-in Claude seat's own list; the served block names the seats
   whose list differs from their family's. The block also carries one line that points at

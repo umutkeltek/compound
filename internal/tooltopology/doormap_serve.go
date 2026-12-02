@@ -243,13 +243,20 @@ func isDoorNotice(d Door) bool {
 	return d.Status != StatusPass && d.Status != StatusListed
 }
 
+func doorUse(d Door) string {
+	if d.UseStatus != "" && d.UseStatus != d.Status {
+		return ""
+	}
+	return d.Use
+}
+
 func nonPassLine(d Door) string {
-	return fmt.Sprintf("%s %s: %s", strings.ToUpper(d.Status), doorLabel(d), firstNonEmpty(d.Detail, d.Use))
+	return fmt.Sprintf("%s %s: %s", strings.ToUpper(d.Status), doorLabel(d), firstNonEmpty(d.Detail, doorUse(d)))
 }
 
 func doorLineAtWidth(d Door, recipe string, width int) string {
 	label := strings.ToUpper(d.Status) + " " + doorLabel(d)
-	if len(label)+5 >= width {
+	if recipe == "" || len(label)+5 >= width {
 		return label
 	}
 	return label + ": " + truncBytes(recipe, width-len(label)-2)
@@ -282,7 +289,7 @@ func renderDoorLines(doors []Door, budget, badExtra int) []string {
 	var lines []string
 	used := 0
 	for _, d := range bad {
-		recipe := firstNonEmpty(d.Detail, d.Use)
+		recipe := firstNonEmpty(d.Detail, doorUse(d))
 		used += len(doorLineAtWidth(d, recipe, badLineBytes)) + 1
 		lines = append(lines, doorLineAtWidth(d, recipe, badLineBytes+badExtra))
 	}
@@ -295,7 +302,7 @@ func renderDoorLines(doors []Door, budget, badExtra int) []string {
 	whole := make([]string, 0, len(good))
 	wholeBytes := 0
 	for _, d := range good {
-		whole = append(whole, strings.ToUpper(d.Status)+" "+doorLabel(d)+": "+d.Use)
+		whole = append(whole, strings.ToUpper(d.Status)+" "+doorLabel(d)+": "+doorUse(d))
 		wholeBytes += len(whole[len(whole)-1]) + 1
 	}
 	if wholeBytes <= room {
@@ -309,7 +316,7 @@ func renderDoorLines(doors []Door, budget, badExtra int) []string {
 		extra := (room - minimum) / len(good)
 		for _, d := range good {
 			width := min(maxRecipeBytes, len(d.Status)+len(doorLabel(d))+1+extra)
-			lines = append(lines, doorLineAtWidth(d, d.Use, width))
+			lines = append(lines, doorLineAtWidth(d, doorUse(d), width))
 		}
 		return lines
 	}
@@ -376,7 +383,7 @@ func renderDoorLines(doors []Door, budget, badExtra int) []string {
 		per = maxRecipeBytes
 	}
 	for _, d := range good {
-		lines = append(lines, doorLineAtWidth(d, d.Use, per))
+		lines = append(lines, doorLineAtWidth(d, doorUse(d), per))
 	}
 	return lines
 }

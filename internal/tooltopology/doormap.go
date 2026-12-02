@@ -64,6 +64,7 @@ type Door struct {
 	Status       string   `json:"status"`
 	Detail       string   `json:"detail,omitempty"`
 	Use          string   `json:"use,omitempty"`
+	UseStatus    string   `json:"use_status,omitempty"`
 	Version      string   `json:"version,omitempty"`
 	LastCheckAt  string   `json:"last_check_at,omitempty"`
 	CheckSource  string   `json:"check_source,omitempty"`
@@ -103,14 +104,15 @@ type Change struct {
 
 // DoorMap is the whole snapshot.
 type DoorMap struct {
-	fleet           string
-	SchemaVersion   string           `json:"schema_version"`
-	GeneratedAt     string           `json:"generated_at"`
-	DoorsObservedAt string           `json:"doors_observed_at,omitempty"`
-	Doors           []Door           `json:"doors"`
-	MCP             []MCPSet         `json:"mcp"`
-	Harnesses       []HarnessVersion `json:"harnesses"`
-	Models          []ModelLane      `json:"models"`
+	fleet                string
+	SchemaVersion        string           `json:"schema_version"`
+	GeneratedAt          string           `json:"generated_at"`
+	DoorsObservedAt      string           `json:"doors_observed_at,omitempty"`
+	DoorsObservedStamped bool             `json:"doors_observed_stamped,omitempty"`
+	Doors                []Door           `json:"doors"`
+	MCP                  []MCPSet         `json:"mcp"`
+	Harnesses            []HarnessVersion `json:"harnesses"`
+	Models               []ModelLane      `json:"models"`
 	// ChangedSinceLast is the pure diff against the immediately previous snapshot.
 	ChangedSinceLast []string `json:"changed_since_last"`
 	// RecentChanges rolls ChangedSinceLast forward for 72h so a refresh that
@@ -125,20 +127,44 @@ type DoorMap struct {
 // rather than being guessed. An empty or malformed report is an error: a
 // snapshot must not claim "no doors" when the source simply failed.
 func ParseDoorDoctor(data []byte) ([]Door, error) {
-	var rows []Door
+	doors, _, err := parseDoorDoctor(data)
+	return doors, err
+}
+
+func parseDoorDoctor(data []byte) ([]Door, time.Time, error) {
+	var rows []struct {
+		Door
+		ReportObservedAt json.RawMessage `json:"report_observed_at"`
+	}
+	observed := time.Time{}
 	if err := json.Unmarshal(data, &rows); err != nil {
-		return nil, fmt.Errorf("parse door report: %w", err)
+		return nil, observed, fmt.Errorf("parse door report: %w", err)
 	}
 	if len(rows) == 0 {
-		return nil, fmt.Errorf("door report has no doors")
+		return nil, observed, fmt.Errorf("door report has no doors")
 	}
 	doors := make([]Door, 0, len(rows))
-	for _, row := range rows {
+	for i, raw := range rows {
+		if len(raw.ReportObservedAt) != 0 {
+			var stamp string
+			if i != 0 || json.Unmarshal(raw.ReportObservedAt, &stamp) != nil {
+				return nil, observed, fmt.Errorf("invalid report_observed_at in door row %d", i+1)
+			}
+			var err error
+			observed, err = time.Parse(time.RFC3339Nano, stamp)
+			if err != nil || observed.IsZero() {
+				return nil, observed, fmt.Errorf("invalid report_observed_at in door row %d", i+1)
+			}
+		}
+		row := raw.Door
 		row.Name = cleanField(row.Name, 48)
 		if row.Name == "" {
-			return nil, fmt.Errorf("door report row without a door name")
+			return nil, observed, fmt.Errorf("door report row without a door name")
 		}
 		row.Status = normalizeStatus(row.Status)
+		if row.UseStatus != "" {
+			row.UseStatus = normalizeStatus(row.UseStatus)
+		}
 		row.Detail = cleanField(row.Detail, maxFieldBytes)
 		row.Use = cleanField(row.Use, maxFieldBytes)
 		row.Version = doorVersion(row.Version)
@@ -169,7 +195,7 @@ func ParseDoorDoctor(data []byte) ([]Door, error) {
 		row.JobScope = cleanField(row.JobScope, 64)
 		doors = append(doors, row)
 	}
-	return doors, nil
+	return doors, observed, nil
 }
 
 func doorVersion(s string) string {
@@ -483,17 +509,20 @@ func doorCheckTime(d Door, observed time.Time) time.Time {
 
 func doorProofTime(d Door, observed, check time.Time) time.Time {
 	proof, err := time.Parse(time.RFC3339Nano, d.LastProofAt)
-	if err != nil || proof.After(observed) || doorVersion(d.ProofVersion) == "" || d.ProofSource == "" || contradictsDoorFailure(d, proof, check) {
+	if err != nil || proof.After(observed) || doorVersion(d.ProofVersion) == "" || d.ProofSource == "" || contradictsDoorFailure(d, d.ProofVersion, proof, check) {
 		return time.Time{}
 	}
 	return proof
 }
 
-func contradictsDoorFailure(d Door, proof, check time.Time) bool {
-	return d.Status == StatusFail && !check.IsZero() && !proof.Before(check)
+func contradictsDoorFailure(d Door, proofVersion string, proof, check time.Time) bool {
+	return d.Status == StatusFail && (d.Version == "" || d.Version == proofVersion) && !check.IsZero() && !proof.Before(check)
 }
 
 func mergeDoorEvidence(source []Door, sourceObserved time.Time, current []Door, observed time.Time) bool {
+	if sourceObserved.After(observed) {
+		sourceObserved = observed
+	}
 	byName := make(map[string]Door, len(source))
 	for _, door := range source {
 		byName[door.Name] = door
@@ -519,7 +548,7 @@ func mergeDoorEvidence(source []Door, sourceObserved time.Time, current []Door, 
 			changed = true
 		}
 		priorProof := doorProofTime(prior, sourceObserved, priorCheck)
-		if priorProof.After(proof) && !contradictsDoorFailure(*door, priorProof, check) {
+		if priorProof.After(proof) && !contradictsDoorFailure(*door, prior.ProofVersion, priorProof, check) {
 			door.LastProofAt, door.ProofVersion, door.ProofSource = prior.LastProofAt, prior.ProofVersion, prior.ProofSource
 			changed = true
 		}
@@ -551,13 +580,19 @@ func refreshDoorMap(home string, in Inputs, now time.Time) (DoorMap, error) {
 	}
 	switch {
 	case in.DoorsJSON != nil:
-		doors, err := ParseDoorDoctor(in.DoorsJSON)
+		doors, observed, err := parseDoorDoctor(in.DoorsJSON)
 		if err != nil {
 			return DoorMap{}, err
 		}
-		observed := in.DoorsObservedAt
-		if observed.IsZero() || observed.After(now) {
-			observed = now
+		stamped := !observed.IsZero()
+		if stamped && observed.After(now) {
+			return DoorMap{}, fmt.Errorf("door report observation is in the future")
+		}
+		if !stamped {
+			observed = in.DoorsObservedAt
+			if observed.IsZero() || observed.After(now) {
+				observed = now
+			}
 		}
 		for i := range doors {
 			door := &doors[i]
@@ -571,8 +606,13 @@ func refreshDoorMap(home string, in Inputs, now time.Time) (DoorMap, error) {
 		}
 		if prev != nil && len(prev.Doors) > 0 {
 			if _, previous, valid := observedAge(*prev, snapshotTime); valid && !previous.After(snapshotTime) {
-				if previous.After(observed) || (staleRefresh && previous.Equal(observed)) {
+				keepPrevious := previous.After(observed) || (staleRefresh && previous.Equal(observed))
+				if stamped != prev.DoorsObservedStamped {
+					keepPrevious = prev.DoorsObservedStamped
+				}
+				if keepPrevious {
 					m.Doors, m.DoorsObservedAt = slices.Clone(prev.Doors), prev.DoorsObservedAt
+					m.DoorsObservedStamped = prev.DoorsObservedStamped
 					if !mergeDoorEvidence(doors, observed, m.Doors, previous) && staleRefresh {
 						return *prev, nil
 					}
@@ -583,8 +623,10 @@ func refreshDoorMap(home string, in Inputs, now time.Time) (DoorMap, error) {
 		}
 		m.Doors = doors
 		m.DoorsObservedAt = observed.UTC().Format(time.RFC3339Nano)
+		m.DoorsObservedStamped = stamped
 	case prev != nil && len(prev.Doors) > 0:
 		m.Doors, m.DoorsObservedAt = prev.Doors, prev.DoorsObservedAt
+		m.DoorsObservedStamped = prev.DoorsObservedStamped
 	default:
 		m.Gaps = append(m.Gaps, "doors: no door report supplied")
 	}

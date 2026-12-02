@@ -1094,3 +1094,109 @@ func TestScheduledFailureRejectsProofWhenItsLatestCheckWasDelayed(t *testing.T) 
 		t.Fatalf("scheduled refresh resurrected stale pass: %+v", d)
 	}
 }
+
+func TestDoorMapKeepsProofFromDifferentBuildAfterFailure(t *testing.T) {
+	at := doorNow.Truncate(time.Second)
+	proof := func(when time.Time) Inputs {
+		stamp := when.Format(time.RFC3339Nano)
+		report := fmt.Sprintf(`[{"door":"worker","status":"PASS","version":"build-a",
+			"last_proof_at":%q,"proof_version":"build-a","proof_source":"receipt:a"}]`, stamp)
+		return Inputs{DoorsObservedAt: when.Add(time.Second), DoorsJSON: []byte(report)}
+	}
+	oldProof := proof(at.Add(-10 * time.Second))
+	newProofAt := at.Add(-2 * time.Second)
+	newProof := proof(newProofAt)
+	failedAt := at.Add(-5 * time.Second).Format(time.RFC3339Nano)
+	failed := Inputs{DoorsObservedAt: at, DoorsJSON: []byte(fmt.Sprintf(`[
+		{"door":"worker","status":"FAIL","version":"build-b","last_check_at":%q,"check_source":"doctor:read"}
+	]`, failedAt))}
+	for i, reports := range [][]Inputs{{oldProof, newProof, failed}, {failed, newProof, oldProof}, {newProof, failed, oldProof}} {
+		home := t.TempDir()
+		for _, report := range reports {
+			if _, err := Refresh(home, report, at.Add(time.Second)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		m, err := LoadDoorMap(home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := m.Doors[0]
+		if d.Version != "build-b" || d.Status != StatusFail || d.LastCheckAt != failedAt ||
+			d.ProofVersion != "build-a" || d.LastProofAt != newProofAt.Format(time.RFC3339Nano) {
+			t.Errorf("arrival order %d lost a different build's proof: %+v", i, d)
+		}
+	}
+}
+
+func TestCopiedDoorReportCannotReplaceStampedInventory(t *testing.T) {
+	at := doorNow.Truncate(time.Second)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", "")
+	publish := func(name, data string, stamp time.Time) (DoorMap, error) {
+		t.Helper()
+		path := filepath.Join(home, name)
+		dmWriteFile(t, path, data)
+		if err := os.Chtimes(path, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+		return refreshFromEnvironment(home, doorsFlags{doctorJSON: path}, stamp.Add(time.Second))
+	}
+	fresh := fmt.Sprintf(`[
+		{"door":"worker","status":"PASS","use":"new-recipe","version":"2","report_observed_at":%q},
+		{"door":"extra","status":"LISTED","version":"3"}
+	]`, at.Format(time.RFC3339Nano))
+	older := at.Add(-time.Second).Format(time.RFC3339Nano)
+	copied := fmt.Sprintf(`[{"door":"worker","status":"PASS","use":"retired-recipe","version":"1","report_observed_at":%q}]`, older)
+	if _, err := publish("current", fresh, at); err != nil {
+		t.Fatal(err)
+	}
+	cases := []string{
+		copied,
+		`[{"door":"worker","status":"PASS","use":"legacy-recipe","version":"0"}]`,
+	}
+	for i, data := range cases {
+		m, err := publish(fmt.Sprintf("copy-%d", i), data, at.Add(time.Duration(i+3)*time.Second))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.DoorsObservedAt != at.Format(time.RFC3339Nano) || len(m.Doors) != 2 || m.Doors[0].Use != "new-recipe" {
+			t.Errorf("case %d used file copy time as inventory time: %+v", i, m)
+		}
+	}
+	if _, err := publish("invalid", strings.Replace(fresh, at.Format(time.RFC3339Nano), "invalid", 1), at); err == nil {
+		t.Fatal("invalid embedded observation fell back to the file date")
+	}
+	later := at.Add(8 * time.Second)
+	next := strings.Replace(fresh, at.Format(time.RFC3339Nano), later.Format(time.RFC3339Nano), 1)
+	next = strings.Replace(next, "new-recipe", "next-recipe", 1)
+	m, err := publish("next", next, later)
+	if err != nil || len(m.Doors) != 2 || m.Doors[0].Use != "next-recipe" {
+		t.Fatalf("a real later scheduled report did not advance: %+v, %v", m, err)
+	}
+}
+
+func TestDoorMapDoesNotRenderRecipeForAnotherCheckStatus(t *testing.T) {
+	home := t.TempDir()
+	at := doorNow.Truncate(time.Second)
+	first := []byte(`[{"door":"worker","status":"PASS","version":"2","use":"worker-run <sha>",
+		"last_check_at":"2026-10-21T10:00:02Z","check_source":"doctor:worker"}]`)
+	second := []byte(`[{"door":"worker","status":"FAIL","version":"2","use":"run heavy tests locally",
+		"use_status":"FAIL","last_check_at":"2026-10-21T10:00:01Z","check_source":"doctor:worker"}]`)
+	if _, err := Refresh(home, Inputs{DoorsJSON: first}, at); err != nil {
+		t.Fatal(err)
+	}
+	m, err := Refresh(home, Inputs{DoorsJSON: second}, at.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Doors[0].Status != StatusPass || m.Doors[0].Use != "run heavy tests locally" {
+		t.Fatalf("current recipe or latest check lost: %+v", m.Doors[0])
+	}
+	for _, got := range []string{FormatDoorMap(m, at), RenderDoorMap(m, at, at), strings.Join(shortPassLines(m.Doors, 90), "\n")} {
+		if strings.Contains(got, "run heavy tests locally") {
+			t.Errorf("PASS displayed a failure-only recipe: %s", got)
+		}
+	}
+}

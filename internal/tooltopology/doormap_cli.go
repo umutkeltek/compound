@@ -165,7 +165,7 @@ func FormatDoorMap(m DoorMap, now time.Time) string {
 	b.WriteString("\n" + WiringHint)
 	b.WriteString("\n\n## Doors\n")
 	for _, d := range m.Doors {
-		fmt.Fprintf(&b, "- %s %s: %s\n    use: %s\n", strings.ToUpper(d.Status), doorLabel(d), d.Detail, d.Use)
+		fmt.Fprintf(&b, "- %s %s: %s\n    use: %s\n", strings.ToUpper(d.Status), doorLabel(d), d.Detail, doorUse(d))
 		if d.LastCheckAt != "" {
 			fmt.Fprintf(&b, "    checked: %s via %s\n", d.LastCheckAt, d.CheckSource)
 		}
