@@ -193,8 +193,9 @@ func TestReplaceRulesSectionHandlesFilesItDidNotWrite(t *testing.T) {
 		"subheadings are its body": {"## Ask me first\n- old\n### Money\n- m\n## About me\n", "## Ask me first\n- new\n\n## About me\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got := string(ReplaceRulesSection([]byte(tc.in), "Ask me first", "- new")); got != tc.want {
-				t.Fatalf("got %q, want %q", got, tc.want)
+			got, err := ReplaceRulesSection([]byte(tc.in), "Ask me first", "- new")
+			if err != nil || string(got) != tc.want {
+				t.Fatalf("got %q (%v), want %q", got, err, tc.want)
 			}
 		})
 	}

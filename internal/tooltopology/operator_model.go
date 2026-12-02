@@ -2,7 +2,6 @@ package tooltopology
 
 import (
 	"io"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -43,15 +42,11 @@ func ServeOperatorModelWithin(home string, room int) string {
 	if strings.TrimSpace(home) == "" {
 		return ""
 	}
-	f, err := os.Open(filepath.Join(home, filepath.FromSlash(OperatorModelPath)))
+	f, info, err := openRegularFile(filepath.Join(home, filepath.FromSlash(OperatorModelPath)))
 	if err != nil {
 		return ""
 	}
 	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return ""
-	}
 	data, err := io.ReadAll(io.LimitReader(f, maxOperatorModelRead))
 	if err != nil {
 		return ""
