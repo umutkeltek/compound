@@ -1845,8 +1845,6 @@ internal/policy/autonomy_risk.go	7
 internal/policy/away_mode_test.go	65
 internal/policy/backup_credential_stage.go	6
 internal/policy/credential_password_align.go	14
-internal/policy/credential_provision.go	152
-internal/policy/credential_provision_test.go	50
 internal/policy/credential_verify.go	14
 internal/policy/desktop_surface.go	60
 internal/policy/desktop_surface_test.go	32

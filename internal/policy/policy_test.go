@@ -620,6 +620,29 @@ func TestForbiddenBeatsGrant(t *testing.T) {
 	}
 }
 
+func TestCredentialFieldsStayDeniedWithAStandingGrant(t *testing.T) {
+	const capability = "outbound.credential_fields.write"
+	const mutationClass = "external_side_effect"
+	cfg := DefaultConfig()
+	cfg.StandingGrants = []StandingGrant{{
+		ID: "grant_credential_fixture", Capability: capability, MutationClass: mutationClass,
+	}}
+
+	for _, name := range []string{".env", ".env.production"} {
+		t.Run(name, func(t *testing.T) {
+			ai := mkAction(mutationClass, "hard", filepath.Join(t.TempDir(), name), "manual")
+			ai.Actor = "operator:fixture"
+			ai.Capability = capability
+			ai.Action = "fill_credential_fields"
+			ai.Target.Kind = "credential_fields"
+			pd := Evaluate(ai, cfg, fixedNow)
+			if pd.Outcome != "deny" || pd.StandingGrantID != "" || Gate(pd) == nil {
+				t.Fatalf("credential path must deny before grants, got %q with grant %q", pd.Outcome, pd.StandingGrantID)
+			}
+		})
+	}
+}
+
 func TestGate(t *testing.T) {
 	mk := func(o string) envelope.PolicyDecision { return envelope.PolicyDecision{Outcome: o} }
 	if err := Gate(mk("allow")); err != nil {
