@@ -47,7 +47,7 @@ clause, or a consecutive pair of task
 words in its body. The last group applies only within the task's named product
 boundary. A note filed under a different product can still match when its body
 explicitly names the requested product and repeats four consecutive task words,
-including three search terms. The served record identifies the reason for each match.
+with distinct search terms at both ends. The served record identifies the reason for each match.
 
 The brief shows these notes in their own section with a reason per line
 (240 bytes at most; the body gives way first, then the source, never the id,

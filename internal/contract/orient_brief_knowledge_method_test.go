@@ -392,14 +392,14 @@ func TestKnowledgeMeaningNeedsWordsAndCorroboration(t *testing.T) {
 func TestNamedProductCanRecoverItsRequestFiledAgainstAnotherProduct(t *testing.T) {
 	home := t.TempDir()
 	evidence := productEvidence(t, home, 60)
-	const title = "Night sky viewing guide"
+	const title = "A map for the reader"
 	makeNote := func(body string) finding.Finding {
 		return recordNote(t, home, title, body, finding.Knowledge{
 			Kind: finding.KindObservation, Facets: map[string][]string{"product": {"example-scope"}},
 		})
 	}
-	relevant := makeNote("Use the night sky viewing guide from example-lantern to build the map.")
-	other := makeNote("Use the night sky viewing guide to build the map for example-scope.")
+	relevant := makeNote("The example-lantern request mentions brightness and two distances for the map.")
+	other := makeNote("Use brightness and two distances to build the map for example-scope.")
 	generic := makeNote("The example-lantern team wants to build the map in a different style.")
 	ix := &MeaningIndex{Dims: 1, pos: map[string]int{}}
 	for i, f := range append(evidence, relevant, other, generic) {
@@ -411,7 +411,7 @@ func TestNamedProductCanRecoverItsRequestFiledAgainstAnotherProduct(t *testing.T
 		}
 		ix.vecs = append(ix.vecs, value)
 	}
-	q := KnowledgeQuery{Task: "Use the night sky viewing guide with example-lantern fixtures", Facets: []string{"product=example-lantern"}, NoHop: true, Limit: 20}
+	q := KnowledgeQuery{Task: "Compare brightness and two distances with example-lantern fixtures", Facets: []string{"product=example-lantern"}, NoHop: true, Limit: 20}
 	hits := recallKnowledge(home, q, briefSemantic{index: ix, query: []float32{1}})
 	if _, ok := hitByID(hits, relevant.ID); !ok {
 		t.Error("lost the request that names the product and repeats the task phrase")

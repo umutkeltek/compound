@@ -979,7 +979,7 @@ func knowledgeTaskSignals(task string, words map[string]bool) knowledgeTextSigna
 	}
 	for i := 0; i+4 <= len(tokens); i++ {
 		phrase := [4]string(tokens[i : i+4])
-		if words[briefStem(phrase[0])] && words[briefStem(phrase[3])] && (words[briefStem(phrase[1])] || words[briefStem(phrase[2])]) {
+		if phrase[0] != phrase[3] && words[briefStem(phrase[0])] && words[briefStem(phrase[3])] {
 			s.phrases[phrase] = true
 		}
 	}
