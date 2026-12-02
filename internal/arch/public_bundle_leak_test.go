@@ -59,6 +59,8 @@ func TestFindPublicBundleLeaksRefusesEachKind(t *testing.T) {
 		{"local mobile with spaces", "call 0555 010 " + "20 30", "phone number"},
 		{"local landline with spaces", "ring 020 7946 " + "0958", "phone number"},
 		{"two-digit area code with spaces", "number 06 12 34 " + "56 78", "phone number"},
+		{"pounds still money without a weight", "it cost 5 " + "pounds" + " in total", "money amount"},
+		{"single shell-like amount in prose", "the fee is " + "$" + "1 per page", "money amount"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -103,6 +105,10 @@ func TestFindPublicBundleLeaksKeepsFalseAlarmsLow(t *testing.T) {
 		"100-200-" + "3000",
 		"Copy the folder to ~/.claude/skills/<skill-name>/SKILL.md or ~/Projects/<your-project>.",
 		"Read the invoice 0012 and the step 3 of 5.",
+		"Keep the file at ~/Documents/my-rules.md and point every agent at it.",
+		"echo $1",
+		"Buy 5 pounds of flour for the week.",
+		"Use threading" + ".local() for per-thread state.",
 	}
 	for _, line := range clean {
 		if leaks := findPublicBundleLeaks(line); len(leaks) != 0 {

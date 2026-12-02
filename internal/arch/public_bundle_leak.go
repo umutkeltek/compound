@@ -47,6 +47,14 @@ var (
 
 var publicBundleCodesThatAreWords = map[string]bool{"try": true, "cad": true, "rub": true}
 
+var publicBundleShellWords = map[string]bool{
+	"echo": true, "printf": true, "print": true, "cd": true, "cat": true, "ls": true, "rm": true, "cp": true,
+	"mv": true, "mkdir": true, "exit": true, "return": true, "shift": true, "set": true, "local": true,
+	"export": true, "eval": true, "exec": true, "source": true, "test": true, "read": true, "git": true, "grep": true,
+}
+
+var publicBundleWeight = regexp.MustCompile(`(?i)^` + publicBundleAmount + publicBundleGap + `pounds?\s+of\b`)
+
 var publicBundleIPv4 = regexp.MustCompile(`\b\d{1,3}\.\d{1,3}\.(?:\d{1,3}|[xX*])\.(?:\d{1,3}|[xX*])`)
 
 var publicBundleIPv6 = regexp.MustCompile(`(?i)(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|[0-9a-f:]*::[0-9a-f:]*`)
@@ -66,7 +74,8 @@ var (
 	publicBundleUnixPath    = regexp.MustCompile("(?i)(^|[^/\\w])/(Users|Volumes|home)/([a-z]" + publicBundlePathChars + "*)")
 	publicBundleFileURLPath = regexp.MustCompile("(?i)file://(?:/[a-z]:)?/(Users|Volumes|home)/(" + publicBundlePathChars + "+)")
 	publicBundleWSLPath     = regexp.MustCompile("(?i)/mnt/[a-z]/(Users|home)/(" + publicBundlePathChars + "+)")
-	publicBundleTildePath   = regexp.MustCompile("(?i)~/(Projects|Documents|Desktop|Downloads|Dropbox|Code|src|dev|work|repos|git|GitHub|Sites)/(" + publicBundlePathChars + "+)")
+	publicBundleTildePath   = regexp.MustCompile("(?i)~/(Projects|Code|src|dev|work|repos|git|GitHub|Sites)/(" + publicBundlePathChars + "+)")
+	publicBundleFileName    = regexp.MustCompile(`\.[A-Za-z0-9]{1,5}$`)
 	publicBundleWindowsPath = regexp.MustCompile(`(?i)\b[a-z]:\\Users\\([^\\\s"'` + "`" + `]+)`)
 	publicBundleDrivePath   = regexp.MustCompile(`(?i)\b[a-z]:\\([^\\\s"'` + "`" + `<>|]+)\\([^\\\s"'` + "`" + `<>|]+)`)
 )
@@ -115,10 +124,14 @@ func findPublicBundleMoney(line string) string {
 		}
 		return strings.TrimSpace(line[m[0]:m[1]])
 	}
-	for _, re := range []*regexp.Regexp{publicBundleCodeAfter, publicBundleWordAfter} {
-		if m := re.FindString(line); m != "" {
-			return strings.TrimSpace(m)
+	if m := publicBundleCodeAfter.FindString(line); m != "" {
+		return strings.TrimSpace(m)
+	}
+	for _, loc := range publicBundleWordAfter.FindAllStringIndex(line, -1) {
+		if publicBundleWeight.MatchString(line[loc[0]:]) {
+			continue
 		}
+		return strings.TrimSpace(line[loc[0]:loc[1]])
 	}
 	return ""
 }
@@ -130,8 +143,14 @@ func publicBundleShellArgument(line string, start, end int) bool {
 	if end < len(line) && strings.IndexByte(`"'}/)`, line[end]) >= 0 {
 		return true
 	}
+	if strings.Count(line[:start], "`")%2 == 1 {
+		return true
+	}
 	before := strings.Fields(line[:start])
 	after := strings.Fields(line[end:])
+	if len(before) > 0 && publicBundleShellWords[strings.ToLower(strings.TrimLeft(before[len(before)-1], "`$("))] {
+		return true
+	}
 	return (len(before) > 0 && publicBundleShellParam.MatchString(before[len(before)-1])) ||
 		(len(after) > 0 && publicBundleShellParam.MatchString(after[0]))
 }
@@ -271,6 +290,9 @@ func findPublicBundleHost(line string) string {
 		if loc[1]+1 < len(line) && line[loc[1]] == '.' && publicBundleWordByte(line[loc[1]+1]) {
 			continue
 		}
+		if loc[1] < len(line) && line[loc[1]] == '(' {
+			continue
+		}
 		return line[loc[0]:loc[1]]
 	}
 	return ""
@@ -292,7 +314,7 @@ func findPublicBundlePath(line string) string {
 		}
 	}
 	for _, m := range publicBundleTildePath.FindAllStringSubmatch(line, -1) {
-		if publicBundlePlaceholder(m[2]) {
+		if publicBundlePlaceholder(m[2]) || publicBundleFileName.MatchString(m[2]) {
 			continue
 		}
 		return m[0]
