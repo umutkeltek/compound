@@ -277,6 +277,9 @@ func RunInitCommand(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	fmt.Fprintf(stdout, "Compound home: %s (%s)\n", homePath, homeState)
+	if !needsInit && !o.check {
+		seedFirstRun(homePath, time.Now(), stdout, stderr)
+	}
 
 	var found []hookplan.SetupHarness
 	var wire []string

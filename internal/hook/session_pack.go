@@ -160,7 +160,7 @@ func composeSessionStart(fx Fixture, deps Deps, now time.Time) string {
 	if fx.Enforced {
 		return text
 	}
-	return appendHandoffParts(text, SessionStartMaxBytes, sessionStartHandoff(deps.HomePath, fx.Cwd, program), handoffSaveLine(program))
+	return appendHandoffParts(text, SessionStartMaxBytes, sessionStartHandoff(deps.HomePath, fx.Cwd, program), keepForNextTimeParts(fx, deps.HomePath, program)...)
 }
 
 func fullSessionStartOutput(fx Fixture, deps Deps, now time.Time, summary string) string {
@@ -170,11 +170,19 @@ func fullSessionStartOutput(fx Fixture, deps Deps, now time.Time, summary string
 	}
 	program := sessionStartProgram()
 	limit := SessionStartMaxBytes - partBytes(len(strings.TrimSpace(summary)))
-	return appendHandoffParts(text, limit, sessionStartHandoff(deps.HomePath, fx.Cwd, program), handoffSaveLine(program))
+	return appendHandoffParts(text, limit, sessionStartHandoff(deps.HomePath, fx.Cwd, program), keepForNextTimeParts(fx, deps.HomePath, program)...)
 }
 
-func appendHandoffParts(text string, limit int, handoff, save string) string {
-	for _, extra := range [][]string{{handoff, save}, {handoff}, {save}} {
+func appendHandoffParts(text string, limit int, handoff string, keeps ...string) string {
+	tries := make([][]string, 0, 2*len(keeps)+1)
+	for _, keep := range keeps {
+		tries = append(tries, []string{handoff, keep})
+	}
+	tries = append(tries, []string{handoff})
+	for _, keep := range keeps {
+		tries = append(tries, []string{keep})
+	}
+	for _, extra := range tries {
 		if more := joinSessionStartParts(append([]string{text}, extra...)...); more != text && len(more) <= limit {
 			return more
 		}

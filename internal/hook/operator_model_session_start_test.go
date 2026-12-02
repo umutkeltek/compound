@@ -33,7 +33,7 @@ func TestLiveSessionStartServesOperatorModelBeforeDoorMap(t *testing.T) {
 		t.Fatal(err)
 	}
 	doorMap := tooltopology.ServeDoorMap(home, fixedNow, tooltopology.DefaultDoorMapTTL)
-	want := "## Operator model (private, from config/operator-model.md)\n" + strings.TrimRight(syntheticOperatorModel, "\n") + "\n\n" + doorMap + "\n\n" + handoffSaveLine("compound")
+	want := "## Operator model (private, from config/operator-model.md)\n" + strings.TrimRight(syntheticOperatorModel, "\n") + "\n\n" + doorMap + "\n\n" + keepForNextTimeLine("compound", "codex")
 	if res.ContextOutput != want {
 		t.Fatalf("live session-start must serve the operator model, one blank line, then the door map:\n got %q\nwant %q", res.ContextOutput, want)
 	}
@@ -48,7 +48,7 @@ func TestLiveSessionStartWithoutOperatorModelServesDoorMapOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := tooltopology.ServeDoorMap(home, fixedNow, tooltopology.DefaultDoorMapTTL) + "\n\n" + handoffSaveLine("compound"); res.ContextOutput != want {
+	if want := tooltopology.ServeDoorMap(home, fixedNow, tooltopology.DefaultDoorMapTTL) + "\n\n" + keepForNextTimeLine("compound", "codex"); res.ContextOutput != want {
 		t.Fatalf("without an operator model the payload must be the door map byte for byte:\n got %q\nwant %q", res.ContextOutput, want)
 	}
 	if strings.Contains(res.ContextOutput, "Operator model") {

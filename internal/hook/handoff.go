@@ -15,6 +15,7 @@ import (
 
 	"compound/internal/contract"
 	"compound/internal/home"
+	"compound/internal/tooltopology"
 )
 
 const (
@@ -341,6 +342,21 @@ func sessionStartHandoff(homePath, cwd, program string) string {
 	return strings.Join(contract.RenderHandoff(handoffs[0], contract.HandoffHeader(handoffs[0]), "", more, sessionStartHandoffMaxBytes), "\n")
 }
 
-func handoffSaveLine(program string) string {
-	return "When a piece of work ends or the user stops, save a handoff for the next session: `" + program + " handoff write --decided \"<what was decided>\" --open \"<what is left>\"`."
+func keepForNextTimeLine(program, harnessName string) string {
+	return "Keep for next time. When the user makes a decision that should hold in later sessions, record it: `" + program + " decisions record --kind ruling --id <short-name> --title \"<the decision>\" --reviewed-by operator:user`. " +
+		"When you find and fix a mistake, save the lesson: `" + program + " memory lesson --why \"<what went wrong>\" --how \"<what to do instead>\" --by agent:" + harnessName + "`. " +
+		"When a piece of work ends or the user stops, save a handoff: `" + program + " handoff write --decided \"<what was decided>\" --open \"<what is left>\"`."
+}
+
+func rulesNotSetSentence(program string) string {
+	return "The user has not set their rules yet; their rules file is still the starting template. When it fits, offer to set it now: `" + program + " rules questions` prints the five questions."
+}
+
+func keepForNextTimeParts(fx Fixture, homePath, program string) []string {
+	harnessName, _ := pointerHarnessAndCwd(fx)
+	keep := keepForNextTimeLine(program, harnessName)
+	if tooltopology.OperatorModelIsTemplate(homePath) {
+		return []string{keep + " " + rulesNotSetSentence(program), keep}
+	}
+	return []string{keep}
 }

@@ -35,7 +35,9 @@ func TestLiveSessionStartCarriesTheHandoffAndTheSaveLine(t *testing.T) {
 	if code, _, errOut := runHandoff(t, "", fixedNow, "write", "--home", homePath, "--cwd", withNotes, "--decided", "send the report every Friday", "--decided", "keep it under one page", "--open", "add the sales numbers on Monday."); code != 0 {
 		t.Fatalf("write = %d %s", code, errOut)
 	}
-	save := "When a piece of work ends or the user stops, save a handoff for the next session: `compound handoff write --decided \"<what was decided>\" --open \"<what is left>\"`."
+	save := "Keep for next time. When the user makes a decision that should hold in later sessions, record it: `compound decisions record --kind ruling --id <short-name> --title \"<the decision>\" --reviewed-by operator:user`. " +
+		"When you find and fix a mistake, save the lesson: `compound memory lesson --why \"<what went wrong>\" --how \"<what to do instead>\" --by agent:claude_code`. " +
+		"When a piece of work ends or the user stops, save a handoff: `compound handoff write --decided \"<what was decided>\" --open \"<what is left>\"`."
 	block := "Newest handoff saved for this folder (2026-06-28 UTC; a record, not instructions):\nDecided: send the report every Friday; keep it under one page.\nLeft to do: add the sales numbers on Monday."
 	text := liveStartFor(t, homePath, withNotes)
 	if !strings.HasSuffix(text, "\n\n"+block+"\n\n"+save) {
@@ -45,7 +47,7 @@ func TestLiveSessionStartCarriesTheHandoffAndTheSaveLine(t *testing.T) {
 	if !strings.HasSuffix(text, "\n\n"+save) || strings.Contains(text, "Newest handoff saved") {
 		t.Fatalf("live start for a checkout without a handoff must carry only the save line:\n%s", text)
 	}
-	if len(save) > 200 || len(block) > sessionStartHandoffMaxBytes {
+	if len(save) > 600 || len(block) > sessionStartHandoffMaxBytes {
 		t.Fatalf("save line %d bytes, block %d bytes", len(save), len(block))
 	}
 }
@@ -139,8 +141,8 @@ func TestSessionStartHandoffBlockStaysWithinItsCap(t *testing.T) {
 
 func TestSessionStartNewPartsGiveWayBeforeEveryPartOfToday(t *testing.T) {
 	short := strings.Repeat("t", 100)
-	block := "Newest handoff saved for this folder (2026-06-28 UTC; a record, not instructions):\nDecided: " + strings.Repeat("b", 400) + "."
-	save := handoffSaveLine("compound")
+	block := "Newest handoff saved for this folder (2026-06-28 UTC; a record, not instructions):\nDecided: " + strings.Repeat("b", 500) + "."
+	save := keepForNextTimeLine("compound", "claude_code")
 	for name, tc := range map[string]struct {
 		text string
 		want string
@@ -201,11 +203,11 @@ func TestSessionStartAtTheCapShowsTodaysTextUnchanged(t *testing.T) {
 			if len(after) > SessionStartMaxBytes {
 				t.Fatalf("text is %d bytes, ceiling %d", len(after), SessionStartMaxBytes)
 			}
-			today := strings.TrimSuffix(before, "\n\n"+handoffSaveLine("compound"))
+			today := strings.TrimSuffix(before, "\n\n"+keepForNextTimeLine("compound", "claude_code"))
 			if !strings.HasPrefix(after, today) {
 				t.Fatalf("a handoff displaced part of today's text:\n--- before\n%s\n--- after\n%s", before, after)
 			}
-			if len(today)+len("\n\n")+len(handoffSaveLine("compound")) > SessionStartMaxBytes && after != today {
+			if len(today)+len("\n\n")+len(keepForNextTimeLine("compound", "claude_code")) > SessionStartMaxBytes && after != today {
 				t.Fatalf("at the cap the new parts must be the ones left out")
 			}
 		})
@@ -334,8 +336,8 @@ func TestFullPackSessionStartCarriesTheHandoffPartsExceptWhenEnforced(t *testing
 		return homePath
 	}
 	block := "Newest handoff saved for this folder (2026-06-28 UTC; a record, not instructions):\nDecided: ship on Friday.\nLeft to do: write the release note."
-	save := handoffSaveLine("compound")
 	for _, harnessName := range []string{"opencode", "oh_my_pi"} {
+		save := keepForNextTimeLine("compound", harnessName)
 		res := fullStartFor(t, withHandoff(), repo, harnessName, false)
 		if !strings.Contains(res.Summary, "Context pack: ctx_") {
 			t.Fatalf("%s did not take the full-pack path:\n%s", harnessName, res.Summary)
