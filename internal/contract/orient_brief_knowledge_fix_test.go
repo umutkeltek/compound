@@ -660,3 +660,42 @@ func TestKnowledgeOrderingStopsDuringMerge(t *testing.T) {
 		t.Fatalf("ranking finished after the deadline: complete=%t, comparisons=%d", got, calls)
 	}
 }
+
+func TestCorrectionOutsideKnowledgeWindowStillHidesItsNote(t *testing.T) {
+	home := t.TempDir()
+	original := recordNote(t, home, "email count", "The original email count was 20.", finding.Knowledge{
+		Kind: finding.KindObservation, Facets: map[string][]string{"channel": {"email"}},
+	})
+	correction, err := finding.Record(home, finding.Finding{
+		Topic: "email count correction", Body: "The correct count is 12.", Supersedes: original.ID,
+	}, knowledgeTestNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, filepath.FromSlash(finding.KnowledgeIndexRelPath))
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[1], correction.ID) {
+		t.Fatalf("expected both the note and its correction in the original index, got %d lines", len(lines))
+	}
+	spacer := strings.Repeat(strings.Repeat(" ", (1<<20)-1)+"\n", 5)
+	if err := os.WriteFile(path, []byte(lines[1]+"\n"+spacer+lines[0]+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cat, _ := finding.LoadFacetCatalog(home)
+	window, _ := finding.LoadKnowledgeIndex(home, cat)
+	if len(window) != 1 || window[0].ID != original.ID {
+		t.Fatalf("fixture must keep only the original in the note window: %+v", window)
+	}
+	rec := recallFor(t, home, KnowledgeQuery{Facets: []string{"channel=email"}})
+	if _, ok := hitByID(rec, original.ID); ok {
+		t.Fatalf("the brief resurrected a corrected note: %+v", rec)
+	}
+	shown, _, ok := KnowledgeShow(home, &original, original.ID, knowledgeTestNow)
+	if !ok || shown.State.Status != finding.StatusSuperseded || shown.State.SupersededBy != correction.ID {
+		t.Fatalf("finding show lost the old correction: %+v", shown)
+	}
+}

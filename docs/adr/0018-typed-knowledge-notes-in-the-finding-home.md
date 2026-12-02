@@ -48,6 +48,14 @@ commitment (overdue first), 1 failed result and 2 evidence lines when they
 exist. With no matching note the brief is byte-for-byte what it was. Each brief
 logs which notes it showed, why, the recall time and the bytes added.
 
+The latest correction for each note is also projected to
+`indexes/finding-knowledge-corrections.json`. Recall and `finding show` read the
+whole map so older corrections still apply beyond the 4 MiB note-body window.
+The existing reindex job rebuilds both projections from the finding records.
+The map records which index prefix it covers. Recall reads any uncovered
+corrections that would fall outside the note window. An older home without a
+map uses the full legacy index for those edges until the job rebuilds it.
+
 The brief and prompt-check never build the index: with no index they show no
 notes and log one problem. The writer builds it when it is missing, and the
 meaning-index job rebuilds it when it is missing or older than the newest

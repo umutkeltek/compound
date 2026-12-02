@@ -25,7 +25,7 @@ const (
 	KnowledgeIndexMaxBytes = 4 << 20
 	knowledgeLineMaxBytes  = 1 << 20
 	KnowledgeIndexMissing  = "knowledge index missing; `compound finding reindex` builds it (the meaning-index job also does)"
-	KnowledgeIndexNearCap  = "the index is near its read limit: older notes will stop being shown; build the complete correction map"
+	KnowledgeIndexNearCap  = "the index is near its read limit: older note bodies will stop being shown"
 	knowledgePendingRelDir = "indexes/finding-knowledge.pending"
 	KnowledgePendingMaxAge = 2 * time.Minute
 	knowledgeIndexWarnSize = 3 << 20
@@ -179,12 +179,12 @@ func appendKnowledgeRow(homePath string, row KnowledgeEntry) error {
 	return withKnowledgeLock(homePath, func() error {
 		err := appendKnowledgeRowLocked(homePath, row)
 		if err == nil {
-			return nil
+			return projectKnowledgeCorrection(homePath, row, false)
 		}
 		if rmErr := os.Remove(knowledgeIndexPath(homePath)); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
 			return fmt.Errorf("knowledge index: %w (and the stale index could not be removed: %v)", err, rmErr)
 		}
-		return nil
+		return projectKnowledgeCorrection(homePath, row, true)
 	})
 }
 
@@ -366,7 +366,12 @@ func rebuildKnowledgeIndexLocked(homePath string) (int, []string, map[string]boo
 		return rows[i].ID < rows[j].ID
 	})
 	var buf bytes.Buffer
+	corrections := knowledgeCorrections{}
+	cat, _ := LoadFacetCatalog(homePath)
 	for _, e := range rows {
+		if e.Supersedes != "" && indexEntryProblem(&e, cat) == "" {
+			corrections.add(e)
+		}
 		line, err := json.Marshal(e)
 		if err != nil {
 			return len(typed), problems, seen, err
@@ -374,27 +379,41 @@ func rebuildKnowledgeIndexLocked(homePath string) (int, []string, map[string]boo
 		buf.Write(line)
 		buf.WriteByte('\n')
 	}
-	if err := os.MkdirAll(filepath.Join(homePath, "indexes"), 0o700); err != nil {
+	path := knowledgeIndexPath(homePath)
+	if err := publishKnowledgeFile(path, buf.Bytes()); err != nil {
 		return len(typed), problems, seen, err
 	}
-	tmp, err := os.CreateTemp(filepath.Join(homePath, "indexes"), ".finding-knowledge-*.tmp")
+	info, err := os.Stat(path)
 	if err != nil {
 		return len(typed), problems, seen, err
 	}
+	projection := knowledgeCorrectionProjection{Coverage: coverageOf(info), Corrections: corrections}
+	return len(typed), problems, seen, writeKnowledgeCorrections(homePath, projection)
+}
+
+func publishKnowledgeFile(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".finding-knowledge-*.tmp")
+	if err != nil {
+		return err
+	}
 	tmpPath := tmp.Name()
 	defer os.Remove(tmpPath)
-	if _, err := tmp.Write(buf.Bytes()); err != nil {
+	if _, err := tmp.Write(data); err != nil {
 		tmp.Close()
-		return len(typed), problems, seen, err
+		return err
 	}
 	if err := tmp.Sync(); err != nil {
 		tmp.Close()
-		return len(typed), problems, seen, err
+		return err
 	}
 	if err := tmp.Close(); err != nil {
-		return len(typed), problems, seen, err
+		return err
 	}
-	return len(typed), problems, seen, os.Rename(tmpPath, knowledgeIndexPath(homePath))
+	if err := os.Rename(tmpPath, path); err != nil {
+		return err
+	}
+	return syncDir(dir)
 }
 
 func KnowledgeIndexStale(homePath string) (bool, error) {
@@ -411,6 +430,12 @@ func KnowledgeIndexStale(homePath string) (bool, error) {
 	}
 	if err != nil {
 		return false, err
+	}
+	projection, exists, err := readKnowledgeCorrections(homePath)
+	current := coverageOf(index)
+	if !exists || err != nil || !projection.Coverage.prefixOf(current) ||
+		current.Bytes-projection.Coverage.Bytes >= KnowledgeIndexMaxBytes {
+		return true, nil
 	}
 	if len(KnowledgeMarkersOlderThan(homePath, KnowledgePendingMaxAge, time.Now())) > 0 {
 		return true, nil
@@ -628,6 +653,14 @@ func LoadKnowledge(homePath string, cat FacetCatalog) ([]KnowledgeEntry, []strin
 
 func LoadKnowledgeContext(ctx context.Context, homePath string, cat FacetCatalog) ([]KnowledgeEntry, []string) {
 	entries, problems := loadKnowledgeIndex(ctx, homePath, cat)
+	corrections, correctionProblems := recallKnowledgeCorrections(ctx, homePath, cat)
+	problems = append(problems, correctionProblems...)
+	for target, correction := range corrections {
+		if ctx.Err() != nil {
+			return nil, problems
+		}
+		entries = append(entries, KnowledgeEntry{ID: correction, Supersedes: target, Edge: true})
+	}
 	feed, feedProblems := loadKnowledgeFeed(ctx, homePath, cat)
 	problems = append(problems, feedProblems...)
 	seen := map[string]bool{}

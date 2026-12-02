@@ -308,7 +308,7 @@ func duplicateAfterDirectorySync(dir string, kept Finding) (RecordResult, error)
 	if err := syncFindingDirectoryFunc(dir); err != nil {
 		return result, fmt.Errorf("sync finding directory for duplicate: %w", err)
 	}
-	if kept.Knowledge != nil {
+	if kept.Knowledge != nil || strings.TrimSpace(kept.Supersedes) != "" {
 		return result, indexAfterPublish(filepath.Dir(filepath.Dir(dir)), kept)
 	}
 	return result, nil

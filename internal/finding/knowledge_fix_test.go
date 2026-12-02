@@ -504,3 +504,181 @@ func TestKnowledgeDeadlineStopsWhileReadingChunks(t *testing.T) {
 		t.Fatalf("deadline did not stop the slow read inside the stage: %d reads, %v", src.calls, err)
 	}
 }
+
+func TestCorrectionProjectionSurvivesMissingNoteIndex(t *testing.T) {
+	home := t.TempDir()
+	original := mustRecordKnowledge(t, home, knowledgeNote("count", "Initial count.", Knowledge{Kind: KindSuggestion}))
+	typed := knowledgeNote("typed correction", "Fix the count.", Knowledge{Kind: KindSuggestion, Correction: "A fresh read."})
+	typed.Supersedes = " " + original.ID + " "
+	correction := mustRecordKnowledge(t, home, typed)
+	check := func(want string) {
+		t.Helper()
+		projection, exists, err := readKnowledgeCorrections(home)
+		if err != nil || !exists || len(projection.Corrections) != 1 || projection.Corrections[original.ID] != want {
+			t.Fatalf("correction projection = %v (present %t, error %v); want %s", projection, exists, err, want)
+		}
+	}
+	check(correction.ID)
+	plain, err := Record(home, Finding{Topic: "plain correction", Body: "Fix the count again.", Supersedes: original.ID}, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	winner := max(plain.ID, correction.ID)
+	check(winner)
+	if err := os.Remove(knowledgeIndexPath(home)); err != nil {
+		t.Fatal(err)
+	}
+	cat := mustCatalog(t, home)
+	entries, _ := LoadKnowledge(home, cat)
+	state := KnowledgeStates(append(entries, KnowledgeEntryOf(original)), cat, fixedNow)[original.ID]
+	if state.Status != StatusSuperseded || state.SupersededBy != winner {
+		t.Fatalf("the note index is missing but the complete correction map exists: %+v", state)
+	}
+	if _, _, err := RebuildKnowledgeIndex(home); err != nil {
+		t.Fatal(err)
+	}
+	check(winner)
+}
+
+func TestOldCorrectionProjectionDoesNotHideNewerIndexEdges(t *testing.T) {
+	home := t.TempDir()
+	original := mustRecordKnowledge(t, home, knowledgeNote("count", "Initial count.", Knowledge{Kind: KindSuggestion}))
+	stale, exists, err := readKnowledgeCorrections(home)
+	if err != nil || !exists {
+		t.Fatalf("initial map is unavailable: %v", err)
+	}
+	correction, err := Record(home, Finding{Topic: "fix", Body: "Correct count.", Supersedes: original.ID}, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeKnowledgeCorrections(home, stale); err != nil {
+		t.Fatal(err)
+	}
+	path := knowledgeIndexPath(home)
+	index, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spacer := strings.Repeat(strings.Repeat(" ", (1<<20)-1)+"\n", 5)
+	_, writeErr := index.WriteString(spacer)
+	if err := errors.Join(writeErr, index.Close()); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := LoadKnowledge(home, mustCatalog(t, home))
+	st := KnowledgeStates(append(entries, KnowledgeEntryOf(original)), mustCatalog(t, home), fixedNow)[original.ID]
+	if st.Status != StatusSuperseded || st.SupersededBy != correction.ID {
+		t.Fatalf("an old valid map lost an index edge after it left the tail: %+v", st)
+	}
+	if stale, err := KnowledgeIndexStale(home); err != nil || !stale {
+		t.Fatalf("legacy writes outside coverage must trigger repair: stale=%t, %v", stale, err)
+	}
+}
+
+func TestCorruptCorrectionProjectionDoesNotBlockPlainCorrection(t *testing.T) {
+	home := t.TempDir()
+	original := mustRecordKnowledge(t, home, knowledgeNote("count", "Initial count.", Knowledge{Kind: KindSuggestion}))
+	if err := os.WriteFile(knowledgeCorrectionsPath(home), []byte("corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plain := Finding{Topic: "plain", Body: "Correct count.", Supersedes: original.ID}
+	correction, err := Record(home, plain, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Record(home, plain, fixedNow); err != nil {
+		t.Fatal(err)
+	}
+	cat := mustCatalog(t, home)
+	entries, problems := LoadKnowledge(home, cat)
+	winner := KnowledgeStates(entries, cat, fixedNow)[original.ID]
+	if winner.SupersededBy != correction.ID || !strings.Contains(strings.Join(problems, ";"), knowledgeCorrectionsRelPath) {
+		t.Fatalf("corrupt map blocked or hid the new indexed correction: %+v %v", winner, problems)
+	}
+}
+
+func TestFailedIndexAppendStillProjectsTheDurableCorrection(t *testing.T) {
+	home := t.TempDir()
+	original := mustRecordKnowledge(t, home, knowledgeNote("count", "Initial count.", Knowledge{Kind: KindSuggestion}))
+	path := knowledgeIndexPath(home)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	revision, err := Record(home, Finding{Topic: "fix", Body: "Correct count.", Supersedes: original.ID}, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat := mustCatalog(t, home)
+	entries, _ := LoadKnowledge(home, cat)
+	if st := KnowledgeStates(append(entries, KnowledgeEntryOf(original)), cat, fixedNow)[original.ID]; st.SupersededBy != revision.ID {
+		t.Fatalf("successful correction was lost after the index append failed: %+v", st)
+	}
+}
+
+func TestDifferentIndexGenerationDoesNotApplyNewerProjection(t *testing.T) {
+	home := t.TempDir()
+	original := mustRecordKnowledge(t, home, knowledgeNote("count", "Initial count.", Knowledge{Kind: KindSuggestion}))
+	path := knowledgeIndexPath(home)
+	older, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	correction, err := Record(home, Finding{Topic: "fix", Body: "Correct count.", Supersedes: original.ID}, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(home, Subdir, correction.ID+".json")); err != nil {
+		t.Fatal(err)
+	}
+	cat := mustCatalog(t, home)
+	for _, large := range []bool{false, true} {
+		image := older
+		if large {
+			image = append([]byte(strings.Repeat(strings.Repeat(" ", (1<<20)-1)+"\n", 5)), older...)
+		}
+		if err := publishKnowledgeFile(path, image); err != nil {
+			t.Fatal(err)
+		}
+		entries, _ := LoadKnowledge(home, cat)
+		if st := KnowledgeStates(entries, cat, fixedNow)[original.ID]; st.Status != StatusCurrent {
+			t.Fatalf("restored index inherited a correction absent from the restored findings (large=%t): %+v", large, st)
+		}
+	}
+}
+
+func TestLegacyCorrectionScanMatchesRegularRowValidation(t *testing.T) {
+	home := t.TempDir()
+	target := "find_000000000001"
+	valid := KnowledgeEntry{ID: "find_000000000002", Supersedes: target, Edge: true}
+	truncatedPadded, err := json.Marshal(valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid.Body = strings.Repeat("x", knowledgeLineMaxBytes-len(truncatedPadded))
+	row, err := json.Marshal(valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if extra := len(row) - knowledgeLineMaxBytes; extra > 0 {
+		valid.Body = valid.Body[extra:]
+		row, err = json.Marshal(valid)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(row) != knowledgeLineMaxBytes {
+		t.Fatalf("fixture must be exactly one valid max-sized row, got %d", len(row))
+	}
+	invalid := KnowledgeEntry{ID: "find_000000000003", Supersedes: target, Knowledge: Knowledge{Kind: "not-a-kind"}}
+	bad, err := json.Marshal(invalid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeKnowledgeFile(t, home, KnowledgeIndexRelPath, string(row)+"\n"+string(bad)+"\n")
+	corrections, err := legacyKnowledgeCorrections(context.Background(), home, knowledgeIndexCoverage{}, mustCatalog(t, home))
+	if err != nil || len(corrections) != 1 || corrections[target] != valid.ID {
+		t.Fatalf("expected only the valid maximum-size correction: %v (%v)", corrections, err)
+	}
+}
