@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -110,10 +111,11 @@ type ShellVerbCatalogRow struct {
 	DestinationFlags   []string `yaml:"destination_flags,omitempty"`
 	DestinationDefault string   `yaml:"destination_default,omitempty"`
 
-	binaries  map[string]bool
-	pattern   []string
-	flagArity map[string]bool // flag name -> takes a value
-	destFlags map[string]bool
+	binaries      map[string]bool
+	pattern       []string
+	flagArity     map[string]bool // flag name -> takes a value
+	destFlags     map[string]bool
+	requiresAppID bool
 }
 
 type shellVerbCatalogFile struct {
@@ -172,6 +174,22 @@ func builtinShellVerbCatalogRows() []ShellVerbCatalogRow {
 			BoolFlags: ascBoolFlags, Capability: capability, MutationClass: class,
 			DestinationKind: "asc-app", DestinationFlags: []string{"--app"}}
 	}
+	ascAppWrite := func(id, pattern, capability, blast string, appFlag bool) ShellVerbCatalogRow {
+		row := asc(id, pattern, capability, "external_side_effect")
+		row.Reversibility, row.BlastRadius = "irreversible", blast
+		row.requiresAppID = true
+		row.ValueFlags = append(append([]string{}, ascValueFlags...),
+			"--build", "--build-id", "--build-number", "--poll-interval", "--timeout",
+			"--ipa", "--pkg", "--workspace", "--project", "--scheme", "--configuration",
+			"--archive-path", "--archive-xcodebuild-flag", "--export-options", "--export-xcodebuild-flag",
+			"--initial-build-number", "--ipa-path", "--pkg-path", "--metadata-dir", "--signing-style", "--team-id",
+			"--price-point", "--price", "--base-price", "--base-territory", "--start-date", "--end-date")
+		row.BoolFlags = append(append([]string{}, ascBoolFlags...), "--submitted", "--submit", "--wait", "--clean", "--free")
+		if !appFlag {
+			row.DestinationFlags = nil
+		}
+		return row
+	}
 	withShape := func(row ShellVerbCatalogRow, reversibility, blast string) ShellVerbCatalogRow {
 		row.Reversibility, row.BlastRadius = reversibility, blast
 		return row
@@ -189,6 +207,18 @@ func builtinShellVerbCatalogRows() []ShellVerbCatalogRow {
 	reviewsList.NoSubcommand = true
 	adsRead := ads("compound-product-ads-read", "product ads", "ads.report.read", "read")
 	adsRead.NoSubcommand = true
+	submit := func(id, pattern string, appFlag bool) ShellVerbCatalogRow {
+		return ascAppWrite(id, pattern, "app_store.review.submit", "one_app_version", appFlag)
+	}
+	price := func(id, pattern string, appFlag bool) ShellVerbCatalogRow {
+		return ascAppWrite(id, pattern, "app_store.price.write", "one_app_price", appFlag)
+	}
+	legacySubmit := submit("asc-submit-legacy-default", "submit", true)
+	legacySubmit.NoSubcommand = true
+	publishSubmit := submit("asc-publish-appstore-submit", "publish appstore", true)
+	publishSubmit.RequireFlags = []string{"--submit"}
+	updateSubmit := submit("asc-review-submissions-update-submit", "review submissions-update", false)
+	updateSubmit.RequireFlags = []string{"--submitted"}
 	return []ShellVerbCatalogRow{
 		// gog refuses every send under --gmail-no-send ("Gmail sending is
 		// blocked"), so a send-family command carrying it keeps the read class.
@@ -205,6 +235,20 @@ func builtinShellVerbCatalogRows() []ShellVerbCatalogRow {
 		asc("asc-delete", "* delete|remove", "app_store.delete", "destructive"),
 		asc("asc-delete-nested", "* * delete|remove", "app_store.delete", "destructive"),
 		asc("asc-delete-nested-deep", "* * * delete|remove", "app_store.delete", "destructive"),
+		submit("asc-review-submit", "review submit", true),
+		submit("asc-review-submissions-submit", "review submissions-submit", false),
+		updateSubmit,
+		publishSubmit,
+		submit("asc-release-run", "release run", true),
+		submit("asc-submit-legacy-create", "submit create", true),
+		legacySubmit,
+		ascAppWrite("asc-versions-release", "versions release", "app_store.version.release", "one_app_version", false),
+		price("asc-price-schedule-create", "pricing schedule create", true),
+		price("asc-price-ppp", "pricing ppp", true),
+		price("asc-iap-price-schedules-create", "iap pricing schedules create", false),
+		price("asc-iap-price-ppp", "iap pricing ppp", false),
+		price("asc-subscription-prices-write", "subscriptions pricing prices set|import", false),
+		price("asc-subscription-pricing-write", "subscriptions pricing equalize|derive|ppp", false),
 		// A response can be edited or deleted through the same API, and one
 		// response touches one review; a batch is wider than that.
 		withShape(asc("asc-reviews-respond", "reviews respond", "app_store.review_response.write", "external_side_effect"), "easy", "one_review_response"),
@@ -538,6 +582,9 @@ func applyShellVerbCatalog(
 	classification.Operation = chosen.row.Capability
 	classification.Capability = chosen.row.Capability
 	classification.Destination = chosen.destination
+	if chosen.row.requiresAppID {
+		classification.NeedsDestination = true
+	}
 	classification.CatalogRow = chosen.row.ID
 	classification.EvidenceRefs = []string{"command:" + actionHash([]byte(command))}
 	return classification
@@ -640,6 +687,7 @@ func (row ShellVerbCatalogRow) match(binary string, args []string, assignmentPre
 	matched := 0
 	set := map[string]bool{}
 	flagsDone := false
+	appIDParsable := true
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if !flagsDone && arg == "--" {
@@ -653,11 +701,15 @@ func (row ShellVerbCatalogRow) match(binary string, args []string, assignmentPre
 			if !known && (row.StrictFlags || !attached && matched < len(row.pattern)) {
 				return "", false
 			}
+			if !known {
+				appIDParsable = false
+			}
 			if takesValue && !attached {
 				i++
 			}
 			if !takesValue {
-				set[name] = !attached || value == "true"
+				parsed, _ := strconv.ParseBool(value)
+				set[name] = !attached || parsed
 				if negated, ok := strings.CutPrefix(name, "no-"); ok && !attached {
 					set[negated] = false
 				}
@@ -674,6 +726,7 @@ func (row ShellVerbCatalogRow) match(binary string, args []string, assignmentPre
 		if row.NoSubcommand {
 			return "", false
 		}
+		appIDParsable = false
 	}
 	if matched < len(row.pattern) {
 		return "", false
@@ -683,7 +736,11 @@ func (row ShellVerbCatalogRow) match(binary string, args []string, assignmentPre
 			return "", false
 		}
 	}
-	return row.destination(args, "", assignmentPrefix), true
+	destination := row.destination(args, "", assignmentPrefix)
+	if row.requiresAppID && (!appIDParsable || destination == row.DestinationKind || destination == row.DestinationKind+":"+shellVerbCatalogUnresolved) {
+		return "", true
+	}
+	return destination, true
 }
 
 func shellCatalogPatternWordMatches(element, word string) bool {

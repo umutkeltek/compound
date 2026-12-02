@@ -138,6 +138,58 @@ func TestAutonomyEnvelopeStillClearsLocalProjectWork(t *testing.T) {
 	}
 }
 
+func TestShellASCAppWritesRequireMatchingGrants(t *testing.T) {
+	catalogTestHome(t)
+	projects := "/srv/op/Projects"
+	now := envelopeNow()
+	for presenceName, presence := range map[string]*OperatorPresence{
+		"present": nil,
+		"away":    awayWindow(now.Add(-time.Hour), now.Add(time.Hour)),
+	} {
+		cfg := outsideConfig(projects, presence)
+		for _, tc := range []struct {
+			command, cwd, capability, grant string
+		}{
+			{"asc --profile fixture review submit --app app-without-grant --version-id v1 --build-id b1 --confirm", projects + "/sample", "app_store.review.submit", ""},
+			{"asc review submit --app app-with-grant --version-id v1 --build-id b1 --confirm", projects + "/sample", "app_store.review.submit", "grant_submit_app_with_grant"},
+			{"asc publish appstore --app app-with-grant --ipa sample.ipa --version 1.0 --submit --confirm", projects + "/sample", "app_store.review.submit", "grant_submit_app_with_grant"},
+			{"asc submit create --app app-without-grant", projects + "/sample", "app_store.review.submit", ""},
+			{"asc versions release --version-id v1 --confirm", projects + "/sample", "app_store.version.release", ""},
+			{"asc pricing schedule create --app app-without-grant --price-point p1", projects + "/decisions/pricing/sample", "app_store.price.write", ""},
+			{"asc pricing schedule create --app app-with-grant --price-point p1", projects + "/decisions/pricing/sample", "app_store.price.write", "grant_price_app_with_grant"},
+			{"asc pricing schedule create --app app-with-grant --price-point p1", projects + "/sample", "app_store.price.write", ""},
+		} {
+			t.Run(presenceName+"/"+tc.command+"/"+tc.cwd, func(t *testing.T) {
+				got := monitorShell(t, cfg, tc.cwd, tc.command)
+				if got.Intent.Capability != tc.capability || Allowed(got.Decision) != (tc.grant != "") || got.Decision.StandingGrantID != tc.grant {
+					t.Fatalf("capability=%q outcome=%q grant=%q reasons=%v; want capability=%q grant=%q",
+						got.Intent.Capability, got.Decision.Outcome, got.Decision.StandingGrantID, got.Decision.Reasons, tc.capability, tc.grant)
+				}
+			})
+		}
+	}
+}
+
+func TestShellASCAppWritesNeedAnExplicitAppEvenWithABroadGrant(t *testing.T) {
+	catalogTestHome(t)
+	cfg := outsideConfig("/srv/op/Projects", nil)
+	cfg.StandingGrants = append(cfg.StandingGrants, StandingGrant{
+		ID: "grant_all_apps_fixture", Capability: "app_store.review.submit",
+		MutationClass: "external_side_effect", ReversibilityCeiling: "irreversible", BlastRadius: "one_app_version",
+	})
+	for _, command := range []string{
+		"asc review submit --version-id v1 --build-id b1 --confirm",
+		"asc review submit --app \"$APP\" --version-id v1 --build-id b1 --confirm",
+		"asc review submit --app app-with-grant --build-id b1 --confirm extra --app other",
+		"asc review submissions-update --submitted=1 --id s1 --confirm",
+	} {
+		got := monitorShell(t, cfg, "/srv/op/Projects/sample", command)
+		if got.Intent.Capability != "app_store.review.submit" || got.Intent.Destination != "" || Allowed(got.Decision) {
+			t.Errorf("%q => capability=%q destination=%q outcome=%q", command, got.Intent.Capability, got.Intent.Destination, got.Decision.Outcome)
+		}
+	}
+}
+
 // TestExactSelfRepairGrantsUnchangedByOutsideRule: the exact command-hash
 // grants (a run-attempt sweep and launchd kickstarts) allow their exact command
 // and nothing else, in both presence states. They are security-class shell

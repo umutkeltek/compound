@@ -255,7 +255,7 @@ func classifyToolAction(request ToolActionRequest, cfg Config) ActionClassificat
 		classification.NeedsSchema = true
 	}
 
-	if classification.Destination == "" && classification.Domain == ActionDomainShell {
+	if classification.Destination == "" && classification.Domain == ActionDomainShell && classification.CatalogRow == "" {
 		if command := stringArgument(request.Arguments, "command", "cmd"); command != "" {
 			classification.Destination = "command:" + actionHash([]byte(command))
 		}
