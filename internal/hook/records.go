@@ -9,12 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"compound/internal/home"
@@ -26,7 +28,12 @@ const (
 	RecordsLight                = "light"
 	RecordsFull                 = "full"
 	RecordsDefaultKeepDays      = 30
-	RecordsCommandMaxRunes      = 300
+	RecordsCommandMaxBytes      = 120
+	RecordsNameMaxBytes         = 400
+	RecordsListMax              = 50
+	RecordsKeyMaxBytes          = 64
+	RecordsHashMinBytes         = 32
+	recordsKeepDaysMax          = 36500
 )
 
 type RecordsSetting struct {
@@ -42,8 +49,9 @@ type SpoolRecords struct {
 }
 
 type SpoolFingerprint struct {
-	SHA256 string `json:"sha256"`
-	Bytes  int    `json:"bytes"`
+	SHA256 string            `json:"sha256,omitempty"`
+	Bytes  int               `json:"bytes"`
+	Name   *SpoolFingerprint `json:"name,omitempty"`
 }
 
 var recordsTopLevelNames = map[string]bool{
@@ -60,25 +68,56 @@ func RecordsSettingPath(homePath string) string {
 	return filepath.Join(homePath, filepath.FromSlash(RecordsSettingRel))
 }
 
+func damagedRecordsSetting() RecordsSetting {
+	return RecordsSetting{SchemaVersion: RecordsSettingSchemaVersion, Mode: RecordsLight, KeepDays: 0}
+}
+
 func LoadRecordsSetting(homePath string) (RecordsSetting, bool, error) {
-	setting := RecordsSetting{SchemaVersion: RecordsSettingSchemaVersion, Mode: RecordsFull}
-	data, err := os.ReadFile(RecordsSettingPath(homePath))
+	path := RecordsSettingPath(homePath)
+	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return setting, false, nil
+		return RecordsSetting{SchemaVersion: RecordsSettingSchemaVersion, Mode: RecordsFull}, false, nil
+	}
+	if err == nil && !info.Mode().IsRegular() {
+		err = fmt.Errorf("it is not a regular file (%s)", info.Mode().Type())
+	}
+	var data []byte
+	if err == nil {
+		data, err = os.ReadFile(path)
 	}
 	if err != nil {
-		return setting, false, err
+		return damagedRecordsSetting(), true, fmt.Errorf("the records setting %s cannot be read: %v", path, err)
 	}
-	if err := json.Unmarshal(data, &setting); err != nil {
-		return RecordsSetting{SchemaVersion: RecordsSettingSchemaVersion, Mode: RecordsLight, KeepDays: RecordsDefaultKeepDays}, true, fmt.Errorf("records setting %s: %w", RecordsSettingPath(homePath), err)
-	}
-	if setting.Mode != RecordsFull {
-		setting.Mode = RecordsLight
-	}
-	if setting.KeepDays < 0 {
-		setting.KeepDays = 0
+	setting, err := parseRecordsSetting(data)
+	if err != nil {
+		return damagedRecordsSetting(), true, fmt.Errorf("the records setting %s is damaged: %v", path, err)
 	}
 	return setting, true, nil
+}
+
+func parseRecordsSetting(data []byte) (RecordsSetting, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil || fields == nil {
+		return RecordsSetting{}, errors.New("it is not a JSON object")
+	}
+	setting := RecordsSetting{KeepDays: RecordsDefaultKeepDays}
+	if json.Unmarshal(fields["schema_version"], &setting.SchemaVersion) != nil || setting.SchemaVersion != RecordsSettingSchemaVersion {
+		return RecordsSetting{}, fmt.Errorf("unknown schema_version (want %s)", RecordsSettingSchemaVersion)
+	}
+	if json.Unmarshal(fields["mode"], &setting.Mode) != nil || (setting.Mode != RecordsLight && setting.Mode != RecordsFull) {
+		return RecordsSetting{}, errors.New("mode must be light or full")
+	}
+	if raw, ok := fields["keep_days"]; ok {
+		var days float64
+		if json.Unmarshal(raw, &days) != nil || days < 0 || days != math.Trunc(days) || days > recordsKeepDaysMax {
+			return RecordsSetting{}, errors.New("keep_days must be a whole number of days, 0 or more")
+		}
+		setting.KeepDays = int(days)
+	}
+	if raw, ok := fields["changed_at"]; ok {
+		_ = json.Unmarshal(raw, &setting.ChangedAt)
+	}
+	return setting, nil
 }
 
 func WriteRecordsSetting(homePath string, setting RecordsSetting) error {
@@ -108,7 +147,13 @@ func WriteRecordsSetting(homePath string, setting RecordsSetting) error {
 }
 
 func applyRecordsSetting(homePath string, line SpoolLine, now time.Time) SpoolLine {
-	setting, _, _ := LoadRecordsSetting(homePath)
+	setting, exists, err := LoadRecordsSetting(homePath)
+	if !exists {
+		return line
+	}
+	if err != nil {
+		return LightSpoolLine(line)
+	}
 	if setting.KeepDays > 0 {
 		_, _ = PruneStepRecords(homePath, now, setting.KeepDays)
 	}
@@ -120,6 +165,12 @@ func applyRecordsSetting(homePath string, line SpoolLine, now time.Time) SpoolLi
 
 func LightSpoolLine(line SpoolLine) SpoolLine {
 	line.Records = RecordsLight
+	if !recordsSafeText(line.SessionID) {
+		line.SessionID = ""
+	}
+	if !recordsSafeText(line.ToolName) {
+		line.ToolName = ""
+	}
 	if len(line.Input) == 0 {
 		return line
 	}
@@ -131,13 +182,18 @@ func LightSpoolLine(line SpoolLine) SpoolLine {
 		return line
 	}
 	kept := map[string]json.RawMessage{}
-	for key, raw := range fields {
+	unnamed := 0
+	for _, key := range sortedRecordKeys(fields) {
+		raw := fields[key]
 		switch {
+		case !recordsSafeKey(key):
+			unnamed++
+			omitted[fmt.Sprintf("#%d", unnamed)] = namedFingerprint(key, raw)
 		case key == "tool_input":
 			if toolInput, ok := lightToolInput(raw, omitted); ok {
 				kept[key] = toolInput
 			}
-		case recordsTopLevelNames[key] && isJSONString(raw):
+		case recordsTopLevelNames[key] && recordsSafeString(raw):
 			kept[key] = raw
 		default:
 			omitted[key] = recordsFingerprint(raw)
@@ -162,20 +218,27 @@ func lightToolInput(raw json.RawMessage, omitted map[string]SpoolFingerprint) (j
 		return nil, false
 	}
 	kept := map[string]json.RawMessage{}
-	for key, value := range fields {
+	unnamed := 0
+	for _, key := range sortedRecordKeys(fields) {
+		value := fields[key]
+		if !recordsSafeKey(key) {
+			unnamed++
+			omitted[fmt.Sprintf("tool_input.#%d", unnamed)] = namedFingerprint(key, value)
+			continue
+		}
 		name := "tool_input." + key
 		if key == "command" {
 			if text, ok := commandText(value); ok {
-				cut := cutRunes(text, RecordsCommandMaxRunes)
-				encoded, _ := json.Marshal(cut)
+				prefix := CommandPrefix(text)
+				encoded, _ := json.Marshal(prefix)
 				kept[key] = encoded
-				if cut != text {
+				if prefix != text {
 					omitted[name] = recordsFingerprint(value)
 				}
 				continue
 			}
 		}
-		if recordsToolInputNames[key] && (isJSONString(value) || isJSONStringList(value)) {
+		if recordsToolInputNames[key] && (recordsSafeString(value) || recordsSafeList(value)) {
 			kept[key] = value
 			continue
 		}
@@ -187,6 +250,34 @@ func lightToolInput(raw json.RawMessage, omitted map[string]SpoolFingerprint) (j
 		return nil, false
 	}
 	return encoded, true
+}
+
+func sortedRecordKeys(fields map[string]json.RawMessage) []string {
+	keys := make([]string, 0, len(fields))
+	for key := range fields {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func CommandPrefix(text string) string {
+	if i := strings.IndexAny(text, "\r\n"); i >= 0 {
+		text = text[:i]
+	}
+	if i := strings.IndexAny(text, "'\"`"); i >= 0 {
+		text = text[:i]
+	}
+	if i := strings.Index(text, "<<"); i >= 0 {
+		text = text[:i]
+	}
+	if len(text) > RecordsCommandMaxBytes {
+		text = text[:RecordsCommandMaxBytes]
+		for len(text) > 0 && !utf8.ValidString(text) {
+			text = text[:len(text)-1]
+		}
+	}
+	return text
 }
 
 func commandText(raw json.RawMessage) (string, bool) {
@@ -209,24 +300,81 @@ func cutRunes(text string, limit int) string {
 	return string(runes[:limit])
 }
 
-func isJSONString(raw json.RawMessage) bool {
-	var text string
-	return json.Unmarshal(raw, &text) == nil
+func recordsSafeText(text string) bool {
+	return len(text) <= RecordsNameMaxBytes && !strings.ContainsAny(text, "\n\r\v\f\u0085  ")
 }
 
-func isJSONStringList(raw json.RawMessage) bool {
+func recordsSafeKey(key string) bool {
+	if key == "" || len(key) > RecordsKeyMaxBytes || !utf8.ValidString(key) {
+		return false
+	}
+	for _, r := range key {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func recordsSafeString(raw json.RawMessage) bool {
+	var text string
+	return json.Unmarshal(raw, &text) == nil && recordsSafeText(text)
+}
+
+func recordsSafeList(raw json.RawMessage) bool {
 	var list []string
-	return json.Unmarshal(raw, &list) == nil
+	if json.Unmarshal(raw, &list) != nil || len(list) > RecordsListMax {
+		return false
+	}
+	for _, text := range list {
+		if !recordsSafeText(text) {
+			return false
+		}
+	}
+	return true
 }
 
 func recordsFingerprint(raw []byte) SpoolFingerprint {
+	if len(raw) < RecordsHashMinBytes {
+		return SpoolFingerprint{Bytes: len(raw)}
+	}
 	sum := sha256.Sum256(raw)
 	return SpoolFingerprint{SHA256: hex.EncodeToString(sum[:]), Bytes: len(raw)}
+}
+
+func namedFingerprint(name string, raw []byte) SpoolFingerprint {
+	value := recordsFingerprint(raw)
+	nameFingerprint := recordsFingerprint([]byte(name))
+	value.Name = &nameFingerprint
+	return value
+}
+
+func spoolRemovalBlocked(homePath string) string {
+	for _, rel := range []string{"observed", SpoolRelDir} {
+		path := filepath.Join(homePath, filepath.FromSlash(rel))
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return ""
+		}
+		if err != nil {
+			return fmt.Sprintf("%s cannot be checked (%v), so Compound removes nothing there", path, err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Sprintf("%s is a link, so Compound removes nothing there", path)
+		}
+		if !info.IsDir() {
+			return fmt.Sprintf("%s is not a folder, so Compound removes nothing there", path)
+		}
+	}
+	return ""
 }
 
 func PruneStepRecords(homePath string, now time.Time, keepDays int) ([]string, error) {
 	if keepDays <= 0 {
 		return nil, nil
+	}
+	if reason := spoolRemovalBlocked(homePath); reason != "" {
+		return nil, errors.New(reason)
 	}
 	dir := SpoolDir(homePath)
 	entries, err := os.ReadDir(dir)
@@ -242,10 +390,14 @@ func PruneStepRecords(homePath string, now time.Time, keepDays int) ([]string, e
 	var errs []error
 	for _, entry := range entries {
 		name := entry.Name()
-		if entry.IsDir() || !spoolDayFile.MatchString(name) || strings.TrimSuffix(name, ".ndjson") >= cutoff {
+		if !entry.Type().IsRegular() || !spoolDayFile.MatchString(name) || strings.TrimSuffix(name, ".ndjson") >= cutoff {
 			continue
 		}
-		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		path := filepath.Join(dir, name)
+		if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			errs = append(errs, err)
 			continue
 		}
@@ -268,10 +420,14 @@ func initRecordsLine(stdout io.Writer, homePath string, created, missing bool) {
 		exists = true
 	}
 	if err != nil {
-		fmt.Fprintf(stdout, "Records: setting unreadable (%v); treated as light. Fix: compound records light\n", err)
+		fmt.Fprintln(stdout, damagedRecordsLine(err))
 		return
 	}
 	fmt.Fprintln(stdout, recordsSummaryLine(setting, exists))
+}
+
+func damagedRecordsLine(err error) string {
+	return fmt.Sprintf("Records: damaged setting: %v. Until it is repaired Compound records light and removes nothing. Repair: compound records light", err)
 }
 
 func recordsSummaryLine(setting RecordsSetting, exists bool) string {
@@ -288,10 +444,10 @@ func keepPhrase(days int) string {
 	return fmt.Sprintf("step records older than %d days are removed", days)
 }
 
-const RecordsUsage = "usage: compound records [show|light|full|steps] [--keep-days N] [--last N] [--json]\n" +
+const RecordsUsage = "usage: compound records [show|light|full|steps] [--keep-days N] [--last N] [--json]  (one verb)\n" +
 	"  show   what Compound keeps about each step of your assistant, where, and for how long\n" +
 	"  light  keep names only: file paths, folder, tool, time, chat id, search pattern, web address,\n" +
-	"         the first 300 characters of a command; any other text only as a fingerprint\n" +
+	"         the beginning of each command up to the first quoted text; any other text only as a fingerprint\n" +
 	"  full   keep each step's whole input, including the text written to files\n" +
 	"  steps  print the newest recorded steps (default 20)\n" +
 	"  --keep-days N  remove step records older than N days (0 keeps them; light default 30)"
@@ -312,7 +468,7 @@ func stepRecordFiles(homePath string) (recordsFilesInfo, []string) {
 	}
 	var names []string
 	for _, entry := range entries {
-		if entry.IsDir() || !spoolDayFile.MatchString(entry.Name()) {
+		if !entry.Type().IsRegular() || !spoolDayFile.MatchString(entry.Name()) {
 			continue
 		}
 		names = append(names, entry.Name())
@@ -330,12 +486,16 @@ func stepRecordFiles(homePath string) (recordsFilesInfo, []string) {
 }
 
 func RunRecordsCommand(args []string, stdout, stderr io.Writer) int {
-	verb := "show"
+	verb := ""
 	keepDays, last := -1, 20
 	jsonOut := false
 	for i := 0; i < len(args); i++ {
 		switch arg := args[i]; arg {
 		case "show", "light", "full", "steps":
+			if verb != "" {
+				fmt.Fprintf(stderr, "error: compound records takes one verb, got %s and %s\n%s\n", verb, arg, RecordsUsage)
+				return 2
+			}
 			verb = arg
 		case "--json":
 			jsonOut = true
@@ -346,7 +506,7 @@ func RunRecordsCommand(args []string, stdout, stderr io.Writer) int {
 			}
 			i++
 			n, err := strconv.Atoi(args[i])
-			if err != nil || n < 0 || (arg == "--last" && n == 0) {
+			if err != nil || n < 0 || n > recordsKeepDaysMax || (arg == "--last" && n == 0) {
 				fmt.Fprintln(stderr, RecordsUsage)
 				return 2
 			}
@@ -363,6 +523,13 @@ func RunRecordsCommand(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 	}
+	if verb == "" {
+		verb = "show"
+	}
+	if keepDays >= 0 && verb != "light" && verb != "full" {
+		fmt.Fprintln(stderr, "error: --keep-days goes with light or full")
+		return 2
+	}
 	homePath, err := home.Resolve("")
 	if err != nil {
 		fmt.Fprintln(stderr, "error:", err)
@@ -378,37 +545,47 @@ func RunRecordsCommand(args []string, stdout, stderr io.Writer) int {
 	case "steps":
 		return printSteps(homePath, last, jsonOut, stdout, stderr)
 	}
-	if keepDays >= 0 {
-		fmt.Fprintln(stderr, "error: --keep-days goes with light or full")
-		return 2
-	}
 	setting, exists, err := LoadRecordsSetting(homePath)
 	files, _ := stepRecordFiles(homePath)
+	removalOff := ""
+	if exists && err == nil && setting.KeepDays > 0 {
+		removalOff = spoolRemovalBlocked(homePath)
+	}
 	if jsonOut {
+		damaged := ""
+		if err != nil {
+			damaged = err.Error()
+		}
 		encoded, _ := json.MarshalIndent(map[string]any{
-			"mode": setting.Mode, "keep_days": setting.KeepDays, "setting_saved": exists,
-			"setting_path": RecordsSettingPath(homePath), "step_records": files,
-			"command_max_characters": RecordsCommandMaxRunes,
+			"mode": setting.Mode, "keep_days": setting.KeepDays, "setting_saved": exists, "damaged": damaged,
+			"removal_off": removalOff, "setting_path": RecordsSettingPath(homePath), "step_records": files,
+			"command_max_bytes": RecordsCommandMaxBytes,
 		}, "", "  ")
 		fmt.Fprintln(stdout, string(encoded))
 		return 0
 	}
 	if err != nil {
-		fmt.Fprintln(stdout, "Warning:", err)
+		fmt.Fprintln(stdout, damagedRecordsLine(err))
+	} else {
+		fmt.Fprintln(stdout, recordsSummaryLine(setting, exists))
 	}
-	fmt.Fprintln(stdout, recordsSummaryLine(setting, exists))
 	if setting.Mode == RecordsLight {
 		fmt.Fprintln(stdout, "For each step Compound keeps: the tool name, the time, the chat id, the folder, file paths,")
-		fmt.Fprintf(stdout, "a search pattern, a web address and the first %d characters of a command. Any other text\n", RecordsCommandMaxRunes)
-		fmt.Fprintln(stdout, "(what was written to a file, what it replaced, a message) is kept only as a fingerprint and a size.")
+		fmt.Fprintln(stdout, "a search pattern, a web address, and the beginning of each command up to the first quoted text")
+		fmt.Fprintf(stdout, "(at most %d bytes of its first line). Any other text (what was written to a file, what it replaced,\n", RecordsCommandMaxBytes)
+		fmt.Fprintln(stdout, "a message, a long or multi-line value) is kept only as its size, and as a fingerprint when it is 32 bytes or longer.")
 	} else {
 		fmt.Fprintln(stdout, "For each step Compound keeps the whole input, including the text written to files.")
+	}
+	if removalOff != "" {
+		fmt.Fprintf(stdout, "Removal is off: %s.\n", removalOff)
 	}
 	fmt.Fprintf(stdout, "Step records: %s (%s, %d bytes", files.Dir, dayFiles(files.Files), files.Bytes)
 	if files.Files > 0 {
 		fmt.Fprintf(stdout, ", %s to %s", files.Oldest, files.Newest)
 	}
 	fmt.Fprintln(stdout, ")")
+	fmt.Fprintln(stdout, "Compound's own small log of sessions (no document text) stays until you remove the home folder.")
 	fmt.Fprintln(stdout, "Receipts, notes, decisions, lessons and rules are never removed by this setting.")
 	fmt.Fprintln(stdout, "See the newest steps: compound records steps   Change: compound records light | compound records full [--keep-days N]")
 	return 0
@@ -537,7 +714,13 @@ func viewStep(line SpoolLine) stepView {
 			continue
 		}
 		var text string
-		if json.Unmarshal(raw, &text) == nil {
+		if json.Unmarshal(raw, &text) != nil {
+			continue
+		}
+		if key == "command" {
+			text = CommandPrefix(text)
+		}
+		if recordsSafeText(text) {
 			step.Names[key] = cutRunes(text, 120)
 		}
 	}

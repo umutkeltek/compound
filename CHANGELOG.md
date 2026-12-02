@@ -8,12 +8,16 @@ for tagged releases, subject to the public-alpha compatibility policy in
 
 ### Added
 - Light step records for new homes. A home that `compound init` creates keeps, per step of the assistant, only
-  the tool name, time, chat id, folder, file paths, search pattern, web address and the first 300 characters of a
-  command; any other text (what was written to a file, what it replaced, a notebook cell, a message) is kept only
-  as a sha256 fingerprint and a size. The step record day files in `observed/hook-spool/` older than 30 days are
-  removed by the hooks. A home that already exists keeps full records, unchanged, until its owner switches.
-  New verb `compound records show|light|full|steps [--keep-days N]` (also `compound init records ...`);
-  `compound init` prints one line naming the active kind. Switching does not rewrite old records.
+  short single-line names (tool name, time, chat id, folder, file paths, search pattern, web address; at most 400
+  bytes each, lists of at most 50) and the beginning of each command, up to the first quoted text or `<<`, at most
+  120 bytes of its first line. Any other text (what was written to a file, what it replaced, a notebook cell, a
+  message, an odd property name) is kept only as its size, plus a sha256 fingerprint when it is 32 bytes or longer.
+  Step record day files in `observed/hook-spool/` older than 30 days are removed by the hooks; only regular files,
+  and nothing when the folder is a link. A damaged `config/records.json` records light and removes nothing. A home
+  that already exists keeps full records, unchanged, until its owner switches. Compound's own session log (no
+  document text) is not trimmed. New verb `compound records show|light|full|steps [--keep-days N]` (one verb per
+  call; also `compound init records ...`); `compound init` prints one line naming the active kind. Switching does
+  not rewrite old records.
 - `compound finding record` takes an optional typed knowledge block (`--kind`, `--by operator --quote --source`,
   `--certainty`, `--facet dim=value`, `--scope`, `--when`, `--review-by`, `--outcome`, `--supersedes --correction`,
   `--contradicts`, `--supports`) and refuses notes that break who-may-say-what before writing anything. Such notes

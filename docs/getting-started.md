@@ -521,21 +521,28 @@ stops and says why.
 ### What Compound keeps about your work
 
 While Claude Code or Codex works, Compound writes one record per step (each file write, edit,
-command or search) to `~/.compound/observed/hook-spool/`, one file per day. With every harness its
-other records (receipts, the event log) keep file paths and fingerprints, not the text of your
-files. A home that `compound init` creates keeps **light** step records:
+command or search) to `~/.compound/observed/hook-spool/`, one file per day. A home that
+`compound init` creates keeps **light** step records:
 
-- Kept as they are: the tool name, the time, the chat id, the folder, file paths, a search pattern,
-  a web address, and the first 300 characters of a command.
-- Kept only as a fingerprint and a size: everything else, such as the text written to a file, the
-  text it replaced, a notebook cell or a message.
-- Day files older than 30 days are removed by the hooks themselves. Receipts, notes, decisions,
-  lessons and rules are never removed by this.
+- Kept as they are: the tool name, the time, the chat id, the folder, file paths, a search pattern
+  and a web address, each only when it is one short line (at most 400 bytes; a list of at most 50).
+- From a command, only the beginning of its first line, up to the first quoted text or `<<`, at most
+  120 bytes. `git commit -m "..."` keeps `git commit -m `.
+- Everything else, such as the text written to a file, the text it replaced, a notebook cell, a
+  message or a long value, is kept only as its size, plus a fingerprint when it is 32 bytes or longer.
+- Day files older than 30 days are removed by the hooks themselves. If the step folder is a link to
+  somewhere else, nothing is removed and `compound records show` says so.
+
+Compound also keeps its own small log of sessions (the event log, receipts and context files). It
+holds file paths and fingerprints, not the text of your documents, and it stays until you remove the
+Compound home folder. Receipts, notes, decisions, lessons and rules are never removed by this setting.
 
 `compound records show` says which kind is active and where the files are. `compound records steps`
 prints the newest steps. `compound records light` or `compound records full` switches;
 `--keep-days N` sets how many days to keep (0 keeps them until you delete them). Switching does not
-rewrite records already written; to remove those, delete the day files in that folder.
+rewrite records already written; to remove those, delete the day files in that folder. If the
+setting file `config/records.json` is damaged, Compound records light, removes nothing, and says
+so; `compound records light` repairs it.
 
 A home made before this change keeps **full** records (each step's whole input, kept until you
 delete it) until you switch it. `compound init` on such a home changes nothing and prints which

@@ -470,7 +470,7 @@ entries:
     command: records
     line: compound records light
     run: false
-    summary: keep less - store only file paths, tool names and short commands, other text only as a fingerprint, and remove step records after 30 days
+    summary: keep less - store only file paths, tool names and the beginning of each command, other text only as a size or fingerprint, and remove step records after 30 days
     questions:
       - keep less
       - stop compound from storing my document text
