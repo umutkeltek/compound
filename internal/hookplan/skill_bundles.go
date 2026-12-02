@@ -412,6 +412,10 @@ func lockSkillsTarget(target skillsTarget, wait time.Duration) (func(), error) {
 			return nil, fmt.Errorf("%s is not Compound's lock file (it is not a plain file); Compound changed nothing. Move it away, then run this again", filepath.Join(target.dir, skillsLockName))
 		}
 		file, err := target.root.OpenFile(skillsLockName, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o644)
+		if errors.Is(err, fs.ErrNotExist) && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+			continue
+		}
 		if err != nil {
 			return nil, fmt.Errorf("could not make the lock file %s: %w", filepath.Join(target.dir, skillsLockName), err)
 		}

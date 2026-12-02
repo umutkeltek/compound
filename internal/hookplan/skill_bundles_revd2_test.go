@@ -91,7 +91,12 @@ func TestRevD2ConcurrentInstallsKeepBothBundlesInTheManifest(t *testing.T) {
 		var wg sync.WaitGroup
 		for _, b := range []string{"kit", "other"} {
 			wg.Add(1)
-			go func(b string) { defer wg.Done(); runSkillsForTest(t, set, "install", b, "--dir", dir) }(b)
+			go func(b string) {
+				defer wg.Done()
+				if code, out, errOut := runSkillsForTest(t, set, "install", b, "--dir", dir); code != 0 {
+					t.Errorf("run %d: install %s at the same time as the other exited %d: %s%s", i, b, code, out, errOut)
+				}
+			}(b)
 		}
 		wg.Wait()
 		m := manifestForTest(t, dir)
