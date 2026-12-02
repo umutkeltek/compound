@@ -117,7 +117,10 @@ func (s *Store) executeStage(now time.Time, opts ContinueOptions, actor string) 
 	// IDs — the seam walks ready items by Workbench rank so the existing
 	// lifecycle ordering is preserved. A pinned ExpectWorkID narrows the
 	// list to that id, preserving the pin the pre-R6E stage had.
-	candidates := s.findReadyForExecuteIDs(now, actor, opts.ExpectWorkID)
+	candidates, err := s.findReadyForExecuteIDs(now, actor, opts.ExpectWorkID)
+	if err != nil {
+		return result, fmt.Errorf("read ready work from workbench: %w", err)
+	}
 	if len(candidates) == 0 {
 		// No ready envelope on the bench — this is the existing "no safe
 		// lifecycle step is ready" path, not an execute refusal. Return
@@ -534,10 +537,10 @@ func (s *Store) executeStage(now time.Time, opts ContinueOptions, actor string) 
 // pick the head from). When ExpectWorkID is set the list is pinned to that
 // id, preserving the pin semantics the pre-R6E stage had. The Recent fallback
 // keeps surfacing ready items the Open count gate excluded.
-func (s *Store) findReadyForExecuteIDs(now time.Time, actor, expectWorkID string) []string {
+func (s *Store) findReadyForExecuteIDs(now time.Time, actor, expectWorkID string) ([]string, error) {
 	report, err := s.Workbench(now, WorkbenchOptions{RecentLimit: 0, Actor: actor})
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	expectWorkID = strings.TrimSpace(expectWorkID)
 	seen := map[string]bool{}
@@ -556,7 +559,7 @@ func (s *Store) findReadyForExecuteIDs(now time.Time, actor, expectWorkID string
 	}
 	add(report.Open)
 	add(report.Recent)
-	return out
+	return out, nil
 }
 
 // unattendedEligible decides, BEFORE the gates (b)-(e) run, whether the
