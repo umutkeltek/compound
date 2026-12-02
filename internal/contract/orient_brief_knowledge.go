@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -915,13 +916,15 @@ func knowledgeWords(text string) []string {
 	})
 }
 
+var knowledgeDottedValue = regexp.MustCompile(`^(v?[0-9]+(\.[0-9]+)+|[[:xdigit:]]{4,64}\.{2,3}[[:xdigit:]]{4,64})$`)
+
 func knowledgeTaskFiles(task string) map[string]bool {
 	files := map[string]bool{}
 	for _, token := range strings.FieldsFunc(task, func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '.' && r != '_' && r != '-' && r != '/'
 	}) {
 		name := filepath.Clean(strings.TrimRight(token, "."))
-		if filepath.Ext(name) != "" {
+		if filepath.Ext(name) != "" && !knowledgeDottedValue.MatchString(name) {
 			files[name] = true
 		}
 	}
@@ -943,7 +946,7 @@ func knowledgeSourceFileMatches(source string, files map[string]bool) bool {
 	}
 	for name := range files {
 		if !filepath.IsAbs(name) && strings.HasSuffix(path, "/"+name) ||
-			!filepath.IsAbs(path) && strings.HasSuffix(name, "/"+path) {
+			!filepath.IsAbs(path) && filepath.Dir(path) != "." && strings.HasSuffix(name, "/"+path) {
 			return true
 		}
 	}

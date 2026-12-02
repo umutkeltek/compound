@@ -39,7 +39,8 @@ a tag with the work (a `pipeline` value counts only when the caller names it),
 is one hop from such a line, or has a meaning match above the threshold,
 with independent evidence. A shared product and a word from the note can
 confirm a meaning match. A word-ranked note can also match a named source file.
-When the task gives a directory, its path must agree. Without a named file,
+When the task gives a directory, the citation must identify that directory.
+Numbers, dotted versions and hexadecimal Git ranges alone do not name files. Without a named file,
 a ranked note can match two words in its topic or cited path, a topic word
 and two source terms, the same opening word plus a second term in the opening
 clause, or a consecutive pair of task

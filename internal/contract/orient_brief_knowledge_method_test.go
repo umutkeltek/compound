@@ -389,6 +389,13 @@ func TestKnowledgeMeaningNeedsWordsAndCorroboration(t *testing.T) {
 	}
 }
 
+func TestQualifiedKnowledgeSourceRequiresDirectoryEvidence(t *testing.T) {
+	files := knowledgeTaskFiles("Recount sample installs using billing/collector.py:118.")
+	if knowledgeSourceFileMatches("collector.py:12", files) {
+		t.Fatal("a bare citation cannot confirm the requested directory")
+	}
+}
+
 func TestMethodBriefUsesRuleRoomForThreeOwnResults(t *testing.T) {
 	home := t.TempDir()
 	rule := "When an upgrade prompt interrupts the first task: let the reader finish it before explaining the upgrade offer."
@@ -510,6 +517,9 @@ func TestMeaningKeepsCorroboratedOperationalNotesAcrossTopics(t *testing.T) {
 		note finding.Finding
 	}{
 		{"Free disk space by moving the archive to cold storage", disk},
+		{"Review archive disk capacity after writes reach 3.6 MB/s", disk},
+		{"Review archive disk capacity between a11bc22..c33de44", disk},
+		{"Review archive disk capacity for version v1.2.3", disk},
 		{"Read the retention cohort article and audit the comparison", decision},
 		{"Review alarm owner changes in the listener", alarm},
 		{"Read the conversion report and compare the changes", report},
