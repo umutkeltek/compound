@@ -1,3 +1,4 @@
+import "./test_timeout.ts";
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";

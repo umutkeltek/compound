@@ -1,3 +1,4 @@
+import "./test_timeout.ts";
 import { afterAll, describe, expect, test } from "bun:test";
 import { createTestTempScope } from "./test_support.ts";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
