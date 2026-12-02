@@ -24,7 +24,7 @@ Rules go before background: an agent reads from the top, and a long file may be 
 
 Begin with the [template](template.md). It holds one paragraph that protects the person
 until they write rules of their own (ask before spending, sending or publishing in their
-name, deleting or overwriting what was there, or anything that cannot be undone; a budget
+name, deleting or overwriting what was there, or any step that cannot be reversed; a budget
 is a limit, not a yes to a payment), and under each heading one comment line that says
 what belongs there. It holds no example rules, so an untouched file grants nothing. One
 page is enough. A rule that an agent cannot apply on the spot does not belong in it.
