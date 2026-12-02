@@ -69,7 +69,7 @@ func TestPrimeAgentAdapterRunMintsRunAttempt(t *testing.T) {
 func TestPrimeAgentAdapterBuildCmdRPC(t *testing.T) {
 	a := NewPrimeAgentAdapter(runattempt.Open(t.TempDir()))
 	ws := t.TempDir()
-	cmd := a.buildCmd(context.Background(), RunInput{
+	cmd := a.buildCmd(context.Background(), t.TempDir(), RunInput{
 		WorkID:    "work_primeagent_rpc",
 		Workspace: ws,
 		Prompt:    "echo hello",
@@ -119,7 +119,7 @@ func TestPrimeAgentAdapterBuildCmdRPC(t *testing.T) {
 // This is the path the verifier uses for `--dry-run` proofs.
 func TestPrimeAgentAdapterBuildCmdOneshot(t *testing.T) {
 	a := NewPrimeAgentAdapter(runattempt.Open(t.TempDir()))
-	cmd := a.buildCmd(context.Background(), RunInput{
+	cmd := a.buildCmd(context.Background(), t.TempDir(), RunInput{
 		WorkID:         "work_primeagent_oneshot",
 		Workspace:      t.TempDir(),
 		PermissionMode: "oneshot",
@@ -142,7 +142,7 @@ func TestPrimeAgentAdapterWorkspaceNeverCompoundHome(t *testing.T) {
 	// surface a hard error rather than silently fall back to
 	// COMPOUND_HOME. We assert by stamping "." and confirming the
 	// adapter never slammed in ~/.compound.
-	cmd := a.buildCmd(context.Background(), RunInput{
+	cmd := a.buildCmd(context.Background(), t.TempDir(), RunInput{
 		WorkID:    "work_primeagent_noworkspace",
 		Workspace: "",
 		Prompt:    "echo hello",

@@ -22,7 +22,7 @@ func TestOhMyPiBuildCmdCarriesPostureAndHook(t *testing.T) {
 		fakeOhMyPiBinary(t)
 		t.Setenv("COMPOUND_OMP_HOOK_PATH", "/tmp/compound.ts")
 		a := NewOhMyPiAdapter(runattempt.Open(t.TempDir()))
-		cmd := a.buildCmd(context.Background(), RunInput{
+		cmd := a.buildCmd(context.Background(), t.TempDir(), RunInput{
 			WorkID:         "work_ohmypi_bypass",
 			Workspace:      t.TempDir(),
 			PermissionMode: "bypass",
@@ -53,7 +53,7 @@ func TestOhMyPiBuildCmdCarriesPostureAndHook(t *testing.T) {
 		fakeOhMyPiBinary(t)
 		t.Setenv("COMPOUND_OMP_HOOK_PATH", "/tmp/compound.ts")
 		a := NewOhMyPiAdapter(runattempt.Open(t.TempDir()))
-		cmd := a.buildCmd(context.Background(), RunInput{
+		cmd := a.buildCmd(context.Background(), t.TempDir(), RunInput{
 			WorkID:    "work_ohmypi_default",
 			Workspace: t.TempDir(),
 			Prompt:    "do the thing",
@@ -80,7 +80,7 @@ func TestOhMyPiBuildCmdCarriesPostureAndHook(t *testing.T) {
 		fakeOhMyPiBinary(t)
 		t.Setenv("COMPOUND_OMP_HOOK_PATH", "")
 		a := NewOhMyPiAdapter(runattempt.Open(t.TempDir()))
-		cmd := a.buildCmd(context.Background(), RunInput{
+		cmd := a.buildCmd(context.Background(), t.TempDir(), RunInput{
 			WorkID:         "work_ohmypi_no_shim",
 			Workspace:      t.TempDir(),
 			PermissionMode: "acceptEdits",
@@ -98,7 +98,7 @@ func TestOhMyPiBuildCmdCarriesPostureAndHook(t *testing.T) {
 		fakeOhMyPiBinary(t)
 		t.Setenv("COMPOUND_OMP_HOOK_PATH", "/tmp/compound.ts")
 		a := NewOhMyPiAdapter(runattempt.Open(t.TempDir()))
-		cmd := a.buildCmd(context.Background(), RunInput{
+		cmd := a.buildCmd(context.Background(), t.TempDir(), RunInput{
 			WorkID:         "work_ohmypi_bad_posture",
 			Workspace:      t.TempDir(),
 			PermissionMode: "guess-mode",
