@@ -29,6 +29,7 @@ const (
 	LessonChangeRetired  = "retired"
 	LessonChangeAmended  = "amended"
 	LessonChangeRestored = "restored"
+	LessonChangeDemoted  = "demoted"
 
 	// LessonChangeSchemaVersion versions the retire/amend/restore receipt.
 	LessonChangeSchemaVersion = "compound.memory_lesson_change.v0.1"
@@ -52,6 +53,7 @@ type LessonChangeInput struct {
 	// AllowBroadTrigger keeps a new trigger that matches ordinary calls.
 	AllowBroadTrigger bool
 	WorkID            string // optional work id for the Transition
+	Evidence          []string
 }
 
 // LessonChangeResult is the receipt of one lesson verb.
@@ -118,7 +120,20 @@ func (s *Store) AmendLesson(in LessonChangeInput, now time.Time) (LessonChangeRe
 	return s.changeLesson(in, LessonChangeAmended, now)
 }
 
-// RestoreLesson undoes a retirement: the new version is served again.
+func (s *Store) DemoteLesson(in LessonChangeInput, now time.Time) (LessonChangeResult, error) {
+	in, err := normalizeLessonChangeInput(in)
+	if err != nil {
+		return LessonChangeResult{}, err
+	}
+	if in.Reason == "" {
+		return LessonChangeResult{}, fmt.Errorf("demote needs a reason")
+	}
+	return s.changeLesson(in, LessonChangeDemoted, now)
+}
+
+func lessonDemoted(c Claim) bool { return c.Qualifiers[lessonChangeKey] == LessonChangeDemoted }
+
+// RestoreLesson undoes a retirement or a demotion: the new version is served again.
 func (s *Store) RestoreLesson(in LessonChangeInput, now time.Time) (LessonChangeResult, error) {
 	in, err := normalizeLessonChangeInput(in)
 	if err != nil {
@@ -234,9 +249,21 @@ func (s *Store) changeLesson(in LessonChangeInput, change string, now time.Time)
 					}
 				}
 			}
+		case LessonChangeDemoted:
+			if lessonRetired(head) || lessonDemoted(head) {
+				return fmt.Errorf("lesson %s is already %s; nothing to demote", head.ID, head.Qualifiers[lessonChangeKey])
+			}
+			mutate = func(n *Claim) {
+				stamp(n)
+				n.EvidenceRefs = uniqueStrings(append(append([]string(nil), n.EvidenceRefs...), in.Evidence...))
+			}
 		case LessonChangeRestored:
-			if !lessonRetired(head) {
-				return fmt.Errorf("lesson %s is not retired; nothing to restore", head.ID)
+			if !lessonRetired(head) && !lessonDemoted(head) {
+				return fmt.Errorf("lesson %s is not retired or demoted; nothing to restore", head.ID)
+			}
+			if lessonDemoted(head) {
+				mutate = func(n *Claim) { stamp(n) }
+				break
 			}
 			for _, peer := range peers {
 				if NormalizeClaimValue(peer.Object) == NormalizeClaimValue(head.Object) {
@@ -278,7 +305,7 @@ func (s *Store) changeLesson(in LessonChangeInput, change string, now time.Time)
 		case LessonChangeRestored:
 			// A restored lesson that differs from the slot's current lesson is
 			// a contradiction again, parked exactly as the lesson door parks it.
-			if len(peers) > 0 {
+			if len(peers) > 0 && lessonRetired(head) {
 				latest := peers[len(peers)-1]
 				if err := s.markLessonContestLocked(next, latest.ID, now); err != nil {
 					return err

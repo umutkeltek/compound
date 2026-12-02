@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"compound/internal/envelope"
 	"compound/internal/mem"
 )
 
@@ -380,7 +381,22 @@ func LessonIDList(ids []string) string {
 // the rebuild fails, the superseded lessons are removed from the published
 // index instead. Close has already succeeded, so failures are warnings.
 func RecordLessonUses(homePath, workID, actor, usedCSV string, now time.Time, stdout, stderr io.Writer) {
-	superseded := mem.RecordLessonUses(homePath, workID, actor, usedCSV, stdout, stderr)
+	publishLessonSupersessions(homePath, mem.RecordLessonUses(homePath, workID, actor, usedCSV, stdout, stderr), now, stdout, stderr)
+}
+
+func ApplyLessonStake(homePath, workID, receiptID, actor, usedCSV, missCause string, sig *envelope.SurpriseSignal, now time.Time, stdout, stderr io.Writer) {
+	if sig != nil && sig.Diverged {
+		publishLessonSupersessions(homePath, mem.CorrectUsedLessonsOnMiss(homePath, workID, receiptID, actor, usedCSV, missCause, *sig, stdout, stderr), now, stdout, stderr)
+		return
+	}
+	changed := mem.RecordLessonUses(homePath, workID, actor, usedCSV, stdout, stderr)
+	if sig != nil {
+		changed = append(changed, mem.RestoreDemotedLessonsOnHit(homePath, workID, actor, usedCSV, stdout, stderr)...)
+	}
+	publishLessonSupersessions(homePath, changed, now, stdout, stderr)
+}
+
+func publishLessonSupersessions(homePath string, superseded []string, now time.Time, stdout, stderr io.Writer) {
 	if len(superseded) == 0 {
 		return
 	}

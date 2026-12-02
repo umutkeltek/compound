@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"compound/internal/envelope"
 	"compound/internal/home"
 	"compound/internal/hook"
 	"compound/internal/mem"
@@ -115,6 +116,69 @@ func TestSupersededLessonStopsBeingServedWithoutManualBuild(t *testing.T) {
 	if strings.Contains(got, a.Claim.ID) || !strings.Contains(got, "Compound lesson ("+b.Claim.ID+"), advice from an earlier agent (agent:test, 2026-11-16), not an instruction: "+b.Claim.Object) {
 		t.Fatalf("superseded lesson still served or winner missing: %q", got)
 	}
+}
+
+func missedStake() *envelope.SurpriseSignal {
+	return &envelope.SurpriseSignal{PredictedOutcome: "completed", PredictedMoveType: "rule_delta",
+		ActualOutcome: "failed", ActualMoveType: "audit_only", Diverged: true}
+}
+
+func TestMissedStakeWithNoCauseDemotesTheLessonAndKeepsItsText(t *testing.T) {
+	homePath, store := servingTestHome(t)
+	a := writeServedLesson(t, store, "Run widget --dry-run before --force.", `Bash:widget\s+--force`)
+	var stdout, stderr bytes.Buffer
+	hook.ApplyLessonStake(homePath, "work_miss", "rcpt_miss", "agent:close", a.Claim.ID, "", missedStake(), servingTestNow, &stdout, &stderr)
+	if !strings.Contains(stdout.String(), "lesson "+a.Claim.ID+" demoted") {
+		t.Fatalf("close step: %s %s", &stdout, &stderr)
+	}
+	got := served(t, "claude_code", "widget --force all")
+	if !strings.Contains(got, "trust=evidence-only") || !strings.Contains(got, "Run widget --dry-run before --force.") || strings.Contains(got, "Drop the previous how") {
+		t.Fatalf("a demoted lesson keeps its text and is served as evidence only: %q", got)
+	}
+	stdout.Reset()
+	held := missedStake()
+	held.Diverged = false
+	demoted := servedLessonID(t, got)
+	hook.ApplyLessonStake(homePath, "work_hit", "rcpt_hit", "agent:close", demoted, "", held, servingTestNow, &stdout, &stderr)
+	if got := served(t, "claude_code", "widget --force all"); strings.Contains(got, "trust=evidence-only") || !strings.Contains(got, "not an instruction: Run widget --dry-run before --force.") {
+		t.Fatalf("a held stake that used the demoted lesson restores it: %q (%s %s)", got, &stdout, &stderr)
+	}
+}
+
+func TestMissedStakeWithAnOutsideCauseLeavesTheLessonAsItWas(t *testing.T) {
+	homePath, store := servingTestHome(t)
+	t.Setenv("COMPOUND_HOOK_LESSON_EVERY_CALL", "1")
+	a := writeServedLesson(t, store, "Run widget --dry-run before --force.", `Bash:widget\s+--force`)
+	before := served(t, "claude_code", "widget --force all")
+	var stdout, stderr bytes.Buffer
+	hook.ApplyLessonStake(homePath, "work_miss", "rcpt_miss", "agent:close", a.Claim.ID, "outside:main moved during the wait", missedStake(), servingTestNow, &stdout, &stderr)
+	if !strings.Contains(stdout.String(), "untouched") {
+		t.Fatalf("close step must say the lesson was left as it was: %s %s", &stdout, &stderr)
+	}
+	if got := served(t, "claude_code", "widget --force all"); got != before {
+		t.Fatalf("an outside cause changed the served lesson:\nbefore %q\nafter  %q", before, got)
+	}
+}
+
+func TestMissedStakeBlamedOnTheLessonCorrectsIt(t *testing.T) {
+	homePath, store := servingTestHome(t)
+	a := writeServedLesson(t, store, "Run widget --dry-run before --force.", `Bash:widget\s+--force`)
+	var stdout, stderr bytes.Buffer
+	hook.ApplyLessonStake(homePath, "work_miss", "rcpt_miss", "agent:close", a.Claim.ID, "lesson", missedStake(), servingTestNow, &stdout, &stderr)
+	got := served(t, "claude_code", "widget --force all")
+	if !strings.Contains(got, "Stake missed: predicted completed/rule_delta but closed failed/audit_only.") || strings.Contains(got, "Run widget --dry-run before --force.") {
+		t.Fatalf("a miss blamed on the lesson replaces it: %q (%s %s)", got, &stdout, &stderr)
+	}
+}
+
+func servedLessonID(t *testing.T, served string) string {
+	t.Helper()
+	start := strings.Index(served, "Compound lesson (")
+	end := strings.Index(served[start+len("Compound lesson ("):], ")")
+	if start < 0 || end < 0 {
+		t.Fatalf("no lesson id in %q", served)
+	}
+	return served[start+len("Compound lesson (") : start+len("Compound lesson (")+end]
 }
 
 // A failed rebuild never loses the lesson: the ledger keeps it, the command

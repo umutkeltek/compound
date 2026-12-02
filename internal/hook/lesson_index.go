@@ -405,6 +405,10 @@ func LessonContext(matches []LessonMatch) string {
 			lines = append(lines, "Compound unresolved lesson conflict ("+match.ID+"): "+match.Apply)
 			continue
 		}
+		if match.Status == "demoted" {
+			lines = append(lines, "Compound lesson ("+match.ID+") trust=evidence-only: a staked close that used it missed; re-derive before relying on it: "+match.Apply)
+			continue
+		}
 		// A note, not an order: who wrote it, when, and that it is advice.
 		source := ""
 		if by, on := lessonFrameActor(match.By), lessonFrameDate(match.On); by != "" || on != "" {

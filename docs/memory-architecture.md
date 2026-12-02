@@ -483,7 +483,16 @@ Skill publication serializes the entire read/merge/rename for the canonical file
    the used lesson wins: a `supersedes` edge from it to each contesting lesson
    in the slot, and `needs_review_cleared` edges on both sides. The close
    rebuilds the hook index in the same command, so the superseded lesson stops
-   being served at once.
+   being served at once. When the close misses its staked prediction (the
+   Receipt's surprise signal is diverged), grading only demotes. With no
+   `--miss-cause`, each used lesson gets a `demoted` version: same how and
+   trigger, reason "Stake missed: predicted X but closed Y. Work W, date.",
+   the work and receipt as evidence; the hook serves it as
+   `trust=evidence-only` until a later staked close that names it holds, or
+   `lesson restore` (a reviewer) or `lesson retire` decides. `--miss-cause
+   outside[:what]` (base moved, infrastructure, account limit, overload)
+   leaves the lesson as it was and says so. Only `--miss-cause lesson`
+   replaces the how with "Stake missed: ... Drop the previous how."
 4a. **Retire, amend, restore — one step each, any actor.**
    `compound memory lesson retire <claim_id> --reason R --by A`,
    `lesson amend <claim_id> [--how H] [--trigger T | --no-trigger] --by A`,

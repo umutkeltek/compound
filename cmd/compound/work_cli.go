@@ -275,7 +275,7 @@ var workVerbHelpByName = map[string]workVerbHelp{
 		Example: "compound work close-plan work_abc123 --outcome completed --move-type outward_delta --dry-run",
 	},
 	"close": {
-		Usage:   "usage: compound work close <work_id> --outcome completed|failed|cancelled --move-type <type> [--summary S] [--changed] [--by A|--actor A] [--proof REF[,REF]...] [--proof-ref REF] [--used C] [--missed C] [--false-triggered C] [--failure-surface S] [--failure-mechanism M] [--capability-class C] [--lane L] [--memory-candidate C] [--memory-promoted C] [--memory-parked C] [--memory-rejected C] [--acknowledge-abandoned ratt_X --reason R]... [--verification-rejected ratt_X --reason R]... [--steal --reason R]",
+		Usage:   "usage: compound work close <work_id> --outcome completed|failed|cancelled --move-type <type> [--summary S] [--changed] [--by A|--actor A] [--proof REF[,REF]...] [--proof-ref REF] [--used C] [--miss-cause lesson|outside[:what]] [--missed C] [--false-triggered C] [--failure-surface S] [--failure-mechanism M] [--capability-class C] [--lane L] [--memory-candidate C] [--memory-promoted C] [--memory-parked C] [--memory-rejected C] [--acknowledge-abandoned ratt_X --reason R]... [--verification-rejected ratt_X --reason R]... [--steal --reason R]",
 		Example: "compound work close work_abc123 --outcome completed --move-type outward_delta --summary \"shipped\" --changed",
 	},
 	"set-aside": {
@@ -374,7 +374,7 @@ var workMutationArgSpecs = map[string]workMutationArgSpec{
 	}, boolean: map[string]bool{"--steal": true, "--local-only": true, "--execute": true, "--resume-verifying": true, "--keep-verifying-on-failure": true}, positional: 1, repeatable: []string{"--run-attempt"}},
 	"close": {value: map[string]bool{
 		"--outcome": true, "--move-type": true, "--summary": true, "--by": true, "--actor": true,
-		"--used": true, "--missed": true, "--false-triggered": true, "--failure-surface": true, "--failure-mechanism": true,
+		"--used": true, "--missed": true, "--false-triggered": true, "--failure-surface": true, "--failure-mechanism": true, "--miss-cause": true,
 		"--capability-class": true, "--lane": true, "--proof": true, "--proof-ref": true,
 		"--memory-candidate": true, "--memory-promoted": true, "--memory-parked": true, "--memory-rejected": true,
 		"--opens-branch": true, "--reason": true, "--acknowledge-abandoned": true, "--acknowledge-failed": true, "--verification-rejected": true,
@@ -2107,7 +2107,7 @@ func cmdWork(args []string) {
 			fmt.Printf("plan: %s\n", plan.PlanPath)
 		}
 	case "close":
-		closeUsage := "usage: compound work close <work_id> --outcome completed|failed|cancelled --move-type <type> [--summary S] [--changed] [--by A|--actor A] [--proof REF[,REF]...] [--proof-ref REF] [--used C] [--missed C] [--false-triggered C] [--failure-surface S] [--failure-mechanism M] [--capability-class C] [--lane L] [--memory-candidate C] [--memory-promoted C] [--memory-parked C] [--memory-rejected C] [--opens-branch slug:owner:kind]... [--acknowledge-abandoned ratt_X --reason R]... [--acknowledge-failed ratt_X --reason R]... [--verification-rejected ratt_X --reason R]... [--steal --reason R] [--transcript PATH] [--non-use REF --non-use-evidence REF]\n  (passing --used at all — even --used \"\" for declared-none — stamps skills.used_declared=true, records an explicit use declaration; absence of other refs remains unknown)\n  (--transcript PATH, or COMPOUND_TRANSCRIPT_PATH, runs the same reference detector as SessionEnd and records matches as references only; an absent or unreadable transcript is fail-open — unknown, never ignored, never a blocked close)\n  (--opens-branch declares a future branch on the emitted transition: kind is opens|blocks|supersedes|validates|retires|routes_to; the owner may itself contain colons)\n  (a work held by another actor's lease refuses close unless --by/--actor matches the holder, or --steal --reason \"...\" is given)\n  (--capability-class declares the attempt's routing class on the receipt and must be a known class; omitted, the receipt carries none and nothing is inferred. --lane stamps the receipt's producer lane and must resolve to an imported agent-lane node)"
+		closeUsage := "usage: compound work close <work_id> --outcome completed|failed|cancelled --move-type <type> [--summary S] [--changed] [--by A|--actor A] [--proof REF[,REF]...] [--proof-ref REF] [--used C] [--miss-cause lesson|outside[:what]] [--missed C] [--false-triggered C] [--failure-surface S] [--failure-mechanism M] [--capability-class C] [--lane L] [--memory-candidate C] [--memory-promoted C] [--memory-parked C] [--memory-rejected C] [--opens-branch slug:owner:kind]... [--acknowledge-abandoned ratt_X --reason R]... [--acknowledge-failed ratt_X --reason R]... [--verification-rejected ratt_X --reason R]... [--steal --reason R] [--transcript PATH] [--non-use REF --non-use-evidence REF]\n  (passing --used at all — even --used \"\" for declared-none — stamps skills.used_declared=true, records an explicit use declaration; absence of other refs remains unknown)\n  (--transcript PATH, or COMPOUND_TRANSCRIPT_PATH, runs the same reference detector as SessionEnd and records matches as references only; an absent or unreadable transcript is fail-open — unknown, never ignored, never a blocked close)\n  (--opens-branch declares a future branch on the emitted transition: kind is opens|blocks|supersedes|validates|retires|routes_to; the owner may itself contain colons)\n  (a work held by another actor's lease refuses close unless --by/--actor matches the holder, or --steal --reason \"...\" is given)\n  (--capability-class declares the attempt's routing class on the receipt and must be a known class; omitted, the receipt carries none and nothing is inferred. --lane stamps the receipt's producer lane and must resolve to an imported agent-lane node)"
 		closeValueFlags := workMutationArgSpecs["close"].value
 		if err := workMutationArgumentsError(sub, rest); err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
@@ -2115,6 +2115,9 @@ func cmdWork(args []string) {
 			os.Exit(2)
 		}
 		branchRefs, branchErr := parseOpensBranchFlags(flagCSVValues(rest, "--opens-branch"))
+		if _, _, err := mem.ParseLessonMissCause(flag("--miss-cause")); err != nil {
+			branchErr = err
+		}
 		if branchErr != nil {
 			fmt.Fprintln(os.Stderr, "error:", branchErr)
 			fmt.Fprintln(os.Stderr, closeUsage)
@@ -2198,7 +2201,7 @@ func cmdWork(args []string) {
 		observeWorkSurpriseOnDivergedClose(homePath, res)
 		observeEVCardCalibrationOnClose(homePath, res)
 		offerStandingProofGraduationOnClose(homePath, res)
-		hook.RecordLessonUses(homePath, closeID, closeActor, flag("--used"), time.Now(), os.Stdout, os.Stderr)
+		hook.ApplyLessonStake(homePath, closeID, res.Receipt.ID, closeActor, flag("--used"), flag("--miss-cause"), res.Receipt.Surprise, time.Now(), os.Stdout, os.Stderr)
 		autoConsumeCapabilityFeedback(homePath)
 	case "sweep-stale":
 		// sweep-stale is the work-state-machine counterpart to

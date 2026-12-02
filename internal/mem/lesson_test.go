@@ -1,12 +1,14 @@
 package mem
 
 import (
+	"bytes"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"compound/internal/candidates"
+	"compound/internal/envelope"
 )
 
 func lessonPosition(t *testing.T, s *Store, entity string) Position {
@@ -147,6 +149,174 @@ func TestContradictingLessonParksThenConsumerUseSupersedes(t *testing.T) {
 	notLesson, err := s.ResolveContestedLessonOnUse("claim_missing", "agent:c", "", t0)
 	if err != nil || notLesson.Outcome != "not_lesson" {
 		t.Fatalf("unknown claim must be a no-op, got %+v err=%v", notLesson, err)
+	}
+}
+
+func TestMissedStakeReplacesUsedLesson(t *testing.T) {
+	s := newStore(t)
+	slot := "tool:poster::lesson.ampersand"
+	first, err := s.WriteLesson(LessonInput{
+		Why:     "post too long",
+		How:     "drop the ampersand",
+		Slot:    slot,
+		Trigger: `Bash:compound work close`,
+		Actor:   "agent:a",
+	}, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig := envelope.SurpriseSignal{
+		PredictedOutcome: "completed", ActualOutcome: "failed",
+		ActualMoveType: "audit_only", Diverged: true,
+	}
+	res, superseded, err := s.CorrectLessonOnMiss(first.Claim.ID, "agent:close", "work_miss", "rcpt_miss", sig, t0.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Outcome != LessonOutcomeContested || len(superseded) != 1 || superseded[0] != first.Claim.ID {
+		t.Fatalf("miss must supersede the used lesson, got outcome %s superseded %v", res.Outcome, superseded)
+	}
+	if res.Claim.Object != LessonMissHow(sig) || res.Claim.Qualifiers["trigger"] != `Bash:compound work close` {
+		t.Fatalf("replacement = %+v", res.Claim)
+	}
+	p := lessonPosition(t, s, "tool:poster")
+	if p.Status != "active" || p.ActiveClaimID != res.Claim.ID || p.ActiveObject != res.Claim.Object || !oneOf(first.Claim.ID, p.SupersededHistoryRefs) {
+		t.Fatalf("fold must serve the miss line and keep the old how as history: %+v", p)
+	}
+	again, gone, err := s.CorrectLessonOnMiss(first.Claim.ID, "agent:close", "work_miss", "rcpt_miss", sig, t0.Add(time.Hour))
+	if err != nil || again.Outcome != "" || len(gone) != 0 {
+		t.Fatalf("a superseded lesson must not be corrected again, got %+v %v err=%v", again, gone, err)
+	}
+	held := sig
+	held.Diverged = false
+	heldRes, heldGone, err := s.CorrectLessonOnMiss(res.Claim.ID, "agent:close", "work_ok", "rcpt_ok", held, t0.Add(2*time.Hour))
+	if err != nil || heldRes.Outcome != "" || len(heldGone) != 0 {
+		t.Fatalf("a held stake must not rewrite the lesson, got %+v %v err=%v", heldRes, heldGone, err)
+	}
+	p = lessonPosition(t, s, "tool:poster")
+	if p.ActiveClaimID != res.Claim.ID {
+		t.Fatalf("held stake changed the served lesson: %+v", p)
+	}
+}
+
+func missSignal() envelope.SurpriseSignal {
+	return envelope.SurpriseSignal{PredictedOutcome: "completed", ActualOutcome: "failed", ActualMoveType: "audit_only", Diverged: true}
+}
+
+func writeMissLesson(t *testing.T, s *Store) LessonResult {
+	t.Helper()
+	res, err := s.WriteLesson(LessonInput{Why: "post too long", How: "drop the ampersand", Slot: "tool:poster::lesson.ampersand",
+		Trigger: `Bash:compound work close`, Actor: "agent:a"}, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+func headClaim(t *testing.T, s *Store, id string) Claim {
+	t.Helper()
+	claims, superseded, _, err := s.lessonLedgerLocked()
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, err := s.lessonChainHead(claims, superseded, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return head
+}
+
+func TestMissWithAnOutsideCauseLeavesTheLessonUntouched(t *testing.T) {
+	s := newStore(t)
+	first := writeMissLesson(t, s)
+	var out, errOut bytes.Buffer
+	gone := CorrectUsedLessonsOnMiss(s.home, "work_m", "rcpt_m", "agent:close", first.Claim.ID, "outside:main moved", missSignal(), &out, &errOut)
+	head := headClaim(t, s, first.Claim.ID)
+	if len(gone) != 0 || head.ID != first.Claim.ID || head.Qualifiers["change"] != "" {
+		t.Fatalf("outside cause must not touch the lesson: gone=%v head=%+v err=%s", gone, head, &errOut)
+	}
+	if !strings.Contains(out.String(), "untouched") || !strings.Contains(out.String(), "main moved") {
+		t.Fatalf("the close must record the outside cause: %q", out.String())
+	}
+}
+
+func TestMissWithNoCauseDemotesAndKeepsTheText(t *testing.T) {
+	s := newStore(t)
+	first := writeMissLesson(t, s)
+	var out, errOut bytes.Buffer
+	gone := CorrectUsedLessonsOnMiss(s.home, "work_m", "rcpt_m", "agent:close", first.Claim.ID, "", missSignal(), &out, &errOut)
+	head := headClaim(t, s, first.Claim.ID)
+	if len(gone) != 1 || gone[0] != first.Claim.ID || head.ID == first.Claim.ID {
+		t.Fatalf("no cause must demote through a new version: gone=%v head=%s err=%s", gone, head.ID, &errOut)
+	}
+	if head.Object != "drop the ampersand" || head.Qualifiers["trigger"] != `Bash:compound work close` || head.Qualifiers["change"] != LessonChangeDemoted {
+		t.Fatalf("a demoted lesson keeps its how and trigger: %+v", head)
+	}
+	if !strings.Contains(head.Qualifiers["change_reason"], "Stake missed: predicted completed but closed failed/audit_only") ||
+		!oneOf("work:work_m", head.EvidenceRefs) || !oneOf("receipt:rcpt_m", head.EvidenceRefs) {
+		t.Fatalf("the demotion carries the miss as evidence: %+v", head)
+	}
+	again := CorrectUsedLessonsOnMiss(s.home, "work_m2", "rcpt_m2", "agent:close", head.ID, "", missSignal(), &out, &errOut)
+	if len(again) != 0 || headClaim(t, s, first.Claim.ID).ID != head.ID {
+		t.Fatalf("a demoted lesson is not demoted twice: %v", again)
+	}
+	restored, err := s.RestoreLesson(LessonChangeInput{ID: head.ID, Actor: "agent:reviewer", Reason: "checked: the advice holds"}, t0.Add(time.Hour))
+	if err != nil || restored.Claim.Object != "drop the ampersand" || restored.Claim.Qualifiers["change"] != LessonChangeRestored {
+		t.Fatalf("a person or second model restores a demoted lesson: %+v err=%v", restored.Claim, err)
+	}
+}
+
+func TestMissBlamedOnTheLessonCorrectsIt(t *testing.T) {
+	s := newStore(t)
+	first := writeMissLesson(t, s)
+	var out, errOut bytes.Buffer
+	gone := CorrectUsedLessonsOnMiss(s.home, "work_m", "rcpt_m", "agent:close", first.Claim.ID, "lesson", missSignal(), &out, &errOut)
+	p := lessonPosition(t, s, "tool:poster")
+	if len(gone) != 1 || p.ActiveObject != LessonMissHow(missSignal()) {
+		t.Fatalf("a miss blamed on the lesson replaces its how: gone=%v %+v err=%s", gone, p, &errOut)
+	}
+}
+
+func TestHeldStakeRestoresADemotedLessonOnly(t *testing.T) {
+	s := newStore(t)
+	first := writeMissLesson(t, s)
+	var out, errOut bytes.Buffer
+	if got := RestoreDemotedLessonsOnHit(s.home, "work_ok", "agent:close", first.Claim.ID, &out, &errOut); len(got) != 0 {
+		t.Fatalf("a lesson that was never demoted is left alone: %v", got)
+	}
+	CorrectUsedLessonsOnMiss(s.home, "work_m", "rcpt_m", "agent:close", first.Claim.ID, "", missSignal(), &out, &errOut)
+	demoted := headClaim(t, s, first.Claim.ID)
+	got := RestoreDemotedLessonsOnHit(s.home, "work_ok", "agent:close", demoted.ID, &out, &errOut)
+	head := headClaim(t, s, first.Claim.ID)
+	if len(got) != 1 || got[0] != demoted.ID || head.Qualifiers["change"] != LessonChangeRestored || head.Object != "drop the ampersand" {
+		t.Fatalf("a held stake restores the demoted lesson: %v %+v err=%s", got, head, &errOut)
+	}
+}
+
+func TestHeldStakeNeverDemotesOrCorrects(t *testing.T) {
+	s := newStore(t)
+	first := writeMissLesson(t, s)
+	held := missSignal()
+	held.Diverged = false
+	var out, errOut bytes.Buffer
+	for _, cause := range []string{"", "lesson"} {
+		if gone := CorrectUsedLessonsOnMiss(s.home, "work_ok", "rcpt_ok", "agent:close", first.Claim.ID, cause, held, &out, &errOut); len(gone) != 0 {
+			t.Fatalf("cause %q: a held stake changed the lesson: %v", cause, gone)
+		}
+	}
+	if head := headClaim(t, s, first.Claim.ID); head.ID != first.Claim.ID {
+		t.Fatalf("a held stake changed the lesson: %+v", head)
+	}
+}
+
+func TestParseLessonMissCause(t *testing.T) {
+	for raw, want := range map[string]string{"": "", "lesson": LessonMissCauseLesson, " outside ": LessonMissCauseOutside, "outside:base moved": LessonMissCauseOutside} {
+		if got, _, err := ParseLessonMissCause(raw); err != nil || got != want {
+			t.Fatalf("%q -> %q %v, want %q", raw, got, err, want)
+		}
+	}
+	if _, _, err := ParseLessonMissCause("maybe"); err == nil {
+		t.Fatal("an unknown cause must be refused")
 	}
 }
 

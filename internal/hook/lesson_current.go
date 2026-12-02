@@ -201,6 +201,9 @@ func lessonFromClaim(claim mem.Claim) (Lesson, bool, error) {
 		// An amend may have rewritten the text: credit whoever amended it.
 		lesson.By, lesson.On = claim.Qualifiers["changed_by"], claim.Qualifiers["changed_on"]
 	}
+	if claim.Qualifiers["change"] == mem.LessonChangeDemoted {
+		lesson.Status = "demoted"
+	}
 	if claim.State == mem.ClaimStateNeedsReview {
 		lesson.Status = "contested"
 		lesson.Apply = "Conflicting lessons remain unresolved; inspect this lesson and its alternatives before choosing."
