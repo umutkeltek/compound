@@ -70,6 +70,7 @@ type pqlawWorld struct {
 	holds     map[int]*pqlawReal
 	cancelled []*landlease.ProofAdmission
 	released  []*pqlawReal
+	deadline  time.Time
 	serial    int
 	trace     []string
 	kinds     map[string]int
@@ -92,6 +93,7 @@ func pqlawNewWorld(c *lawCase) *pqlawWorld {
 		tickets:  map[int]*pqlawReal{},
 		holds:    map[int]*pqlawReal{},
 		kinds:    map[string]int{},
+		deadline: time.Now().Add(time.Hour).UTC(),
 	}
 	for class, n := range pqlawCapacity {
 		w.slots[class] = make([]*pqlawHold, n)
@@ -255,7 +257,7 @@ func pqlawErrorKind(err error) string {
 
 func (w *pqlawWorld) enqueue(agent int) {
 	w.prune()
-	admission, err := landlease.BeginProofAdmission(w.s.home, w.identity(agent), time.Now().Add(time.Hour))
+	admission, err := landlease.BeginProofAdmission(w.s.home, w.identity(agent), w.deadline)
 	if err != nil {
 		w.fatalf("enqueue %s: %v", pqlawAgents[agent].name, err)
 	}
@@ -361,11 +363,20 @@ func (w *pqlawWorld) holdOf(agent int) (landlease.ProofCapacityClass, int) {
 	return "", 0
 }
 
+func pqlawSetQueueNow(admission *landlease.ProofAdmission, at time.Time) {
+	ticket := pqlawField(reflect.ValueOf(admission), "ticket")
+	queue := pqlawField(ticket, "queue")
+	pqlawField(queue, "now").Set(reflect.ValueOf(func() time.Time { return at }))
+}
+
 func (w *pqlawWorld) release(agent int) {
 	real := w.holds[agent]
 	class, slot := w.holdOf(agent)
 	if err := real.barrier.Close(); err != nil {
 		w.fatalf("close barrier %s: %v", pqlawAgents[agent].name, err)
+	}
+	if _, err := real.resource.Release(real.holder+"-other", time.Now()); err == nil {
+		w.fatalf("non-holder released %s", real.holder)
 	}
 	if _, err := real.resource.Release(real.holder, time.Now()); err != nil {
 		w.fatalf("release %s: %v", pqlawAgents[agent].name, err)
@@ -654,7 +665,31 @@ func TestLaw_ProofQueue_NoTwoHoldersShareASlotOrARepository(t *testing.T) {
 	pqlawWalk(t, pqlawOps{steal: true, deaths: true}, 60, "steal-admit", "pending")
 }
 
+func pqlawExactDeadline(t *testing.T) {
+	c := lawStart(t)
+	w := pqlawNewWorld(c)
+	at := time.Now().Add(time.Hour).UTC()
+	w.deadline = at
+	w.enqueue(pqlawA1)
+	pqlawSetQueueNow(w.tickets[pqlawA1].admission, at.Add(-time.Nanosecond))
+	w.turn(pqlawA1, false, "", false)
+	w.release(pqlawA1)
+	w.deadline = at
+	w.enqueue(pqlawB1)
+	w.trace = append(w.trace, "exact deadline")
+	pqlawSetQueueNow(w.tickets[pqlawB1].admission, at)
+	err := w.tickets[pqlawB1].admission.WithTurn(context.Background(), false, func(*landlease.Resource) error {
+		w.fatalf("callback ran at the exact deadline")
+		return nil
+	})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		w.fatalf("exact deadline returned %v, want deadline exceeded", err)
+	}
+	w.close()
+}
+
 func TestLaw_ProofQueue_CancelledReleasedOrDeadNeverComeBack(t *testing.T) {
+	pqlawExactDeadline(t)
 	pqlawWalk(t, pqlawOps{deaths: true, repeats: true}, 40)
 }
 
@@ -724,7 +759,7 @@ func pqlawWaitPlan(c *lawCase, end pqlawWaitEnd) []string {
 func TestLaw_ProofWait_KeepsItsPlaceOnLiveContentionAndStopsOnEverythingElse(t *testing.T) {
 	c := lawStart(t)
 	var cases []func() (bool, pqlawWaitEnd)
-	waits := []bool{true, false}[:pqlawSized(2, 1)]
+	waits := []bool{true, false}
 	for range c.iterations(1) {
 		for _, end := range pqlawWaitEnds() {
 			for _, wait := range waits {

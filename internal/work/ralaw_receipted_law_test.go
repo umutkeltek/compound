@@ -155,6 +155,18 @@ func ralawSameOutcome(got, want ReceiptedActionResult, exactTime bool) string {
 		return fmt.Sprintf("receipt created_at %s, want frozen %s", got.Receipt.CreatedAt, want.Receipt.CreatedAt)
 	case exactTime && got.Transition.CreatedAt != want.Transition.CreatedAt:
 		return fmt.Sprintf("transition created_at %s, want frozen %s", got.Transition.CreatedAt, want.Transition.CreatedAt)
+	case got.Receipt.Outcome != want.Receipt.Outcome:
+		return fmt.Sprintf("receipt outcome %s, want %s", got.Receipt.Outcome, want.Receipt.Outcome)
+	case got.Receipt.MoveType != want.Receipt.MoveType:
+		return fmt.Sprintf("receipt move_type %s, want %s", got.Receipt.MoveType, want.Receipt.MoveType)
+	case got.Receipt.StateDelta.Summary != want.Receipt.StateDelta.Summary:
+		return fmt.Sprintf("receipt summary %q, want %q", got.Receipt.StateDelta.Summary, want.Receipt.StateDelta.Summary)
+	case got.Receipt.StateDelta.Changed != want.Receipt.StateDelta.Changed:
+		return fmt.Sprintf("receipt changed %v, want %v", got.Receipt.StateDelta.Changed, want.Receipt.StateDelta.Changed)
+	case !reflect.DeepEqual(got.Transition.BeforeRefs, want.Transition.BeforeRefs):
+		return fmt.Sprintf("transition before %v, want %v", got.Transition.BeforeRefs, want.Transition.BeforeRefs)
+	case !reflect.DeepEqual(got.Transition.AfterRefs, want.Transition.AfterRefs):
+		return fmt.Sprintf("transition after %v, want %v", got.Transition.AfterRefs, want.Transition.AfterRefs)
 	}
 	return ""
 }
@@ -515,6 +527,12 @@ func TestLaw_ReceiptedAction_TransitionsChangeOnlyTheirNamedFields(t *testing.T)
 		}
 		if _, ok := reserved[reservationRel]; !ok {
 			c.fatalf("prior=%d reserve wrote no reservation", prior)
+		}
+		if err := world.s.ReserveReceiptedAction(world.work.ID, in, world.at, func() error { return nil }); err != nil {
+			c.fatalf("prior=%d second identical reserve: %v", prior, err)
+		}
+		if diff := lawNonAppendChanges(reserved, lawTreeBytes(t, home), "\x00"); len(diff) != 0 {
+			c.fatalf("prior=%d second identical reserve changed %v", prior, diff)
 		}
 		eventsBefore := ralawEventLines(t, world.s)
 		result, err := world.s.RecordReservedReceiptedAction(world.work.ID, in, world.at)
