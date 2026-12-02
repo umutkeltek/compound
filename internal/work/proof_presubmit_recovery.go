@@ -21,6 +21,7 @@ import (
 )
 
 const PresubmitRecoveryFlag = "--presubmit-recover-execution"
+const closedPresubmitHolderQuietPeriod = 10 * time.Minute
 const PresubmitRecoveryHelp = " --presubmit-recover-execution RATT_ID --work WORK [--recovery-work ACTIVE_WORK] --actor ACTOR --reason TEXT: recover only an authentic noncertifying native holder after barrier quiescence; a Work already closed failed or cancelled needs --recovery-work, the caller's active Work that records the audit; never certifies source"
 
 func (s *Store) readPresubmitExecution(attemptID string) (PresubmitExecutionResult, error) {
@@ -125,12 +126,12 @@ func (s *Store) recoverPresubmitProducer(workID, recoveryWorkID, actor, attemptI
 			if attempt.WorkID != workID || attempt.Harness != "proof-check-presubmit" || !runattempt.IsTerminal(attempt.Status) || attempt.Status == runattempt.StatusSucceeded {
 				return fmt.Errorf("closed-work recovery requires the exact terminal, unsuccessful native presubmit attempt of that Work")
 			}
-			if attempt.Actor != actor {
-				if claim, claimErr := s.readLease(workID); claimErr == nil {
-					return fmt.Errorf("closed Work %s still carries a claim by %q; only the attempt's actor %q may recover its holder", workID, claim.By, attempt.Actor)
-				} else if !errors.Is(claimErr, os.ErrNotExist) {
-					return claimErr
+			if claim, claimErr := s.readLease(workID); claimErr == nil {
+				if attempt.Actor != actor || claim.By != actor {
+					return fmt.Errorf("closed Work %s still carries a claim by %q; only the attempt's actor %q holding that claim may recover its holder", workID, claim.By, attempt.Actor)
 				}
+			} else if !errors.Is(claimErr, os.ErrNotExist) {
+				return claimErr
 			}
 			owner = attempt.Actor
 		}
@@ -172,6 +173,15 @@ func (s *Store) recoverPresubmitProducer(workID, recoveryWorkID, actor, attemptI
 		}
 		if closedWork && (status.Held || !status.IsExpired) {
 			return fmt.Errorf("closed-work presubmit recovery requires the exact holder lease to have expired")
+		}
+		if closedWork {
+			expiresAt, parseErr := time.Parse(time.RFC3339Nano, status.ExpiresAt)
+			if parseErr != nil {
+				return fmt.Errorf("closed-work presubmit recovery cannot read the holder lease expiry: %w", parseErr)
+			}
+			if quietUntil := expiresAt.Add(closedPresubmitHolderQuietPeriod); s.presubmitRecoveryNow().Before(quietUntil) {
+				return fmt.Errorf("closed-work presubmit recovery waits until the holder lease has been expired for %s (until %s)", closedPresubmitHolderQuietPeriod, quietUntil.UTC().Format(time.RFC3339))
+			}
 		}
 		if e = presubmitKilledGroupsGone(attempt, status, killedGroups, s.presubmitRecoveryNow()); e != nil {
 			return e

@@ -16,7 +16,14 @@ import (
 func StatusReadOnly(home string, now time.Time) (StatusResult, error) {
 	return statusReadOnlyBound(home, now, nil)
 }
+
+var ErrStatusBusy = errors.New("land-lease status busy: a writer holds the lease lock")
+
 func statusReadOnlyBound(home string, now time.Time, binding *leaseBinding) (StatusResult, error) {
+	return statusReadOnlyBoundMode(home, now, binding, false)
+}
+
+func statusReadOnlyBoundMode(home string, now time.Time, binding *leaseBinding, nonblocking bool) (StatusResult, error) {
 	home = strings.TrimSpace(home)
 	if home == "" {
 		return StatusResult{}, fmt.Errorf("COMPOUND_HOME required")
@@ -39,7 +46,14 @@ func statusReadOnlyBound(home string, now time.Time, binding *leaseBinding) (Sta
 		return StatusResult{}, fmt.Errorf("open existing land-lease lock %s: %w", lockPath, err)
 	}
 	defer lockFile.Close()
-	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_SH); err != nil {
+	flags := syscall.LOCK_SH
+	if nonblocking {
+		flags |= syscall.LOCK_NB
+	}
+	if err := syscall.Flock(int(lockFile.Fd()), flags); err != nil {
+		if nonblocking && (errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN)) {
+			return StatusResult{}, fmt.Errorf("%w: %s", ErrStatusBusy, lockPath)
+		}
 		return StatusResult{}, fmt.Errorf("lock existing land-lease lock %s: %w", lockPath, err)
 	}
 	defer syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)

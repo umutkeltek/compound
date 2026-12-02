@@ -4,16 +4,19 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
 	"compound/internal/envelope"
+	homepkg "compound/internal/home"
 	"compound/internal/landlease"
 	"compound/internal/runattempt"
 )
@@ -36,7 +39,9 @@ func expiredFailedPresubmitFixture(t *testing.T, markFailed bool) (*Store, Presu
 			t.Fatal(err)
 		}
 	}
-	s.presubmitRecoveryClock = func() time.Time { return time.Now().Add(presubmitLeaseTTL + time.Minute) }
+	s.presubmitRecoveryClock = func() time.Time {
+		return time.Now().Add(presubmitLeaseTTL + closedPresubmitHolderQuietPeriod + time.Minute)
+	}
 	return s, request, attemptID, journal
 }
 
@@ -317,7 +322,9 @@ func TestClosedWorkPresubmitHolderRecoveryRefusesPendingRemoteFence(t *testing.T
 	if attempt, getErr := s.runAttempts().Get(result.RunAttemptID); getErr != nil || !runattempt.IsTerminal(attempt.Status) {
 		t.Fatalf("fixture attempt not terminal: %+v %v", attempt, getErr)
 	}
-	s.presubmitRecoveryClock = func() time.Time { return time.Now().Add(presubmitLeaseTTL + time.Minute) }
+	s.presubmitRecoveryClock = func() time.Time {
+		return time.Now().Add(presubmitLeaseTTL + closedPresubmitHolderQuietPeriod + time.Minute)
+	}
 	closeWorkBeforeGuard(t, s, request.WorkID, "failed")
 	recovery := activeRecoveryWork(t, s, closedRecoveryActor)
 	assertClosedRecoveryRefused(t, s, journal, request.WorkID, recovery.ID, closedRecoveryActor, result.RunAttemptID, "barrier remains live")
@@ -344,4 +351,202 @@ func TestCanonicalAdmissionNamesPresubmitHolderRecovery(t *testing.T) {
 	if _, _, _, ok := parsePresubmitHolder("proof:presubmit:not-a-run:work_x:actor"); ok {
 		t.Fatal("malformed presubmit holder parsed")
 	}
+}
+
+func markPresubmitAttemptFailed(t *testing.T, s *Store, attemptID string) {
+	t.Helper()
+	if _, err := s.runAttempts().CompleteWithReason(attemptID, runattempt.StatusFailed, "presubmit exclusive resource changed or expired", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func replacePresubmitJournal(t *testing.T, s *Store, attemptID string, mutate func(*PresubmitExecutionResult)) {
+	t.Helper()
+	journal, err := s.readPresubmitExecution(attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mutate(&journal)
+	body, err := json.Marshal(journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifacts, err := homepkg.NewArtifactStore(s.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, err := artifacts.PutPrivate(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempt, err := s.runAttempts().Get(attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.runAttempts().SetProofRefs(attemptID, append(attempt.ProofRefs, presubmitExecutionRefPrefix+ref)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func presubmitHolderExpiry(t *testing.T, s *Store, journal PresubmitExecutionResult) time.Time {
+	t.Helper()
+	status, err := landlease.ProofResourceForIdentity(s.home, journal.ProofCoordination).Status(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	expiresAt, err := time.Parse(time.RFC3339Nano, status.ExpiresAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return expiresAt
+}
+
+func TestCloseGuardAndReleaseFinalizerBothFinish(t *testing.T) {
+	s, request, _, journal := expiredFailedPresubmitFixture(t, true)
+	resource := landlease.ProofResourceForIdentity(s.home, journal.ProofCoordination)
+	guardEntered := make(chan struct{})
+	var once sync.Once
+	closeGuardSlotReadStarted = func() { once.Do(func() { close(guardEntered) }) }
+	t.Cleanup(func() { closeGuardSlotReadStarted = nil })
+	insideFinalize := make(chan struct{})
+	releaseDone := make(chan error, 1)
+	go func() {
+		_, err := resource.ReleaseAfter(journal.Holder, time.Now(), func() error {
+			close(insideFinalize)
+			<-guardEntered
+			return s.withLifecycleMutation(func() error { return nil })
+		})
+		releaseDone <- err
+	}()
+	<-insideFinalize
+	closeDone := make(chan error, 1)
+	go func() {
+		_, err := s.Close(request.WorkID, CloseInput{Outcome: "failed", MoveType: "audit_only", Actor: request.Actor, Summary: "close during release"}, time.Now())
+		closeDone <- err
+	}()
+	var closeErr, releaseErr error
+	timeout := time.After(30 * time.Second)
+	for pending := 2; pending > 0; pending-- {
+		select {
+		case closeErr = <-closeDone:
+		case releaseErr = <-releaseDone:
+		case <-timeout:
+			t.Fatal("close and a release finalizer waited on each other's locks")
+		}
+	}
+	if closeErr == nil || !strings.Contains(closeErr.Error(), "busy") {
+		t.Fatalf("close under a held slot lock must refuse as busy and retryable: %v", closeErr)
+	}
+	if releaseErr != nil {
+		t.Fatalf("release finalizer: %v", releaseErr)
+	}
+	if holder := presubmitSlotHolder(t, s, journal); holder != "" {
+		t.Fatalf("release did not finish: %q", holder)
+	}
+}
+
+func TestCloseGuardMatchesSlotHolderNotLinkedAttempts(t *testing.T) {
+	s, request, attemptID, _ := expiredFailedPresubmitFixture(t, true)
+	w, err := s.Get(request.WorkID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.RunAttemptIDs = slices.DeleteFunc(w.RunAttemptIDs, func(id string) bool { return id == attemptID })
+	if err = s.writeJSON(s.workPath(w.ID), &w); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.Close(request.WorkID, CloseInput{Outcome: "failed", MoveType: "audit_only", Actor: request.Actor, Summary: "unlinked presubmit attempt"}, time.Now())
+	if err == nil || !strings.Contains(err.Error(), PresubmitRecoveryFlag+" "+attemptID) {
+		t.Fatalf("holder of an unlinked attempt must still refuse close: %v", err)
+	}
+}
+
+func TestCloseGuardSlotReadFailure(t *testing.T) {
+	s, request, _, _ := expiredFailedPresubmitFixture(t, true)
+	removed := 0
+	err := filepath.WalkDir(s.home, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil || entry.IsDir() || !strings.HasSuffix(path, filepath.Join("lock", "land-lease.lock")) {
+			return walkErr
+		}
+		if _, statErr := os.Stat(filepath.Join(filepath.Dir(filepath.Dir(path)), "state", "land-lease.json")); statErr != nil {
+			return nil
+		}
+		removed++
+		return os.Remove(path)
+	})
+	if err != nil || removed == 0 {
+		t.Fatalf("fixture could not break the slot read: removed=%d err=%v", removed, err)
+	}
+	_, err = s.Close(request.WorkID, CloseInput{Outcome: "failed", MoveType: "audit_only", Actor: request.Actor, Summary: "slot unreadable"}, time.Now())
+	if err == nil || !strings.Contains(err.Error(), "read proof slots") {
+		t.Fatalf("presubmit work must not close while its slot cannot be read: %v", err)
+	}
+	other := activeRecoveryWork(t, s, closedRecoveryActor)
+	if _, err = s.Close(other.ID, CloseInput{Outcome: "cancelled", MoveType: "audit_only", Actor: closedRecoveryActor, Summary: "never ran a presubmit"}, time.Now()); err != nil {
+		t.Fatalf("work that never ran a presubmit must still close: %v", err)
+	}
+}
+
+func TestCloseAndClosedRecoveryRefuseHolderNeedingManualRecovery(t *testing.T) {
+	cases := []struct {
+		name, recoveryWant string
+		mutate             func(*PresubmitExecutionResult)
+	}{
+		{"containment uncertain", "containment uncertainty", func(j *PresubmitExecutionResult) { j.ContainmentUncertain = true }},
+		{"unregistered launch", "unregistered or ambiguous", func(j *PresubmitExecutionResult) {
+			j.Checkpoints = append(j.Checkpoints,
+				PresubmitCheckpoint{CommandSequence: 1, Gate: "gate-a", Status: "started", At: time.Now()},
+				PresubmitCheckpoint{CommandSequence: 2, Gate: "gate-b", Status: "started", At: time.Now()})
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s, request, attemptID, journal := expiredFailedPresubmitFixture(t, false)
+			replacePresubmitJournal(t, s, attemptID, tc.mutate)
+			markPresubmitAttemptFailed(t, s, attemptID)
+			_, err := s.Close(request.WorkID, CloseInput{Outcome: "failed", MoveType: "audit_only", Actor: request.Actor, Summary: "needs manual recovery"}, time.Now())
+			if err == nil || !strings.Contains(err.Error(), "manual recovery") || strings.Contains(err.Error(), PresubmitRecoveryFlag) {
+				t.Fatalf("close must say plainly that no recovery command can release this holder: %v", err)
+			}
+			closeWorkBeforeGuard(t, s, request.WorkID, "failed")
+			recovery := activeRecoveryWork(t, s, closedRecoveryActor)
+			assertClosedRecoveryRefused(t, s, journal, request.WorkID, recovery.ID, closedRecoveryActor, attemptID, tc.recoveryWant)
+		})
+	}
+}
+
+func TestClosedWorkRecoveryWaitsForQuietPeriodAfterExpiry(t *testing.T) {
+	s, request, attemptID, journal := expiredFailedPresubmitFixture(t, true)
+	expiresAt := presubmitHolderExpiry(t, s, journal)
+	closeWorkBeforeGuard(t, s, request.WorkID, "failed")
+	recovery := activeRecoveryWork(t, s, closedRecoveryActor)
+	s.presubmitRecoveryClock = func() time.Time { return expiresAt.Add(closedPresubmitHolderQuietPeriod - time.Second) }
+	assertClosedRecoveryRefused(t, s, journal, request.WorkID, recovery.ID, closedRecoveryActor, attemptID, "waits until the holder lease has been expired")
+	s.presubmitRecoveryClock = func() time.Time { return expiresAt.Add(closedPresubmitHolderQuietPeriod) }
+	if result, err := s.RecoverClosedPresubmitHolder(request.WorkID, recovery.ID, closedRecoveryActor, attemptID, "quiet period over"); err != nil || !result.Released {
+		t.Fatalf("recovery at the end of the quiet period: %+v %v", result, err)
+	}
+}
+
+func TestClosedWorkRecoveryByAttemptActorRespectsClaims(t *testing.T) {
+	t.Run("claim held by another refuses", func(t *testing.T) {
+		s, request, attemptID, journal := expiredFailedPresubmitFixture(t, true)
+		closeWorkBeforeGuard(t, s, request.WorkID, "failed")
+		if err := s.WriteResidualLeaseForTerminalWork(request.WorkID, "residual-claimant", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		recovery := activeRecoveryWork(t, s, request.Actor)
+		assertClosedRecoveryRefused(t, s, journal, request.WorkID, recovery.ID, request.Actor, attemptID, "still carries a claim")
+	})
+	t.Run("own claim passes", func(t *testing.T) {
+		s, request, attemptID, _ := expiredFailedPresubmitFixture(t, true)
+		closeWorkBeforeGuard(t, s, request.WorkID, "failed")
+		if err := s.WriteResidualLeaseForTerminalWork(request.WorkID, request.Actor, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		recovery := activeRecoveryWork(t, s, request.Actor)
+		if result, err := s.RecoverClosedPresubmitHolder(request.WorkID, recovery.ID, request.Actor, attemptID, "own residual claim"); err != nil || !result.Released {
+			t.Fatalf("attempt actor holding the residual claim: %+v %v", result, err)
+		}
+	})
 }

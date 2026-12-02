@@ -114,7 +114,8 @@ verifier verdict instead. Run the applicable behavior and consumption checks for
    a clear barrier alone is insufficient.
    Work close refuses while its presubmit holder remains and names this door. A Work
    already closed failed or cancelled adds `--recovery-work ACTIVE_WORK` (your own
-   active Work records the audit); its lease must have expired and its attempt ended.
+   active Work records the audit); its lease must have been expired ten minutes and its
+   attempt ended.
    Ordinary admission refuses expired predecessors. Recovery records failure and never
    substitutes for canonical completion. Darwin uses the pinned unreaped group; Linux
    requires the group-pidfd capability introduced in kernel 6.9, with no numeric fallback.

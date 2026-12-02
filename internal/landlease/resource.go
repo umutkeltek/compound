@@ -179,6 +179,10 @@ type LayoutStatusResult struct {
 }
 
 func LayoutStatus(home string) (LayoutStatusResult, error) {
+	return layoutStatusMode(home, false)
+}
+
+func layoutStatusMode(home string, nonblocking bool) (LayoutStatusResult, error) {
 	if strings.TrimSpace(home) == "" {
 		return LayoutStatusResult{}, fmt.Errorf("COMPOUND_HOME required")
 	}
@@ -200,7 +204,14 @@ func LayoutStatus(home string) (LayoutStatusResult, error) {
 		return LayoutStatusResult{}, err
 	}
 	defer file.Close()
-	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_SH); err != nil {
+	flags := syscall.LOCK_SH
+	if nonblocking {
+		flags |= syscall.LOCK_NB
+	}
+	if err := syscall.Flock(int(file.Fd()), flags); err != nil {
+		if nonblocking && (errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN)) {
+			return LayoutStatusResult{}, fmt.Errorf("%w: %s", ErrStatusBusy, lockPath)
+		}
 		return LayoutStatusResult{}, err
 	}
 	defer syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
@@ -276,6 +287,10 @@ func selectedCall[T any](r *Resource, fn func(string) (T, error)) (T, error) {
 
 // selectedReadCall resolves the published layout without creating state.
 func selectedReadCall[T any](r *Resource, fn func(string) (T, error)) (T, error) {
+	return selectedReadCallMode(r, false, fn)
+}
+
+func selectedReadCallMode[T any](r *Resource, nonblocking bool, fn func(string) (T, error)) (T, error) {
 	var zero T
 	if r == nil {
 		return zero, fmt.Errorf("landlease resource is nil")
@@ -283,7 +298,7 @@ func selectedReadCall[T any](r *Resource, fn func(string) (T, error)) (T, error)
 	if r.initErr != nil {
 		return zero, r.initErr
 	}
-	layout, err := LayoutStatus(r.home)
+	layout, err := layoutStatusMode(r.home, nonblocking)
 	if err != nil {
 		return zero, err
 	}

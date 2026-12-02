@@ -786,9 +786,14 @@ holds a `proof:presubmit:<run>:<this work>:<actor>` holder and names the door to
 first. A Work closed failed or cancelled before that guard existed uses the same door
 with `--recovery-work ACTIVE_WORK`: the caller's own active Work records the recovery
 ActionIntent, PolicyDecision and failed execution evidence, and the closed Work and its
-Receipt stay unchanged. It additionally requires a terminal unsuccessful attempt, an
-expired exact holder lease, and a caller that is the attempt's actor or a closed Work
-with no remaining claim. Barrier, remote-fence and group checks are the same as above.
+Receipt stay unchanged. It additionally requires a terminal unsuccessful attempt and an
+exact holder lease expired for at least ten quiet minutes. Any actor may run it when the
+closed Work has no claim left; a remaining claim admits only the attempt's own actor
+holding that claim. Barrier, remote-fence and group checks are the same as above.
+The close guard reads the slots without waiting on a slot lock (a release holds that lock
+while it takes the lifecycle lock): a busy slot refuses the close as retryable. It matches
+the slot holder's own Work id. When that run's journal shows containment uncertainty or an
+unregistered launch, the close error says no recovery command can release the holder.
 Canonical admission names a presubmit predecessor and this door instead of calling the
 holder invalid; it still refuses until the holder is released.
 Presubmit artifacts attach to Work artifacts, never verification IDs; canonical report

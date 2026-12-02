@@ -1,6 +1,7 @@
 package work
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -30,32 +31,77 @@ func presubmitHolderRecoveryHint(holder string) string {
 	)
 }
 
+var (
+	closeGuardSlotReadTries   = 20
+	closeGuardSlotReadPause   = 50 * time.Millisecond
+	closeGuardSlotReadStarted func()
+)
+
 func (s *Store) refuseCloseWithPresubmitHolder(w envelope.WorkEnvelope, now time.Time) error {
-	ranPresubmit := false
-	for _, id := range w.RunAttemptIDs {
-		attempt, err := s.runAttempts().Get(id)
-		if err != nil || attempt.Harness == "proof-check-presubmit" {
-			ranPresubmit = true
+	if closeGuardSlotReadStarted != nil {
+		closeGuardSlotReadStarted()
+	}
+	var statuses []landlease.ProofClassStatus
+	var err error
+	for try := 1; ; try++ {
+		statuses, err = landlease.ProofResourceStatusesNonBlocking(s.home, now)
+		if !errors.Is(err, landlease.ErrStatusBusy) || try >= closeGuardSlotReadTries {
 			break
 		}
+		time.Sleep(closeGuardSlotReadPause)
 	}
-	if !ranPresubmit {
-		return nil
-	}
-	statuses, err := landlease.ProofResourceStatuses(s.home, now)
 	if err != nil {
+		if !s.mayHoldPresubmitSlot(w) {
+			return nil
+		}
+		if errors.Is(err, landlease.ErrStatusBusy) {
+			return fmt.Errorf("cannot close %s yet: a proof slot is busy and its presubmit holder cannot be checked (%v); nothing changed, run the same close again", w.ID, err)
+		}
 		return fmt.Errorf("cannot close %s: read proof slots for its presubmit holder: %w", w.ID, err)
 	}
 	for _, row := range statuses {
 		_, heldWorkID, _, ok := parsePresubmitHolder(row.Status.Holder)
-		if !ok || heldWorkID != w.ID {
-			continue
+		if ok && heldWorkID == w.ID {
+			return s.presubmitHolderCloseRefusal(w.ID, row.Status)
 		}
-		state := "live"
-		if row.Status.IsExpired {
-			state = "expired"
-		}
-		return fmt.Errorf("cannot close %s: a proof slot still holds its %s %s; a running presubmit releases its own holder when it ends", w.ID, state, presubmitHolderRecoveryHint(row.Status.Holder))
 	}
 	return nil
+}
+
+func (s *Store) mayHoldPresubmitSlot(w envelope.WorkEnvelope) bool {
+	for _, id := range w.RunAttemptIDs {
+		attempt, err := s.runAttempts().Get(id)
+		if err != nil || attempt.Harness == "proof-check-presubmit" {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Store) presubmitHolderCloseRefusal(workID string, status landlease.StatusResult) error {
+	attemptID, _, _, _ := parsePresubmitHolder(status.Holder)
+	state := "live"
+	if status.IsExpired {
+		state = "expired"
+	}
+	stuck := ""
+	attempt, err := s.runAttempts().Get(attemptID)
+	var journal PresubmitExecutionResult
+	if err == nil {
+		journal, err = s.readPresubmitExecution(attemptID)
+	}
+	switch {
+	case err != nil:
+		stuck = fmt.Sprintf("its run's saved record cannot be read (%v)", err)
+	case journal.ContainmentUncertain:
+		stuck = "its run's record says its processes may have escaped containment"
+	default:
+		if _, groupErr := validatePresubmitRecoveryGroups(attempt, journal); groupErr != nil {
+			stuck = groupErr.Error()
+		}
+	}
+	if stuck != "" {
+		return fmt.Errorf("cannot close %s: a proof slot still holds its %s presubmit holder %q, and %s; both recovery commands refuse such a holder, so it needs separate exact manual recovery by an operator once its processes are confirmed gone", workID, state, status.Holder, stuck)
+	}
+	return fmt.Errorf("cannot close %s: a proof slot still holds its %s %s; a running presubmit releases its own holder when it ends", workID, state, presubmitHolderRecoveryHint(status.Holder))
 }

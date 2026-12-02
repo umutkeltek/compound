@@ -100,7 +100,11 @@ func readProofDomain(backing string) (proofDomainManifest, bool, error) {
 	return manifest, true, nil
 }
 func proofDomainForHome(home string) (proofDomainManifest, string, bool, error) {
-	layout, err := LayoutStatus(home)
+	return proofDomainForHomeMode(home, false)
+}
+
+func proofDomainForHomeMode(home string, nonblocking bool) (proofDomainManifest, string, bool, error) {
+	layout, err := layoutStatusMode(home, nonblocking)
 	if err != nil {
 		return proofDomainManifest{}, "", false, err
 	}
@@ -681,12 +685,23 @@ type ProofClassStatus struct {
 }
 
 func ProofResourceStatuses(home string, now time.Time) ([]ProofClassStatus, error) {
-	manifest, backing, exists, err := proofDomainForHome(home)
+	return proofResourceStatuses(home, now, false)
+}
+
+func ProofResourceStatusesNonBlocking(home string, now time.Time) ([]ProofClassStatus, error) {
+	return proofResourceStatuses(home, now, true)
+}
+
+func proofResourceStatuses(home string, now time.Time, nonblocking bool) ([]ProofClassStatus, error) {
+	manifest, backing, exists, err := proofDomainForHomeMode(home, nonblocking)
 	if err != nil {
 		return nil, err
 	}
 	if !exists {
-		status, err := ProofResource(home).StatusReadOnly(now)
+		resource := ProofResource(home)
+		status, err := selectedReadCallMode(resource, nonblocking, func(root string) (StatusResult, error) {
+			return statusReadOnlyBoundMode(root, now, resource.binding(root, false), nonblocking)
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -702,7 +717,7 @@ func ProofResourceStatuses(home string, now time.Time) ([]ProofClassStatus, erro
 			if err != nil {
 				return nil, err
 			}
-			status, err := statusReadOnlyBound(proofSlotRoot(backing, manifest.Generation, class, slot), now, &leaseBinding{identity: &identity, acquisition: true})
+			status, err := statusReadOnlyBoundMode(proofSlotRoot(backing, manifest.Generation, class, slot), now, &leaseBinding{identity: &identity, acquisition: true}, nonblocking)
 			if err != nil {
 				return nil, err
 			}
