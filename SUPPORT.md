@@ -20,7 +20,7 @@ ask for a private channel, but it must contain no vulnerability detail.
 | Harnesses | Claude Code, Codex, OpenCode and oh-my-pi, all wired by `compound init` |
 | Hooks | Observation by default; blocking counts only where `compound doctor` proves the exact installed setup |
 | Dashboard | Local and read-only by default; its mutation extension is unsupported, and direct private reads are unavailable |
-| Upgrades | The latest tagged public alpha (today `v0.1.2`), after a verified backup; `main` is a development branch |
+| Upgrades | The latest tagged public alpha (today `v0.1.3`), after a verified backup; `main` is a development branch |
 
 The full boundary and its current gaps are in
 [`docs/security/supported-scope.md`](docs/security/supported-scope.md).

@@ -20,6 +20,14 @@ artifact darwin arm64 compound_0.1.2_darwin_arm64.tar.gz compound_0.1.2_darwin_a
 artifact linux amd64 compound_0.1.2_linux_amd64.tar.gz compound_0.1.2_linux_amd64.cdx.json compound_0.1.2_linux_amd64_compound-breadth-engine.cdx.json
 `
 
+const releaseFixture013 = `schema compound.release.v0.2
+version 0.1.3
+commit 0000000000000000000000000000000000000013
+installer install-release.sh
+artifact darwin arm64 compound_0.1.3_darwin_arm64.tar.gz compound_0.1.3_darwin_arm64.cdx.json compound_0.1.3_darwin_arm64_compound-breadth-engine.cdx.json
+artifact linux amd64 compound_0.1.3_linux_amd64.tar.gz compound_0.1.3_linux_amd64.cdx.json compound_0.1.3_linux_amd64_compound-breadth-engine.cdx.json
+`
+
 const signedSums012 = `1caf9cc5eb6406d17a2660563ac885aa89416ea495f0bc2b8e9e5f9dce30c1af  RELEASE
 249831ea2ff34ba1fd6239e7b146905db874a6e032a615bd3e3394381fc4095f  compound_0.1.2_darwin_arm64.cdx.json
 b9392665e4b4a74d9df9905dfce625fc1cc38c3a3e347a0413f33f5e4e11f6f9  compound_0.1.2_darwin_arm64.tar.gz
@@ -177,11 +185,11 @@ func otherSigningKey(t *testing.T, sums string) (signers, signature string) {
 	return key.signers, key.sign(t, sums)
 }
 
-const fixtureArchive = "compound_0.1.2_linux_amd64.tar.gz"
+const fixtureArchive = "compound_0.1.3_linux_amd64.tar.gz"
 
 func signedGetDir(t *testing.T, key testReleaseKey, signers, installer string, listed ...string) string {
 	t.Helper()
-	files := map[string]string{"RELEASE": signedRelease012, "install-release.sh": installer, fixtureArchive: "fixture archive\n"}
+	files := map[string]string{"RELEASE": releaseFixture013, "install-release.sh": installer, fixtureArchive: "fixture archive\n"}
 	if len(listed) == 0 {
 		listed = []string{"RELEASE", "install-release.sh", fixtureArchive}
 	}
@@ -304,7 +312,7 @@ func TestGetScriptRefusesAllowedSignersWithAnotherKey(t *testing.T) {
 	requireSSHKeygen(t)
 	signers, signature := otherSigningKey(t, signedSums012)
 	dir := writeGetDir(t, map[string]string{"allowed_signers": signers, "SHA256SUMS.sig": signature})
-	run := runGetScript(t, getScriptPath, getScriptStubs(t, "Linux", "x86_64"), "COMPOUND_GET_DIR="+dir)
+	run := runGetScript(t, getScriptFirstVersion(t, getScriptPath, "0.1.2"), getScriptStubs(t, "Linux", "x86_64"), "COMPOUND_GET_DIR="+dir)
 	assertNothingInstalled(t, run)
 	if !strings.Contains(run.output, "the signing key does not match: allowed_signers holds SHA256:") {
 		t.Fatalf("foreign allowed_signers refusal was unclear:\n%s", run.output)
@@ -315,7 +323,7 @@ func TestGetScriptRefusesSignatureByAnotherKey(t *testing.T) {
 	requireSSHKeygen(t)
 	_, signature := otherSigningKey(t, signedSums012)
 	dir := writeGetDir(t, map[string]string{"SHA256SUMS.sig": signature})
-	run := runGetScript(t, getScriptPath, getScriptStubs(t, "Linux", "x86_64"), "COMPOUND_GET_DIR="+dir)
+	run := runGetScript(t, getScriptFirstVersion(t, getScriptPath, "0.1.2"), getScriptStubs(t, "Linux", "x86_64"), "COMPOUND_GET_DIR="+dir)
 	assertNothingInstalled(t, run)
 	if !strings.Contains(run.output, "the signing key does not match: SHA256SUMS.sig is not a valid signature") {
 		t.Fatalf("foreign signature refusal was unclear:\n%s", run.output)
@@ -325,7 +333,7 @@ func TestGetScriptRefusesSignatureByAnotherKey(t *testing.T) {
 func TestGetScriptRefusesAnArchiveThatDoesNotMatchTheSignedChecksums(t *testing.T) {
 	requireSSHKeygen(t)
 	dir := writeGetDir(t, nil)
-	run := runGetScript(t, getScriptPath, getScriptStubs(t, "Linux", "x86_64"), "COMPOUND_GET_DIR="+dir)
+	run := runGetScript(t, getScriptFirstVersion(t, getScriptPath, "0.1.2"), getScriptStubs(t, "Linux", "x86_64"), "COMPOUND_GET_DIR="+dir)
 	assertNothingInstalled(t, run)
 	_, failed, found := strings.Cut(run.output, "these files do not match the signed checksums: ")
 	if !found || !strings.Contains(failed, "compound_0.1.2_linux_amd64.tar.gz") || strings.Contains(strings.SplitN(failed, "\n", 2)[0], "RELEASE") {
@@ -483,7 +491,9 @@ func TestGetScriptPinsTheTrustAnchorAndAllChecks(t *testing.T) {
 func TestGetScriptRefusesVersionsBeforeTheFirstSupportedRelease(t *testing.T) {
 	requireSSHKeygen(t)
 	for version, want := range map[string]string{
-		"0.1.1":  "Compound 0.1.1 is older than 0.1.2",
+		"0.1.1":  "Compound 0.1.1 is older than 0.1.3, the first release this script installs. Pick 0.1.3 or newer.",
+		"0.1.2":  "Compound 0.1.2 is older than 0.1.3, the first release this script installs. Pick 0.1.3 or newer.",
+		"0.1.3":  "",
 		"0.1.10": "",
 		"1.0":    "VERSION must be strict stable SemVer",
 		"01.2.3": "VERSION must be strict stable SemVer",
@@ -545,6 +555,23 @@ oh-my-pi: not found
 
 No supported harness found. Install Claude Code, Codex, OpenCode or oh-my-pi, open it once, then run ` + "`compound init`" + ` again.
 `
+
+func getScriptFirstVersion(t *testing.T, script, version string) string {
+	t.Helper()
+	body, err := os.ReadFile(script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	floor := regexp.MustCompile(`(?m)^compound_first_get_version=[0-9.]+$`)
+	if n := len(floor.FindAll(body, -1)); n != 1 {
+		t.Fatalf("%s has %d first-version constants, want 1", script, n)
+	}
+	path := filepath.Join(t.TempDir(), "get.sh")
+	if err := os.WriteFile(path, floor.ReplaceAllLiteral(body, []byte("compound_first_get_version="+version)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
 
 func getScriptForKey(t *testing.T, fingerprint string) string {
 	t.Helper()
@@ -611,16 +638,16 @@ func TestGetScriptInstallsAValidReleaseAndSummarizesWhatInitWired(t *testing.T) 
 			for _, want := range append([]string{
 				"Signature and checksums are good. Installing ...\n",
 				tc.init,
-				"Compound 0.1.2 is installed.\n  program: ~/.local/bin/compound\n  data:    ~/.compound   (everything stays on this computer)\n",
+				"Compound 0.1.3 is installed.\n  program: ~/.local/bin/compound\n  data:    ~/.compound   (everything stays on this computer)\n",
 				"See what the last session did:   ~/.local/bin/compound receipt last\n",
-				"Every command:                   ~/.local/bin/compound --help\n",
+				"Short help:                      ~/.local/bin/compound help\n",
 			}, tc.want...) {
 				if !strings.Contains(run.output, want) {
 					t.Errorf("output lacks %q:\n%s", want, run.output)
 				}
 			}
 			for _, unwanted := range tc.unwanted {
-				if strings.Contains(run.output[strings.Index(run.output, "Compound 0.1.2 is installed."):], unwanted) {
+				if strings.Contains(run.output[strings.Index(run.output, "Compound 0.1.3 is installed."):], unwanted) {
 					t.Errorf("summary contains %q:\n%s", unwanted, run.output)
 				}
 			}
@@ -638,10 +665,10 @@ func TestGetScriptSaysCompoundIsInstalledWhenInitFails(t *testing.T) {
 		t.Fatalf("want exit 1, got %v:\n%s", run.err, run.output)
 	}
 	assertInstallerRanOnce(t, run)
-	if !strings.Contains(run.output, "error: wire hooks: fixture failure\n\ncompound install: Compound 0.1.2 is installed, but connecting your coding agents did not finish; the reason is above.\nWhen that is fixed, run: ~/.local/bin/compound init\n") {
+	if !strings.Contains(run.output, "error: wire hooks: fixture failure\n\ncompound install: Compound 0.1.3 is installed, but connecting your coding agents did not finish; the reason is above.\nWhen that is fixed, run: ~/.local/bin/compound init\n") {
 		t.Fatalf("init failure message:\n%s", run.output)
 	}
-	if strings.Contains(run.output, "again to see why") || strings.Contains(run.output, "Compound 0.1.2 is installed.\n") {
+	if strings.Contains(run.output, "again to see why") || strings.Contains(run.output, "Compound 0.1.3 is installed.\n") {
 		t.Fatalf("init failure printed the old advice or the success summary:\n%s", run.output)
 	}
 }
@@ -667,7 +694,7 @@ func TestGetScriptSummaryCommandsWorkWithAndWithoutTheFolderOnPath(t *testing.T)
 		for _, want := range []string{
 			"Connect your coding agents:      " + tc.program + " init\n",
 			"See what the last session did:   " + tc.program + " receipt last\n",
-			"Every command:                   " + tc.program + " --help\n",
+			"Short help:                      " + tc.program + " help\n",
 		} {
 			if !strings.Contains(tc.run.output, want) {
 				t.Errorf("output lacks %q:\n%s", want, tc.run.output)
@@ -729,7 +756,7 @@ func TestGetScriptBoundsEveryDownload(t *testing.T) {
 	if lookup.err == nil || !strings.Contains(lookup.output, "could not find the newest release") {
 		t.Fatalf("failed lookup: %v\n%s", lookup.err, lookup.output)
 	}
-	pinned := runGetScript(t, getScriptPath, stubs, "CURL_LOG="+log, "COMPOUND_RELEASE_REPOSITORY=example-owner/example-repo", "COMPOUND_VERSION=0.1.2")
+	pinned := runGetScript(t, getScriptPath, stubs, "CURL_LOG="+log, "COMPOUND_RELEASE_REPOSITORY=example-owner/example-repo", "COMPOUND_VERSION=0.1.3")
 	if pinned.err == nil || !strings.Contains(pinned.output, "could not download RELEASE") {
 		t.Fatalf("failed download: %v\n%s", pinned.err, pinned.output)
 	}
@@ -738,7 +765,7 @@ func TestGetScriptBoundsEveryDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := strings.Split(strings.TrimSuffix(string(body), "\n"), "\n")
-	if len(calls) != 2 || !strings.HasSuffix(calls[0], " https://github.com/example-owner/example-repo/releases/latest") || !strings.HasSuffix(calls[1], " https://github.com/example-owner/example-repo/releases/download/v0.1.2/RELEASE") {
+	if len(calls) != 2 || !strings.HasSuffix(calls[0], " https://github.com/example-owner/example-repo/releases/latest") || !strings.HasSuffix(calls[1], " https://github.com/example-owner/example-repo/releases/download/v0.1.3/RELEASE") {
 		t.Fatalf("curl calls: %q", calls)
 	}
 	for _, call := range calls {

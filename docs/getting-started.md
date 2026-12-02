@@ -62,7 +62,7 @@ Pick one option. Both install `compound` into `~/.local/bin` and create your Com
 
 These are release-consumer instructions, not evidence that a release exists.
 Prebuilt files are attached to releases from 0.1.1 on; 0.1.0 has none. The install script below
-installs 0.1.2 or newer: 0.1.2 is the first release whose `compound init` wires all four harnesses.
+installs 0.1.3 or newer: 0.1.3 is the first release that has every command the script names.
 
 Prebuilt files exist for exactly two platforms: `darwin/arm64` on macOS 15 or newer (Apple
 silicon), and `linux/amd64`. On any other machine, use Option B.
@@ -98,10 +98,10 @@ removes the temporary folder after a successful install. It never edits a shell 
 uses `sudo`.
 
 **Pick a version.** Put `COMPOUND_VERSION` before `sh` to install one release instead of the
-newest. The script refuses versions older than 0.1.2:
+newest. The script refuses versions older than 0.1.3:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/umutkeltek/compound/main/scripts/get.sh | COMPOUND_VERSION=0.1.2 sh
+curl -fsSL https://raw.githubusercontent.com/umutkeltek/compound/main/scripts/get.sh | COMPOUND_VERSION=0.1.3 sh
 ```
 
 **Other folders.** `GOBIN` and `COMPOUND_HOME` choose other folders, as described above.
@@ -133,7 +133,7 @@ refuses to run until you inspect it.
 machine in one folder. For example, for Linux x86-64:
 
 ```sh
-VERSION=0.1.2
+VERSION=0.1.3
 PLATFORM=linux_amd64
 REPOSITORY=umutkeltek/compound
 mkdir "compound-files-${VERSION}"
@@ -146,7 +146,7 @@ curl --fail --location --output allowed_signers \
 ```
 
 Copy that folder and `get.sh` to the machine with no network. There, run
-`COMPOUND_GET_DIR=compound-files-0.1.2 sh get.sh`. The script downloads nothing; it makes the same
+`COMPOUND_GET_DIR=compound-files-0.1.3 sh get.sh`. The script downloads nothing; it makes the same
 three checks on the copied files before it installs.
 
 ### Option B: build from source
@@ -156,13 +156,13 @@ This path builds the signed release tag, never the moving `main` branch. It down
 only the tag and refuses to build if the tag points anywhere else.
 
 Set `COMPOUND_RELEASE_REPOSITORY` as in Option A. Go to the folder where you want the source, and
-paste the whole block. It creates two folders there: `compound-0.1.2-source-evidence` for the
+paste the whole block. It creates two folders there: `compound-0.1.3-source-evidence` for the
 checked files and `compound` for the source.
 
 ```sh
 sh <<'EOF'
 set -eu
-VERSION=0.1.2
+VERSION=0.1.3
 REPOSITORY=${COMPOUND_RELEASE_REPOSITORY:?set the public owner/repository identity}
 TAG="v${VERSION}"
 BASE_URL="https://github.com/${REPOSITORY}/releases/download/${TAG}"
@@ -245,7 +245,7 @@ ad-hoc signature as before. The first signed install still asks once; later rebu
 
 ## 2. First run
 
-The one-line script installs the newest release, **v0.1.2** today; Option B builds **v0.1.2**. Both
+The one-line script installs the newest release, **v0.1.3** today; Option B builds **v0.1.3**. Both
 wire Claude Code, Codex, OpenCode and oh-my-pi. v0.1.1 wires Claude Code and Codex only; the version
 column below shows which release added each harness. A checkout of `main` is not a supported release.
 What your agent reads when a chat starts, and how to turn each part off, is in
@@ -259,7 +259,7 @@ compound version
 compound init
 ```
 
-`compound version` prints `compound 0.1.2 (build ...)`. `compound init` creates the Compound home if
+`compound version` prints `compound 0.1.3 (build ...)`. `compound init` creates the Compound home if
 it is missing and wires each supported harness it finds: a harness is the coding agent you already
 use. It prints one line per harness. With only Claude Code installed, the output looks like this
 (your copy shows full paths):
@@ -292,7 +292,7 @@ not delete files from `~/.compound` to clear a warning.
 ## 3. Wire your harness
 
 A hook is a command the harness runs at a fixed point in a session, such as session start or
-after each tool call. v0.1.2 wires all four harnesses below; v0.1.1 wires the first two:
+after each tool call. v0.1.2 and later wire all four harnesses below; v0.1.1 wires the first two:
 
 | Harness | Available from | Found when this exists | What `compound init` writes | What Compound gets |
 |---|---|---|---|---|

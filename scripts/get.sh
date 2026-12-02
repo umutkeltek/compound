@@ -3,7 +3,7 @@
 set -eu
 
 compound_release_fingerprint='SHA256:iAb0Eaq9vv9CrfNRy/YbitZVbaSpwqE0wY8uf5jftRE'
-compound_first_get_version=0.1.2
+compound_first_get_version=0.1.3
 
 out() {
   printf '%s\n' "$*"
@@ -234,11 +234,7 @@ print_summary() {
     out "Next: install a supported coding agent (Claude Code, Codex, OpenCode or oh-my-pi), open it once, then run: $cmd init"
   fi
   next_step "See what the last session did:" "$cmd receipt last"
-  if [ "$version" = 0.1.2 ]; then
-    next_step "Every command:" "$cmd --help"
-  else
-    next_step "Short help:" "$cmd help"
-  fi
+  next_step "Short help:" "$cmd help"
   label="Remove Compound's connection:"
   for harness in $wired; do
     next_step "$label" "$cmd hook uninstall --harness $harness"

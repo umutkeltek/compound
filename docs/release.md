@@ -147,6 +147,16 @@ prior bundle and acceptance reports are CI workspace evidence, not release asset
    The script never changes the draft to a published release. No release is
    implied to exist merely because these instructions are present.
 
+## What the install line may name
+
+The one-line installer, `scripts/get.sh` on `main`, installs the newest published
+release, not `main`. So the installer's last lines and the install section of
+`README.md` name only commands that the newest release has. A change that adds a
+command to either place goes public in the same run as the release that has the
+command, never before it. When the installer starts to print a command that an
+older release lacks, raise `compound_first_get_version` in `scripts/get.sh` to the
+first release that has it, with its test, in that release's commit.
+
 ## Consumer verification
 
 Follow [Getting Started](getting-started.md) to fetch the tag's `allowed_signers`,

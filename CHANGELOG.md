@@ -6,43 +6,59 @@ for tagged releases, subject to the public-alpha compatibility policy in
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-02
+
+Install Compound with one line, and the next session starts from where the last one stopped: what was decided
+and what is left to do. A new home starts with a rules file and eight starter lessons, keeps light step records
+(names and fingerprints, not the text of your documents), and turns off with one command. `compound help` prints a
+short list of first commands, the working methods come as skills, a plain guide explains Compound to people who
+never open a terminal, and the documented check of a downloaded release is corrected.
+
 ### Added
-- Light step records for new homes. A home that `compound init` creates keeps, per step of the assistant, only
-  short single-line names (tool name, time, chat id, folder, file paths, search pattern, web address; at most 400
-  bytes each, lists of at most 50) and the beginning of each command, up to the first quoted text or `<<`, at most
-  120 bytes of its first line. Any other text (what was written to a file, what it replaced, a notebook cell, a
-  message, an odd property name) is kept only as its size, plus a sha256 fingerprint when it is 32 bytes or longer.
-  Step record day files in `observed/hook-spool/` older than 30 days are removed by the hooks; only regular files,
-  and nothing when the folder is a link. A damaged `config/records.json` records light and removes nothing. A home
-  that already exists keeps full records, unchanged, until its owner switches. Compound's own session log (no
-  document text) is not trimmed. New verb `compound records show|light|full|steps [--keep-days N]` (one verb per
-  call; also `compound init records ...`); `compound init` prints one line naming the active kind. Switching does
-  not rewrite old records.
-- `compound finding record` takes an optional typed knowledge block (`--kind`, `--by operator --quote --source`,
-  `--certainty`, `--facet dim=value`, `--scope`, `--when`, `--review-by`, `--outcome`, `--supersedes --correction`,
-  `--contradicts`, `--supports`) and refuses notes that break who-may-say-what before writing anything. Such notes
-  are shown in `compound orient --brief` (cap 7,500 bytes, 1,500 of them for these notes) and in
-  `compound memory prompt-check` as labelled evidence with the reason each was shown. New verbs: `finding history`,
-  `finding recall`, `finding served`, `finding reindex`, `finding list --knowledge`; `orient --facet`;
-  `finding show` prints a note's knowledge block and current status, also for an outside feed line. ADR-0018.
-- A knowledge note is shown only when it shares a tag with the work, is one hop from such a note, or meaning admits
-  it; shared words alone no longer show a note in a brief or prompt-check.
+- A one-line installer: `curl -fsSL https://raw.githubusercontent.com/umutkeltek/compound/main/scripts/get.sh | sh`.
+  It downloads the newest release, checks the signing key, the signature and the checksums, installs nothing if a
+  check fails, runs `compound init`, and prints a short summary. `COMPOUND_VERSION` pins a release and
+  `COMPOUND_GET_DIR` installs from files copied to a machine with no network.
+- A first chat that is not empty. `compound init` writes a rules file (`config/operator-model.md` in the Compound
+  home) from a template when there is none, and every connected assistant reads it when a chat starts. Until you
+  write your own rules, the template tells the assistant to ask for your yes before spending money, sending or
+  publishing in your name, deleting or overwriting files that existed before the chat, or doing anything that
+  cannot be undone; it is an instruction, not a lock.
+  The start text also tells the assistant where a decision, a fixed mistake and the state of the work go, offers to
+  fill the rules while the file is still the template, and names the full path of `compound` when the bare name does
+  not reach this program. `docs/first-ten-minutes.md` says what a new user gets and how to turn each part off.
+- `compound rules show|questions|set|add`: `questions` prints five plain questions that fill the rules file;
+  `set --section N --stdin` replaces one section and `add --section N "<line>"` adds one line, each keeping every
+  other byte of the file. A missing section heading is added at the end of the file. They refuse a read-only file
+  and a file whose sections cannot be told apart (an underlined heading, a code block, HTML comment or raw HTML block
+  that is never closed); a heading inside a code block, an HTML comment or a raw HTML block is text, and a section
+  ends before a comment or block that holds such a line, so a section the person commented out stays as it is.
+- Eight starter lessons: general tips an assistant sees before matching shell and git commands, turned on by
+  `compound init` when the home has no lessons yet. The person's own lessons come first and are counted apart.
+  `compound memory lesson starter list` shows them and `compound memory lesson starter off` turns them off.
+- One way to turn Compound off: `compound hook uninstall` with no `--harness` disconnects every assistant it is
+  connected to, and `compound init` connects them again. `compound help` and `compound ask "turn off compound"`
+  name it, and `compound init` prints it.
+- Light step records for new homes. A new home keeps, per step of the assistant, only short single-line names
+  (tool name, time, chat id, folder, file paths, search pattern, web address; at most 400 bytes each, lists of at
+  most 50) and the beginning of each command, up to the first quoted text or `<<`, at most 120 bytes of its first
+  line. Any other text (what was written to a file, what it replaced, a notebook cell, a message, an odd property
+  name) is kept only as its size, plus a sha256 fingerprint when it is 32 bytes or longer. Step record day files in
+  `observed/hook-spool/` older than 30 days are removed by the hooks; only regular files, and nothing when the
+  folder is a link. `compound init` saves this setting for a home that holds no step records yet, also one the
+  install script made. A damaged `config/records.json` records light and removes nothing. A home that already holds
+  step records keeps full records, unchanged, until its owner switches. Compound's own session log (no document
+  text) is not trimmed. New verb `compound records show|light|full|steps [--keep-days N]` (one verb per call; also
+  `compound init records ...`); `compound init` prints one line naming the active kind. Switching does not rewrite
+  old records.
+- `compound help`, `compound --help` and `compound -h` print a short list of the first commands to stdout and exit 0.
+  `compound help --all` prints every command. An unknown command prints two lines that point at both.
 - `compound handoff write|show`: a handoff is what a session decided and what is left to do. The session start asks
   the agent to save one. The next session in the same folder is shown the newest one when the start text has room;
   `compound orient --brief` and `compound handoff show` print it at any time. Unattended (enforced) sessions do not
   get it at session start. Handoffs are kept per checkout under `observed/handoffs` in the Compound home and are
   part of `compound home backup`. A fresh home's session start no longer points at an empty door map or
   capability graph, and it names the full path of `compound` when the program is not on the PATH.
-- A repository map in `docs/overview.md` (one line per top-level folder, with who it is for). The maintainer's
-  own operations code and internal history (a disk watchdog, a vault-session bridge, an activity sensor, old release
-  run records, dated journals and internal notes) left the public tree, and `compound release export-public` refuses
-  a tree that contains the private `operator/` folder.
-- A one-line installer: `curl -fsSL https://raw.githubusercontent.com/umutkeltek/compound/main/scripts/get.sh | sh`.
-  It downloads the newest release, checks the signing key, the signature and the checksums, installs nothing if a
-  check fails, runs `compound init`, and prints a short summary. `COMPOUND_VERSION` pins a release and
-  `COMPOUND_GET_DIR` installs from files copied to a machine with no network.
-- `compound help`, `compound --help` and `compound -h` print a short list of the first commands to stdout and exit 0.
-  `compound help --all` prints every command. An unknown command prints two lines that point at both.
 - `skills/working-methods/`: an optional bundle of eight plain-language skills for anyone who hands work to an AI
   assistant or agent (one rules file for every agent, plain writing, what may interrupt you, maker-critic-check,
   a spend gate script, saving what the work taught, when to add a second agent, judgment rules). The
@@ -54,23 +70,52 @@ for tagged releases, subject to the public-alpha compatibility policy in
   with its templates and scripts, into Claude Code's personal skills folder (`~/.claude/skills`, or `skills` under
   `CLAUDE_CONFIG_DIR` when that is set); `--dir PATH` writes the plain files to any folder. A list of what it wrote
   (`.compound-skills.json` beside the skills, saved before each write) lets it never overwrite or delete a file or
-  folder it did not make, and `remove` leaves a file you changed after the install. A run that stopped part way is
-  finished by the next `install` or taken out by `remove`. It touches nothing behind a link inside the skills folder
-  (a linked skills folder itself is fine), and a second run at the same time waits, then says one is in progress.
-  For other agents it prints where the plain files are. The build ceremonies in `skills/` are not offered.
+  folder it did not make, and `remove` leaves a file you changed after the install; its summary counts the files it
+  removed and names the skills it kept. A run that stopped part way is finished by the next `install` or taken out
+  by `remove`; a half-written temporary list is named, with the advice that deleting it is safe. It touches nothing
+  behind a link inside the skills folder (a linked skills folder itself is fine), and a second run at the same time
+  waits, then says one is in progress. For other agents it prints where the plain files are. The build ceremonies
+  in `skills/` are not offered.
 - `docs/plain-guide.md`, "Compound in plain words": a short guide for people who use an AI assistant for office
-  work and never open a terminal. It first says who can use Compound (computer, assistant, cost), what Compound
-  records for each step the assistant takes and what installing changes (every supported assistant found is
-  connected). Only then does it give the sentence to paste: the assistant downloads the install script into a
-  file, reads and explains that file, and asks; the reply "Yes, run the copy you just read." runs that same file.
-  Then come a check the reader does alone (save a note, read it back in a new chat), what to say for notes, rules
-  and records, turning Compound off for every assistant at once, and removal only after the assistant lists what it
-  would delete. The README's install heading names the supported systems, its "Not a terminal person?" block
-  points to the guide, "Everything stays in `~/.compound`" now says that the chat still goes to the agent's
-  company, and "Irreversible actions stay with you." became an exact sentence: as installed, Compound never asks
-  for approval before an action; the harness's permission settings decide.
+  work and never open a terminal. It first says who can use Compound (computer, assistant, cost, a shared login),
+  what Compound records for each step the assistant takes and what installing changes (every supported assistant
+  found is connected). Only then does it give the sentence to paste: the assistant downloads the install script into
+  a file, says where it saved it, reads and explains that file, and asks; the reply "Yes, run the copy you just
+  read." runs that same file. Then come a check the reader does alone (save a note, read it back in a new chat),
+  what to say for notes, rules and records, turning Compound off for every assistant at once, and removal only after
+  the assistant lists what it would delete. The README's "Not a terminal person?" pointer stands above the install
+  command, its install heading names the supported systems, "Everything stays in `~/.compound`" now says that the
+  chat still goes to the agent's company, and "Irreversible actions stay with you." became an exact sentence: as
+  installed, Compound never asks for approval before an action; the harness's permission settings decide.
+- A stranger check, `scripts/stranger-check.mjs`, in the test suite and in release acceptance: it installs the
+  built program in a new home twice, with and without its folder on the search path, sends the hooks that
+  `compound init` wrote, and fails when the first chat's start text is empty, confusing or names a command that does
+  not run.
+- A repository map in `docs/overview.md` (one line per top-level folder, with who it is for). The maintainer's
+  own operations code and internal history (a disk watchdog, a vault-session bridge, an activity sensor, old release
+  run records, dated journals and internal notes) left the public tree, and `compound release export-public` refuses
+  a tree that contains the private `operator/` folder.
+- `compound finding record` takes an optional typed knowledge block (`--kind`, `--by operator --quote --source`,
+  `--certainty`, `--facet dim=value`, `--scope`, `--when`, `--review-by`, `--outcome`, `--supersedes --correction`,
+  `--contradicts`, `--supports`) and refuses notes that break who-may-say-what before writing anything. Such notes
+  are shown in `compound orient --brief` (cap 7,500 bytes, 1,500 of them for these notes) and in
+  `compound memory prompt-check` as labelled evidence with the reason each was shown. New verbs: `finding history`,
+  `finding recall`, `finding served`, `finding reindex`, `finding list --knowledge`; `orient --facet`;
+  `finding show` prints a note's knowledge block and current status, also for an outside feed line. ADR-0018.
+- A knowledge note is shown only when it shares a tag with the work, is one hop from such a note, or meaning admits
+  it; shared words alone no longer show a note in a brief or prompt-check.
 
 ### Changed
+- `compound init` and `compound hook install` write the program's full path into the OpenCode plugin and the
+  oh-my-pi hook file, as they already did for Claude Code and Codex, so those hooks run when the program's folder
+  is not on the PATH. The plugin falls back to the PATH and the hook to `~/.local/bin/compound` when that file is
+  gone. The files move to `opencode-plugin@2` and `oh-my-pi-hook-shim@3`; `compound init` refreshes earlier
+  versions in place, and `compound doctor` checks against the file `init` would write.
+- A rule quoted in the session brief carries its section heading. A rule cut to fit ends with
+  "… (cut: read the whole rule with `compound rules show`)", and one part of a longer rule says so, so a restriction
+  at the end of a rule is never dropped without a sign. A rule that fits is quoted as before.
+- `compound ask` names `compound handoff write` for "save a note for next time" and `compound home where` for
+  "where is compound's folder", and finds the rules, turn-off, reconnect and skills commands from plain questions.
 - `compound home doctor` on a release build no longer requires Go: Go is only needed to build from source. An
   optional check that is absent prints `not installed (optional)` instead of `MISSING`. Source builds print as before.
 - The release installer keeps the home check output to itself and prints one line, `home check: ok`; it shows the

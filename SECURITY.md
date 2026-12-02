@@ -29,7 +29,7 @@ bug bounty and no response-time promise during the public alpha.
 
 ## Supported versions
 
-Security fixes go to the latest tagged public-alpha release only; today that is `v0.1.2`. The
+Security fixes go to the latest tagged public-alpha release only; today that is `v0.1.3`. The
 `main` branch and older prerelease artifacts are development surfaces, not supported
 distributions. From `v0.1.1` on, each release carries prebuilt artifacts. Install only the files
 listed in the release's verified `RELEASE` manifest, and verify the signed `SHA256SUMS` before you
