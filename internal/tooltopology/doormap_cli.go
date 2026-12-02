@@ -159,6 +159,9 @@ func FormatDoorMap(m DoorMap, now time.Time) string {
 	b.WriteString("\n\n## Doors\n")
 	for _, d := range m.Doors {
 		fmt.Fprintf(&b, "- %s %s: %s\n    use: %s\n", strings.ToUpper(d.Status), doorLabel(d), d.Detail, d.Use)
+		if d.LastProofAt != "" {
+			fmt.Fprintf(&b, "    proved: %s via %s\n", d.LastProofAt, d.ProofSource)
+		}
 	}
 	if jobs := renderDoorJobs(m.Doors, 0); len(jobs) > 0 {
 		b.WriteString("\n## Tools by job\n")

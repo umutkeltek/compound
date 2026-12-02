@@ -52,19 +52,22 @@ const (
 	StatusPass        = "pass"
 	StatusFail        = "fail"
 	StatusHuman       = "human"
+	StatusListed      = "listed"
 	StatusUnknown     = "unknown"
 	servedRefreshHint = "compound doors refresh"
 )
 
 // Door is one standard way a harness acts on the machine, as last observed.
 type Door struct {
-	Name        string   `json:"door"`
-	Status      string   `json:"status"`
-	Detail      string   `json:"detail,omitempty"`
-	Use         string   `json:"use,omitempty"`
-	Version     string   `json:"version,omitempty"`
-	LastProofAt string   `json:"last_proof_at,omitempty"`
-	Jobs        []string `json:"jobs,omitempty"`
+	Name         string   `json:"door"`
+	Status       string   `json:"status"`
+	Detail       string   `json:"detail,omitempty"`
+	Use          string   `json:"use,omitempty"`
+	Version      string   `json:"version,omitempty"`
+	LastProofAt  string   `json:"last_proof_at,omitempty"`
+	ProofVersion string   `json:"proof_version,omitempty"`
+	ProofSource  string   `json:"proof_source,omitempty"`
+	Jobs         []string `json:"jobs,omitempty"`
 }
 
 // MCPSet is the MCP server NAMES one harness (or bridge) config declares.
@@ -136,9 +139,13 @@ func ParseDoorDoctor(data []byte) ([]Door, error) {
 		row.Use = cleanField(row.Use, maxFieldBytes)
 		row.Version = cleanField(row.Version, 48)
 		proof, err := time.Parse(time.RFC3339, strings.TrimSpace(row.LastProofAt))
+		row.ProofVersion = cleanField(row.ProofVersion, 48)
+		row.ProofSource = cleanField(row.ProofSource, 160)
 		row.LastProofAt = ""
-		if err == nil {
+		if err == nil && row.ProofVersion != "" && row.ProofSource != "" {
 			row.LastProofAt = proof.UTC().Format(time.RFC3339)
+		} else {
+			row.ProofVersion, row.ProofSource = "", ""
 		}
 		jobs := make([]string, 0, len(row.Jobs))
 		for _, job := range row.Jobs {
@@ -161,6 +168,8 @@ func normalizeStatus(s string) string {
 		return StatusFail
 	case "human":
 		return StatusHuman
+	case "listed":
+		return StatusListed
 	}
 	return StatusUnknown
 }
@@ -213,8 +222,19 @@ func Diff(prev *DoorMap, next DoorMap) []string {
 		nd[d.Name] = d
 		if old, ok := pd[d.Name]; !ok {
 			out = append(out, fmt.Sprintf("door %s appeared (%s)", d.Name, d.Status))
-		} else if old.Status != d.Status {
-			out = append(out, fmt.Sprintf("door %s %s->%s", d.Name, old.Status, d.Status))
+		} else {
+			if old.Status != d.Status {
+				out = append(out, fmt.Sprintf("door %s %s->%s", d.Name, old.Status, d.Status))
+			}
+			if old.Version != d.Version {
+				out = append(out, fmt.Sprintf("door %s version %s->%s", d.Name, firstNonEmpty(old.Version, "unknown"), firstNonEmpty(d.Version, "unknown")))
+			}
+			if old.LastProofAt != "" && d.LastProofAt == "" {
+				out = append(out, fmt.Sprintf("door %s proof no longer supplied", d.Name))
+			}
+			if strings.Join(old.Jobs, "\x00") != strings.Join(d.Jobs, "\x00") {
+				out = append(out, fmt.Sprintf("door %s job options changed", d.Name))
+			}
 		}
 	}
 	for _, d := range prev.Doors {
@@ -426,6 +446,23 @@ func Refresh(home string, in Inputs, now time.Time) (DoorMap, error) {
 	return result, err
 }
 
+func preserveDoorProofs(previous, current []Door, now time.Time) {
+	byName := make(map[string]Door, len(previous))
+	for _, door := range previous {
+		byName[door.Name] = door
+	}
+	for i := range current {
+		door := &current[i]
+		prior := byName[door.Name]
+		oldTime, oldErr := time.Parse(time.RFC3339, prior.LastProofAt)
+		newTime, newErr := time.Parse(time.RFC3339, door.LastProofAt)
+		if oldErr == nil && !oldTime.After(now) && prior.ProofVersion != "" && prior.ProofSource != "" &&
+			(newErr != nil || oldTime.After(newTime)) {
+			door.LastProofAt, door.ProofVersion, door.ProofSource = prior.LastProofAt, prior.ProofVersion, prior.ProofSource
+		}
+	}
+}
+
 func refreshDoorMap(home string, in Inputs, now time.Time) (DoorMap, error) {
 	var prev *DoorMap
 	if p, err := LoadDoorMap(home); err == nil {
@@ -451,9 +488,12 @@ func refreshDoorMap(home string, in Inputs, now time.Time) (DoorMap, error) {
 			observed = now
 		}
 		for i, door := range doors {
-			if proof, err := time.Parse(time.RFC3339, door.LastProofAt); err == nil && proof.After(observed) {
-				doors[i].LastProofAt = ""
+			if proof, err := time.Parse(time.RFC3339, door.LastProofAt); err == nil && (proof.After(observed) || proof.After(now)) {
+				doors[i].LastProofAt, doors[i].ProofVersion, doors[i].ProofSource = "", "", ""
 			}
+		}
+		if prev != nil {
+			preserveDoorProofs(prev.Doors, doors, now)
 		}
 		m.Doors = doors
 		m.DoorsObservedAt = observed.UTC().Format(time.RFC3339)

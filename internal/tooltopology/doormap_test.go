@@ -565,8 +565,8 @@ func TestOlderDoorMapRefreshPreservesNewerObservations(t *testing.T) {
 
 func TestDoorMapShowsToolVersionProofAndJobsFromTheDoctorReport(t *testing.T) {
 	report := []byte(`[
-	  {"door":"preview-tool","status":"PASS","version":"1.2.3","last_proof_at":"2026-10-20T15:05:00+03:00","jobs":["Image","video","image",""]},
-	  {"door":"frame-tool","status":"FAIL","version":"2.0.1","last_proof_at":"2026-10-19T10:00:00Z","jobs":["image"]},
+	  {"door":"preview-tool","status":"PASS","version":"1.2.3","last_proof_at":"2026-10-20T15:05:00+03:00","proof_version":"1.2.2","proof_source":"receipt:preview-fixture","jobs":["Image","video","image",""]},
+	  {"door":"frame-tool","status":"FAIL","version":"2.0.1","last_proof_at":"2026-10-19T10:00:00Z","proof_version":"2.0.1","proof_source":"receipt:frame-fixture","jobs":["image"]},
 	  {"door":"mail-tool","status":"PASS","version":"5.1.0","last_proof_at":"tomorrow","jobs":["sign-in"]}
 	]`)
 	home := t.TempDir()
@@ -575,7 +575,7 @@ func TestDoorMapShowsToolVersionProofAndJobsFromTheDoctorReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, reading := range []string{ServeDoorMap(home, doorNow, 0), FormatDoorMap(m, doorNow)} {
-		for _, want := range []string{"preview-tool", "1.2.3", "2026-10-20", "2.0.1", "2026-10-19", "image: frame-tool, preview-tool", "video: preview-tool", "sign-in: mail-tool", "proof unknown"} {
+		for _, want := range []string{"preview-tool", "1.2.3", "2026-10-20 on 1.2.2", "2.0.1", "2026-10-19", "image: frame-tool (fail), preview-tool", "video: preview-tool", "sign-in: mail-tool", "proof unknown"} {
 			if !strings.Contains(reading, want) {
 				t.Errorf("door map lacks %q:\n%s", want, reading)
 			}
@@ -583,5 +583,51 @@ func TestDoorMapShowsToolVersionProofAndJobsFromTheDoctorReport(t *testing.T) {
 		if strings.Contains(reading, "tomorrow") {
 			t.Errorf("invalid proof stamp leaked: %s", reading)
 		}
+	}
+}
+
+func TestDoorMapKeepsProofOnTheVersionThatRan(t *testing.T) {
+	home := t.TempDir()
+	first := []byte(`[{"door":"worker","status":"PASS","version":"1.0","last_proof_at":"2026-10-21T10:00:00Z","proof_version":"1.0","proof_source":"receipt:fixture","jobs":["test"]}]`)
+	if _, err := Refresh(home, Inputs{DoorsJSON: first}, doorNow); err != nil {
+		t.Fatal(err)
+	}
+	later := doorNow.Add(time.Minute)
+	next := []byte(`[{"door":"worker","status":"PASS","version":"2.0","last_proof_at":"2026-10-25T10:00:00Z","proof_version":"2.0","proof_source":"receipt:future"}]`)
+	m, err := Refresh(home, Inputs{DoorsJSON: next, DoorsObservedAt: later.Add(5 * 24 * time.Hour)}, later)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := m.Doors[0]
+	if d.Version != "2.0" || d.ProofVersion != "1.0" || d.LastProofAt != "2026-10-21T10:00:00Z" || d.ProofSource != "receipt:fixture" {
+		t.Fatalf("worker observation %+v", d)
+	}
+	text := FormatDoorMap(m, later)
+	if !strings.Contains(text, "version 1.0->2.0") || !strings.Contains(text, "job options changed") {
+		t.Fatalf("changes not surfaced: %s", text)
+	}
+}
+
+func TestDoorMapBudgetKeepsJobHeadingsAndFailingNotice(t *testing.T) {
+	m := DoorMap{}
+	for _, job := range []string{"image", "sign-in", "store pictures", "video"} {
+		for i := range 9 {
+			m.Doors = append(m.Doors, Door{
+				Name: fmt.Sprintf("%s-tool-%d", job, i), Status: StatusListed, Jobs: []string{job},
+				Version: "1.0.0", Use: strings.Repeat("run option ", 12),
+			})
+		}
+	}
+	m.Doors = append(m.Doors, Door{Name: "sync", Status: StatusFail, Detail: "last sync failed"})
+	short, complete := (SessionDoorMap{m: m, now: doorNow, observed: doorNow, fresh: true}).Within(1150)
+	for _, text := range []string{RenderDoorMap(m, doorNow, doorNow), short} {
+		for _, want := range []string{"FAIL sync: last sync failed", "image:", "sign-in:", "store pictures:", "video:"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("door map missing %q:\n%s", want, text)
+			}
+		}
+	}
+	if len(short) > 1150 || !complete {
+		t.Fatalf("short door map incorrectly sized: %d bytes, complete=%t", len(short), complete)
 	}
 }

@@ -143,8 +143,8 @@ func renderDoorMapWith(m DoorMap, now, observed time.Time, slack, badExtra int) 
 		lines = append(lines, m.fleet)
 	}
 	lines = append(lines, WiringHint)
-	jobs := renderDoorJobs(m.Doors, 240)
-	lines = append(lines, renderDoorLines(m.Doors, budgetDoors+slack/2-len(strings.Join(jobs, "\n")), badExtra)...)
+	jobs := renderDoorJobs(m.Doors, 320)
+	lines = append(lines, renderDoorLines(m.Doors, budgetDoors+slack/2-linesBytes(jobs), badExtra)...)
 	lines = append(lines, jobs...)
 	if l := renderMCPLine(m.MCP, budgetMCP); l != "" {
 		lines = append(lines, l)
@@ -176,6 +176,9 @@ func doorLabel(d Door) string {
 	proof := "unknown"
 	if t, err := time.Parse(time.RFC3339, d.LastProofAt); err == nil {
 		proof = t.UTC().Format(time.DateOnly)
+		if d.ProofVersion != d.Version {
+			proof += " on " + d.ProofVersion
+		}
 	}
 	return fmt.Sprintf("%s [%s, proof %s]", d.Name, firstNonEmpty(d.Version, "version unknown"), proof)
 }
@@ -184,7 +187,11 @@ func renderDoorJobs(doors []Door, budget int) []string {
 	byJob := map[string][]string{}
 	for _, door := range doors {
 		for _, job := range door.Jobs {
-			byJob[job] = append(byJob[job], door.Name)
+			option := door.Name
+			if door.Status != StatusPass {
+				option += " (" + door.Status + ")"
+			}
+			byJob[job] = append(byJob[job], option)
 		}
 	}
 	var lines []string
@@ -197,7 +204,19 @@ func renderDoorJobs(doors []Door, budget int) []string {
 	if budget <= 0 || len(strings.Join(lines, "\n")) <= budget {
 		return lines
 	}
-	return []string{"Job options: compound doors show"}
+	hint := "Full job options: compound doors show"
+	room := budget - len(hint) - 1
+	if room/len(lines) < 28 {
+		return []string{hint}
+	}
+	for i, line := range lines {
+		lines[i] = truncBytes(line, room/len(lines)-1)
+	}
+	return append(lines, hint)
+}
+
+func isDoorNotice(d Door) bool {
+	return d.Status != StatusPass && d.Status != StatusListed
 }
 
 func nonPassLine(d Door) string {
@@ -207,7 +226,7 @@ func nonPassLine(d Door) string {
 func cutNonPassDoors(doors []Door, limit int) int {
 	n := 0
 	for _, d := range doors {
-		if d.Status != StatusPass && len(nonPassLine(d)) > limit {
+		if isDoorNotice(d) && len(nonPassLine(d)) > limit {
 			n++
 		}
 	}
@@ -222,7 +241,7 @@ func renderDoorLines(doors []Door, budget, badExtra int) []string {
 	}
 	var bad, good []Door
 	for _, d := range doors {
-		if d.Status == StatusPass {
+		if !isDoorNotice(d) {
 			good = append(good, d)
 		} else {
 			bad = append(bad, d)
@@ -243,7 +262,7 @@ func renderDoorLines(doors []Door, budget, badExtra int) []string {
 	whole := make([]string, 0, len(good))
 	wholeBytes := 0
 	for _, d := range good {
-		whole = append(whole, "PASS "+doorLabel(d)+": "+d.Use)
+		whole = append(whole, strings.ToUpper(d.Status)+" "+doorLabel(d)+": "+d.Use)
 		wholeBytes += len(whole[len(whole)-1]) + 1
 	}
 	if wholeBytes <= room {
@@ -256,17 +275,30 @@ func renderDoorLines(doors []Door, budget, badExtra int) []string {
 	if per < 26 {
 		names := make([]string, 0, len(good))
 		for _, d := range good {
-			names = append(names, doorLabel(d))
+			name := doorLabel(d)
+			if d.Status == StatusListed {
+				name += " (listed)"
+			}
+			names = append(names, name)
 		}
-		return append(lines, truncBytes("PASS: "+strings.Join(names, " ")+" (recipes: compound doors show)", maxInt(room, 40)))
+		return append(lines, truncBytes(doorOptionsHeading(good)+strings.Join(names, " ")+" (recipes: compound doors show)", maxInt(room, 40)))
 	}
 	if per > maxRecipeBytes {
 		per = maxRecipeBytes
 	}
 	for _, d := range good {
-		lines = append(lines, truncBytes("PASS "+doorLabel(d)+": "+d.Use, per))
+		lines = append(lines, truncBytes(strings.ToUpper(d.Status)+" "+doorLabel(d)+": "+d.Use, per))
 	}
 	return lines
+}
+
+func doorOptionsHeading(doors []Door) string {
+	for _, door := range doors {
+		if door.Status == StatusListed {
+			return "Options: "
+		}
+	}
+	return "PASS: "
 }
 
 func renderMCPLine(sets []MCPSet, budget int) string {
