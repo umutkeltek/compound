@@ -74,9 +74,9 @@ The brief and prompt-check never build the index. If it is missing, they can
 show pending notes and log the missing index. A writer can initialize it from at most
 16 directory entries. Writers wait up to 200 ms for the index lock and check
 only the last 128 KiB when appending. A busy lock or a larger missing index
-leaves the new finding durable and puts its clipped index row in the pending
-marker. Recall usually reads the clipped row. It can still open the finding
-for an older marker containing only an ID. An empty marker from a duplicate
+leaves the new finding durable and appends its clipped index row to the pending
+marker. This derived row adds no write sync. Recall can open the finding if
+the marker has only an ID or the clipped row was interrupted. An empty marker from a duplicate
 retry signals index repair without bringing an older note back into recall.
 The meaning-index job
 owns the full rebuild when the index is missing, older than the newest finding,

@@ -381,7 +381,7 @@ func createKnowledgeMarker(homePath, id, contents string) error {
 	if err := os.MkdirAll(knowledgePendingDir(homePath), 0o700); err != nil {
 		return err
 	}
-	file, err := os.OpenFile(knowledgeMarkerPath(homePath, id), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	file, err := os.OpenFile(knowledgeMarkerPath(homePath, id), os.O_WRONLY|os.O_APPEND|os.O_CREATE|os.O_EXCL, 0o600)
 	if errors.Is(err, os.ErrExist) {
 		return nil
 	}

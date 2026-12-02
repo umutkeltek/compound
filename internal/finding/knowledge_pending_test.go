@@ -147,8 +147,16 @@ func TestKnowledgeBriefReaderSeesPendingNoteWithoutAnIndex(t *testing.T) {
 		t.Fatalf("brief reader created the index: %v", err)
 	}
 	marker, err := os.ReadFile(knowledgeMarkerPath(home, saved.ID))
-	if err != nil || !json.Valid(marker) || !bytes.Contains(marker, []byte(saved.Body)) {
+	header, row, _ := bytes.Cut(marker, []byte("\n"))
+	if err != nil || string(header) != saved.ID || !json.Valid(row) || !bytes.Contains(row, []byte(saved.Body)) {
 		t.Fatalf("deferred writer did not leave a compact knowledge row: %q (%v)", marker, err)
+	}
+	if err := os.WriteFile(knowledgeMarkerPath(home, saved.ID), append(header, []byte("\n{\"body\":")...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ = LoadKnowledgeContext(t.Context(), home, mustCatalog(t, home))
+	if len(entries) != 1 || entries[0].ID != saved.ID {
+		t.Fatalf("an interrupted compact row hid its published note: %v", entries)
 	}
 }
 
