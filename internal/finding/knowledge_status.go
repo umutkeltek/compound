@@ -361,7 +361,7 @@ func ListKnowledge(homePath string, filter KnowledgeFilter, now time.Time) ([]Kn
 	if err != nil {
 		return nil, nil, err
 	}
-	entries, problems := LoadKnowledgeIndex(homePath, cat)
+	entries, problems := LoadKnowledge(homePath, cat)
 	want := map[string][]string{}
 	for _, raw := range filter.Facets {
 		dim, value, err := ParseFacet(raw)
@@ -373,7 +373,7 @@ func ListKnowledge(homePath string, filter KnowledgeFilter, now time.Time) ([]Kn
 	states := KnowledgeStates(entries, cat, now)
 	var out []KnowledgeListItem
 	for _, e := range entries {
-		if e.Edge {
+		if e.Edge || e.Feed {
 			continue
 		}
 		st := states[e.ID]
@@ -468,7 +468,10 @@ func knowledgeDoctor(homePath string, all []Finding, now time.Time) *KnowledgeDo
 		}
 	}
 	ids, present, err := KnowledgeIndexIDs(homePath)
-	if len(home) == 0 && len(ids) == 0 && err == nil && len(KnowledgeMarkersOlderThan(homePath, KnowledgePendingMaxAge, now)) == 0 {
+	pending := KnowledgeMarkersOlderThan(homePath, KnowledgePendingMaxAge, now)
+	cat, catalogErr := LoadFacetCatalog(homePath)
+	feed, feedProblems := LoadKnowledgeFeed(homePath, cat)
+	if len(home) == 0 && len(ids) == 0 && err == nil && len(pending) == 0 && len(feedProblems) == 0 {
 		return nil
 	}
 	rep := &KnowledgeDoctor{Notes: len(home), ByKind: map[string]int{}, ByCertainty: map[string]int{}, IndexLines: len(ids), IndexPresent: present}
@@ -485,21 +488,19 @@ func knowledgeDoctor(homePath string, all []Finding, now time.Time) *KnowledgeDo
 	sort.Strings(rep.Missing)
 	sort.Strings(rep.Unknown)
 	rep.IndexParity = present && len(rep.Missing) == 0 && len(rep.Unknown) == 0
-	rep.Unfinished = KnowledgeMarkersOlderThan(homePath, KnowledgePendingMaxAge, now)
+	rep.Unfinished = pending
 	if info, statErr := os.Lstat(knowledgeIndexPath(homePath)); statErr == nil && info.Size() > knowledgeIndexWarnSize {
 		rep.Problems = append(rep.Problems, KnowledgeIndexNearCap)
 	}
 	if err != nil {
 		rep.Problems = append(rep.Problems, "knowledge index unreadable: "+err.Error())
 	}
-	cat, err := LoadFacetCatalog(homePath)
-	if err != nil {
-		rep.Problems = append(rep.Problems, err.Error())
+	if catalogErr != nil {
+		rep.Problems = append(rep.Problems, catalogErr.Error())
 	}
 	rep.Problems = append(rep.Problems, cat.Problems()...)
-	_, feedProblems := LoadKnowledgeFeed(homePath, cat)
 	rep.Problems = append(rep.Problems, feedProblems...)
-	states := KnowledgeStates(entries, cat, now)
+	states := KnowledgeStates(append(entries, feed...), cat, now)
 	for _, e := range entries {
 		if e.Edge {
 			continue
@@ -534,7 +535,9 @@ func (r *KnowledgeDoctor) Text() string {
 	if !r.IndexParity {
 		parity = fmt.Sprintf("DOES NOT match (%d missing, %d unknown); run `compound finding reindex`", len(r.Missing), len(r.Unknown))
 	}
-	fmt.Fprintf(&b, "- index: %d notes for %d in the home (%s)\n", r.IndexLines, r.Notes, parity)
+	if r.IndexPresent || r.Notes > 0 {
+		fmt.Fprintf(&b, "- index: %d notes for %d in the home (%s)\n", r.IndexLines, r.Notes, parity)
+	}
 	if len(r.Unfinished) > 0 {
 		fmt.Fprintf(&b, "- unfinished writes older than 2 minutes: %d (%s); the meaning-index job or `compound finding reindex` repairs them\n", len(r.Unfinished), strings.Join(r.Unfinished, ", "))
 	}

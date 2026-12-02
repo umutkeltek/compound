@@ -72,7 +72,9 @@ makes the job rebuild the index, so an interrupted correction is repaired within
 one cycle whatever is written after it, and `finding doctor` lists such markers.
 Above 3 MiB the index warns that older notes will soon fall outside the read
 window. Feed rows pass the same typed rules as a record and can never supersede
-a finding. Note text enters the meaning index only when the embedder runs on
+a finding. The feed participates in local-note status for the brief,
+`finding list --knowledge`, and `finding doctor`. The doctor reports malformed
+feed rows even when the home has no local findings. Note text enters the meaning index only when the embedder runs on
 this machine (a loopback address), through a client that follows no redirect
 and checks the address it actually dials.
 

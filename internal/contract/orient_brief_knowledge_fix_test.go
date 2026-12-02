@@ -1,6 +1,7 @@
 package contract
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -697,5 +698,42 @@ func TestCorrectionOutsideKnowledgeWindowStillHidesItsNote(t *testing.T) {
 	shown, _, ok := KnowledgeShow(home, &original, original.ID, knowledgeTestNow)
 	if !ok || shown.State.Status != finding.StatusSuperseded || shown.State.SupersededBy != correction.ID {
 		t.Fatalf("finding show lost the old correction: %+v", shown)
+	}
+}
+
+func TestFindingListAndDoctorCountFeedOnlyDisputes(t *testing.T) {
+	home := t.TempDir()
+	local := recordNote(t, home, "trial email delivery", "Delivery reached twenty readers.", finding.Knowledge{
+		Kind: finding.KindObservation, Facets: map[string][]string{"channel": {"email"}},
+	})
+	const feedID = "his:delivery-correction"
+	writeFeed(t, home, []string{fmt.Sprintf(`{"id":%q,"topic":"Delivery","body":"Count again.","knowledge":{"kind":"instruction","by":"operator","quote":"I counted twelve.","source":"chat:fixture","facets":{"channel":["email"]},"contradicts":[%q]}}`, feedID, local.ID)})
+	var out, stderr bytes.Buffer
+	if code := FindingKnowledgeCLI(home, []string{"list", "--knowledge", "--json"}, &out, &stderr, knowledgeTestNow); code != 0 {
+		t.Fatalf("finding list exited %d: %s", code, stderr.String())
+	}
+	var listed []finding.KnowledgeListItem
+	if err := json.Unmarshal(out.Bytes(), &listed); err != nil || len(listed) != 1 ||
+		listed[0].Entry.ID != local.ID || listed[0].State.Status != finding.StatusDisputed ||
+		strings.Join(listed[0].State.DisputedBy, ",") != feedID {
+		t.Fatalf("finding list should show its one local note disputed by the feed: %s (%v)", &out, err)
+	}
+	report, err := finding.Doctor(home, knowledgeTestNow, 0)
+	if err != nil || report.Knowledge == nil || report.Knowledge.Notes != 1 ||
+		strings.Join(report.Knowledge.Disputed, ",") != local.ID {
+		t.Fatalf("finding doctor should report the local note's feed dispute: %+v (%v)", report.Knowledge, err)
+	}
+}
+
+func TestFindingDoctorReportsFeedProblemsWithoutLocalNotes(t *testing.T) {
+	home := t.TempDir()
+	writeFeed(t, home, []string{"malformed fixture row"})
+	report, err := finding.Doctor(home, knowledgeTestNow, 0)
+	if err != nil || report.Knowledge == nil || report.Knowledge.Notes != 0 ||
+		!strings.Contains(strings.Join(report.Knowledge.Problems, ";"), finding.KnowledgeFeedRelPath+" line 1") {
+		t.Fatalf("finding doctor lost the feed-only problem: %+v (%v)", report.Knowledge, err)
+	}
+	if text := report.Knowledge.Text(); !strings.Contains(text, "problem: "+finding.KnowledgeFeedRelPath+" line 1 is not valid JSON") {
+		t.Fatalf("rendered finding doctor lost the feed-only path and line: %s", text)
 	}
 }
