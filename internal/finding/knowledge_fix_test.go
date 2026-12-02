@@ -871,3 +871,37 @@ func TestPendingCorrectionDisputesIndexedOriginalBeforeRebuild(t *testing.T) {
 		t.Fatalf("a recorded correction left its indexed original current until rebuild: %+v", state)
 	}
 }
+
+func TestRebuildPreservesKnownCorrectionWhenItsRecordCannotBeRead(t *testing.T) {
+	home := t.TempDir()
+	original := mustRecordKnowledge(t, home, knowledgeNote("sample count", "The first measurement included duplicate samples.", Knowledge{Kind: KindSuggestion}))
+	correction, err := Record(home, Finding{Topic: "correct count", Body: "Exclude duplicate samples.", Supersedes: original.ID}, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, Subdir, correction.ID+".json")
+	valid, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, valid[:len(valid)/2], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, rebuildErr := RebuildKnowledgeIndex(home)
+	cat := mustCatalog(t, home)
+	rows, _ := LoadKnowledge(home, cat)
+	state := KnowledgeStates(rows, cat, fixedNow)[original.ID]
+	if rebuildErr == nil || state.Status != StatusSuperseded || state.SupersededBy != correction.ID {
+		t.Fatalf("incomplete rebuild returned %v and changed the recorded correction to %+v", rebuildErr, state)
+	}
+	if err := os.WriteFile(path, valid, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := RebuildKnowledgeIndex(home); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ = LoadKnowledge(home, cat)
+	if state := KnowledgeStates(rows, cat, fixedNow)[original.ID]; state.SupersededBy != correction.ID {
+		t.Fatalf("after recovery: %+v", state)
+	}
+}

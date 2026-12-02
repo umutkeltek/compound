@@ -440,18 +440,27 @@ func rebuildKnowledgeIndexEntriesLocked(homePath string, names []os.DirEntry) (i
 	var rows, edges []KnowledgeEntry
 	var problems []string
 	typed, seen := map[string]bool{}, map[string]bool{}
+	unreadable := map[string]bool{}
 	for _, de := range names {
-		if de.IsDir() || !strings.HasSuffix(de.Name(), ".json") {
+		if !strings.HasSuffix(de.Name(), ".json") {
 			continue
 		}
+		id := strings.TrimSuffix(de.Name(), ".json")
 		data, err := os.ReadFile(filepath.Join(dir, de.Name()))
 		if err != nil {
+			unreadable[id] = true
 			problems = append(problems, de.Name()+": "+err.Error())
 			continue
 		}
 		var f Finding
 		if err := json.Unmarshal(data, &f); err != nil {
+			unreadable[id] = true
 			problems = append(problems, de.Name()+" is not valid JSON")
+			continue
+		}
+		if f.ID != id {
+			unreadable[id] = true
+			problems = append(problems, de.Name()+" has a mismatched finding id")
 			continue
 		}
 		seen[f.ID] = true
@@ -461,6 +470,15 @@ func rebuildKnowledgeIndexEntriesLocked(homePath string, names []os.DirEntry) (i
 			typed[f.ID] = true
 		case strings.TrimSpace(f.Supersedes) != "":
 			edges = append(edges, KnowledgeEntry{ID: f.ID, CreatedAt: f.CreatedAt, Supersedes: strings.TrimSpace(f.Supersedes), Edge: true})
+		}
+	}
+	if len(unreadable) > 0 {
+		cat, _ := LoadFacetCatalog(homePath)
+		previous, _ := LoadKnowledge(homePath, cat)
+		for _, e := range previous {
+			if e.Supersedes != "" && (unreadable[e.ID] || unreadable[e.Supersedes]) {
+				return len(typed), problems, seen, fmt.Errorf("cannot rebuild the knowledge index: a record for the correction %s of %s is unreadable", e.ID, e.Supersedes)
+			}
 		}
 	}
 	for _, e := range edges {

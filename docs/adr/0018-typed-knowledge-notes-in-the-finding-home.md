@@ -66,6 +66,8 @@ visible if its marker is cleared as the index is published. They check for
 new pending rows again after the index read so a correction published during
 that read can still apply. The finding ID joins the three results.
 The existing reindex job rebuilds both projections from the finding records.
+If it cannot read a known correction or its target, it reports the error and
+keeps the previous index and correction map until the record can be read.
 The map records which index prefix it covers. Recall reads any uncovered
 corrections that would fall outside the note window. An older home without a
 map uses the full legacy index for those edges until the job rebuilds it.
