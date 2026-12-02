@@ -115,12 +115,17 @@ func TestInstallWritesSessionEndTimeoutForClaudeCode(t *testing.T) {
 		t.Fatal(err)
 	}
 	entry := hookInstallEntryForHarness(t, rep, "claude-code")
-	group, ok := findCompoundHookGroup(readJSON(t, entry.ConfigPath), "SessionEnd")
-	if !ok {
-		t.Fatal("claude-code: no Compound SessionEnd entry rendered")
+	hooks, _ := readJSON(t, entry.ConfigPath)["hooks"].(map[string]any)
+	groups, _ := hooks["SessionEnd"].([]any)
+	var group map[string]any
+	for _, raw := range groups {
+		candidate, _ := raw.(map[string]any)
+		if candidate != nil && strings.Contains(firstCommand(candidate), " hook session-end-adapter --live --harness claude_code") {
+			group = candidate
+		}
 	}
-	if !strings.Contains(firstCommand(group), " hook session-end-adapter --live --harness claude_code") {
-		t.Fatalf("SessionEnd command = %q, want the adapter", firstCommand(group))
+	if group == nil {
+		t.Fatalf("claude-code: no Compound session-end adapter entry rendered: %v", groups)
 	}
 	if timeout, _ := group["timeout"].(float64); timeout != SessionEndAdapterTimeoutSeconds {
 		t.Fatalf("claude-code SessionEnd timeout = %v, want %d (without it Claude Code kills the hook at 1.5s)", group["timeout"], SessionEndAdapterTimeoutSeconds)

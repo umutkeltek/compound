@@ -1519,7 +1519,7 @@ func TestInstallHooksCheckDetectsStaleUserPromptSubmitOnClaudeCode(t *testing.T)
       {"matcher": "*", "hooks": [{"type": "command", "command": "'` + binary + `' hook post-tool-use --live --harness claude_zai"}]}
     ],
     "SessionEnd": [
-      {"hooks": [{"type": "command", "command": "'` + binary + `' hook session-end-adapter --live --harness claude_zai"}]}
+      {"timeout": 5, "hooks": [{"type": "command", "command": "'` + binary + `' hook session-end-adapter --live --harness claude_zai"}]}
     ]
   }
 }`
