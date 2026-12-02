@@ -10,8 +10,6 @@ import (
 	"time"
 )
 
-// servedStartText is what the agent reads: the live response puts the pack
-// summary first unless the start text already carries it.
 var servedStartCalls int
 
 func servedStartText(t *testing.T, homePath, cwd, harnessName string, enforced bool) string {
@@ -28,17 +26,11 @@ func servedStartText(t *testing.T, homePath, cwd, harnessName string, enforced b
 	if res.SummaryInContext {
 		text = res.ContextOutput
 	}
-	// The pack id names the time of the call; nothing else may differ.
 	return packIDPattern.ReplaceAllString(text, "ctx_<id>")
 }
 
 var packIDPattern = regexp.MustCompile(`ctx_[0-9a-f]+`)
 
-// A one-line install puts the program in a folder that is often not on the
-// search path, and a desktop app never adds it. The hooks still run (they name
-// the full path), but a bare `compound` that an agent learns later fails with
-// "command not found". Both start shapes then say once, near the top, how to
-// call it; when the bare name reaches this program, not one byte changes.
 func TestSessionStartSaysHowToCallCompoundWhenTheBareNameMissesIt(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	repo := handoffCheckout(t, t.TempDir(), "demo")
@@ -52,7 +44,6 @@ func TestSessionStartSaysHowToCallCompoundWhenTheBareNameMissesIt(t *testing.T) 
 	t.Cleanup(func() { runningProgram = previous })
 	harnesses := []string{"claude_code", "codex", "opencode", "oh_my_pi"}
 
-	// The bytes a start has when the program cannot name itself: today's text.
 	runningProgram = func() (string, error) { return filepath.Join(bin, "hook.test"), nil }
 	t.Setenv("PATH", bin)
 	baseline := map[string]string{}

@@ -351,7 +351,7 @@ func writeFileAtomic(path string, data []byte, pattern string) error {
 // LessonIndexSummary is the short status a lesson-changing command prints
 // about the index it rebuilt.
 func LessonIndexSummary(build LessonIndexBuild) string {
-	line := fmt.Sprintf("hook index rebuilt: %d lessons indexed (%d%% of the %d KiB cap)", len(build.Index.Lessons), build.FillPercent(), LessonIndexMaxBytes>>10)
+	line := fmt.Sprintf("hook index rebuilt: %s indexed (%d%% of the %d KiB cap)", LessonCountText(build.Index.Lessons), build.FillPercent(), LessonIndexMaxBytes>>10)
 	if n := len(build.Unserved); n > 0 {
 		line += fmt.Sprintf("; FULL, %d lessons not served: %s", n, LessonIDList(build.Unserved))
 	} else if build.FillPercent() >= LessonIndexWarnPercent {
@@ -361,6 +361,19 @@ func LessonIndexSummary(build LessonIndexBuild) string {
 		line += fmt.Sprintf("; %d trigger lines or ledger rows left out (run `%s` to list them)", n, LessonIndexRepairCommand)
 	}
 	return line
+}
+
+func LessonCountText(lessons []Lesson) string {
+	starters := CountStarterLessons(lessons)
+	own := len(lessons) - starters
+	if starters == 0 {
+		return fmt.Sprintf("%d lessons", own)
+	}
+	noun := "lessons"
+	if own == 1 {
+		noun = "lesson"
+	}
+	return fmt.Sprintf("%d %s of yours and %d starter lessons", own, noun, starters)
 }
 
 // LessonIndexFullAdvice says what to do about a full or nearly full index.

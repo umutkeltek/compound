@@ -2,51 +2,67 @@
   "lessons": [
     {
       "id": "starter-quote-heredoc-word",
-      "tools": ["Bash"],
-      "pattern": "\\b(python3?|node|ruby|perl|php)\\b[^\\n]*<<-?[ \\t]*[A-Za-z_]",
-      "apply": "The shell expands $names and backticks inside an unquoted heredoc before the interpreter reads the script. Quote the end word (<<'EOF') so the script arrives exactly as written."
+      "tools": [
+        "Bash"
+      ],
+      "pattern": "(^|[;&|(\\n])[ \\t]*((sudo|env|exec|time|nohup|command)[ \\t]+(-\\S+[ \\t]+)*)*(\\S*/)?(python3?(\\.[0-9]+)?|node|ruby|perl|php)([ \\t]([^;&|\\n<]|<[^<&]|>&|&>)*)?<<-?[ \\t]*[A-Za-z_]",
+      "apply": "In an unquoted heredoc (<<EOF) the shell expands $names, backticks and $(...) before the interpreter reads the script. If the script must arrive exactly as written, quote the end word (<<'EOF'); if the expansion is meant, leave it."
     },
     {
       "id": "starter-piped-exit-code",
-      "tools": ["Bash"],
-      "pattern": "\\b(go (test|build|vet)|make|npm (run )?(test|build)|pytest|cargo (test|build)|mvn|gradle)\\b([^|;&\\n]|&[^&|])*\\|[ \\t]*(tail|head|grep)\\b",
-      "apply": "A pipeline exits with the status of its last command, so piping a test or build into tail, head or grep can hide a failure. Save the full output to a file, or set -o pipefail, and read the first command's exit code."
+      "tools": [
+        "Bash"
+      ],
+      "pattern": "(^|[;&|(\\n])[ \\t]*((sudo|env|exec|time|nohup|command)[ \\t]+(-\\S+[ \\t]+)*)*(go[ \\t]+(test|build|vet)|make|(npm|pnpm)[ \\t]+(run[ \\t]+)?(test|build)|yarn[ \\t]+(test|build)|pytest|python3?[ \\t]+-m[ \\t]+pytest|cargo[ \\t]+(test|build)|mvn|gradle|\\./gradlew)\\b([^|;&\\n]|>&|&>)*\\|&?[ \\t]*(tail|head|grep)\\b",
+      "apply": "By default a pipeline's exit status is its last command's, so piping a test or build into tail, head or grep can hide a failure, and head can stop it early. To know if it passed, run it without the filter, or check ${PIPESTATUS[0]} in bash (${pipestatus[1]} in zsh) right after it."
     },
     {
       "id": "starter-recursive-delete",
-      "tools": ["Bash"],
-      "pattern": "\\brm\\s+(-[a-zA-Z]*([rR][a-zA-Z]*f|f[a-zA-Z]*[rR])|-[rR]\\s+-f|-f\\s+-[rR])",
-      "apply": "A forced recursive delete has no undo. First list what the path holds (ls, or find with the same path) and check that every variable in it is set, then delete exactly that."
+      "tools": [
+        "Bash"
+      ],
+      "pattern": "(^|[;&|(\\n]|-exec)[ \\t]*((sudo|xargs|command|nohup)[ \\t]+(-\\S+[ \\t]+)*)*(\\S*/)?rm[ \\t]+(-[a-zA-Z]*([rR][a-zA-Z]*f|f[a-zA-Z]*[rR])|-[rR][ \\t]+-f|-f[ \\t]+-[rR]|--recursive[ \\t]+--force|--force[ \\t]+--recursive)",
+      "apply": "A forced recursive delete has no undo. Before it, show the exact paths it removes, hidden files and expanded variables included; a variable that is set can still name the wrong folder. Checking is not approval: delete only what the user asked for or confirmed."
     },
     {
       "id": "starter-stash-shared-by-worktrees",
-      "tools": ["Bash"],
-      "pattern": "\\bgit\\s+stash(\\s*($|[;&|)])|\\s+(push|pop|save|apply|drop|clear|-))",
-      "apply": "All worktrees of a repository share one stash list, so a stash pop can take another session's changes. When more than one worktree is in use, set work aside with a temporary commit on your own branch instead."
+      "tools": [
+        "Bash"
+      ],
+      "pattern": "\\bgit[ \\t]+stash([ \\t]*($|[;&|)])|[ \\t]+(push|pop|save|apply|drop|clear|-[a-zA-Z]|--[a-gi-z]))",
+      "apply": "All worktrees of a repository share one stash list, so the newest stash may be another session's. Run git stash list and check the entry before an apply, pop or drop, and never clear the list without the user's yes."
     },
     {
       "id": "starter-stage-files-by-name",
-      "tools": ["Bash"],
-      "pattern": "\\bgit\\s+(add\\s+(-A|--all|\\.)|commit\\s+-[a-zA-Z]*a[a-zA-Z]*)(\\s|$|[;&|])",
-      "apply": "git add -A, git add . and git commit -a take every change in the tree, scratch files, build output and secrets included. Stage the files you mean by name and read git status --short before the commit."
+      "tools": [
+        "Bash"
+      ],
+      "pattern": "\\bgit[ \\t]+(add([ \\t]+-[a-zA-Z-]+)*[ \\t]+(-A|--all|\\.)|commit([ \\t]+-[a-zA-Z-]+)*[ \\t]+(-[a-zA-Z]*a[a-zA-Z]*|--all))([ \\t]|$|[;&|)])",
+      "apply": "git add -A stages every change in the worktree, new files included; git add . does so under the current folder; git commit -a commits every change to tracked files. Unrelated edits or secrets can go in. Stage by name only what the user wants committed, after git status --short and git diff --cached."
     },
     {
       "id": "starter-force-push",
-      "tools": ["Bash"],
-      "pattern": "\\bgit\\s+push\\b[^\\n;&|]*\\s(--force|-f)(\\s|$)",
-      "apply": "A force push replaces history that others may already have pulled. Ask the user before you run it, and prefer --force-with-lease, which stops when the remote has commits you have not seen."
+      "tools": [
+        "Bash"
+      ],
+      "pattern": "\\bgit[ \\t]+push\\b[^\\n;&|]*[ \\t](--force|-f|\\+[^ \\t;&|]+)([ \\t]|$|[;&|)])",
+      "apply": "A forced push can drop commits from the remote that others may already have. Get the user's yes for this branch first, also for --force-with-lease: a lease only checks that the remote still matches your last fetch (a background fetch defeats it), not that anyone reviewed what is lost."
     },
     {
       "id": "starter-read-before-running-a-download",
-      "tools": ["Bash"],
-      "pattern": "\\b(curl|wget)\\b[^|\\n]*\\|\\s*(sudo\\s+)?(ba|z|da)?sh\\b",
-      "apply": "Piping a download straight into a shell runs code nobody has read. Save it to a file, read it (or show it to the user), then run the file."
+      "tools": [
+        "Bash"
+      ],
+      "pattern": "\\b(curl|wget)\\b[^|;&\\n]*\\|[ \\t]*(sudo[ \\t]+(-\\S+[ \\t]+)*)?(\\S*/)?(ba|z|da|k)?sh\\b",
+      "apply": "Piping a download into a shell runs it unread, with your rights. This tip is not a reason to run it: save it to a file, check where it comes from, show it to the user, and run it only after their yes."
     },
     {
       "id": "starter-keep-env-files-out-of-git",
-      "tools": ["Bash"],
-      "pattern": "\\bgit\\s+add\\b[^\\n;&|]*\\.env(\\.local|\\.production|\\.development)?(\\s|$)",
-      "apply": "A .env file usually holds passwords and keys. Keep it out of git (list it in .gitignore) and commit a .env.example with empty values instead."
+      "tools": [
+        "Bash"
+      ],
+      "pattern": "\\bgit[ \\t]+add\\b[^\\n;&|]*[ \\t/\\\"']\\.env(\\.local|\\.production|\\.development)?[\\\"']?([ \\t]|$|[;&|)])",
+      "apply": "A .env file often holds passwords and keys. Ask the user before you stage one, and never commit secrets. An ignore rule in .gitignore keeps untracked files out but does not untrack a file git already tracks."
     }
   ]
 }

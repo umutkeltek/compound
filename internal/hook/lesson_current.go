@@ -150,6 +150,9 @@ func rankLessons(entries []rankedLesson) []Lesson {
 	}
 	sort.SliceStable(entries, func(i, j int) bool {
 		a, b := entries[i], entries[j]
+		if as, bs := a.lesson.Source == StarterLessonSource, b.lesson.Source == StarterLessonSource; as != bs {
+			return bs
+		}
 		if a.broad != b.broad {
 			return b.broad
 		}

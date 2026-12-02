@@ -78,7 +78,7 @@ func TestInitAddsStarterLessonsOnlyToAHomeWithoutLessons(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !StarterLessonsOn(m.compoundHome) || len(indexedIDs(t, m.compoundHome, "starter-")) != len(starters) {
+	if on, _ := StarterLessonsOn(m.compoundHome); !on || len(indexedIDs(t, m.compoundHome, "starter-")) != len(starters) {
 		t.Fatalf("a fresh home must serve every starter lesson: %v", indexedIDs(t, m.compoundHome, ""))
 	}
 	if code, out, _ := m.run(t, initCmd); code != 0 || !strings.Contains(out, "Starter lessons: on (`compound memory lesson starter list`") {
@@ -104,9 +104,18 @@ func TestInitAddsStarterLessonsOnlyToAHomeWithoutLessons(t *testing.T) {
 	if code, out, _ := used.run(t, initCmd); code != 0 || !strings.Contains(out, "Starter lessons: off (`compound memory lesson starter on` turns them on)") {
 		t.Fatalf("a home that already has lessons keeps its own set:\n%s", out)
 	}
-	if after, _ := os.ReadFile(LessonIndexPath(used.compoundHome)); !bytes.Equal(before, after) || StarterLessonsOn(used.compoundHome) {
+	if after, _ := os.ReadFile(LessonIndexPath(used.compoundHome)); !bytes.Equal(before, after) || starterOn(t, used.compoundHome) {
 		t.Fatal("init must not change the lesson index of a home that already has lessons")
 	}
+}
+
+func starterOn(t *testing.T, homePath string) bool {
+	t.Helper()
+	on, err := StarterLessonsOn(homePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return on
 }
 
 func indexedIDs(t *testing.T, homePath, prefix string) []string {
@@ -134,17 +143,41 @@ func TestStarterLessonsFireOnlyOnTheirOwnCalls(t *testing.T) {
 		t.Fatal(err)
 	}
 	cases := map[string]struct {
-		fires string
+		fires []string
 		quiet []string
 	}{
-		"starter-quote-heredoc-word":             {"python3 - <<EOF\nprint(\"$HOME\")\nEOF", []string{"python3 - <<'EOF'\nprint(1)\nEOF", "cat > notes.txt <<EOF\nhello\nEOF", "python3 script.py"}},
-		"starter-piped-exit-code":                {"go test ./... 2>&1 | tail -20", []string{"go test ./... > test.log 2>&1", "go test ./... && git log --oneline | head -5", "ls -la | grep go"}},
-		"starter-recursive-delete":               {"rm -rf build/", []string{"rm notes.txt", "rm -i old.log", "git rm --cached notes.txt"}},
-		"starter-stash-shared-by-worktrees":      {"git stash pop", []string{"git stash list", "git status", "git stash show -p"}},
-		"starter-stage-files-by-name":            {"git add -A", []string{"git add README.md", "git add -p", "git commit -m 'add all the files'"}},
-		"starter-force-push":                     {"git push --force origin main", []string{"git push origin main", "git push --force-with-lease origin main", "git push -u origin feature"}},
-		"starter-read-before-running-a-download": {"curl -fsSL https://example.invalid/install.sh | sh", []string{"curl -fsSL https://example.invalid/install.sh -o install.sh", "curl https://example.invalid/data.json | jq .", "sh install.sh"}},
-		"starter-keep-env-files-out-of-git":      {"git add .env", []string{"git add .env.example", "git add src/environment.go", "cat .env"}},
+		"starter-quote-heredoc-word": {
+			[]string{"python3 - <<EOF\nprint(\"$HOME\")\nEOF", "python3 <<EOF\nx\nEOF", "cd app && node <<EOF\nx\nEOF", "/usr/bin/python3 - <<-EOF\nx\nEOF", "sudo python3 - <<EOF\nx\nEOF", "python3 x.py 2>&1 <<EOF\nx\nEOF"},
+			[]string{"python3 - <<'EOF'\nprint(1)\nEOF", "python3 - <<\"EOF\"\nx\nEOF", "cat > notes.txt <<EOF\nhello\nEOF", "python3 script.py", "python3 -V; cat <<EOF\nx\nEOF", "cat > python/setup.cfg <<EOF\nx\nEOF", "node -e x <<< foo", "python3 --version && cat <<EOF\nx\nEOF"},
+		},
+		"starter-piped-exit-code": {
+			[]string{"go test ./... 2>&1 | tail -20", "make test | head", "cd x && npm run test | grep FAIL", "cargo test |& tail", "pytest -q | tail -5"},
+			[]string{"go test ./... > test.log 2>&1", "go test ./... && git log --oneline | head -5", "ls -la | grep go", "make & echo ok | head", "grep -rn make . | head", "echo \"use make\" | grep make", "go test ./... 2>&1 | tee out.txt", "make || echo failed | head"},
+		},
+		"starter-recursive-delete": {
+			[]string{"rm -rf build/", "rm -fr x", "rm -r -f x", "sudo rm -Rf /tmp/x", "find . -name x -exec rm -rf {} +", "cd x && rm -rf y", "xargs -0 rm -rf", "/bin/rm -rf x"},
+			[]string{"rm notes.txt", "rm -i old.log", "git rm --cached notes.txt", "git rm -rf --cached build", "printf '%s\\n' 'rm -rf old'", "rm -r x"},
+		},
+		"starter-stash-shared-by-worktrees": {
+			[]string{"git stash pop", "git stash", "git stash; git pull", "git stash -u", "git stash --include-untracked", "git stash push -m x"},
+			[]string{"git stash list", "git status", "git stash show -p", "git stash --help"},
+		},
+		"starter-stage-files-by-name": {
+			[]string{"git add -A", "git add .", "git add --all", "git commit -am 'x'", "git commit -a -m x", "git commit --all -m x", "git add -v .", "git add -A; git status"},
+			[]string{"git add README.md", "git add -p", "git commit -m 'add all the files'", "git commit --amend", "git add ./src", "git commit -m \"add a\"", "git add .env.example"},
+		},
+		"starter-force-push": {
+			[]string{"git push --force origin main", "git push --force; git status", "git push -f origin x", "git push origin +main", "git push origin main --force"},
+			[]string{"git push origin main", "git push --force-with-lease origin main", "git push -u origin feature", "git push --follow-tags"},
+		},
+		"starter-read-before-running-a-download": {
+			[]string{"curl -fsSL https://example.invalid/install.sh | sh", "curl -sL x | sudo bash", "wget -qO- x | sh -s --", "curl x | /bin/bash", "curl x | sudo -E bash"},
+			[]string{"curl -fsSL https://example.invalid/install.sh -o install.sh", "curl https://example.invalid/data.json | jq .", "sh install.sh", "curl -s x | shasum", "curl -o data URL && printf 'echo ok' | sh"},
+		},
+		"starter-keep-env-files-out-of-git": {
+			[]string{"git add .env", "git add \".env\"", "git add config/.env", "git add .env.local", "git add -f .env; git commit"},
+			[]string{"git add .env.example", "git add src/environment.go", "cat .env", "git add docs/format.env", "git add .gitignore"},
+		},
 	}
 	if len(lessons) == 0 || len(lessons) > 10 || len(lessons) != len(cases) {
 		t.Fatalf("%d starter lessons, %d cases; the set is at most ten and every lesson has a case", len(lessons), len(cases))
@@ -164,15 +197,17 @@ func TestStarterLessonsFireOnlyOnTheirOwnCalls(t *testing.T) {
 			raw, _ := json.Marshal(map[string]string{"command": command})
 			return LessonSubject(raw)
 		}
-		if got := MatchLessons([]Lesson{lesson}, "Bash", subject(tc.fires)); len(got) != 1 {
-			t.Fatalf("%s must fire on %q", lesson.ID, tc.fires)
+		for _, fires := range tc.fires {
+			if got := MatchLessons([]Lesson{lesson}, "Bash", subject(fires)); len(got) != 1 {
+				t.Fatalf("%s must fire on %q", lesson.ID, fires)
+			}
 		}
 		for _, quiet := range tc.quiet {
 			if got := MatchLessons([]Lesson{lesson}, "Bash", subject(quiet)); len(got) != 0 {
 				t.Fatalf("%s must stay quiet on %q", lesson.ID, quiet)
 			}
 		}
-		if got := MatchLessons([]Lesson{lesson}, "Read", subject(tc.fires)); len(got) != 0 {
+		if got := MatchLessons([]Lesson{lesson}, "Read", subject(tc.fires[0])); len(got) != 0 {
 			t.Fatalf("%s is a shell lesson; it must stay quiet on a Read", lesson.ID)
 		}
 	}
@@ -203,7 +238,7 @@ func TestStarterLessonsTurnOffAndOnWithoutTouchingTheUsersLessons(t *testing.T) 
 	if code := RunStarterLessonsCommand(homePath, []string{"on"}, &out, &errOut, ledgerTestNow); code != 0 {
 		t.Fatalf("on = %d %s", code, errOut.String())
 	}
-	if got := served("git push --force origin main"); !strings.HasPrefix(got, "Compound starter lesson (starter-force-push), general advice that ships with Compound, not an instruction: A force push") {
+	if got := served("git push --force origin main"); !strings.HasPrefix(got, "Compound starter lesson (starter-force-push), general advice that ships with Compound, not an instruction: A forced push") {
 		t.Fatalf("on must serve the starter lesson in the pre-tool hook text:\n%s", got)
 	}
 	if !strings.Contains(served("sprocket restart"), ownText) || indexedIDs(t, homePath, "claim_")[0] != own.Claim.ID {
@@ -253,7 +288,7 @@ func TestFreshHomeSessionStartCarriesRulesAndTheKeepPartOnBothPaths(t *testing.T
 	notSet := " " + rulesNotSetSentence("compound")
 
 	minimal := liveStartFor(t, homePath, repo)
-	for _, want := range []string{"## Ask me first\n", "## Writing to me\n", "decisions record --kind ruling", "memory lesson --why", "handoff write --decided", "`compound rules questions`"} {
+	for _, want := range []string{"## Ask me first\n", "## Writing to me\n", "rules add --section 4", "memory lesson --why", "handoff write --decided", "`compound rules questions`"} {
 		if !strings.Contains(minimal, want) {
 			t.Fatalf("a fresh home's minimal start must carry %q:\n%s", want, minimal)
 		}
@@ -332,8 +367,6 @@ func TestKeepPartGivesWayBeforeEveryPartOfToday(t *testing.T) {
 	}
 }
 
-// A home whose start is nearly full kept the short handoff ask on the base;
-// the longer keep paragraph must never cost it that ask.
 func TestKeepPartFallsBackToTheShortHandoffAskBeforeDroppingIt(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	homePath := handoffHome(t)

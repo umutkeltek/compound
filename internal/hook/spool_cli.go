@@ -242,13 +242,13 @@ func RunLessonsIndexCommand(args []string, stdout, stderr io.Writer) int {
 	}
 	// Named sources replace the recorded ones; with none named the build
 	// reads the ledger plus what the last explicit build recorded.
-	recorded, recordedErr := ReadLessonSources(homePath)
-	sources := LessonSources{SchemaVersion: LessonSourcesSchemaVersion, Skills: skillDirs, From: fromFiles, Starter: recordedErr == nil && recorded.Starter}
+	recorded, err := ReadLessonSources(homePath)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v; fix or remove %s, then run this again\n", err, LessonSourcesPath(homePath))
+		return 1
+	}
+	sources := LessonSources{SchemaVersion: LessonSourcesSchemaVersion, Skills: skillDirs, From: fromFiles, Starter: recorded.Starter}
 	if sources.empty() {
-		if recordedErr != nil {
-			fmt.Fprintln(stderr, "error:", recordedErr)
-			return 1
-		}
 		sources = recorded
 	}
 	build, err := compileLessonIndex(homePath, out, sources, time.Now(), false)
@@ -275,7 +275,8 @@ func RunLessonsIndexCommand(args []string, stdout, stderr io.Writer) int {
 	if jsonOut {
 		encoded, _ := json.MarshalIndent(map[string]any{
 			"path":                   out,
-			"lessons":                len(index.Lessons),
+			"lessons":                len(index.Lessons) - CountStarterLessons(index.Lessons),
+			"starter_lessons":        CountStarterLessons(index.Lessons),
 			"problems":               messages,
 			"unserved_lesson_ids":    build.Unserved,
 			"bytes":                  build.Bytes,
@@ -290,7 +291,7 @@ func RunLessonsIndexCommand(args []string, stdout, stderr io.Writer) int {
 		}, "", "  ")
 		fmt.Fprintln(stdout, string(encoded))
 	} else {
-		fmt.Fprintf(stdout, "hook lessons index: %d lessons -> %s (%d%% of the %d KiB cap)\n", len(index.Lessons), out, build.FillPercent(), LessonIndexMaxBytes>>10)
+		fmt.Fprintf(stdout, "hook lessons index: %s -> %s (%d%% of the %d KiB cap)\n", LessonCountText(index.Lessons), out, build.FillPercent(), LessonIndexMaxBytes>>10)
 		if recordedPath != "" {
 			fmt.Fprintf(stdout, "sources recorded for automatic rebuilds: %s\n", recordedPath)
 		}

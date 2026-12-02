@@ -343,7 +343,7 @@ func sessionStartHandoff(homePath, cwd, program string) string {
 }
 
 func keepForNextTimeLine(program, harnessName string) string {
-	return "Keep for next time. When the user makes a decision that should hold in later sessions, record it: `" + program + " decisions record --kind ruling --id <short-name> --title \"<the decision>\" --reviewed-by operator:user`. " +
+	return "Keep for next time. When the user decides something that should hold in later chats, show them the one line and, after their yes, add it to their rules: `" + program + " rules add --section 4 \"<the decision>\"`. " +
 		"When you find and fix a mistake, save the lesson: `" + program + " memory lesson --why \"<what went wrong>\" --how \"<what to do instead>\" --by agent:" + harnessName + "`. " +
 		"When a piece of work ends or the user stops, save a handoff: `" + program + " handoff write --decided \"<what was decided>\" --open \"<what is left>\"`."
 }
@@ -352,15 +352,10 @@ func rulesNotSetSentence(program string) string {
 	return "The user has not set their rules yet; their rules file is still the starting template. When it fits, offer to set it now: `" + program + " rules questions` prints the five questions."
 }
 
-// handoffSaveLine is the short ask the start text carried before the keep
-// paragraph. It is the last choice: a start with too little room for the
-// paragraph still asks for the handoff, as it did before.
 func handoffSaveLine(program string) string {
 	return "When a piece of work ends or the user stops, save a handoff for the next session: `" + program + " handoff write --decided \"<what was decided>\" --open \"<what is left>\"`."
 }
 
-// keepForNextTimeParts are the keep parts from longest to shortest; the start
-// text takes the first one that fits.
 func keepForNextTimeParts(fx Fixture, homePath, program string) []string {
 	harnessName, _ := pointerHarnessAndCwd(fx)
 	keep := keepForNextTimeLine(program, harnessName)

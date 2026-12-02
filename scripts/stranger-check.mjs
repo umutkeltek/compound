@@ -74,7 +74,7 @@ export function strangerCheck(binary, root) {
     mustRun('init', ['init']);
     const first = sessionStart('first-session-start', 'stranger-first');
     check('rules_block', first.includes('## Ask me first') && first.includes('## Writing to me'), 'the session start must carry the rules file');
-    check('keep_for_next_time', ['decisions record', 'memory lesson', 'handoff write'].every(w => first.includes(w)),
+    check('keep_for_next_time', ['rules add', 'memory lesson', 'handoff write'].every(w => first.includes(w)),
       'the session start must name where a decision, a lesson and a handoff go');
     check('rules_not_set', first.includes('rules questions'), 'a fresh home must offer to set the rules');
     for (const word of internalWords) {

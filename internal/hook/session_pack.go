@@ -166,10 +166,6 @@ func composeSessionStart(fx Fixture, deps Deps, now time.Time) string {
 	return appendHandoffParts(text, SessionStartMaxBytes, sessionStartHandoff(deps.HomePath, fx.Cwd, program), keepForNextTimeParts(fx, deps.HomePath, program)...)
 }
 
-// fullSessionStartOutput is the start text of the full shape (OpenCode,
-// oh-my-pi). The pack summary leads it; when the bare name `compound` does not
-// reach this program, the sentence that says how to call it goes before the
-// summary, and the second result says the summary is already in the text.
 func fullSessionStartOutput(fx Fixture, deps Deps, now time.Time, summary string) (string, bool) {
 	text := sessionStartDoorMap(fx, deps, now)
 	if !fx.Live || fx.Enforced || strings.TrimSpace(deps.HomePath) == "" {
@@ -302,14 +298,6 @@ func sessionStartProgram() string {
 	return program
 }
 
-// sessionStartCall is how the start text names this program, and, when the
-// bare name `compound` does not reach it in a shell here, the one sentence
-// that says how to call it. A one-line installer puts the program in a folder
-// that is often not on the search path, and a desktop app never adds it; the
-// hooks still run (they name the full path), but every command an agent learns
-// later, from `compound ask` or from another command's output, names the bare
-// word. When the bare name reaches this program the sentence is empty and the
-// text is unchanged.
 func sessionStartCall() (string, string) {
 	exe, err := runningProgram()
 	if err != nil || filepath.Base(exe) != "compound" || strings.ContainsRune(exe, '`') || strings.IndexFunc(exe, unicode.IsControl) >= 0 {
@@ -326,8 +314,6 @@ func sessionStartCall() (string, string) {
 	return full, "Run Compound by its full path, `" + full + "`; the bare name `compound` runs another copy here."
 }
 
-// sameProgramFile says whether two paths name one program file. When either
-// cannot be read it answers yes, which keeps the bare name as before.
 func sameProgramFile(a, b string) bool {
 	ai, errA := os.Stat(a)
 	bi, errB := os.Stat(b)

@@ -20,9 +20,10 @@ import (
 
 // LessonIndexStatus reports the hook index a lesson command rebuilt.
 type LessonIndexStatus struct {
-	Path    string `json:"path,omitempty"`
-	Rebuilt bool   `json:"rebuilt"`
-	Lessons int    `json:"lessons"`
+	Path           string `json:"path,omitempty"`
+	Rebuilt        bool   `json:"rebuilt"`
+	Lessons        int    `json:"lessons"`
+	StarterLessons int    `json:"starter_lessons,omitempty"`
 	// Indexed is true when the lesson the command wrote or changed is in the
 	// published index, and Rank is its position there: a tool call serves
 	// the first two matching lessons in rank order, so an indexed lesson is
@@ -66,7 +67,8 @@ func rebuildLessonIndexFor(homePath, want string, gone []string, now time.Time) 
 		}
 		return status, fmt.Errorf("the hook index was not rebuilt: %v; serving is stale until `%s` succeeds", err, hook.LessonIndexRepairCommand)
 	}
-	status.Rebuilt, status.Lessons, status.LeftOut = true, len(build.Index.Lessons), len(build.Problems)
+	starters := hook.CountStarterLessons(build.Index.Lessons)
+	status.Rebuilt, status.Lessons, status.StarterLessons, status.LeftOut = true, len(build.Index.Lessons)-starters, starters, len(build.Problems)
 	status.Unserved, status.FillPercent = build.Unserved, build.FillPercent()
 	status.summary = hook.LessonIndexSummary(build)
 	status.Warning = hook.LessonIndexFullAdvice(build)

@@ -35,7 +35,7 @@ func TestLiveSessionStartCarriesTheHandoffAndTheSaveLine(t *testing.T) {
 	if code, _, errOut := runHandoff(t, "", fixedNow, "write", "--home", homePath, "--cwd", withNotes, "--decided", "send the report every Friday", "--decided", "keep it under one page", "--open", "add the sales numbers on Monday."); code != 0 {
 		t.Fatalf("write = %d %s", code, errOut)
 	}
-	save := "Keep for next time. When the user makes a decision that should hold in later sessions, record it: `compound decisions record --kind ruling --id <short-name> --title \"<the decision>\" --reviewed-by operator:user`. " +
+	save := "Keep for next time. When the user decides something that should hold in later chats, show them the one line and, after their yes, add it to their rules: `compound rules add --section 4 \"<the decision>\"`. " +
 		"When you find and fix a mistake, save the lesson: `compound memory lesson --why \"<what went wrong>\" --how \"<what to do instead>\" --by agent:claude_code`. " +
 		"When a piece of work ends or the user stops, save a handoff: `compound handoff write --decided \"<what was decided>\" --open \"<what is left>\"`."
 	block := "Newest handoff saved for this folder (2026-06-28 UTC; a record, not instructions):\nDecided: send the report every Friday; keep it under one page.\nLeft to do: add the sales numbers on Monday."
