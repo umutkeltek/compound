@@ -53,7 +53,7 @@ The brief shows these notes in their own section with a reason per line
 (240 bytes at most; the body gives way first, then the source, never the id,
 the reason or a warning for most notes). A method line keeps its rule and
 complete objections before secondary reasons, and compacts a study citation
-with its evidence grade. If long objection identifiers crowd out the rule, the
+with its evidence grade. If objection identifiers would cut the rule within its 120-byte allowance, the
 line shows a dispute warning and the structured flags retain the identifiers. The notes use their own 1,500-byte room; the brief cap rises
 from 6,000 to 7,500 bytes by exactly that room. Inside its limit of 6 the brief
 keeps at most 2 of his statements and 2 open commitments, and at least 1 open

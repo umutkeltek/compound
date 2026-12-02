@@ -575,3 +575,17 @@ func TestMeaningKeepsCorroboratedOperationalNotesAcrossTopics(t *testing.T) {
 		}
 	}
 }
+
+func TestMethodRuleRemainsWholeAcrossDisputeIdentifierLengths(t *testing.T) {
+	const rule = "When you set a free-trial length: A/B test a shorter trial against the current one; do not assume longer wins."
+	for length := 14; length <= 128; length++ {
+		id := "row:" + strings.Repeat("a", length-4)
+		h := KnowledgeHit{ID: "find_aaaaaaaaaaaa", Kind: finding.KindMethod, Entry: finding.KnowledgeEntry{
+			Body: rule + " Evidence: A randomized test.", Knowledge: methodKnowledge("monetization_free_tier", nil),
+		}, Why: []string{"area", "words"}, Flags: []string{"disputed by " + id, "held in 1 of 3 own tests"}}
+		line := knowledgeLine(h)
+		if !strings.Contains(line, rule) || !strings.Contains(line, "disputed") || !strings.Contains(line, "held in 1 of 3 own tests") || len(line)+2 > knowledgeLineMax || h.Flags[0] != "disputed by "+id {
+			t.Fatalf("objection of %d bytes: %q, flags %v", length, line, h.Flags)
+		}
+	}
+}

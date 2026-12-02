@@ -1333,7 +1333,7 @@ func knowledgeMethodLine(h KnowledgeHit, prefix, text string, budget int) string
 		}
 		tail = knowledgeTail(h.ID, why, flags)
 	}
-	if room(tail, "") < min(need, 100) {
+	if room(tail, "") < need {
 		for i, flag := range flags {
 			if strings.HasPrefix(flag, "disputed by ") {
 				flags[i] = "disputed"
