@@ -61,10 +61,10 @@ logs which notes it showed, why, the recall time and the bytes added.
 The latest correction for each note is also projected to
 `indexes/finding-knowledge-corrections.json`. Recall and `finding show` read the
 whole map so older corrections still apply beyond the 4 MiB note-body window.
-Readers take the list of pending markers before reading the index. They also
-read published findings with those markers and use the finding ID to skip
-rows already loaded from the index. This covers new notes and corrections
-while a writer or a rebuild holds the lock.
+Readers collect pending rows before reading the index. This keeps a note
+visible if its marker is cleared as the index is published. They check for
+new pending rows again after the index read so a correction published during
+that read can still apply. The finding ID joins the three results.
 The existing reindex job rebuilds both projections from the finding records.
 The map records which index prefix it covers. Recall reads any uncovered
 corrections that would fall outside the note window. An older home without a
@@ -74,7 +74,11 @@ The brief and prompt-check never build the index. If it is missing, they can
 show pending notes and log the missing index. A writer can initialize it from at most
 16 directory entries. Writers wait up to 200 ms for the index lock and check
 only the last 128 KiB when appending. A busy lock or a larger missing index
-leaves the new finding durable with its pending marker. The meaning-index job
+leaves the new finding durable and puts its clipped index row in the pending
+marker. Recall usually reads the clipped row. It can still open the finding
+for an older marker containing only an ID. An empty marker from a duplicate
+retry signals index repair without bringing an older note back into recall.
+The meaning-index job
 owns the full rebuild when the index is missing, older than the newest finding,
 or a published finding still has a pending marker. Reads refuse anything but a regular file and stop at 4 MiB (the newest
 part of the index). Recall has a deadline (300 ms in the brief, 150 ms in
@@ -82,8 +86,10 @@ prompt-check) and shows nothing past it, with the reason in the served record.
 Before it publishes a note that changes recall (a typed note, or a finding that
 supersedes one) a writer leaves a marker in `indexes/finding-knowledge.pending/`
 and removes it once its index line is written. The job can pick up a published
-pending finding at any age, even after an unrelated append. `finding doctor`
-reports missing index rows and lists markers that have lasted over 2 minutes.
+pending finding at any age, even after an unrelated append. A rebuild clears
+markers it covered. It leaves other markers available to writers publishing
+without the index lock. `finding doctor` reports missing index rows and lists
+markers that have lasted over 2 minutes, including abandoned reservations.
 Above 3 MiB the index warns that older notes will soon fall outside the read
 window. Feed rows pass the same typed rules as a record and can never supersede
 a finding. The feed participates in local-note status for the brief,

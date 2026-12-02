@@ -267,7 +267,7 @@ func RecordWithStatus(homePath string, f Finding, now time.Time) (RecordResult, 
 	if unlock != nil {
 		lockErr = finishKnowledgeWriteLocked(homePath, f, false)
 	} else if errors.Is(lockErr, errKnowledgeIndexDeferred) {
-		lockErr = writeKnowledgeMarker(homePath, f.ID)
+		lockErr = publishPendingKnowledge(homePath, f)
 	}
 	return result, errors.Join(cleanupErr, syncErr, lockErr)
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -82,7 +83,7 @@ func TestKnowledgeBriefReaderSeesCompletedDeferredWriters(t *testing.T) {
 	}
 	result := make(chan readResult, 1)
 	err = withKnowledgeLock(home, func() error {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 		defer cancel()
 		go func() {
 			entries, problems := LoadKnowledgeContext(ctx, home, cat)
@@ -144,5 +145,36 @@ func TestKnowledgeBriefReaderSeesPendingNoteWithoutAnIndex(t *testing.T) {
 	}
 	if _, err := os.Stat(knowledgeIndexPath(home)); !os.IsNotExist(err) {
 		t.Fatalf("brief reader created the index: %v", err)
+	}
+	marker, err := os.ReadFile(knowledgeMarkerPath(home, saved.ID))
+	if err != nil || !json.Valid(marker) || !bytes.Contains(marker, []byte(saved.Body)) {
+		t.Fatalf("deferred writer did not leave a compact knowledge row: %q (%v)", marker, err)
+	}
+}
+
+func TestKnowledgeDuplicateRepairDoesNotResurfaceOlderNote(t *testing.T) {
+	home := t.TempDir()
+	cat := mustCatalog(t, home)
+	older := knowledgeNote("older", "An earlier newsletter count.", Knowledge{Kind: KindSuggestion})
+	saved := mustRecordKnowledge(t, home, older)
+	index := knowledgeIndexPath(home)
+	prefix, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	filler := strings.Repeat(strings.Repeat(" ", 1<<19)+"\n", 9)
+	if err := os.WriteFile(index, append(prefix, filler...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	later := mustRecordKnowledge(t, home, knowledgeNote("latest", "The latest newsletter count.", Knowledge{Kind: KindSuggestion}))
+	if result, err := RecordWithStatus(home, older, fixedNow); err != nil || result.Status != StatusDuplicate {
+		t.Fatalf("duplicate returned %+v (%v)", result, err)
+	}
+	if _, err := os.Stat(knowledgeMarkerPath(home, saved.ID)); err != nil {
+		t.Fatalf("older note lost its repair marker: %v", err)
+	}
+	entries, _ := LoadKnowledgeContext(t.Context(), home, cat)
+	if len(entries) != 1 || entries[0].ID != later.ID {
+		t.Fatalf("duplicate repair resurfaced a note outside the index window: %+v", entries)
 	}
 }

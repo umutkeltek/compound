@@ -405,8 +405,8 @@ func TestTornRowDoesNotCountAsIndexedAndDoctorSeesUnfinishedWrites(t *testing.T)
 	if _, _, err := RebuildKnowledgeIndex(home); err != nil {
 		t.Fatal(err)
 	}
-	if left := KnowledgeMarkersOlderThan(home, 0, time.Now().Add(time.Hour)); len(left) != 0 {
-		t.Fatalf("reindex must clear old markers: %v", left)
+	if left := KnowledgeMarkersOlderThan(home, 0, time.Now().Add(time.Hour)); strings.Join(left, ",") != "find_0000000000aa" {
+		t.Fatalf("reindex removed a marker for a finding it did not cover: %v", left)
 	}
 }
 
@@ -799,7 +799,7 @@ func TestRebuildPreservesOldMarkerForFindingPublishedAfterEnumeration(t *testing
 		}
 		_, _, seen, err := rebuildKnowledgeIndexEntriesLocked(home, names)
 		if err == nil {
-			clearCoveredMarkers(home, seen, time.Now())
+			clearCoveredMarkers(home, seen)
 		}
 		return err
 	})

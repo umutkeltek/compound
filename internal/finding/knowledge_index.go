@@ -303,7 +303,7 @@ func bootstrapKnowledgeIndexLocked(homePath string) error {
 	}
 	_, _, seen, err := rebuildKnowledgeIndexEntriesLocked(homePath, names)
 	if err == nil {
-		clearCoveredMarkers(homePath, seen, time.Now())
+		clearCoveredMarkers(homePath, seen)
 	}
 	return err
 }
@@ -311,7 +311,10 @@ func bootstrapKnowledgeIndexLocked(homePath string) error {
 func finishKnowledgeWriteLocked(homePath string, f Finding, retry bool) error {
 	err := indexAfterPublishLocked(homePath, f, retry)
 	if errors.Is(err, errKnowledgeIndexDeferred) {
-		return writeKnowledgeMarker(homePath, f.ID)
+		if retry {
+			return createKnowledgeMarker(homePath, f.ID, "")
+		}
+		return publishPendingKnowledge(homePath, f)
 	}
 	if err == nil {
 		clearKnowledgeMarker(homePath, f.ID)
@@ -325,7 +328,7 @@ func retryKnowledgeWrite(homePath string, f Finding) error {
 	}
 	unlock, err := lockKnowledge(homePath, knowledgeWriterLockWait)
 	if errors.Is(err, errKnowledgeIndexDeferred) {
-		return writeKnowledgeMarker(homePath, f.ID)
+		return createKnowledgeMarker(homePath, f.ID, "")
 	}
 	if err != nil {
 		return err
@@ -342,7 +345,7 @@ func RebuildKnowledgeIndex(homePath string) (int, []string, error) {
 		var seen map[string]bool
 		n, problems, seen, err = rebuildKnowledgeIndexLocked(homePath)
 		if err == nil {
-			clearCoveredMarkers(homePath, seen, time.Now())
+			clearCoveredMarkers(homePath, seen)
 		}
 		return err
 	})
@@ -371,6 +374,10 @@ func knowledgePendingDir(homePath string) string {
 }
 
 func writeKnowledgeMarker(homePath, id string) error {
+	return createKnowledgeMarker(homePath, id, id+"\n")
+}
+
+func createKnowledgeMarker(homePath, id, contents string) error {
 	if err := os.MkdirAll(knowledgePendingDir(homePath), 0o700); err != nil {
 		return err
 	}
@@ -381,7 +388,7 @@ func writeKnowledgeMarker(homePath, id string) error {
 	if err != nil {
 		return err
 	}
-	_, writeErr := file.WriteString(id + "\n")
+	_, writeErr := file.WriteString(contents)
 	return errors.Join(writeErr, file.Close())
 }
 
@@ -396,7 +403,10 @@ func KnowledgeMarkersOlderThan(homePath string, age time.Duration, now time.Time
 	}
 	var out []string
 	for _, de := range entries {
-		if info, err := de.Info(); err == nil && !de.IsDir() && now.Sub(info.ModTime()) >= age {
+		if !isKnowledgeMarker(de) {
+			continue
+		}
+		if info, err := de.Info(); err == nil && now.Sub(info.ModTime()) >= age {
 			out = append(out, de.Name())
 		}
 	}
@@ -404,31 +414,14 @@ func KnowledgeMarkersOlderThan(homePath string, age time.Duration, now time.Time
 	return out
 }
 
-func clearCoveredMarkers(homePath string, seen map[string]bool, now time.Time) {
+func clearCoveredMarkers(homePath string, seen map[string]bool) {
 	markers, err := os.ReadDir(knowledgePendingDir(homePath))
 	if err != nil {
 		return
 	}
 	for _, marker := range markers {
-		if marker.IsDir() {
-			continue
-		}
-		id := marker.Name()
-		if seen[id] {
-			clearKnowledgeMarker(homePath, id)
-			continue
-		}
-		info, err := marker.Info()
-		if err != nil || now.Sub(info.ModTime()) < KnowledgePendingMaxAge {
-			continue
-		}
-		findingPath := filepath.Join(homePath, Subdir, id+".json")
-		if _, err := os.Stat(findingPath); !errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		clearKnowledgeMarker(homePath, id)
-		if _, err := os.Stat(findingPath); err == nil {
-			_ = writeKnowledgeMarker(homePath, id)
+		if isKnowledgeMarker(marker) && seen[marker.Name()] {
+			clearKnowledgeMarker(homePath, marker.Name())
 		}
 	}
 }
@@ -561,7 +554,7 @@ func KnowledgeIndexStale(homePath string) (bool, error) {
 		return false, err
 	}
 	for _, marker := range markers {
-		if !marker.Type().IsRegular() || !findingIDForm.MatchString(marker.Name()) {
+		if !isKnowledgeMarker(marker) {
 			continue
 		}
 		_, err := os.Stat(filepath.Join(homePath, Subdir, marker.Name()+".json"))
@@ -787,11 +780,8 @@ func LoadKnowledgeContext(ctx context.Context, homePath string, cat FacetCatalog
 	if ctx.Err() != nil || strings.TrimSpace(homePath) == "" {
 		return nil, nil
 	}
-	markers, markerErr := os.ReadDir(knowledgePendingDir(homePath))
+	pending, markerErr := loadPendingKnowledge(ctx, homePath, cat, nil)
 	entries, problems := loadKnowledgeIndex(ctx, homePath, cat)
-	if markerErr != nil && !errors.Is(markerErr, os.ErrNotExist) {
-		problems = append(problems, fmt.Sprintf("read pending knowledge markers: %v", markerErr))
-	}
 	seen := map[string]bool{}
 	for _, e := range entries {
 		if ctx.Err() != nil {
@@ -799,17 +789,19 @@ func LoadKnowledgeContext(ctx context.Context, homePath string, cat FacetCatalog
 		}
 		seen[e.ID] = true
 	}
-	for _, marker := range markers {
+	for _, row := range pending {
 		if ctx.Err() != nil {
 			return nil, problems
 		}
-		if !marker.Type().IsRegular() || seen[marker.Name()] {
-			continue
+		if !seen[row.ID] {
+			entries = append(entries, row)
+			seen[row.ID] = true
 		}
-		if entry, ok := loadPublishedKnowledge(ctx, homePath, marker.Name(), cat); ok {
-			entries = append(entries, entry)
-			seen[entry.ID] = true
-		}
+	}
+	late, lateErr := loadPendingKnowledge(ctx, homePath, cat, seen)
+	entries = append(entries, late...)
+	if err := errors.Join(markerErr, lateErr); err != nil {
+		problems = append(problems, fmt.Sprintf("read pending knowledge markers: %v", err))
 	}
 	corrections, correctionProblems := recallKnowledgeCorrections(ctx, homePath, cat)
 	problems = append(problems, correctionProblems...)
