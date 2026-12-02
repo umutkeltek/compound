@@ -157,6 +157,7 @@ func TestShellASCAppWritesRequireMatchingGrants(t *testing.T) {
 			{"asc versions release --version-id v1 --confirm", projects + "/sample", "app_store.version.release", ""},
 			{"asc pricing schedule create --app app-without-grant --price-point p1", projects + "/decisions/pricing/sample", "app_store.price.write", ""},
 			{"asc pricing schedule create --app app-with-grant --price-point p1", projects + "/decisions/pricing/sample", "app_store.price.write", "grant_price_app_with_grant"},
+			{"asc pricing schedule create --app app-with-grant --price-point p1 --end-date 2032-01-01 --return-price-point p2 --confirm", projects + "/decisions/pricing/sample", "app_store.price.write", "grant_price_app_with_grant"},
 			{"asc pricing schedule create --app app-with-grant --price-point p1", projects + "/sample", "app_store.price.write", ""},
 		} {
 			t.Run(presenceName+"/"+tc.command+"/"+tc.cwd, func(t *testing.T) {
@@ -187,6 +188,19 @@ func TestShellASCAppWritesNeedAnExplicitAppEvenWithABroadGrant(t *testing.T) {
 		if got.Intent.Capability != "app_store.review.submit" || got.Intent.Destination != "" || Allowed(got.Decision) {
 			t.Errorf("%q => capability=%q destination=%q outcome=%q", command, got.Intent.Capability, got.Intent.Destination, got.Decision.Outcome)
 		}
+	}
+}
+
+func TestShellASCReviewSubmitPreviewDoesNotNeedASubmitGrant(t *testing.T) {
+	catalogTestHome(t)
+	cfg := outsideConfig("/srv/op/Projects", nil)
+	preview := monitorShell(t, cfg, "/srv/op/Projects/sample", "asc review submit --app app-without-grant --build-id b1 --version-id v1 --dry-run")
+	if preview.Intent.Capability != "app_store.read" || !Allowed(preview.Decision) {
+		t.Fatalf("read-only preview was not allowed: %+v", preview)
+	}
+	actual := monitorShell(t, cfg, "/srv/op/Projects/sample", "asc --report-file --dry-run review submit --app app-without-grant --build-id b1 --version-id v1 --confirm")
+	if actual.Intent.Capability != "app_store.review.submit" || Allowed(actual.Decision) {
+		t.Fatalf("a flag value turned a submit into a preview: %+v", actual)
 	}
 }
 

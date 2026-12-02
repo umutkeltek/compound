@@ -183,8 +183,9 @@ func builtinShellVerbCatalogRows() []ShellVerbCatalogRow {
 			"--ipa", "--pkg", "--workspace", "--project", "--scheme", "--configuration",
 			"--archive-path", "--archive-xcodebuild-flag", "--export-options", "--export-xcodebuild-flag",
 			"--initial-build-number", "--ipa-path", "--pkg-path", "--metadata-dir", "--signing-style", "--team-id",
-			"--price-point", "--price", "--base-price", "--base-territory", "--start-date", "--end-date")
-		row.BoolFlags = append(append([]string{}, ascBoolFlags...), "--submitted", "--submit", "--wait", "--clean", "--free")
+			"--price-point", "--price", "--base-price", "--base-territory", "--start-date", "--end-date",
+			"--return-price-point", "--tier")
+		row.BoolFlags = append(append([]string{}, ascBoolFlags...), "--submitted", "--submit", "--wait", "--clean", "--free", "--refresh")
 		if !appFlag {
 			row.DestinationFlags = nil
 		}
@@ -215,6 +216,12 @@ func builtinShellVerbCatalogRows() []ShellVerbCatalogRow {
 	}
 	legacySubmit := submit("asc-submit-legacy-default", "submit", true)
 	legacySubmit.NoSubcommand = true
+	reviewSubmitPreview := submit("asc-review-submit-preview", "review submit", true)
+	reviewSubmitPreview.Capability, reviewSubmitPreview.MutationClass = "app_store.read", "read"
+	reviewSubmitPreview.Reversibility, reviewSubmitPreview.BlastRadius = "none", "one_app_version"
+	reviewSubmitPreview.RequireFlags = []string{"--dry-run"}
+	reviewSubmitPreview.StrictFlags, reviewSubmitPreview.NoSubcommand = true, true
+	reviewSubmitPreview.requiresAppID = false
 	publishSubmit := submit("asc-publish-appstore-submit", "publish appstore", true)
 	publishSubmit.RequireFlags = []string{"--submit"}
 	updateSubmit := submit("asc-review-submissions-update-submit", "review submissions-update", false)
@@ -235,6 +242,7 @@ func builtinShellVerbCatalogRows() []ShellVerbCatalogRow {
 		asc("asc-delete", "* delete|remove", "app_store.delete", "destructive"),
 		asc("asc-delete-nested", "* * delete|remove", "app_store.delete", "destructive"),
 		asc("asc-delete-nested-deep", "* * * delete|remove", "app_store.delete", "destructive"),
+		reviewSubmitPreview,
 		submit("asc-review-submit", "review submit", true),
 		submit("asc-review-submissions-submit", "review submissions-submit", false),
 		updateSubmit,
