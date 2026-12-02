@@ -19,7 +19,6 @@ func kitSetting(t *testing.T, bundles fstest.MapFS) skillsSetting {
 	return skillsSetting{bundles: bundles, offered: []string{"kit", "other"}, userHome: t.TempDir()}
 }
 
-// treeForTest lists every file, folder and link under dir as "path kind" lines.
 func treeForTest(t *testing.T, dir string) []string {
 	t.Helper()
 	var out []string
@@ -116,7 +115,6 @@ func TestSkillsLinkedSkillFolderIsSkippedOnInstallAndRemove(t *testing.T) {
 		t.Fatalf("install wrote behind a linked skill folder: %v", got)
 	}
 
-	// Now the manifest claims alpha (as after a real install), and the person swaps the folder for a link.
 	if err := os.Remove(link); err != nil {
 		t.Fatal(err)
 	}
@@ -315,7 +313,6 @@ func TestSkillsCleanupRemovesOnlyEmptyFoldersTheInstallMade(t *testing.T) {
 		t.Fatal(err)
 	}
 	root.Close()
-	// The dangling link sits in a middle folder of a manifest line, so the skill is left alone.
 	code, out, _ := runSkillsForTest(t, set, "remove", "kit", "--dir", dir)
 	if code != 0 || !strings.Contains(out, "  skipped    alpha: "+dangling+" is a link or a file you put there") {
 		t.Fatalf("remove exit %d:\n%s", code, out)
@@ -663,7 +660,6 @@ func TestSkillsCleanupNeverDeletesALinkAtAFolderTheInstallMade(t *testing.T) {
 	if code, out, _ := runSkillsForTest(t, set, "install", "kit", "--dir", dir); code != 0 {
 		t.Fatalf("install: %s", out)
 	}
-	// The person took the files out of alpha/sub by hand and put a link to an empty folder of theirs there.
 	manifest := manifestForTest(t, dir)
 	delete(manifest.Files, "alpha/sub/one.md")
 	delete(manifest.Files, "alpha/sub/two.md")
@@ -694,5 +690,22 @@ func TestSkillsCleanupNeverDeletesALinkAtAFolderTheInstallMade(t *testing.T) {
 	}
 	if _, err := os.Stat(empty); err != nil {
 		t.Fatal("remove deleted the folder behind the link")
+	}
+}
+
+func TestSkillsAFileAtTheManifestTempNameThatIsNotOursIsKept(t *testing.T) {
+	set := kitSetting(t, revd2Kit())
+	dir := filepath.Join(t.TempDir(), "skills")
+	mine := filepath.Join(dir, skillsManifestTemp)
+	writeFileForTest(t, mine, "my notes\n")
+	code, _, errOut := runSkillsForTest(t, set, "install", "kit", "--dir", dir)
+	if code != 1 || !strings.Contains(errOut, mine+" is in the way and is not Compound's") {
+		t.Fatalf("install exit %d, stderr %q", code, errOut)
+	}
+	if readFileForTest(t, mine) != "my notes\n" {
+		t.Fatal("install changed the person's file at the manifest's temporary name")
+	}
+	if got := treeForTest(t, dir); strings.Join(got, ",") != skillsManifestTemp+" file" {
+		t.Fatalf("install left %v", got)
 	}
 }

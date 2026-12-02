@@ -9,8 +9,6 @@ import (
 	"testing/fstest"
 )
 
-// Tests from review rev-d2. Each one was RED on 4f1da5e3a and proves a defect that is fixed.
-
 func revd2Kit() fstest.MapFS {
 	return fstest.MapFS{
 		"kit/alpha/SKILL.md":   {Data: []byte("---\nname: alpha\ndescription: a\n---\nv1\n")},
@@ -44,7 +42,6 @@ func ownsSkillForTest(manifest skillsManifest, bundle, skill string) bool {
 	return false
 }
 
-// R1: remove follows a symlinked subfolder and deletes files outside the skills folder.
 func TestRevD2RemoveDeletesOutsideThroughSymlinkedSubfolder(t *testing.T) {
 	set := skillsSetting{bundles: revd2Kit(), offered: []string{"kit", "other"}, userHome: t.TempDir()}
 	dir := filepath.Join(t.TempDir(), "skills")
@@ -52,7 +49,7 @@ func TestRevD2RemoveDeletesOutsideThroughSymlinkedSubfolder(t *testing.T) {
 		t.Fatalf("install: %s", out)
 	}
 	outside := filepath.Join(t.TempDir(), "my-shared-folder")
-	writeFileForTest(t, filepath.Join(outside, "one.md"), "one\n") // the user's own copy, same bytes
+	writeFileForTest(t, filepath.Join(outside, "one.md"), "one\n")
 	if err := os.RemoveAll(filepath.Join(dir, "alpha", "sub")); err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +62,6 @@ func TestRevD2RemoveDeletesOutsideThroughSymlinkedSubfolder(t *testing.T) {
 	}
 }
 
-// R2: install follows a symlinked subfolder and writes files outside the skills folder.
 func TestRevD2InstallWritesOutsideThroughSymlinkedSubfolder(t *testing.T) {
 	set := skillsSetting{bundles: revd2Kit(), offered: []string{"kit", "other"}, userHome: t.TempDir()}
 	dir := filepath.Join(t.TempDir(), "skills")
@@ -88,7 +84,6 @@ func TestRevD2InstallWritesOutsideThroughSymlinkedSubfolder(t *testing.T) {
 	}
 }
 
-// R3: two installs at once: one bundle's manifest entries are lost, its files are stranded.
 func TestRevD2ConcurrentInstallsKeepBothBundlesInTheManifest(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		set := skillsSetting{bundles: revd2Kit(), offered: []string{"kit", "other"}, userHome: t.TempDir()}
@@ -106,7 +101,6 @@ func TestRevD2ConcurrentInstallsKeepBothBundlesInTheManifest(t *testing.T) {
 	}
 }
 
-// R4: --dir= (empty, = form) silently falls back to the Claude Code folder.
 func TestRevD2EmptyDirEqualsFormIsRefused(t *testing.T) {
 	set := skillsSetting{bundles: revd2Kit(), offered: []string{"kit"}, userHome: t.TempDir()}
 	code, _, _ := runSkillsForTest(t, set, "install", "kit", "--dir=")
@@ -118,10 +112,6 @@ func TestRevD2EmptyDirEqualsFormIsRefused(t *testing.T) {
 	}
 }
 
-// R5 (as reviewed it deleted the whole manifest, which no interruption leaves now) is replaced by
-// TestSkillsInstallStoppedAtEveryStepCanBeFinishedOrRemoved: the intent is saved before each write.
-
-// R6: remove says "removed" for a skill whose SKILL.md it kept, so the agent still loads it.
 func TestRevD2RemoveDoesNotCallAKeptSkillRemoved(t *testing.T) {
 	set := skillsSetting{bundles: revd2Kit(), offered: []string{"kit"}, userHome: t.TempDir()}
 	dir := filepath.Join(t.TempDir(), "skills")

@@ -2,7 +2,6 @@ package hookplan
 
 import (
 	"bytes"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -30,6 +29,7 @@ const (
 	skillsManifestName   = ".compound-skills.json"
 	skillsLockName       = ".compound-skills.lock"
 	skillsTempPrefix     = ".compound-skills-tmp-"
+	skillsManifestTemp   = ".compound-skills.json.new"
 	skillsManifestSchema = "compound.skills_install.v1"
 	skillsPlainFilesURL  = "https://github.com/umutkeltek/compound/tree/main/skills/"
 	skillsSummaryLimit   = 100
@@ -65,8 +65,6 @@ type skillBundle struct {
 	skills []bundledSkill
 }
 
-// skillsManifest is the record of what install wrote. A file entry is saved with pending=true before the
-// file is written, so a run that stops at any point leaves a record of every file and folder it may have made.
 type skillsManifest struct {
 	Schema string                        `json:"schema"`
 	Files  map[string]skillsManifestFile `json:"files"`
@@ -86,15 +84,12 @@ type skillsManifestDir struct {
 	Skill  string `json:"skill"`
 }
 
-// skillsTarget is the resolved target folder. Every file operation goes through root, so nothing can
-// reach outside it; the part-by-part checks below also refuse links that stay inside it.
 type skillsTarget struct {
 	root   *os.Root
 	dir    string
 	claude bool
 }
 
-// skillsStopHook lets a test stop a run between two steps, the way a kill would.
 var skillsStopHook func(step string) bool
 
 func skillsStop(step string) bool { return skillsStopHook != nil && skillsStopHook(step) }
@@ -356,7 +351,6 @@ func shortSkillSummary(description string) string {
 	return strings.TrimRight(cut, " ,;:(") + "..."
 }
 
-// skillsTargetDir returns the folder to work in and Claude Code's own skills folder ("" when unknown).
 func skillsTargetDir(set skillsSetting, req skillsRequest) (string, string, bool, error) {
 	claudeDir := ""
 	if strings.TrimSpace(set.userHome) != "" || set.claudeConfigDir != "" {
@@ -380,8 +374,6 @@ func skillsTargetDir(set skillsSetting, req skillsRequest) (string, string, bool
 	return claudeDir, claudeDir, true, nil
 }
 
-// openSkillsTarget resolves the target folder once (a linked skills folder is allowed: the work then
-// happens in the real folder) and opens it so that no operation can leave it.
 func openSkillsTarget(dir, claudeDir string, create bool) (skillsTarget, bool, error) {
 	info, err := os.Stat(dir)
 	switch {
@@ -413,8 +405,6 @@ func openSkillsTarget(dir, claudeDir string, create bool) (skillsTarget, bool, e
 	return target, true, nil
 }
 
-// lockSkillsTarget holds an exclusive lock on the target folder for the whole run, so two runs at once
-// cannot lose each other's records. The lock goes away by itself when the process ends.
 func lockSkillsTarget(target skillsTarget, wait time.Duration) (func(), error) {
 	deadline := time.Now().Add(wait)
 	for {
@@ -431,7 +421,6 @@ func lockSkillsTarget(target skillsTarget, wait time.Duration) (func(), error) {
 			now, lstatErr := target.root.Lstat(skillsLockName)
 			if statErr == nil && lstatErr == nil && os.SameFile(held, now) {
 				return func() {
-					// A waiting run notices the file is gone and takes a new one, so the lock never stays behind.
 					_ = target.root.Remove(skillsLockName)
 					_ = syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
 					_ = file.Close()
@@ -451,9 +440,6 @@ func lockSkillsTarget(target skillsTarget, wait time.Duration) (func(), error) {
 	}
 }
 
-// skillPathCheck looks at every folder from the skill folder down to the parent of rel without following
-// links. blocked names the first part that is there but is not a real folder; missing lists the folders
-// that are not there yet, the shallowest first.
 func skillPathCheck(root *os.Root, rel string) (missing []string, blocked string, err error) {
 	parts := strings.Split(rel, "/")
 	for i := 1; i < len(parts); i++ {
@@ -475,7 +461,6 @@ func skillPathCheck(root *os.Root, rel string) (missing []string, blocked string
 	return missing, "", nil
 }
 
-// isRealFolder says whether dir and every folder above it inside the target are real folders, not links.
 func isRealFolder(root *os.Root, dir string) bool {
 	missing, blocked, err := skillPathCheck(root, dir+"/-")
 	return err == nil && blocked == "" && len(missing) == 0
@@ -511,8 +496,6 @@ func skillTempName(rel string) string {
 	return skillsTempPrefix + sha256Hex([]byte(rel))[:16]
 }
 
-// writeSkillFile writes through a temporary file at the top of the target whose name follows from rel,
-// so the pending record saved before it proves the temporary file is Compound's too.
 func writeSkillFile(root *os.Root, rel string, body []byte, mode os.FileMode) error {
 	tmp := skillTempName(rel)
 	if err := removeOwnTemp(root, tmp); err != nil {
@@ -565,7 +548,6 @@ type skillFilePlan struct {
 	prior string
 }
 
-// skillManifestView holds the manifest lines that belong to one bundle and pass every check.
 type skillManifestView struct {
 	files   map[string][]string
 	dirs    map[string][]string
@@ -761,7 +743,7 @@ func installSkillBundle(bundle skillBundle, set skillsSetting, target skillsTarg
 		}
 		status := "unchanged"
 		switch {
-		case continued && len(plans) > 0:
+		case continued:
 			status = "finished"
 		case len(plans) > 0 && slices.Contains(mkdirs, skill.name):
 			status = "added"
@@ -770,7 +752,7 @@ func installSkillBundle(bundle skillBundle, set skillsSetting, target skillsTarg
 		case len(userChanged) > 0:
 			status = "kept"
 		}
-		if len(plans) > 0 {
+		if len(plans) > 0 || continued {
 			changed++
 		} else {
 			unchanged++
@@ -797,8 +779,6 @@ func installSkillBundle(bundle skillBundle, set skillsSetting, target skillsTarg
 	return code
 }
 
-// ownedBytes says whether current is what Compound wrote: the recorded bytes, or, while a write was
-// pending, the bytes Compound had written before it.
 func ownedBytes(entry skillsManifestFile, current []byte) bool {
 	sum := sha256Hex(current)
 	return sum == entry.SHA256 || (entry.Pending && entry.Prior != "" && sum == entry.Prior)
@@ -806,8 +786,6 @@ func ownedBytes(entry skillsManifestFile, current []byte) bool {
 
 var skillLinkPattern = regexp.MustCompile(`\]\(\.\./([^/)]+)/`)
 
-// skillLinkNote names the other skills of the bundle that link to a skipped skill: they now open the
-// person's own folder of that name.
 func skillLinkNote(fsys fs.FS, bundle skillBundle, name string) string {
 	var linkers []string
 	for _, skill := range bundle.skills {
@@ -1021,12 +999,7 @@ func loadSkillsManifest(target skillsTarget) (skillsManifest, error) {
 	if err != nil {
 		return manifest, fmt.Errorf("could not read the list of installed files (%s): %v; nothing was changed", shown, err)
 	}
-	var head map[string]json.RawMessage
-	if err := json.Unmarshal(body, &head); err != nil || head == nil {
-		return manifest, notOurs
-	}
-	var schema string
-	if err := json.Unmarshal(head["schema"], &schema); err != nil || schema != skillsManifestSchema {
+	if !isSkillsManifestBody(body) {
 		return manifest, notOurs
 	}
 	var read skillsManifest
@@ -1041,6 +1014,9 @@ func loadSkillsManifest(target skillsTarget) (skillsManifest, error) {
 
 func saveSkillsManifest(target skillsTarget, manifest skillsManifest) error {
 	if len(manifest.Files) == 0 && len(manifest.Dirs) == 0 {
+		if err := removeOwnManifestTemp(target); err != nil {
+			return err
+		}
 		info, err := target.root.Lstat(skillsManifestName)
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
@@ -1058,9 +1034,10 @@ func saveSkillsManifest(target skillsTarget, manifest skillsManifest) error {
 	if err != nil {
 		return err
 	}
-	var suffix [8]byte
-	_, _ = rand.Read(suffix[:])
-	tmp := skillsManifestName + "." + hex.EncodeToString(suffix[:])
+	tmp := skillsManifestTemp
+	if err := removeOwnManifestTemp(target); err != nil {
+		return err
+	}
 	file, err := target.root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o644)
 	if err != nil {
 		return err
@@ -1070,11 +1047,41 @@ func saveSkillsManifest(target skillsTarget, manifest skillsManifest) error {
 		_ = target.root.Remove(tmp)
 		return err
 	}
+	if skillsStop("manifest written, not yet in place") {
+		return errSkillsStopped
+	}
 	if err := target.root.Rename(tmp, skillsManifestName); err != nil {
 		_ = target.root.Remove(tmp)
 		return err
 	}
 	return nil
+}
+
+var errSkillsStopped = errors.New("stopped by a test")
+
+func removeOwnManifestTemp(target skillsTarget) error {
+	info, err := target.root.Lstat(skillsManifestTemp)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode().IsRegular() {
+		if body, err := target.root.ReadFile(skillsManifestTemp); err == nil && isSkillsManifestBody(body) {
+			return target.root.Remove(skillsManifestTemp)
+		}
+	}
+	return fmt.Errorf("%s is in the way and is not Compound's; move it away, then run this again", filepath.Join(target.dir, skillsManifestTemp))
+}
+
+func isSkillsManifestBody(body []byte) bool {
+	var head map[string]json.RawMessage
+	if err := json.Unmarshal(body, &head); err != nil || head == nil {
+		return false
+	}
+	var schema string
+	return json.Unmarshal(head["schema"], &schema) == nil && schema == skillsManifestSchema
 }
 
 func saveSkillsManifestOrReport(target skillsTarget, manifest skillsManifest, stderr io.Writer) {

@@ -30,7 +30,6 @@ func embeddedFileList(t *testing.T, bundle string) []string {
 	return files
 }
 
-// diskFileList walks the bundle folder on disk on its own, so a file the embed pattern misses shows up.
 func diskFileList(t *testing.T, bundle string) []string {
 	t.Helper()
 	var files []string
