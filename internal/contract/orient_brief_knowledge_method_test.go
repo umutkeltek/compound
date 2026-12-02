@@ -589,3 +589,20 @@ func TestMethodRuleRemainsWholeAcrossDisputeIdentifierLengths(t *testing.T) {
 		}
 	}
 }
+
+func TestQualifiedVersionsAndRevisionRangesDoNotSuppressTopicEvidence(t *testing.T) {
+	for _, value := range []string{
+		"v1.2.3-rc.1", "v0.4.252-pictures3", "1.2.3+build.7",
+		"HEAD~2..HEAD", "main...feature", "refs/heads/main..HEAD",
+	} {
+		s := knowledgeTaskSignals("Inspect archive throughput at "+value, briefTokens("archive throughput"))
+		if why := s.corroboration(finding.KnowledgeEntry{Topic: "Archive throughput"}); why != "topic" {
+			t.Errorf("%q prevented topic evidence: files %v, reason %q", value, s.files, why)
+		}
+	}
+	for _, file := range []string{"archive.go", "v1.2.3-rc.1/archive.go", "release/v1.2.3.md", "../archive.go", ".ci/timing.json", "report..final.md"} {
+		if !knowledgeTaskFiles("Inspect " + file)[filepath.Clean(file)] {
+			t.Errorf("lost explicitly named file %q", file)
+		}
+	}
+}

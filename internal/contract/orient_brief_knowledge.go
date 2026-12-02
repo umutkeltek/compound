@@ -930,16 +930,34 @@ func knowledgeWords(text string) []string {
 	})
 }
 
-var knowledgeDottedValue = regexp.MustCompile(`^(v?[0-9]+(\.[0-9]+)+|[[:xdigit:]]{4,64}\.{2,3}[[:xdigit:]]{4,64})$`)
+var knowledgeDottedValue = regexp.MustCompile(`^[vV]?[0-9]+(\.[0-9]+)+(-[[:alnum:]-]+(\.[[:alnum:]-]+)*)?(\+[[:alnum:]-]+(\.[[:alnum:]-]+)*)?$`)
+var knowledgeRevision = regexp.MustCompile(`^[[:alnum:]][[:alnum:]_./-]*([~^][0-9]*)*$`)
+var knowledgeRevisionAnchor = regexp.MustCompile(`^(HEAD|main|master|[[:xdigit:]]{4,64}|(refs|origin)/[[:alnum:]_./-]+)([~^][0-9]*)*$`)
+
+func knowledgeRevisionRange(token string) bool {
+	left, right, ok := strings.Cut(token, "..")
+	if !ok {
+		return false
+	}
+	right = strings.TrimPrefix(right, ".")
+	return knowledgeRevision.MatchString(left) && knowledgeRevision.MatchString(right) &&
+		(knowledgeRevisionAnchor.MatchString(left) || knowledgeRevisionAnchor.MatchString(right))
+}
 
 func knowledgeTaskFiles(task string) map[string]bool {
 	files := map[string]bool{}
 	for _, token := range strings.FieldsFunc(task, func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '.' && r != '_' && r != '-' && r != '/'
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("._-/+~^", r)
 	}) {
-		name := filepath.Clean(strings.TrimRight(token, "."))
-		if filepath.Ext(name) != "" && !knowledgeDottedValue.MatchString(name) {
-			files[name] = true
+		token = strings.TrimRight(token, ".")
+		if knowledgeDottedValue.MatchString(token) || knowledgeRevisionRange(token) {
+			continue
+		}
+		for _, part := range strings.FieldsFunc(token, func(r rune) bool { return strings.ContainsRune("+~^", r) }) {
+			name := filepath.Clean(part)
+			if filepath.Ext(name) != "" && !knowledgeDottedValue.MatchString(name) {
+				files[name] = true
+			}
 		}
 	}
 	return files
