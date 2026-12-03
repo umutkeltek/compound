@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -39,15 +40,38 @@ func ClaudeProfileKey(configDir string) string {
 	if trimmed == "" {
 		trimmed = configDir
 	}
-	var b strings.Builder
-	for _, r := range trimmed {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '_' {
-			b.WriteRune(r)
-		} else {
-			b.WriteByte('-')
-		}
+	key := strings.ReplaceAll(strings.ReplaceAll(trimmed, "%", "%25"), "/", "%2F")
+	switch key {
+	case ".":
+		return "%2E"
+	case "..":
+		return "%2E%2E"
 	}
-	return b.String()
+	return key
+}
+
+func ClaudePluginProfiles(homePath string) []string {
+	entries, err := os.ReadDir(filepath.Join(homePath, filepath.FromSlash(ClaudePluginStateRel)))
+	if err != nil {
+		return nil
+	}
+	var profiles []string
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		key := entry.Name()
+		switch key {
+		case "%2E":
+			key = "."
+		case "%2E%2E":
+			key = ".."
+		default:
+			key = strings.ReplaceAll(strings.ReplaceAll(key, "%2F", "/"), "%25", "%")
+		}
+		profiles = append(profiles, key)
+	}
+	return profiles
 }
 
 func ClaudePluginProfileDir(homePath, configDir string) string {
@@ -62,9 +86,14 @@ type ClaudePluginState struct {
 	Chosen       bool
 }
 
+const claudeProfileKeyMaxBytes = 255
+
 func LoadClaudePluginState(homePath, configDir string) ClaudePluginState {
 	dir := ClaudePluginProfileDir(homePath, configDir)
 	var state ClaudePluginState
+	if len(ClaudeProfileKey(configDir)) > claudeProfileKeyMaxBytes {
+		return ClaudePluginState{Off: true, OffUnread: true}
+	}
 	if _, err := os.Lstat(filepath.Join(dir, claudePluginOffFile)); err == nil {
 		state.Off = true
 	} else if !errors.Is(err, fs.ErrNotExist) {
@@ -120,6 +149,9 @@ func ClaudePluginOffPath(homePath, configDir string) string {
 }
 
 func writeClaudePluginFile(homePath, configDir, name, content string) error {
+	if len(ClaudeProfileKey(configDir)) > claudeProfileKeyMaxBytes {
+		return fmt.Errorf("the Claude config folder's name is too long to keep plugin state for it")
+	}
 	dir := ClaudePluginProfileDir(homePath, configDir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err

@@ -518,21 +518,30 @@ func TestSetupSkillAsksFirstChecksEachStepAndMatchesTheProgram(t *testing.T) {
 	for _, want := range []string{
 		"Never install, update, turn off or delete anything without a clear yes for\nthat step.",
 		"stop, say in plain\nwords what happened, and do not try a workaround",
-		"runs it with the user's own permissions",
-		"checks its signature and checksums\n  before it installs anything",
+		"On a Mac also run `sw_vers -productVersion`: it must be 15 or higher.",
+		"run `command -v compound`: if it prints a path, a Compound\n   program is already installed there.",
+		"You will read\n  it and tell them what it does before you run it, and it runs with their own permissions.",
 		"run a step only if the\none before it succeeded",
 		"deletes these step records after " + strconv.Itoa(RecordsDefaultKeepDays) + " days",
+		"can itself contain private\n  words",
 		"so they reach the assistant's company with the rest of the chat",
 		"`command -v curl`. If it prints nothing",
-		"`curl -fsSL -o \"${TMPDIR:-/tmp}/compound-get.sh\" https://raw.githubusercontent.com/umutkeltek/compound/main/scripts/get.sh`",
-		"Read that file, and tell the user in two sentences what it will do.",
-		"`GOBIN= COMPOUND_NO_INIT=1 sh \"${TMPDIR:-/tmp}/compound-get.sh\"`",
-		`"$HOME/.local/bin/compound" init --plugin`,
+		"`mktemp -d` makes a private folder and prints its path",
+		"`curl -fsSL -o \"<that folder>/get.sh\" https://raw.githubusercontent.com/umutkeltek/compound/main/scripts/get.sh`",
+		"Read `<that folder>/get.sh`, and tell the user in two sentences what it will do.",
+		"`GOBIN= COMPOUND_NO_INIT=1 sh \"<that folder>/get.sh\"`",
+		"Then `rm -r \"<that folder>\"`, and nothing else.",
+		"For a first setup only: `\"$HOME/.local/bin/compound\" init --plugin`",
+		"After an\n   update, skip this step",
+		"a Compound that was turned off stays off",
 		"connects no other assistant",
 		"never as part of this yes",
-		"Only when it shows\n   `Claude Code: connected through the Compound plugin` say that it works",
-		"Recording can begin in\n   this chat",
-		`"$HOME/.local/bin/compound" hook uninstall --harness claude-code`,
+		"say that Compound is set up",
+		"Say that it\n   records only after you have seen a record",
+		"\"Turn Compound off\" means everywhere on this computer",
+		"`\"$HOME/.local/bin/compound\" hook uninstall`\n",
+		"`\"$HOME/.local/bin/compound\" hook uninstall --harness claude-code`. Other Claude profiles and\n  other assistants stay as they are.",
+		"Tell the user which of the two you ran.",
 		"only after a yes that names the folder, and while the program is still there",
 		`rm "$HOME/.local/bin/compound" "$HOME/.local/bin/compound-breadth-engine"`,
 		`rm -r "$HOME/.local/bin/.compound-install-state"`,
@@ -543,6 +552,9 @@ func TestSetupSkillAsksFirstChecksEachStepAndMatchesTheProgram(t *testing.T) {
 	}
 	if strings.Index(skill, "3. The data folder") > strings.Index(skill, "4. The program files") || strings.Index(skill, "3. The data folder") < 0 {
 		t.Fatal("the data folder is asked about before the program files are removed, because showing it needs the program")
+	}
+	if strings.Contains(skill, "signature") {
+		t.Fatal("the skill makes no claim about what the installer does before the assistant has read it")
 	}
 	if strings.Contains(skill, "| sh") || strings.Contains(skill, "|sh") {
 		t.Fatal("no pipe from a download into a shell anywhere in the plugin's text")
@@ -690,5 +702,41 @@ func TestDoctorDoesNotCallHalfADirectConnectionThePlugin(t *testing.T) {
 	report, err := hookplan.InstallHooks(m.userHome, m.binary, "", []string{"claude-code"}, true)
 	if err != nil || report.Entries[0].Action == hookplan.ClaudePluginAction || hookplan.ClaudePluginDoctorHint(m.userHome) != "" {
 		t.Fatalf("with any direct line left the doctor must report the direct connection, not the plugin: %+v %v", report.Entries, err)
+	}
+}
+
+func TestTurningCompoundOffEverywhereSilencesThePluginInEveryProfile(t *testing.T) {
+	m := newSetupMachine(t)
+	m.withClaude(t)
+	if code, _, _ := m.run(t, initCmd, "--plugin"); code != 0 {
+		t.Fatal("init failed")
+	}
+	other := filepath.Join(m.userHome, "other-profile")
+	t.Setenv("CLAUDE_CONFIG_DIR", other)
+	seePlugin(t, m, time.Now().Add(-time.Hour))
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	code, out, _ := m.run(t, uninstallCmd)
+	if code != 0 || !strings.Contains(out, "- Claude Code plugin: turned off") || !strings.Contains(out, "- Claude Code plugin in "+other+": turned off") {
+		t.Fatalf("turning Compound off with no assistant named must silence the plugin in every profile (exit %d):\n%s", code, out)
+	}
+	for _, profile := range []string{"", other} {
+		t.Setenv("CLAUDE_CONFIG_DIR", profile)
+		if !m.route(pluginArgs("post-tool-use")...) {
+			t.Fatalf("profile %q must be silent after turning Compound off", profile)
+		}
+	}
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	if code, _, _ := m.run(t, initCmd, "--plugin"); code != 0 {
+		t.Fatal("init failed")
+	}
+	if err := hookplan.ClearClaudePluginOff(m.compoundHome, other); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, _ := m.run(t, uninstallCmd, "--harness", "claude-code"); code != 0 || strings.Contains(out, other) {
+		t.Fatalf("--harness claude-code turns off only this profile (exit %d):\n%s", code, out)
+	}
+	t.Setenv("CLAUDE_CONFIG_DIR", other)
+	if m.route(pluginArgs("post-tool-use")...) {
+		t.Fatal("another profile must stay on after --harness claude-code")
 	}
 }

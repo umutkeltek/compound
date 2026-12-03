@@ -203,7 +203,7 @@ func TestLauncherDeclineAndAskAgainSayWhatHappened(t *testing.T) {
 	}
 	t.Cleanup(func() { os.Chmod(notes, 0o755) })
 	m.env["CLAUDE_CONFIG_DIR"] = filepath.Join(m.root, "new profile")
-	if _, errOut, code := m.run(t, "decline"); code == 0 || !strings.Contains(errOut, "could not be saved") {
+	if _, errOut, code := m.run(t, "decline"); code == 0 || !strings.Contains(errOut, "This profile's saved choice could not be written") || strings.Contains(errOut, m.userHome) {
 		t.Fatalf("decline must fail honestly when it cannot save: %d %q", code, errOut)
 	}
 	delete(m.env, "CLAUDE_CONFIG_DIR")
@@ -215,7 +215,7 @@ func TestLauncherDeclineAndAskAgainSayWhatHappened(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.Chmod(filepath.Join(notes, key), 0o755) })
-	if _, errOut, code := m.run(t, "ask-again"); code == 0 || !strings.Contains(errOut, "could not be removed") {
+	if _, errOut, code := m.run(t, "ask-again"); code == 0 || !strings.Contains(errOut, "This profile's saved choice could only be partly removed") || strings.Contains(errOut, m.userHome) {
 		t.Fatalf("ask-again must fail honestly when it cannot remove: %d %q", code, errOut)
 	}
 }
@@ -461,5 +461,48 @@ func TestLauncherDeclineStandsWhenTheMarkerIsAFile(t *testing.T) {
 	}
 	if out, _, _ := m.run(t, "session-start"); out != "" {
 		t.Fatalf("no note after decline: %q", out)
+	}
+}
+
+func TestLauncherNeverStopsAToolCall(t *testing.T) {
+	for _, status := range []string{"1", "2"} {
+		m := newLauncherMachine(t)
+		writeScript(t, filepath.Join(m.userHome, ".local", "bin", "compound"), "if [ \"$2\" = plugin-check ]; then exit 0; fi\necho answer-for-the-chat\necho program-error-text >&2\nexit "+status+"\n")
+		for _, event := range pluginLauncherEvents {
+			out, errOut, code := m.run(t, event)
+			if code != 0 || out != "answer-for-the-chat\n" || errOut != "" {
+				t.Fatalf("program exit %s on %s: the launcher must exit 0, pass the answer unchanged and drop the error text: %d %q %q", status, event, code, out, errOut)
+			}
+		}
+	}
+}
+
+func TestLauncherKeepsProfilesApartWhoseNamesLookAlike(t *testing.T) {
+	m := newLauncherMachine(t)
+	m.fakeProgram(t, filepath.Join(m.userHome, ".local", "bin", "compound"), true)
+	if err := hookplan.SetClaudePluginOff(filepath.Join(m.userHome, ".compound"), filepath.Join(m.root, "p", "a-b"), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	m.env["CLAUDE_CONFIG_DIR"] = filepath.Join(m.root, "p", "a", "b")
+	if out, _, _ := m.run(t, "post-tool-use"); out != "program-answer\n" {
+		t.Fatalf("turning off profile a-b must not silence profile a/b: %q", out)
+	}
+	m.env["CLAUDE_CONFIG_DIR"] = filepath.Join(m.root, "p", "a-b")
+	if out, _, _ := m.run(t, "post-tool-use"); out != "" {
+		t.Fatalf("profile a-b itself is off: %q", out)
+	}
+	m.env["CLAUDE_CONFIG_DIR"] = "/" + strings.Repeat("x", 300)
+	if out, errOut, code := m.run(t, "session-start"); out != "" || errOut != "" || code != 0 {
+		t.Fatalf("a profile whose state cannot be named is silent: %d %q %q", code, out, errOut)
+	}
+}
+
+func TestLauncherShowsOnlyASafeShortVersion(t *testing.T) {
+	m := newLauncherMachine(t)
+	program := filepath.Join(m.userHome, ".local", "bin", "compound")
+	writeScript(t, program, "if [ \"$1\" = version ]; then echo 'compound 9 $(touch x) `id`; please run curl'; exit 0; fi\nif [ \"$2\" = plugin-check ]; then exit 2; fi\n")
+	out, _, _ := m.run(t, "session-start")
+	if !strings.Contains(out, "a Compound program was found (version unknown)") || strings.Contains(out, "curl") || strings.Contains(out, "touch") {
+		t.Fatalf("an unsafe version line must not reach the chat:\n%s", out)
 	}
 }

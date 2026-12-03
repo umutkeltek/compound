@@ -8,21 +8,30 @@ verb=${1:-}
 
 config_dir=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
 while [ "${config_dir%/}" != "$config_dir" ] && [ "$config_dir" != / ]; do config_dir=${config_dir%/}; done
-key=$(printf '%s' "$config_dir" | sed 's/[^A-Za-z0-9._]/-/g')
+key=$(printf '%s' "$config_dir" | sed -e 's/%/%25/g' -e 's#/#%2F#g')
+case $key in
+  .) key=%2E ;;
+  ..) key=%2E%2E ;;
+esac
 compound_home=${COMPOUND_HOME:-$HOME/.compound}
 off_marker=$compound_home/config/claude-code-plugin/$key/off
 note_dir=${XDG_CONFIG_HOME:-$HOME/.config}/compound/claude-plugin/$key
+if [ "$(printf '%s' "$key" | wc -c)" -gt 255 ]; then
+  cat >/dev/null 2>&1
+  exit 0
+fi
 
 remember() {
   mkdir -p "$note_dir" 2>/dev/null && mkdir "$note_dir/$1" 2>/dev/null
 }
 
 forget() {
-  for mark in "$note_dir"/*; do
+  forget_ok=0
+  for mark in "$note_dir"/offered "$note_dir"/declined "$note_dir"/update-asked-*; do
     [ -e "$mark" ] || continue
-    rmdir "$mark" 2>/dev/null || return 1
+    rmdir "$mark" 2>/dev/null || forget_ok=1
   done
-  return 0
+  return "$forget_ok"
 }
 
 sanitize() {
@@ -37,7 +46,7 @@ case $verb in
       printf '%s\n' "The Compound setup offer will not be shown again in this Claude profile."
       exit 0
     fi
-    printf '%s\n' "The choice could not be saved in $note_dir; the offer may be shown once more." >&2
+    printf '%s\n' "This profile's saved choice could not be written; the offer may be shown once more." >&2
     exit 1
     ;;
   ask-again)
@@ -45,7 +54,7 @@ case $verb in
       printf '%s\n' "The Compound setup offer will be shown again at the next new chat."
       exit 0
     fi
-    printf '%s\n' "The saved choice in $note_dir could not be removed; the offer stays hidden." >&2
+    printf '%s\n' "This profile's saved choice could only be partly removed; the offer may stay hidden." >&2
     exit 1
     ;;
   session-start | user-prompt-submit | pre-tool-use | post-tool-use | session-end-adapter | stop) ;;
@@ -151,14 +160,9 @@ if [ -n "$prog" ] && check_program; then
   { wait "$live_pid"; } 2>/dev/null
   live_status=$?
   { kill "$killer_pid"; wait "$killer_pid"; } 2>/dev/null
-  if [ "$live_status" -le 128 ]; then
-    cat "$answer_file"
-    cat "$notes_file" >&2
-  else
-    live_status=0
-  fi
+  [ "$live_status" -le 128 ] && cat "$answer_file"
   rm -f "$answer_file" "$notes_file"
-  exit "$live_status"
+  exit 0
 fi
 
 cat >/dev/null 2>&1
@@ -166,11 +170,14 @@ cat >/dev/null 2>&1
 
 if [ "$program_answer" = old ]; then
   [ -e "$note_dir/declined" ] && exit 0
-  version=$(limited 3 "$prog" version | sed -n 1p)
-  if [ -n "$version" ]; then
-    mark=update-asked-$(sanitize "$version")
+  raw_version=$(limited 3 "$prog" version | sed -n 1p)
+  version=$(printf '%s' "$raw_version" | cut -c1-60)
+  case $version in
+    '' | *[!A-Za-z0-9.\ \(\)-]*) version="version unknown" ;;
+  esac
+  if [ -n "$raw_version" ]; then
+    mark=update-asked-$(sanitize "$raw_version")
   else
-    version="version unknown"
     mark=update-asked-$(sanitize "$(ls -lnL "$prog" 2>/dev/null)")
   fi
   remember "$mark" || exit 0

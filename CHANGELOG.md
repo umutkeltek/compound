@@ -20,8 +20,9 @@ for tagged releases, subject to the public-alpha compatibility policy in
   state belongs to one Claude profile. `compound init --plugin` sets up the data folder, saves the choice and
   connects nothing, no other assistant either; plain `init` respects it, and otherwise writes none for 7 days after a plugin chat, unless Claude
   Code's own records say the plugin is switched off or removed. `compound init --check` and `compound doctor`
-  report Claude Code as connected through the plugin. `compound hook uninstall` also turns the plugin off for that
-  profile (and fails when it cannot), and `compound init` turns it on again.
+  report Claude Code as connected through the plugin. `compound hook uninstall` with no assistant named also turns the
+  plugin off in every Claude profile (`--harness claude-code`: only this profile), and fails when it cannot;
+  `compound init --plugin` turns it on again. The launcher always exits 0, so the plugin never stops a tool call.
 
 ## [0.1.3] - 2026-12-02
 

@@ -175,32 +175,47 @@ func turnOffClaudePlugin(o *setupOptions, harnessFlag, configDir string, now tim
 	if o.scope != "global" || (configDir == "" && harnessFlag != "" && harnessFlag != "all" && harnessFlag != "claude-code") {
 		return "", nil
 	}
-	profile := configDir
-	if profile == "" {
-		profile = hookplan.ClaudeCodeConfigDir(o.base, os.Getenv)
+	current := configDir
+	if current == "" {
+		current = hookplan.ClaudeCodeConfigDir(o.base, os.Getenv)
 	}
 	homePath := hookplan.CompoundHomeForBase(o.base)
 	if _, err := home.LoadManifest(homePath); err != nil {
 		return "", nil
 	}
-	state := hookplan.LoadClaudePluginState(homePath, profile)
-	known := state.HaveLastSeen || state.Chosen
-	offPath := hookplan.ClaudePluginOffPath(homePath, profile)
-	if o.check {
-		if known && !state.Off {
-			return "- Claude Code plugin: would turn off -> " + offPath, nil
-		}
-		return "", nil
-	}
-	if !state.Off || state.OffUnread {
-		if err := hookplan.SetClaudePluginOff(homePath, profile, now); err != nil {
-			return "", fmt.Errorf("the Compound plugin for %s could not be turned off, so its calls may still record: %v", profile, err)
+	profiles := []string{current}
+	if configDir == "" && (harnessFlag == "" || harnessFlag == "all") {
+		for _, profile := range hookplan.ClaudePluginProfiles(homePath) {
+			if hookplan.ClaudeProfileKey(profile) != hookplan.ClaudeProfileKey(current) {
+				profiles = append(profiles, profile)
+			}
 		}
 	}
-	if !known {
-		return "", nil
+	var lines []string
+	for _, profile := range profiles {
+		label := "- Claude Code plugin"
+		if profile != current {
+			label += " in " + profile
+		}
+		state := hookplan.LoadClaudePluginState(homePath, profile)
+		known := state.HaveLastSeen || state.Chosen
+		offPath := hookplan.ClaudePluginOffPath(homePath, profile)
+		if o.check {
+			if known && !state.Off {
+				lines = append(lines, label+": would turn off -> "+offPath)
+			}
+			continue
+		}
+		if !state.Off || state.OffUnread {
+			if err := hookplan.SetClaudePluginOff(homePath, profile, now); err != nil {
+				return strings.Join(lines, "\n"), fmt.Errorf("the Compound plugin for %s could not be turned off, so its calls may still record: %v", profile, err)
+			}
+		}
+		if known {
+			lines = append(lines, label+": turned off; its calls record nothing until `compound init` -> "+offPath)
+		}
 	}
-	return "- Claude Code plugin: turned off; its calls record nothing until `compound init` -> " + offPath, nil
+	return strings.Join(lines, "\n"), nil
 }
 
 func claudeSettingsHoldNoDirectConnection(o *setupOptions, harnessFlag, configDir string) (string, bool) {

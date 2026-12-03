@@ -3,6 +3,7 @@ package hookplan
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -134,10 +135,31 @@ func TestPluginStateFilesAreReplacedNotWrittenThroughALink(t *testing.T) {
 }
 
 func TestProfileKeysMatchTheLaunchersKeys(t *testing.T) {
-	for in, want := range map[string]string{"/home/example/.claude": "-home-example-.claude", "/tmp/my profile/": "-tmp-my-profile", "/a/b//": "-a-b"} {
+	for in, want := range map[string]string{
+		"/home/example/.claude": "%2Fhome%2Fexample%2F.claude",
+		"/tmp/my profile/":      "%2Ftmp%2Fmy profile",
+		"/a/b//":                "%2Fa%2Fb",
+		"/x/100%/y":             "%2Fx%2F100%25%2Fy",
+		"..":                    "%2E%2E",
+	} {
 		if got := ClaudeProfileKey(in); got != want {
 			t.Fatalf("ClaudeProfileKey(%q) = %q, want %q", in, got, want)
 		}
+	}
+	if ClaudeProfileKey("/p/a/b") == ClaudeProfileKey("/p/a-b") || ClaudeProfileKey("/p/a%2Fb") == ClaudeProfileKey("/p/a/b") {
+		t.Fatal("two different Claude config folders must never share one plugin state")
+	}
+}
+
+func TestAProfileKeyTooLongForAFileNameIsSilent(t *testing.T) {
+	root := t.TempDir()
+	long := "/" + strings.Repeat("a", 300)
+	state := LoadClaudePluginState(filepath.Join(root, "home"), long)
+	if !state.Off || !state.OffUnread {
+		t.Fatalf("a state that cannot even be named must count as off: %+v", state)
+	}
+	if err := SetClaudePluginChosen(filepath.Join(root, "home"), long, claudePluginTestNow); err == nil {
+		t.Fatal("saving under an impossible name must fail")
 	}
 }
 

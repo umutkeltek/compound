@@ -169,6 +169,9 @@ Code's plugin screen once that release is out.
   and a plugin's own time limit does not raise it; the chat-end step usually takes well under a
   second, but the receipt of a very long chat can be cut off. `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS`
   raises that budget.
+- **Never a blocked tool call.** Whatever the program's exit status, the launcher exits 0 on every
+  event and drops the program's error text; what the program printed for the chat is passed on
+  unchanged. A guard that must be able to stop a tool call needs the direct connection.
 - **Both connections.** For each event, the plugin's call does nothing when the direct connection
   of `compound init` or `compound hook install` has that event, in the profile's
   `settings.json` or in the chat project's `.claude/settings.json` or its local settings file.
@@ -186,20 +189,22 @@ Code's plugin screen once that release is out.
   Compound only reads those files. `compound init --check` and `compound doctor` then report
   Claude Code as connected through the plugin, with the time of its last chat and the way to
   connect directly: `compound init --harness claude-code`.
-- **Turn off.** `compound hook uninstall` (with no harness, `--harness claude-code`, or
-  `--config-dir <folder>` for another profile) also writes that profile's `off` file; the
-  launcher and the program then stay silent for every event, and an `off` state that cannot be
-  read counts as off. The `off` file is written first; `compound hook uninstall` fails and says
-  where when Compound is not off somewhere (the `off` file could not be saved, or a direct
+- **Turn off.** `compound hook uninstall` with no assistant named turns Compound off everywhere
+  on this computer: every direct connection, and the plugin in every Claude profile this data
+  folder knows (it writes each profile's `off` file). `--harness claude-code` turns off only Claude
+  Code in the current profile, and `--config-dir <folder>` only that profile. The launcher and the
+  program then stay silent for every event, and an `off` state that cannot be read counts as off.
+  The `off` file is written first; `compound hook uninstall` fails and says where when Compound is not off somewhere (the `off` file could not be saved, or a direct
   connection could not be removed from a settings file). While a profile's `off` file exists,
   `compound init --check` says so and names `compound init`, which (or `init --plugin`) turns the
   plugin on again.
 - **Remove.** Uninstall the plugin in Claude Code's plugin screen; its hooks go with it. The program
   and `~/.compound` stay until you remove them.
 - **What was tried.** Claude Code 2.1.332 in the terminal on macOS 27 with an Apple chip: its own
-  plugin commands accept, install, switch off and remove the plugin; hook calls played by hand
-  through the launcher give one record per chat with the program missing, too old, not set up and
-  installed (the launcher and program tests also run on Linux). Real chats ran with Claude Code
+  plugin commands accept, install, switch off and remove the plugin. Hook calls played by hand
+  through the launcher: with the program missing, too old or not set up, nothing is recorded and
+  the assistant gets one note; with the program installed, one played chat gives one record (the
+  launcher and program tests also run on Linux). Real chats ran with Claude Code
   2.1.332 on macOS: with no program the assistant received the plugin's note; with the program set
   up, one chat that ran one command gave one receipt, one start, one end and one record of the tool
   call; after `decline` a new chat got no note. The desktop app and Cowork have not been tried here
