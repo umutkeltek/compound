@@ -5,7 +5,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/compound-hook.sh\" session-start"
+            "command": "/bin/sh \"${CLAUDE_PLUGIN_ROOT}/scripts/compound-hook.sh\" session-start",
+            "timeout": 10
           }
         ]
       }
@@ -16,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/compound-hook.sh\" pre-tool-use --spool",
+            "command": "/bin/sh \"${CLAUDE_PLUGIN_ROOT}/scripts/compound-hook.sh\" pre-tool-use --spool",
             "timeout": 5
           }
         ]
@@ -28,7 +29,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/compound-hook.sh\" post-tool-use"
+            "command": "/bin/sh \"${CLAUDE_PLUGIN_ROOT}/scripts/compound-hook.sh\" post-tool-use",
+            "timeout": 5
           }
         ]
       }
@@ -38,7 +40,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/compound-hook.sh\" session-end-adapter",
+            "command": "/bin/sh \"${CLAUDE_PLUGIN_ROOT}/scripts/compound-hook.sh\" session-end-adapter",
             "timeout": 5
           }
         ]

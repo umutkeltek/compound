@@ -8,17 +8,20 @@ for tagged releases, subject to the public-alpha compatibility policy in
 
 ### Added
 - A Claude Code plugin, `compound` (folder `plugins/compound`). Once this release is out, it can be added from
-  Claude Code's plugin screen. Its hooks call a small launcher that passes each
-  hook to the installed `compound` program with `--source plugin`, and it adds the `working-methods` and
-  `product-pipeline` skills. If Compound is not installed yet, or too old, the launcher only tells the assistant, at
-  session start, to ask you before it runs the installer; it never downloads anything itself, other events
-  stay silent, and a `decline` call hides the note. Tested with Claude Code in the terminal; the desktop app is not
-  tried yet.
-- One connection at a time: a plugin call does nothing while the direct connection that `compound init` writes is
-  present, so a chat still gets one receipt and each tool call one record. `compound init` writes no direct Claude
-  Code connection for 7 days after a plugin chat (or with `--plugin`); `--harness claude-code` writes one anyway.
-  `compound init --check` and `compound doctor` report Claude Code as connected through the plugin.
-  `compound hook uninstall` also stops the plugin's calls, and `compound init` turns them on again.
+  Claude Code's plugin screen. Its hooks run a small launcher that passes each event to the installed `compound`
+  program with `--source plugin`; it adds the `working-methods` and `product-pipeline` skills and a `compound-setup`
+  skill. When no usable program is found, the launcher tells the assistant once per Claude profile (once per
+  version for a program that is too old) to ask before setting anything up; it never downloads anything itself,
+  and the setup skill runs each step only after the one before it worked. Claude Code 2.1.332's own plugin commands
+  accept, install, switch off and remove it, and played hook calls give one record per chat; no real chat was run,
+  and the desktop app and Cowork are not tried yet.
+- One connection at a time, per event: a plugin call does nothing for an event that the direct connection
+  (user or project settings) already has, so a chat gets one receipt and each tool call one record. The plugin's
+  state belongs to one Claude profile. `compound init --plugin` sets up the data folder, saves the choice and
+  connects nothing, no other assistant either; plain `init` respects it, and otherwise writes none for 7 days after a plugin chat, unless Claude
+  Code's own records say the plugin is switched off or removed. `compound init --check` and `compound doctor`
+  report Claude Code as connected through the plugin. `compound hook uninstall` also turns the plugin off for that
+  profile (and fails when it cannot), and `compound init` turns it on again.
 
 ## [0.1.3] - 2026-12-02
 

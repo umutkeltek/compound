@@ -328,6 +328,7 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		rep.HookHint = ""
 	}
 	rep.HookHint = firstNonEmpty(doctorHookWireHint(append(append([]doctorHook(nil), rep.Hooks...), rep.HookFiles...)), rep.HookHint)
+	rep.HookHint = firstNonEmpty(rep.HookHint, hookplan.ClaudePluginDoctorHint(base))
 
 	// 1b) Hook enforcement — the check above proves the config names Compound's command; this
 	// proves the binary behind that command still refuses a mutation. A wired-but-no-op gate is
@@ -1109,7 +1110,7 @@ func laneCellFingerprint(s string, n int) string {
 func buildSurfacingCoverage(homePath string, hooks []doctorHook, now time.Time) ([]surfacingRow, string, surfacingInjection) {
 	guardByHarness := map[string]string{}
 	for _, h := range hooks {
-		guardByHarness[surfacingHarnessAlias(h.Harness)] = guardStatus(h.Status)
+		guardByHarness[surfacingHarnessAlias(h.Harness)] = hookplan.GuardStatus(h.Status)
 	}
 	orientByHarness, harnessByContract := scanEffectiveContracts(homePath)
 	peersByHarness := lastPeersByHarness(homePath, harnessByContract)
@@ -1137,21 +1138,6 @@ func surfacingHarnessAlias(v string) string {
 	v = strings.ToLower(strings.TrimSpace(v))
 	v = strings.ReplaceAll(v, "_", "-")
 	return strings.TrimSuffix(v, "-code")
-}
-
-// guardStatus maps a hook install/check action to the matrix guard vocabulary
-// (installed/ok/updated -> wired; drift; absent; anything else -> unknown).
-func guardStatus(action string) string {
-	switch action {
-	case "ok", "installed", "updated":
-		return "wired"
-	case "drift":
-		return "drift"
-	case "absent":
-		return "absent"
-	default:
-		return "unknown"
-	}
 }
 
 // surfacingRowFor assembles one row and derives its below-expectation columns: a harness-aliased

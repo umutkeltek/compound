@@ -47,6 +47,11 @@ func (m pluginChatMachine) run(t *testing.T, stdin string, args ...string) strin
 
 func (m pluginChatMachine) playChat(t *testing.T, session string, direct, plugin bool) {
 	t.Helper()
+	m.playChatOnly(t, session, direct, plugin, nil)
+}
+
+func (m pluginChatMachine) playChatOnly(t *testing.T, session string, direct, plugin bool, directVerbs map[string]bool) {
+	t.Helper()
 	event := func(name, extra string) string {
 		return `{"session_id":"` + session + `","transcript_path":"` + m.transcript + `","cwd":"` + m.project + `","hook_event_name":"` + name + `"` + extra + `}`
 	}
@@ -63,7 +68,7 @@ func (m pluginChatMachine) playChat(t *testing.T, session string, direct, plugin
 	}
 	for _, step := range steps {
 		base := []string{"hook", step.args[0], "--live", "--harness", "claude_code"}
-		if direct {
+		if direct && (directVerbs == nil || directVerbs[step.args[0]]) {
 			m.run(t, step.input, append(base, step.args[1:]...)...)
 		}
 		if plugin {
@@ -127,6 +132,36 @@ func TestPluginAndDirectConnectionTogetherRecordEachChatOnce(t *testing.T) {
 			}
 		})
 	}
+	t.Run("direct session start only, plugin for the rest", func(t *testing.T) {
+		m := newPluginChatMachine(t, binary)
+		if err := os.MkdirAll(filepath.Join(m.userHome, ".claude"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		m.run(t, "", "init", "--plugin")
+		start := `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"'` + m.binary + `' hook session-start --live --harness claude_code"}]}]}}`
+		if err := os.WriteFile(filepath.Join(m.userHome, ".claude", "settings.json"), []byte(start), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		m.playChatOnly(t, "chat-partial", true, true, map[string]bool{"session-start": true})
+		if got := m.records(t); !reflect.DeepEqual(got, want) {
+			t.Fatalf("a direct connection with only the session start must not cost the tool records and the receipt: %v, want %v", got, want)
+		}
+	})
+	t.Run("direct connection at project scope and the plugin", func(t *testing.T) {
+		m := newPluginChatMachine(t, binary)
+		if err := os.MkdirAll(filepath.Join(m.userHome, ".claude"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		m.run(t, "", "init", "--plugin")
+		m.run(t, "", "hook", "install", "--harness", "claude-code", "--scope", "project")
+		if _, err := os.Stat(filepath.Join(m.project, ".claude", "settings.local.json")); err != nil {
+			t.Fatalf("project-scope direct connection missing: %v", err)
+		}
+		m.playChat(t, "chat-project", true, true)
+		if got := m.records(t); !reflect.DeepEqual(got, want) {
+			t.Fatalf("a project-scope direct connection and the plugin together recorded %v, want %v", got, want)
+		}
+	})
 	t.Run("turned off", func(t *testing.T) {
 		m := newPluginChatMachine(t, binary)
 		if err := os.MkdirAll(filepath.Join(m.userHome, ".claude"), 0o755); err != nil {
@@ -144,4 +179,28 @@ func TestPluginAndDirectConnectionTogetherRecordEachChatOnce(t *testing.T) {
 			t.Fatalf("after init the plugin chat records again: %v, want %v", got, want)
 		}
 	})
+}
+
+func TestRefusedPluginCallExitsOneNeverTwo(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("builds and executes the compound binary: skipped in -short mode")
+	}
+	m := newPluginChatMachine(t, compoundTestBinary(t))
+	m.run(t, "", "init", "--plugin")
+	for _, args := range [][]string{
+		{"hook", "pre-tool-use", "--live", "--harness", "claude_code", "--source", "elsewhere"},
+		{"hook", "pre-tool-use", "--live", "--harness", "claude_code", "--source", "plugin", "--source", "plugin"},
+		{"hook", "pre-tool-use", "--harness", "claude_code", "--source", "plugin"},
+	} {
+		cmd := exec.Command(m.binary, args...)
+		cmd.Dir = m.project
+		cmd.Env = []string{"HOME=" + m.userHome, "COMPOUND_HOME=" + m.compoundHome, "PATH=/usr/bin:/bin"}
+		cmd.Stdin = strings.NewReader("{}")
+		err := cmd.Run()
+		exitErr, ok := err.(*exec.ExitError)
+		if !ok || exitErr.ExitCode() != 1 {
+			t.Fatalf("%v: a refused plugin call must exit 1 (exit 2 would block a tool call): %v", args, err)
+		}
+	}
 }

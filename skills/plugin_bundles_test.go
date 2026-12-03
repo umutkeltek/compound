@@ -145,8 +145,13 @@ func TestPluginOffersEveryUserBundleAndNoCeremony(t *testing.T) {
 	if manifest.Name != "compound" || !slices.Equal(listed, offered) {
 		t.Fatalf("plugin %q lists skill bundles %v; it must list exactly what `compound skills` offers: %v", manifest.Name, listed, offered)
 	}
-	if _, err := os.Stat(filepath.Join(pluginRoot, "skills")); !os.IsNotExist(err) {
-		t.Fatalf("the plugin must have no default skills/ folder (it would load next to the listed bundles): %v", err)
+	own, err := os.ReadDir(filepath.Join(pluginRoot, "skills"))
+	if err != nil || len(own) != 1 || own[0].Name() != "compound-setup" {
+		t.Fatalf("the plugin's own skills/ folder holds only compound-setup (it loads next to the listed bundles): %v %v", own, err)
+	}
+	setup, err := os.ReadFile(filepath.Join(pluginRoot, "skills", "compound-setup", "SKILL.md"))
+	if err != nil || !strings.HasPrefix(string(setup), "---\nname: compound-setup\n") {
+		t.Fatalf("compound-setup must be a skill named compound-setup: %v", err)
 	}
 	for _, ceremony := range []string{"compound-execute", "compound-land", "compound-verify", "extract-approach", "delete-comment", "corpus-audit", "memory-injection-rules"} {
 		if slices.Contains(offered, ceremony) {
