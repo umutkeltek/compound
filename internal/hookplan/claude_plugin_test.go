@@ -134,7 +134,7 @@ func TestPluginStateFilesAreReplacedNotWrittenThroughALink(t *testing.T) {
 }
 
 func TestProfileKeysMatchTheLaunchersKeys(t *testing.T) {
-	for in, want := range map[string]string{"/Users/x/.claude": "-Users-x-.claude", "/tmp/my profile/": "-tmp-my-profile", "/a/b//": "-a-b"} {
+	for in, want := range map[string]string{"/home/example/.claude": "-home-example-.claude", "/tmp/my profile/": "-tmp-my-profile", "/a/b//": "-a-b"} {
 		if got := ClaudeProfileKey(in); got != want {
 			t.Fatalf("ClaudeProfileKey(%q) = %q, want %q", in, got, want)
 		}
