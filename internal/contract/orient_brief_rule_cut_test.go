@@ -76,3 +76,28 @@ func TestABriefRuleThatFitsIsQuotedExactly(t *testing.T) {
 		t.Fatalf("a rule that fits must be quoted exactly: %q", lines)
 	}
 }
+
+// A part of a longer rule whose line is too long for the long "one part" note
+// but short enough for a short one used to crash the whole brief: the cut point
+// was computed past the end of the line (found 2026-12-02, a 352-byte line).
+func TestABriefRulePartNearTheLineLimitIsServedWhole(t *testing.T) {
+	const prefix = "Rule (Standing rules): "
+	for size := briefRuleLineMax - 110; size <= briefRuleLineMax+30; size++ {
+		text := strings.Repeat("x", size-len(prefix)-len(" end"))
+		item := BriefMemoryItem{Heading: "Standing rules", Text: text + " end", Part: true}
+		line := briefRuleQuote(item)
+		if len(line) > briefRuleLineMax {
+			t.Fatalf("size %d: the line is %d bytes, over %d", size, len(line), briefRuleLineMax)
+		}
+		if !strings.HasSuffix(line, briefRuleWholeNote) {
+			t.Fatalf("size %d: a part must say where the whole rule is:\n%q", size, line)
+		}
+		fits := size+len(" (a part: ")+len(briefRuleWholeNote) <= briefRuleLineMax
+		if fits && (!strings.Contains(line, " end (") || strings.Contains(line, "… (cut: ")) {
+			t.Fatalf("size %d: a part that fits must be served whole and not called cut:\n%q", size, line)
+		}
+		if !fits && !strings.HasSuffix(line, "… (cut: "+briefRuleWholeNote) {
+			t.Fatalf("size %d: a part that does not fit must carry the cut mark:\n%q", size, line)
+		}
+	}
+}

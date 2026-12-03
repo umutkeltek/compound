@@ -401,9 +401,19 @@ func briefRuleQuote(r BriefMemoryItem) string {
 	if len(line)+len(note) <= briefRuleLineMax {
 		return line + note
 	}
+	if r.Part {
+		// The long note does not fit, a short one does: nothing of this part
+		// is cut, so serve it whole and do not call it cut.
+		if short := " (a part: " + whole; len(line)+len(short) <= briefRuleLineMax {
+			return line + short
+		}
+	}
 	note = "… (cut: " + whole
 	cut := briefRuleLineMax - len(note)
-	for cut > 0 && !utf8.RuneStart(line[cut]) {
+	if cut > len(line) {
+		cut = len(line)
+	}
+	for cut > 0 && cut < len(line) && !utf8.RuneStart(line[cut]) {
 		cut--
 	}
 	return strings.TrimRight(line[:cut], " ") + note
