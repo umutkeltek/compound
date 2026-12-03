@@ -539,7 +539,7 @@ Skill publication serializes the entire read/merge/rename for the canonical file
    verdicts at 0.8 or more from DIFFERENT canonical providers (provider names
    are canonicalised through the model registry and an alias table, so `zai`
    and `z.ai` count once), each naming its model and the time it was made, and
-   answer the contradiction question for every current decision of his the
+   answer the contradiction question for every current operator decision the
    candidate's statement matches. Free `--judge` flags are refused; a judge
    naming a contradicted decision, or a missing contradiction answer, parks
    the candidate. The claim carries `promotion_basis: agent_two_judge` and
@@ -551,7 +551,7 @@ Skill publication serializes the entire read/merge/rename for the canonical file
    --by <actor> --reason <why>` reverses one agent promote: the claim gets a
    retired version and the candidate parks again. `reject` still needs
    operator provenance (an agent files `no_promote`). The attention list sets
-   every proposed memory aside as agent work, so none is counted as his.
+   every proposed memory aside as agent work, so none is counted as the operator's.
 
 ## Language And Runtime
 
