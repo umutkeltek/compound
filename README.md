@@ -17,6 +17,9 @@ anything runs.
 curl -fsSL https://raw.githubusercontent.com/umutkeltek/compound/main/scripts/get.sh | sh
 ```
 
+**In Claude Code, instead of that line:** type the chat commands `/plugin marketplace add umutkeltek/compound`, then `/plugin install compound@compound`; the assistant asks before it installs the program ([details](docs/harness-wiring.md#claude-code-plugin)).
+A real chat ran with Claude Code 2.1.332 on macOS: the assistant received the plugin's note, and one chat gave one record. In the desktop app, use [the plugin screen](https://code.claude.com/docs/en/desktop.md#install-plugins); not tried here yet.
+
 This works on macOS 15 or newer with an Apple chip, and on Linux on x86-64 (Intel or AMD
 64-bit). Windows is not supported yet. You need no Go, no account and no cloud service. The script:
 

@@ -32,4 +32,6 @@
 - Turning off: `compound hook uninstall --harness claude-code` stops the plugin's calls for this
   Claude profile; `compound init --plugin` starts them again. Removing the plugin in Claude Code
   removes its hooks; the program and its data folder stay until you remove them.
+- Add it in a Claude Code chat with the chat commands `/plugin marketplace add umutkeltek/compound`
+  and `/plugin install compound@compound`.
 - Details: [docs/harness-wiring.md](https://github.com/umutkeltek/compound/blob/main/docs/harness-wiring.md).

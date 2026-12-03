@@ -144,8 +144,21 @@ program at `~/.local/bin/compound`, then in the absolute folders of the search p
 chat's own folder, and passes each event to `compound hook <event> --live --harness claude_code
 --source plugin`. The plugin also adds the skill bundles that `compound skills` offers
 (`working-methods` and `product-pipeline`) and one setup skill, `compound-setup`, never the
-ceremonies for building Compound. It needs Compound 0.1.4 or newer; it can be added from Claude
-Code's plugin screen once that release is out.
+ceremonies for building Compound. It needs Compound 0.1.4 or newer.
+
+The repository is its own plugin marketplace. To add the plugin, type these chat commands in a
+Claude Code chat (they are not terminal commands); for this way, do not also run the install line
+from the README:
+
+```text
+/plugin marketplace add umutkeltek/compound
+/plugin install compound@compound
+```
+
+The same two steps from a terminal are `claude plugin marketplace add umutkeltek/compound` and
+`claude plugin install compound@compound`; they were proved from a local copy of the repository.
+In the desktop app, use [the plugin screen](https://code.claude.com/docs/en/desktop.md#install-plugins);
+that has not been tried here yet.
 
 - **One Claude profile at a time.** The plugin's state belongs to one Claude config folder
   (`CLAUDE_CONFIG_DIR`, or `~/.claude`): small files in
