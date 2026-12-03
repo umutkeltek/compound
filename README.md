@@ -17,9 +17,6 @@ anything runs.
 curl -fsSL https://raw.githubusercontent.com/umutkeltek/compound/main/scripts/get.sh | sh
 ```
 
-**Claude Code plugin** (needs a release newer than 0.1.3): `/plugin install compound --marketplace umutkeltek/compound` in Claude Code; the assistant asks before it installs the program ([details](docs/harness-wiring.md#claude-code-plugin)).
-Tested with Claude Code in the terminal. Claude's page says the desktop app [installs plugins without a terminal](https://code.claude.com/docs/en/desktop.md#install-plugins); that has not been tried here yet.
-
 This works on macOS 15 or newer with an Apple chip, and on Linux on x86-64 (Intel or AMD
 64-bit). Windows is not supported yet. You need no Go, no account and no cloud service. The script:
 

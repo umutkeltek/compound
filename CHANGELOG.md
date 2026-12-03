@@ -7,8 +7,8 @@ for tagged releases, subject to the public-alpha compatibility policy in
 ## [Unreleased]
 
 ### Added
-- A Claude Code plugin. The repository is now a plugin marketplace with one plugin, `compound`:
-  `/plugin install compound --marketplace umutkeltek/compound`. Its hooks call a small launcher that passes each
+- A Claude Code plugin, `compound` (folder `plugins/compound`). Once this release is out, it can be added from
+  Claude Code's plugin screen. Its hooks call a small launcher that passes each
   hook to the installed `compound` program with `--source plugin`, and it adds the `working-methods` and
   `product-pipeline` skills. If Compound is not installed yet, or too old, the launcher only tells the assistant, at
   session start, to ask you before it runs the installer; it never downloads anything itself, other events

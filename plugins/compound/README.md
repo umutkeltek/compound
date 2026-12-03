@@ -12,7 +12,6 @@ If the Compound program is not installed yet, the plugin does nothing except tel
 to ask you first. Only after your yes does the assistant run the public installer, through the
 normal permission prompt. If you say no, the note stops appearing.
 
-- Add it: `/plugin install compound --marketplace umutkeltek/compound`
 - Turn Compound off: ask the assistant to run `compound hook uninstall`; `compound init` turns it on.
 - Remove the plugin: uninstall it in Claude Code's plugin screen.
 

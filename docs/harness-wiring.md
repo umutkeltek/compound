@@ -137,20 +137,12 @@ co-located in the same group.
 
 ### Claude Code plugin
 
-The repository is also a plugin marketplace with one plugin, `compound` (folder `plugins/compound`).
-The plugin is a second way to connect Claude Code. Its four hooks (session start, before and after
-each tool call, session end) call a small launcher script inside the plugin. The launcher calls the
-`compound` program at `~/.local/bin/compound`, or the one on the search path, with
-`--source plugin`. The plugin also adds the skill bundles that `compound skills` offers
+The repository holds a plugin, `compound` (folder `plugins/compound`). The plugin is a second way
+to connect Claude Code. Its four hooks (session start, before and after each tool call, session
+end) call a small launcher script inside the plugin. The launcher calls the `compound` program at
+`~/.local/bin/compound`, or the one on the search path, with `--source plugin`. The plugin also adds the skill bundles that `compound skills` offers
 (`working-methods` and `product-pipeline`), never the ceremonies for building Compound. It needs a
-release newer than 0.1.3.
-
-Add it in a Claude Code session, or from a shell:
-
-```text
-/plugin install compound --marketplace umutkeltek/compound
-claude plugin marketplace add umutkeltek/compound && claude plugin install compound@compound
-```
+release newer than 0.1.3; it can be added from Claude Code's plugin screen once that release is out.
 
 - **Program missing.** At session start the launcher gives the assistant one note: Compound is not
   installed here, so ask you before installing it. After your yes, the assistant runs the README's
