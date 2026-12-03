@@ -93,3 +93,26 @@ func TestServedLessonIsFramedAsAdviceFromAnEarlierAgent(t *testing.T) {
 		t.Fatalf("a skill line without author: %q", plain)
 	}
 }
+
+func TestUsersAnyToolLessonRanksBeforeStarterLessonsAndIsServed(t *testing.T) {
+	starters, err := StarterLessons()
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := Lesson{ID: "claim_aaaaaaaaaaaa", Tools: []string{"*"}, Pattern: `git\s+add\s`, Apply: "MY OWN LESSON", Source: "lesson:claim_aaaaaaaaaaaa"}
+	entries := []rankedLesson{{lesson: user, seq: 7}}
+	for _, s := range starters {
+		entries = append(entries, rankedLesson{lesson: s})
+	}
+	ranked := rankLessons(entries)
+	if len(ranked) == 0 || ranked[0].ID != user.ID {
+		t.Fatalf("the user's own any-tool lesson must rank before every starter lesson, got first %v", ranked[0].ID)
+	}
+	served := false
+	for _, m := range MatchLessons(ranked, "Bash", "git add -A .env") {
+		served = served || m.ID == user.ID
+	}
+	if !served {
+		t.Fatal("the user's own lesson must be served on `git add -A .env` next to the starter lessons that match it")
+	}
+}

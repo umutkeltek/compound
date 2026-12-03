@@ -390,3 +390,21 @@ func TestEnforcedMinimalSessionStartCarriesNoHandoffParts(t *testing.T) {
 		t.Fatalf("the same start, not enforced, must carry the handoff:\n%s", text)
 	}
 }
+
+func TestSessionStartKeepsAHandoffAskWhenALongRulesFileLeavesLittleRoom(t *testing.T) {
+	short := handoffSaveLine("compound")
+	for n := 7000; n <= 9000; n += 40 {
+		home := t.TempDir()
+		var b strings.Builder
+		b.WriteString("## Standing rules\n")
+		for b.Len() < n {
+			fmt.Fprintf(&b, "- Rule %d: a plain sentence the user wrote for every agent, about eighty bytes long.\n", b.Len())
+		}
+		writeHookOperatorModel(t, home, b.String())
+		out := liveStartFor(t, home, t.TempDir())
+		room := SessionStartMaxBytes - len(out)
+		if room >= len(short)+2 && !strings.Contains(out, "Keep for next time") && !strings.Contains(out, "handoff write") {
+			t.Fatalf("rules file of %d bytes: the session start is %d bytes with %d bytes of room, enough for the %d-byte handoff ask, yet it carries no save instruction", n, len(out), room, len(short))
+		}
+	}
+}
