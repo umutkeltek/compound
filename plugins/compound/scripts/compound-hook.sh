@@ -102,7 +102,7 @@ limited() {
   killer_pid=$!
   { wait "$limited_pid"; } 2>/dev/null
   limited_status=$?
-  kill "$killer_pid" 2>/dev/null
+  { kill "$killer_pid"; wait "$killer_pid"; } 2>/dev/null
   return "$limited_status"
 }
 
@@ -150,7 +150,7 @@ if [ -n "$prog" ] && check_program; then
   killer_pid=$!
   { wait "$live_pid"; } 2>/dev/null
   live_status=$?
-  kill "$killer_pid" 2>/dev/null
+  { kill "$killer_pid"; wait "$killer_pid"; } 2>/dev/null
   if [ "$live_status" -le 128 ]; then
     cat "$answer_file"
     cat "$notes_file" >&2

@@ -499,6 +499,14 @@ func TestDoctorCheckReportsThePluginConnection(t *testing.T) {
 	if got := actionFor(); got != "ok" {
 		t.Fatalf("with both the doctor reports the direct connection: %q", got)
 	}
+	seePlugin(t, m, time.Now().Add(-time.Minute))
+	writeSettings(t, filepath.Join(m.userHome, ".claude", "settings.json"), `{"enabledPlugins":{"compound@compound":true},`+directAllFour[1:])
+	if !hookplan.ClaudePluginConnectionFor(m.compoundHome, m.profile(), time.Now()).Connected {
+		t.Fatal("the plugin must count as connected here, or the next check proves nothing")
+	}
+	if hint := hookplan.ClaudePluginDoctorHint(m.userHome); hint != "" {
+		t.Fatalf("with a direct connection the doctor must not offer to connect directly: %q", hint)
+	}
 }
 
 func TestSetupSkillAsksFirstChecksEachStepAndMatchesTheProgram(t *testing.T) {

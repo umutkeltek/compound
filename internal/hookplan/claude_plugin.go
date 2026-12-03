@@ -314,7 +314,7 @@ func claudePluginConnectionForBase(baseDir string) ClaudePluginConnection {
 }
 
 func ClaudePluginDoctorHint(baseDir string) string {
-	if strings.TrimSpace(baseDir) == "" {
+	if strings.TrimSpace(baseDir) == "" || ClaudeCodeDirectConnectionPresent(ClaudeCodeUserSettingsPath(baseDir, os.Getenv)) {
 		return ""
 	}
 	c := claudePluginConnectionForBase(baseDir)
