@@ -13,8 +13,8 @@
 - **Optional instructions.** The plugin also adds skills: short written instructions the assistant
   can use, for example on plain writing. They change nothing by themselves.
 - **The first time.** If the Compound program is not on your computer, the plugin records nothing.
-  The assistant is told once to ask whether you want help setting it up; nothing is installed
-  before your yes.
+  Say "set up Compound": the assistant explains what it would do and installs nothing before your
+  yes. It is also told once to offer this by itself.
 - **What to say.** For setup, a check, turning recording off or on, or removing Compound, ask the
   assistant in those words, for example "set up Compound", "is Compound working?", "turn Compound
   off", "remove Compound".

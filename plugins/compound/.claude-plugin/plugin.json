@@ -2,7 +2,7 @@
   "name": "compound",
   "displayName": "Compound",
   "version": "0.1.4",
-  "description": "Connects Claude Code to the Compound program on this computer: your rules and the newest note for the folder when a chat starts, a record of each step, and a summary when the chat ends, kept on this computer. Adds optional working methods as skills, and a setup skill. If the program is missing, the assistant asks you before it installs anything.",
+  "description": "Connects Claude Code to the Compound program on this computer: your rules and the newest note for the folder when a chat starts, a record of each step, and a summary when the chat ends, kept on this computer. Adds optional working methods as skills, and a setup skill. If the program is missing, nothing is recorded until you say 'set up Compound'; the assistant asks before it installs anything.",
   "author": {
     "name": "Compound",
     "url": "https://github.com/umutkeltek/compound"

@@ -155,6 +155,8 @@ from the README:
 /plugin install compound@compound
 ```
 
+Then say "set up Compound" in the chat; the assistant asks before it installs or changes anything.
+
 The same two steps from a terminal are `claude plugin marketplace add umutkeltek/compound` and
 `claude plugin install compound@compound`; they were proved from a local copy of the repository.
 In the desktop app, use [the plugin screen](https://code.claude.com/docs/en/desktop.md#install-plugins);

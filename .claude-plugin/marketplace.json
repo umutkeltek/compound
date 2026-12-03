@@ -9,7 +9,7 @@
     {
       "name": "compound",
       "source": "./plugins/compound",
-      "description": "Connects Claude Code to the Compound program on this computer and adds Compound's working methods and a setup skill. If no usable program is found, the assistant asks you once before setting anything up.",
+      "description": "Connects Claude Code to the Compound program on this computer and adds Compound's working methods and a setup skill. After adding it, say 'set up Compound'; the assistant asks before it sets anything up.",
       "category": "productivity"
     }
   ]
