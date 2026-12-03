@@ -142,6 +142,7 @@ func TestReleaseTruthMixedStateActualCLI(t *testing.T) {
 		}
 	}
 	for _, kind := range []candidates.Kind{candidates.CapabilityObs, candidates.RouteObservation} {
+		blocks := kind == candidates.RouteObservation
 		t.Run(string(kind)+" inventory corruption", func(t *testing.T) {
 			spec, ok := candidates.SpecFor(kind)
 			if !ok {
@@ -161,6 +162,26 @@ func TestReleaseTruthMixedStateActualCLI(t *testing.T) {
 				}
 			})
 			before := releaseCLIHomeSnapshot(t, homePath)
+			if !blocks {
+				read, err := sourceobs.LoadReleaseObservationsReport(homePath, []string{bundle.Product.ID}, now)
+				if err != nil {
+					t.Fatalf("corruption outside release evidence blocked the release read: %v", err)
+				}
+				if !strings.Contains(strings.Join(read.Skipped, "\n"), filepath.Base(path)) {
+					t.Fatalf("skipped file not named: %+v", read.Skipped)
+				}
+				if _, err := product.BuildReleaseAwareness(homePath, bundle.Product.ID, product.ReleaseIdentity{}, product.ReleaseAwarenessOptions{Now: now}); err != nil {
+					t.Fatalf("direct release reader blocked by another kind: %v", err)
+				}
+				kept := assertState(t, "invalid")
+				if strings.Contains(strings.Join(kept.MissingEvidence, "\n"), "source-observation inventory incomplete") || kept.ObservationCount == 0 {
+					t.Fatalf("another kind's corruption replaced the release view: %+v", kept)
+				}
+				if !reflect.DeepEqual(before, releaseCLIHomeSnapshot(t, homePath)) {
+					t.Fatal("release readers modified corrupt inventory")
+				}
+				return
+			}
 			if _, err := sourceobs.LoadReleaseObservationsReport(homePath, []string{bundle.Product.ID}, now); err == nil {
 				t.Fatal("strict inventory reader hid corruption")
 			}
