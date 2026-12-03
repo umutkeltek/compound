@@ -3,7 +3,9 @@ package home
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -107,6 +109,9 @@ func (r *ArtifactReader) getPrivate(ref string, maxBytes int64) ([]byte, error) 
 		return nil, err
 	}
 	before, err := r.inspectPrivateArtifact(hexDigest, ref)
+	if errors.Is(err, fs.ErrNotExist) {
+		return readPackedPrivateArtifact(r.home, r.privateDir, hexDigest, ref, maxBytes, err)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +124,8 @@ func (r *ArtifactReader) getPrivate(ref string, maxBytes int64) ([]byte, error) 
 		return nil, err
 	}
 	if !found {
-		return nil, fmt.Errorf("artifact %s not found: %w", ref, os.ErrNotExist)
+		return readPackedPrivateArtifact(r.home, r.privateDir, hexDigest, ref, maxBytes,
+			fmt.Errorf("artifact %s not found: %w", ref, os.ErrNotExist))
 	}
 	after, err := r.inspectPrivateArtifact(hexDigest, ref)
 	if err != nil {

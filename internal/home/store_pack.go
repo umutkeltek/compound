@@ -74,6 +74,7 @@ type PackClass struct {
 	// stores leave it off: a bulk permission repair moves every ctime and
 	// changes no content.
 	ageFromMove bool `json:"-"`
+	private     bool `json:"-"`
 }
 
 var packClasses = []PackClass{
@@ -85,6 +86,16 @@ var packClasses = []PackClass{
 		ColdAgeFloor: 7 * 24 * time.Hour,
 		Flat:         true,
 		eligibleName: isLowerHex64,
+	},
+	{
+		ID:           "private-artifacts",
+		Root:         privateArtifactRelativeDir,
+		Description:  "private content-addressed artifacts (proof and capture evidence); immutable, named by their SHA-256",
+		AgeFloor:     30 * 24 * time.Hour,
+		ColdAgeFloor: 7 * 24 * time.Hour,
+		Flat:         true,
+		eligibleName: isLowerHex64,
+		private:      true,
 	},
 	{
 		ID:           "memory-candidate-archive",
@@ -367,6 +378,33 @@ func OpenStoreFile(homePath, pathOrRel string) (*StoreFile, error) {
 		return nil, &fs.PathError{Op: "open", Path: abs, Err: fs.ErrNotExist}
 	}
 	return openPackedMember(homePath, class, rel, loc)
+}
+
+func openPackedStoreFile(homePath, pathOrRel string) (*StoreFile, error) {
+	rel, err := cleanStoreRel(homePath, pathOrRel)
+	if err != nil {
+		return nil, err
+	}
+	notPacked := &fs.PathError{Op: "open", Path: filepath.Join(homePath, filepath.FromSlash(rel)), Err: fs.ErrNotExist}
+	class, packable := packClassForRel(rel)
+	if !packable {
+		return nil, notPacked
+	}
+	loc, packed, err := lookupPacked(homePath, class, rel)
+	if err != nil {
+		return nil, err
+	}
+	if !packed {
+		return nil, notPacked
+	}
+	return openPackedMember(homePath, class, rel, loc)
+}
+
+func (c PackClass) dirMode() os.FileMode {
+	if c.private {
+		return 0o700
+	}
+	return 0o755
 }
 
 func openLooseRegular(abs string) (*StoreFile, error) {

@@ -19,7 +19,7 @@ func PackUsage() string {
 		"       compound retention pack --class ID (--to-cold | --from-cold) [--bundle NAME]... [--limit N] [--yes] [--json] [--home DIR]\n" +
 		"  pack files older than DUR of one store into verified day bundles under " + PackRootRel + "/<class>/;\n" +
 		"  readers resolve packed files transparently. The default and floor is 30d; for a class with a\n" +
-		"  cold floor (artifacts: 7d) it is that floor while config/home.yaml names a reachable cold_root,\n" +
+		"  cold floor (artifacts, private-artifacts: 7d) it is that floor while config/home.yaml names a reachable cold_root,\n" +
 		"  and then the bundle tars are written to the cold root, not the home. A cold_root that is set\n" +
 		"  but not reachable makes the run refuse.\n" +
 		"    --class ID         required; one of " + strings.Join(PackClassIDs(), ", ") + "\n" +

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -81,6 +82,9 @@ func (s *ArtifactStore) putPrivateLocked(root *os.Root, body []byte) (string, er
 			return "", fmt.Errorf("sync existing private artifact digest: %w", err)
 		}
 		return ref, nil
+	}
+	if packed, err := s.packedPrivateBodyMatches(hexDigest, ref, body); err != nil || packed {
+		return ref, err
 	}
 
 	var tmp *os.File
@@ -166,6 +170,29 @@ func (s *ArtifactStore) putPrivateLocked(root *os.Root, body []byte) (string, er
 		return "", fmt.Errorf("private artifact digest disappeared after stage removal: %s", ref)
 	}
 	return ref, nil
+}
+
+func (s *ArtifactStore) packedPrivateBodyMatches(hexDigest, ref string, body []byte) (bool, error) {
+	path := filepath.Join(s.privateDir, hexDigest)
+	f, err := openPackedStoreFile(s.home, path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if packedSameWhileColdMissing(s.home, path, hexDigest, int64(len(body)), err) {
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("private artifact %s: %w", ref, err)
+	}
+	defer f.Close()
+	existing, err := io.ReadAll(io.LimitReader(f, int64(len(body))+1))
+	if err != nil {
+		return false, fmt.Errorf("private artifact %s: %w", ref, err)
+	}
+	if !bytes.Equal(existing, body) {
+		return false, fmt.Errorf("private artifact content-address collision: %s", ref)
+	}
+	return true, nil
 }
 
 func verifiedPrivateBodyRooted(root *os.Root, rel, digest string, body []byte, expectedLinks uint64) (bool, error) {
@@ -398,11 +425,45 @@ func (s *ArtifactStore) GetPrivate(ref string) ([]byte, error) {
 		return nil, err
 	}
 	file, _, err := openVerifiedStablePrivateArtifactObject(s.privateDir, hexDigest, ref)
+	if errors.Is(err, fs.ErrNotExist) {
+		return readPackedPrivateArtifact(s.home, s.privateDir, hexDigest, ref, 0, err)
+	}
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
 	return io.ReadAll(file)
+}
+
+func openPackedPrivateArtifact(homePath, dir, hexDigest, ref string, looseErr error) (*StoreFile, error) {
+	f, err := openPackedStoreFile(homePath, filepath.Join(dir, hexDigest))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, looseErr
+	}
+	if err != nil {
+		return nil, fmt.Errorf("artifact %s: %w", ref, err)
+	}
+	return f, nil
+}
+
+func readPackedPrivateArtifact(homePath, dir, hexDigest, ref string, maxBytes int64, looseErr error) ([]byte, error) {
+	f, err := openPackedPrivateArtifact(homePath, dir, hexDigest, ref, looseErr)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if maxBytes > 0 && f.Size > maxBytes {
+		return nil, fmt.Errorf("artifact %s is %d bytes, over the %d byte limit", ref, f.Size, maxBytes)
+	}
+	body, err := io.ReadAll(f)
+	if err != nil {
+		return nil, fmt.Errorf("artifact %s: %w", ref, err)
+	}
+	sum := sha256.Sum256(body)
+	if hex.EncodeToString(sum[:]) != hexDigest {
+		return nil, fmt.Errorf("artifact %s content hash mismatch", ref)
+	}
+	return body, nil
 }
 
 func (s *ArtifactStore) get(ref, dir string) ([]byte, error) {
@@ -442,6 +503,22 @@ func (s *ArtifactStore) VerifyPrivate(ref string) (int64, error) {
 		return 0, err
 	}
 	file, n, err := openVerifiedStablePrivateArtifactObject(s.privateDir, hexDigest, ref)
+	if errors.Is(err, fs.ErrNotExist) {
+		packed, packedErr := openPackedPrivateArtifact(s.home, s.privateDir, hexDigest, ref, err)
+		if packedErr != nil {
+			return 0, packedErr
+		}
+		defer packed.Close()
+		hash := sha256.New()
+		n, err := io.Copy(hash, packed)
+		if err != nil {
+			return 0, fmt.Errorf("artifact %s: %w", ref, err)
+		}
+		if n != packed.Size || hex.EncodeToString(hash.Sum(nil)) != hexDigest {
+			return 0, fmt.Errorf("artifact %s content hash mismatch", ref)
+		}
+		return n, nil
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -536,7 +613,15 @@ func (s *ArtifactStore) MaterializePrivateRooted(ref, targetPath string) (int64,
 		return 0, false, err
 	}
 	defer root.Close()
+	var source io.ReadCloser
 	source, expectedBytes, err := openVerifiedStablePrivateArtifactObject(s.privateDir, hexDigest, ref)
+	if errors.Is(err, fs.ErrNotExist) {
+		packed, packedErr := openPackedPrivateArtifact(s.home, s.privateDir, hexDigest, ref, err)
+		if packedErr != nil {
+			return 0, false, packedErr
+		}
+		source, expectedBytes, err = packed, packed.Size, nil
+	}
 	if err != nil {
 		return 0, false, err
 	}
@@ -544,7 +629,7 @@ func (s *ArtifactStore) MaterializePrivateRooted(ref, targetPath string) (int64,
 	return s.materializePrivateRooted(root, relativePath, displayPath, source, hexDigest, ref, expectedBytes)
 }
 
-func (s *ArtifactStore) materializePrivateRooted(root *os.Root, relativePath, displayPath string, source *os.File, hexDigest, ref string, expectedBytes int64) (int64, bool, error) {
+func (s *ArtifactStore) materializePrivateRooted(root *os.Root, relativePath, displayPath string, source io.Reader, hexDigest, ref string, expectedBytes int64) (int64, bool, error) {
 	parentPath := filepath.Dir(relativePath)
 	parents, err := lstatRootedDirectoryPath(root, parentPath, displayPath, "private artifact", true)
 	if err != nil {

@@ -171,7 +171,7 @@ func PackStore(homePath string, opts PackOptions) (PackReport, error) {
 	lockMissing := errors.Is(lockErr, fs.ErrNotExist)
 	var receipts *os.File
 	if !opts.DryRun {
-		if err := os.MkdirAll(filepath.Join(classDir, packLookupDir), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(classDir, packLookupDir), class.dirMode()); err != nil {
 			return report, err
 		}
 		if place.cold {
@@ -194,7 +194,12 @@ func PackStore(homePath string, opts PackOptions) (PackReport, error) {
 		}
 		defer receipts.Close()
 		report.ReceiptPath = receiptPath
-		recovered, err := recoverPackClass(homePath, class, receipts)
+		var recovered []string
+		err = withPackClassWriterLock(homePath, class, func() error {
+			var recoverErr error
+			recovered, recoverErr = recoverPackClass(homePath, class, receipts)
+			return recoverErr
+		})
 		report.Recovered = recovered
 		if err != nil {
 			return report, fmt.Errorf("finish interrupted pack: %w", err)
@@ -271,6 +276,10 @@ func PackStore(homePath string, opts PackOptions) (PackReport, error) {
 					inner := commit
 					commit = func() error { return WithAutonomyAdmissionLock(homePath, inner) }
 				}
+				if class.private {
+					inner := commit
+					commit = func() error { return withPackClassWriterLock(homePath, class, inner) }
+				}
 				if err := commit(); err != nil {
 					report.Days = append(report.Days, summary)
 					return report, fmt.Errorf("bundle %s: %w", bundle, err)
@@ -317,6 +326,24 @@ func PackStore(homePath string, opts PackOptions) (PackReport, error) {
 		}
 	}
 	return report, nil
+}
+
+func withPackClassWriterLock(homePath string, class PackClass, fn func() error) error {
+	if !class.private {
+		return fn()
+	}
+	acquired, err := withPrivateArtifactDirectoryLock(homePath, false, func(*os.Root) error { return fn() })
+	if err == nil && !acquired {
+		err = fmt.Errorf("store %s: the private artifact writer lock was not acquired", class.ID)
+	}
+	return err
+}
+
+func packDirModeFor(classDir string) os.FileMode {
+	if info, err := os.Stat(classDir); err == nil && info.Mode().Perm() == 0o700 {
+		return 0o700
+	}
+	return 0o755
 }
 
 func lockPackClass(classDir string) (func(), error) {
@@ -673,7 +700,7 @@ func addPackLookupRows(classDir string, index packIndex) error {
 	}
 	sort.Strings(keys)
 	lookupDir := filepath.Join(classDir, packLookupDir)
-	if err := os.MkdirAll(lookupDir, 0o755); err != nil {
+	if err := os.MkdirAll(lookupDir, packDirModeFor(classDir)); err != nil {
 		return err
 	}
 	for _, key := range keys {

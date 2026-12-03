@@ -153,6 +153,11 @@ func prepareColdClassDir(homePath string, class PackClass, what string) (tarPlac
 	if err := mkdirAllSynced(r, rel); err != nil {
 		return tarPlace{}, fmt.Errorf("make %s on the cold root %s: %w", rel, root, err)
 	}
+	if class.private {
+		if err := r.Chmod(rel, 0o700); err != nil {
+			return tarPlace{}, fmt.Errorf("close %s on the cold root %s: %w", rel, root, err)
+		}
+	}
 	return tarPlace{dir: filepath.Join(root, rel), dev: dev, cold: true}, nil
 }
 
