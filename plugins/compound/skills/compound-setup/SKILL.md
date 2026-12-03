@@ -74,12 +74,14 @@ one before it succeeded:
 
 ## Remove
 
-Ask for each part separately; each needs its own yes.
+Ask for each part separately, in this order; each needs its own yes.
 
 1. Turn it off first (above).
 2. The plugin: the user removes it in Claude Code's plugin screen, or types `/plugin` in the chat
    and uninstalls `compound` there.
-3. The program: `rm "$HOME/.local/bin/compound"`.
-4. The data folder, only after a yes that names the folder: show it with
-   `"$HOME/.local/bin/compound" home where` first (before removing the program). Deleting it erases
-   the user's notes, rules and records for every folder, and cannot be undone.
+3. The data folder, only after a yes that names the folder, and while the program is still there:
+   show the folder with `"$HOME/.local/bin/compound" home where`. Deleting it erases the user's
+   notes, rules and records for every folder, and cannot be undone. If they say no, keep it.
+4. The program files, which the installer put in `~/.local/bin`:
+   `rm "$HOME/.local/bin/compound" "$HOME/.local/bin/compound-breadth-engine"` and
+   `rm -r "$HOME/.local/bin/.compound-install-state"` (the installer's own record of the install).

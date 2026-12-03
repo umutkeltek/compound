@@ -12,9 +12,9 @@ for tagged releases, subject to the public-alpha compatibility policy in
   program with `--source plugin`; it adds the `working-methods` and `product-pipeline` skills and a `compound-setup`
   skill. When no usable program is found, the launcher tells the assistant once per Claude profile (once per
   version for a program that is too old) to ask before setting anything up; it never downloads anything itself,
-  and the setup skill runs each step only after the one before it worked. Claude Code 2.1.332's own plugin commands
-  accept, install, switch off and remove it, and played hook calls give one record per chat; no real chat was run,
-  and the desktop app and Cowork are not tried yet.
+  and the setup skill runs each step only after the one before it worked. A real chat ran with Claude Code 2.1.332
+  on macOS: the assistant received the plugin's note, and one chat gave one record. The desktop app and Cowork are
+  not tried here yet.
 - One connection at a time, per event: a plugin call does nothing for an event that the direct connection
   (user or project settings) already has, so a chat gets one receipt and each tool call one record. The plugin's
   state belongs to one Claude profile. `compound init --plugin` sets up the data folder, saves the choice and

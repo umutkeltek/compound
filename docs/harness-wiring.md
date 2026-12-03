@@ -199,8 +199,11 @@ Code's plugin screen once that release is out.
 - **What was tried.** Claude Code 2.1.332 in the terminal on macOS 27 with an Apple chip: its own
   plugin commands accept, install, switch off and remove the plugin; hook calls played by hand
   through the launcher give one record per chat with the program missing, too old, not set up and
-  installed (the launcher and program tests also run on Linux). No real chat was run, and the
-  desktop app and Cowork have not been tried.
+  installed (the launcher and program tests also run on Linux). Real chats ran with Claude Code
+  2.1.332 on macOS: with no program the assistant received the plugin's note; with the program set
+  up, one chat that ran one command gave one receipt, one start, one end and one record of the tool
+  call; after `decline` a new chat got no note. The desktop app and Cowork have not been tried here
+  yet.
 
 ### Isolated Claude-family profiles
 

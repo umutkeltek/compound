@@ -533,11 +533,16 @@ func TestSetupSkillAsksFirstChecksEachStepAndMatchesTheProgram(t *testing.T) {
 		"Only when it shows\n   `Claude Code: connected through the Compound plugin` say that it works",
 		"Recording can begin in\n   this chat",
 		`"$HOME/.local/bin/compound" hook uninstall --harness claude-code`,
-		"only after a yes that names the folder",
+		"only after a yes that names the folder, and while the program is still there",
+		`rm "$HOME/.local/bin/compound" "$HOME/.local/bin/compound-breadth-engine"`,
+		`rm -r "$HOME/.local/bin/.compound-install-state"`,
 	} {
 		if !strings.Contains(skill, want) {
 			t.Fatalf("the setup skill must say %q", want)
 		}
+	}
+	if strings.Index(skill, "3. The data folder") > strings.Index(skill, "4. The program files") || strings.Index(skill, "3. The data folder") < 0 {
+		t.Fatal("the data folder is asked about before the program files are removed, because showing it needs the program")
 	}
 	if strings.Contains(skill, "| sh") || strings.Contains(skill, "|sh") {
 		t.Fatal("no pipe from a download into a shell anywhere in the plugin's text")
