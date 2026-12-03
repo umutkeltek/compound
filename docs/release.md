@@ -19,7 +19,10 @@ checks read stdout while retaining download and compiler diagnostics on stderr.
 GitHub-hosted Actions have been disabled in this repository since 2026-10-16.
 The tracked `.github/workflows/proof.yml` and `.github/workflows/release.yml` are
 inactive references retained for tests. The single `.woodpecker.yml` pipeline
-runs routine CI and release builds on the owned agent. The maintainer's Mac
+selects one agent for the whole run. Routine CI uses the agent labeled
+`host=worker`. A manual run in the public repository with a nonempty
+`RELEASE_VERSION` uses the agent labeled `host=release`. Assign the release
+label only to the agent with the publisher’s staging volume. The maintainer's Mac
 rebuilds, drills, signs, and uploads a draft; only the operator publishes it.
 
 Routine console CI initializes a disposable `COMPOUND_HOME` outside the checkout.
@@ -53,7 +56,7 @@ Each release step uses this Woodpecker 3.14 condition:
 ```yaml
 when:
   - event: manual
-    evaluate: 'RELEASE_VERSION != ""'
+    evaluate: 'CI_REPO_PRIVATE == "false" && RELEASE_VERSION != ""'
 ```
 
 Conditions in one list item are ANDed; separate items are alternatives. This form

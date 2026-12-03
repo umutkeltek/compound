@@ -1,11 +1,19 @@
+matrix:
+  CI_BUILD_HOST: [worker, release]
+
 labels:
-  host: worker
+  host: ${CI_BUILD_HOST}
 
 when:
-  - event: [manual, cron]
+  - event: manual
+    evaluate: 'CI_BUILD_HOST == "release" && CI_REPO_PRIVATE == "false" && RELEASE_VERSION != ""'
+  - event: manual
+    evaluate: 'CI_BUILD_HOST == "worker" && (CI_REPO_PRIVATE == "true" || RELEASE_VERSION == "")'
+  - event: [cron, pull_request]
+    evaluate: 'CI_BUILD_HOST == "worker"'
   - event: push
     branch: ${CI_REPO_DEFAULT_BRANCH}
-  - event: pull_request
+    evaluate: 'CI_BUILD_HOST == "worker"'
 
 steps:
   prepare-bun:
@@ -128,7 +136,7 @@ steps:
     depends_on: [secret-scan]
     when:
       - event: manual
-        evaluate: 'RELEASE_VERSION != ""'
+        evaluate: 'CI_REPO_PRIVATE == "false" && RELEASE_VERSION != ""'
     settings:
       path: .ci/release-source
       ref: refs/heads/main
@@ -145,7 +153,7 @@ steps:
     depends_on: [release-history]
     when:
       - event: manual
-        evaluate: 'RELEASE_VERSION != ""'
+        evaluate: 'CI_REPO_PRIVATE == "false" && RELEASE_VERSION != ""'
     environment:
       GOCACHE: /cache/go-build
       GOMODCACHE: /cache/go-mod
@@ -218,7 +226,7 @@ steps:
     depends_on: [release-build]
     when:
       - event: manual
-        evaluate: 'RELEASE_VERSION != ""'
+        evaluate: 'CI_REPO_PRIVATE == "false" && RELEASE_VERSION != ""'
     backend_options:
       docker:
         user: "1000:1000"
@@ -249,7 +257,7 @@ steps:
     depends_on: [release-linux-drill]
     when:
       - event: manual
-        evaluate: 'RELEASE_VERSION != ""'
+        evaluate: 'CI_REPO_PRIVATE == "false" && RELEASE_VERSION != ""'
     backend_options:
       docker:
         user: "1000:1000"

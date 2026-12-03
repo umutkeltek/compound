@@ -62,8 +62,8 @@ func TestWoodpeckerReleaseGatesAndDependencyChain(t *testing.T) {
 		if !reflect.DeepEqual(step.DependsOn, []string{previous}) {
 			t.Errorf("%s dependencies = %v, want %s", name, step.DependsOn, previous)
 		}
-		if len(step.When) != 1 || step.When[0].Event != "manual" || step.When[0].Evaluate != `RELEASE_VERSION != ""` {
-			t.Errorf("%s must AND manual event and nonempty release variable in one condition: %+v", name, step.When)
+		if len(step.When) != 1 || step.When[0].Event != "manual" || step.When[0].Evaluate != `CI_REPO_PRIVATE == "false" && RELEASE_VERSION != ""` {
+			t.Errorf("%s must require a manual public release with a version: %+v", name, step.When)
 		}
 		script := strings.ReplaceAll(strings.Join(step.Commands, "\n"), "$$", "$")
 		cmd := exec.Command("bash", "-n")
