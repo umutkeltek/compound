@@ -14,7 +14,7 @@ agent only guessed, shown to the next agent when related work starts.
 
 A finding may carry an optional `knowledge` block: the kind of statement
 (objective, instruction, decision, idea, suggestion, assumption, observation,
-result), who said it (`operator` with his exact words and a source, or
+result), who said it (`operator` with the exact words and a source, or
 `agent:<name>`), how sure it is, when the thing happened, a review date, an
 outcome for results, links (`contradicts`, `supports`, `supersedes` with a
 correction) and facets (product, problem, audience, offer, channel,
@@ -34,7 +34,7 @@ words, meaning (`knowledge:<id>` in the brief's meaning index) and one hop
 through a shared non-product facet, then time and kind. It keeps a campaign or
 experiment note inside its scope, hides superseded notes, flags stale, disputed
 and conflicting notes, flags notes from another product, and mixes the result
-so his statements cannot crowd out evidence. A line is shown only when it shares
+so the operator's statements cannot crowd out evidence. A line is shown only when it shares
 a tag with the work (a `pipeline` value counts only when the caller names it),
 is one hop from such a line, or has a meaning match above the threshold,
 with independent evidence. A shared product and a word from the note can
@@ -56,7 +56,7 @@ complete objections before secondary reasons, and compacts a study citation
 with its evidence grade. If objection identifiers would cut the rule within its 120-byte allowance, the
 line shows a dispute warning and the structured flags retain the identifiers. The notes use their own 1,500-byte room; the brief cap rises
 from 6,000 to 7,500 bytes by exactly that room. Inside its limit of 6 the brief
-keeps at most 2 of his statements and 2 open commitments, and at least 1 open
+keeps at most 2 operator statements and 2 open commitments, and at least 1 open
 commitment (overdue first), 1 failed result and 2 evidence lines when they
 exist. With no matching note the brief is byte-for-byte what it was. Each brief
 logs which notes it showed, why, the recall time and the bytes added.
