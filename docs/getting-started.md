@@ -101,7 +101,7 @@ uses `sudo`.
 newest. The script refuses versions older than 0.1.3:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/umutkeltek/compound/main/scripts/get.sh | COMPOUND_VERSION=0.1.3 sh
+curl -fsSL https://raw.githubusercontent.com/umutkeltek/compound/main/scripts/get.sh | COMPOUND_VERSION=0.1.4 sh
 ```
 
 **Other folders.** `GOBIN` and `COMPOUND_HOME` choose other folders, as described above.
@@ -133,7 +133,7 @@ refuses to run until you inspect it.
 machine in one folder. For example, for Linux x86-64:
 
 ```sh
-VERSION=0.1.3
+VERSION=0.1.4
 PLATFORM=linux_amd64
 REPOSITORY=umutkeltek/compound
 mkdir "compound-files-${VERSION}"
@@ -146,7 +146,7 @@ curl --fail --location --output allowed_signers \
 ```
 
 Copy that folder and `get.sh` to the machine with no network. There, run
-`COMPOUND_GET_DIR=compound-files-0.1.3 sh get.sh`. The script downloads nothing; it makes the same
+`COMPOUND_GET_DIR=compound-files-0.1.4 sh get.sh`. The script downloads nothing; it makes the same
 three checks on the copied files before it installs.
 
 ### Option B: build from source
@@ -156,13 +156,13 @@ This path builds the signed release tag, never the moving `main` branch. It down
 only the tag and refuses to build if the tag points anywhere else.
 
 Set `COMPOUND_RELEASE_REPOSITORY` as in Option A. Go to the folder where you want the source, and
-paste the whole block. It creates two folders there: `compound-0.1.3-source-evidence` for the
+paste the whole block. It creates two folders there: `compound-0.1.4-source-evidence` for the
 checked files and `compound` for the source.
 
 ```sh
 sh <<'EOF'
 set -eu
-VERSION=0.1.3
+VERSION=0.1.4
 REPOSITORY=${COMPOUND_RELEASE_REPOSITORY:?set the public owner/repository identity}
 TAG="v${VERSION}"
 BASE_URL="https://github.com/${REPOSITORY}/releases/download/${TAG}"
@@ -245,7 +245,7 @@ ad-hoc signature as before. The first signed install still asks once; later rebu
 
 ## 2. First run
 
-The one-line script installs the newest release, **v0.1.3** today; Option B builds **v0.1.3**. Both
+The one-line script installs the newest release, **v0.1.4** today; Option B builds **v0.1.4**. Both
 wire Claude Code, Codex, OpenCode and oh-my-pi. v0.1.1 wires Claude Code and Codex only; the version
 column below shows which release added each harness. A checkout of `main` is not a supported release.
 What your agent reads when a chat starts, and how to turn each part off, is in
@@ -259,7 +259,7 @@ compound version
 compound init
 ```
 
-`compound version` prints `compound 0.1.3 (build ...)`. `compound init` creates the Compound home if
+`compound version` prints `compound 0.1.4 (build ...)`. `compound init` creates the Compound home if
 it is missing and wires each supported harness it finds: a harness is the coding agent you already
 use. It prints one line per harness. With only Claude Code installed, the output looks like this
 (your copy shows full paths):

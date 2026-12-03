@@ -55,7 +55,7 @@ import (
 	"compound/internal/writeback"
 )
 
-const version = "0.1.3"
+const version = "0.1.4"
 
 // buildSHA is embedded at build time via
 //

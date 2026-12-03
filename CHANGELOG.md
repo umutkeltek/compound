@@ -6,6 +6,12 @@ for tagged releases, subject to the public-alpha compatibility policy in
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-03
+
+Compound can now be added to Claude Code as a plugin; the steps to add it follow right after this release is out.
+With the plugin, each chat is recorded once, and when the program is missing the assistant asks you before it sets anything up.
+A long rules file now reaches every chat by its headings, `compound rules show` prints one rule, and `compound ask` answers more questions.
+
 ### Added
 - A Claude Code plugin, `compound` (folder `plugins/compound`). Once this release is out, it can be added from
   Claude Code's plugin screen. Its hooks run a small launcher that passes each event to the installed `compound`
@@ -23,6 +29,15 @@ for tagged releases, subject to the public-alpha compatibility policy in
   report Claude Code as connected through the plugin. `compound hook uninstall` with no assistant named also turns the
   plugin off in every Claude profile (`--harness claude-code`: only this profile), and fails when it cannot;
   `compound init --plugin` turns it on again. The launcher always exits 0, so the plugin never stops a tool call.
+- When the rules file is longer than the session start has room for, every heading and every rule still reach the
+  chat: short rules whole, long ones cut and ending in a pointer such as `[2.1]`. `compound rules show 2.1` prints that
+  one rule whole and `compound rules show 2` its section.
+- `compound ask` answers a question that no entry of its list matches from what Compound already recalls (the rules,
+  the memory notes) and names the command that shows the source.
+
+### Fixed
+- `compound orient --brief` no longer stops with a crash on a rule part whose line is 344 to 363 bytes long; such a
+  part is served whole.
 
 ## [0.1.3] - 2026-12-02
 

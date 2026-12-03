@@ -251,7 +251,7 @@ func TestGettingStartedSourceInstallIsBoundToSignedTagAndCommit(t *testing.T) {
 	}
 	text := string(body)
 	for _, required := range []string{
-		`VERSION=0.1.3`, // the current release; prebuilt binaries exist from 0.1.1 on
+		`VERSION=0.1.4`, // the current release; prebuilt binaries exist from 0.1.1 on
 		`TAG="v${VERSION}"`,
 		`REPOSITORY=${COMPOUND_RELEASE_REPOSITORY:?`,
 		`/releases/download/${TAG}`,

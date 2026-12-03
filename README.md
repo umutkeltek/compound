@@ -4,7 +4,7 @@ Coding agents forget. A new session does not know what you decided yesterday. It
 already happened and asks you the same question again. Compound keeps your goals, decisions, work
 and evidence in local files, so the next session starts from what is already known.
 
-**Status: public alpha, version 0.1.3.** One user, one machine, plain files. Compound works with
+**Status: public alpha, version 0.1.4.** One user, one machine, plain files. Compound works with
 Claude Code, Codex, OpenCode and oh-my-pi. Compound does not yet prove that your later work got easier.
 
 ## Install (one line; macOS on Apple chips, Linux on x86-64; not Windows)
