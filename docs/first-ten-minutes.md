@@ -82,7 +82,8 @@ offer this, and to run `compound rules questions`, which prints one question per
 few examples. The examples show the form only; they are not your rules. The assistant is asked to
 turn each answer into a few short rules, show them to you, and save only after your yes, with
 `compound rules set` (a whole section) or `compound rules add` (one line). Compound cannot see your
-yes; it is part of what the assistant is told. Only that section of the file changes.
+yes; it is part of what the assistant is told. Pass the heading name or its number in file order with `--section`. To check the fifth section,
+run `compound rules show 5`. Both edit commands refuse an unknown section.
 
 To read the file: `compound rules show`. To edit it yourself, open
 `~/.compound/config/operator-model.md` in any text editor. If you make the file read-only,

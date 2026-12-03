@@ -243,11 +243,25 @@ func parseOperatorModel(content string) ([]operatorModelLine, []OperatorRule) {
 	var lines []operatorModelLine
 	var rules []OperatorRule
 	section, number, heading, open, comment := 0, 0, "", -1, false
+	headings, scanErr := scanRulesHeadings(content)
+	byOffset := make(map[int]rulesHeading, len(headings))
+	for _, h := range headings {
+		if h.level > 0 {
+			byOffset[h.start] = h
+		}
+	}
+	offset := 0
 	for _, raw := range strings.Split(content, "\n") {
 		line := strings.TrimRight(raw, " \t\r")
 		trimmed := strings.TrimSpace(line)
+		h := byOffset[offset]
+		offset += len(raw) + 1
+		if scanErr != nil {
+			h.level = rulesHeadingLevel(line)
+			h.title = strings.TrimSpace(strings.TrimLeft(line, "#"))
+		}
 		switch {
-		case comment:
+		case comment && (h.level == 0 || scanErr != nil):
 			comment = !strings.Contains(trimmed, "-->")
 			open = -1
 		case strings.HasPrefix(trimmed, "<!--"):
@@ -255,10 +269,11 @@ func parseOperatorModel(content string) ([]operatorModelLine, []OperatorRule) {
 			open = -1
 		case trimmed == "":
 			open = -1
-		case headingLevel(line) > 0:
-			if headingLevel(line) == 2 {
+		case h.level > 0:
+			comment = false
+			if h.level == 2 {
 				section, number = section+1, 0
-				heading = strings.TrimSpace(strings.TrimLeft(line, "#"))
+				heading = h.title
 			}
 			lines = append(lines, operatorModelLine{heading: line, rule: -1})
 			open = -1
@@ -272,17 +287,6 @@ func parseOperatorModel(content string) ([]operatorModelLine, []OperatorRule) {
 		}
 	}
 	return lines, rules
-}
-
-func headingLevel(line string) int {
-	n := 0
-	for n < len(line) && line[n] == '#' {
-		n++
-	}
-	if n == 0 || n > 6 || (n < len(line) && line[n] != ' ' && line[n] != '\t') {
-		return 0
-	}
-	return n
 }
 
 func startsRule(line string) bool {

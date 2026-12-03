@@ -6,6 +6,8 @@ for tagged releases, subject to the public-alpha compatibility policy in
 
 ## [Unreleased]
 
+- `compound rules add` and `set` now use the heading names and section numbers in your rules file. Both refuse an unknown section.
+
 ## [0.1.4] - 2026-12-03
 
 Compound can now be added to Claude Code as a plugin; the steps to add it follow right after this release is out.

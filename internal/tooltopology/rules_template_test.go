@@ -137,16 +137,13 @@ func TestRulesEditsRefuseAReadOnlyFile(t *testing.T) {
 	}
 }
 
-func TestRulesSetFindsAHeadingWithAColonAndSaysWhenItAdds(t *testing.T) {
+func TestRulesSetFindsAHeadingWithAColon(t *testing.T) {
 	homePath := rulesHome(t)
 	path := writeRules(t, homePath, "## Ask me first:\n- old\n")
-	if code, out, errOut := runRules(t, "- new", "set", "--home", homePath, "--section", "2", "--stdin"); code != 0 || !strings.Contains(out, "section 2 (Ask me first) saved") {
+	if code, out, errOut := runRules(t, "- new", "set", "--home", homePath, "--section", "Ask me first", "--stdin"); code != 0 || !strings.Contains(out, "section 1 (Ask me first:) saved") {
 		t.Fatalf("set = %d %q %q", code, out, errOut)
 	}
 	if got, _ := os.ReadFile(path); string(got) != "## Ask me first:\n- new\n" {
 		t.Fatalf("got %q", got)
-	}
-	if code, out, _ := runRules(t, "- tz", "set", "--home", homePath, "--section", "5", "--stdin"); code != 0 || !strings.Contains(out, `no section named "About me" was found`) {
-		t.Fatalf("a missing section must be added and said so: %q", out)
 	}
 }

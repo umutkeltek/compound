@@ -24,12 +24,13 @@ var operatorModelTemplate []byte
 const (
 	RulesUsage = "usage: compound rules show [N.M|N] [--home PATH]\n" +
 		"       compound rules questions\n" +
-		"       compound rules set --section <1-5|name> --stdin [--home PATH]\n" +
-		"       compound rules add --section <1-5|name> \"<one line>\" [--home PATH]\n" +
+		"       compound rules set --section <number|name> --stdin [--home PATH]\n" +
+		"       compound rules add --section <number|name> \"<one line>\" [--home PATH]\n" +
 		"  Your rules file (" + OperatorModelPath + " in the Compound home) is shown to every connected agent when a session starts.\n" +
 		"  show prints it; show 2.3 prints only rule 3 of section 2 (the number a cut rule ends with at session start), show 2 only section 2;\n" +
 		"  questions prints five questions that fill it, one per section, with examples;\n" +
 		"  set replaces the text of one section (its sub-headings too) with standard input; add puts one line at the end of a section.\n" +
+		"  Sections are numbered by the headings in your file, in order. An unknown section is refused.\n" +
 		"  Both keep every other byte of the file, refuse a read-only file, and start from the template when there is no file yet."
 	rulesSectionMaxBytes = 8 << 10
 )
@@ -190,11 +191,6 @@ func RunRulesCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 	if verb == "show" {
 		return showRulesFile(path, stdout, stderr)
 	}
-	index, ok := rulesSectionIndex(*section)
-	if !ok {
-		fmt.Fprintf(stderr, "error: --section must be a number from 1 to %d or one of: %s\n", len(rulesSections), rulesSectionNames())
-		return 2
-	}
 	var body string
 	if verb == "add" {
 		body, err = rulesLine(positional[0])
@@ -213,27 +209,18 @@ func RunRulesCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 		fmt.Fprintln(stderr, "error:", err)
 		return 1
 	}
-	name := rulesSections[index].Name
-	edit := ReplaceRulesSection
-	if verb == "add" {
-		edit = AddRulesLine
-	}
-	found, err := editRulesFile(homePath, path, func(current []byte) ([]byte, bool, error) {
-		return edit(current, name, body)
-	})
+	edited, err := editRulesFile(homePath, path, *section, body, verb == "add")
 	if err != nil {
 		fmt.Fprintln(stderr, "error:", err)
+		if errors.Is(err, errUnknownRulesSection) {
+			return 2
+		}
 		return 1
 	}
-	switch {
-	case !found && verb == "add":
-		fmt.Fprintf(stdout, "no section named %q was found in %s; added the heading \"## %s\" at the end of %s with your line under it; the rest of the file is unchanged\n", name, path, name, path)
-	case !found:
-		fmt.Fprintf(stdout, "no section named %q was found in %s; added it at the end with the new text; the rest of the file is unchanged\n", name, path)
-	case verb == "add":
-		fmt.Fprintf(stdout, "line added at the end of section %d (%s) in %s; the rest of the file is unchanged\n", index+1, name, path)
-	default:
-		fmt.Fprintf(stdout, "section %d (%s) saved in %s; the rest of the file is unchanged\n", index+1, name, path)
+	if verb == "add" {
+		fmt.Fprintf(stdout, "line added at the end of section %d (%s) in %s; the rest of the file is unchanged\n", edited.number, edited.title, path)
+	} else {
+		fmt.Fprintf(stdout, "section %d (%s) saved in %s; the rest of the file is unchanged\n", edited.number, edited.title, path)
 	}
 	return 0
 }
@@ -342,24 +329,24 @@ func parseRuleAddress(which string) (section, number int, ok bool) {
 	return section, number, true
 }
 
-func editRulesFile(homePath, path string, edit func([]byte) ([]byte, bool, error)) (bool, error) {
+func editRulesFile(homePath, path string, selector, body string, add bool) (selectedRulesSection, error) {
 	unlock, err := lockRulesFile(homePath)
 	if err != nil {
-		return false, err
+		return selectedRulesSection{}, err
 	}
 	defer unlock()
 	current, mode, err := readRulesFile(path)
 	if err != nil {
-		return false, err
+		return selectedRulesSection{}, err
 	}
 	if mode&0o200 == 0 {
-		return false, fmt.Errorf("%s is read-only, so it was left as it is; the person made it so, and only they edit it", path)
+		return selectedRulesSection{}, fmt.Errorf("%s is read-only, so it was left as it is; the person made it so, and only they edit it", path)
 	}
-	next, found, err := edit(current)
+	next, selected, err := editRulesSection(current, selector, body, add)
 	if err != nil {
-		return false, err
+		return selectedRulesSection{}, err
 	}
-	return found, writeRulesFile(path, next, mode, func() error {
+	return selected, writeRulesFile(path, next, mode, func() error {
 		now, _, err := readRulesFile(path)
 		if err != nil {
 			return err
@@ -417,34 +404,13 @@ func printRulesQuestions(w io.Writer) {
 	fmt.Fprintln(w, "Turn each answer into one or two short rules a stranger could follow, show them to the person, and save only after their yes:")
 	fmt.Fprintln(w, "  compound rules set --section <number> --stdin       (replaces the section with the lines on standard input)")
 	fmt.Fprintln(w, "  compound rules add --section <number> \"<one line>\"  (adds one line at the end of the section)")
-	fmt.Fprintln(w, "The examples show the form only; they are not the person's rules.")
+	fmt.Fprintln(w, "The numbers below are for the template. For a custom file use the heading name or its number in file order. The examples show the form only; they are not the person's rules.")
 	for i, s := range rulesSections {
 		fmt.Fprintf(w, "\n%d. %s: %q\n", i+1, s.Name, s.Question)
 		for _, example := range s.Examples {
 			fmt.Fprintf(w, "   for example: %s\n", example)
 		}
 	}
-}
-
-func rulesSectionNames() string {
-	names := make([]string, 0, len(rulesSections))
-	for _, s := range rulesSections {
-		names = append(names, strconv.Quote(s.Name))
-	}
-	return strings.Join(names, ", ")
-}
-
-func rulesSectionIndex(value string) (int, bool) {
-	value = strings.TrimSpace(value)
-	if n, err := strconv.Atoi(value); err == nil {
-		return n - 1, n >= 1 && n <= len(rulesSections)
-	}
-	for i, s := range rulesSections {
-		if strings.EqualFold(value, s.Name) {
-			return i, true
-		}
-	}
-	return 0, false
 }
 
 func readRulesSectionBody(stdin io.Reader) (string, error) {
@@ -480,40 +446,29 @@ func rulesHeadingLevel(line string) int {
 	return level
 }
 
-func ReplaceRulesSection(current []byte, name, body string) ([]byte, bool, error) {
-	return editRulesSection(current, name, body, false)
+type selectedRulesSection struct {
+	title              string
+	number, start, end int
 }
 
-func AddRulesLine(current []byte, name, line string) ([]byte, bool, error) {
-	return editRulesSection(current, name, line, true)
-}
+var errUnknownRulesSection = errors.New("unknown rules section")
 
-func editRulesSection(current []byte, name, body string, add bool) ([]byte, bool, error) {
+func editRulesSection(current []byte, selector, body string, add bool) ([]byte, selectedRulesSection, error) {
 	text := string(current)
 	headings, err := scanRulesHeadings(text)
 	if err != nil {
-		return nil, false, err
+		return nil, selectedRulesSection{}, err
 	}
-	start, end, found, err := findRulesSection(text, headings, name)
+	selected, err := findRulesSection(text, headings, selector)
 	if err != nil {
-		return nil, false, err
+		return nil, selectedRulesSection{}, err
 	}
+	start, end := selected.start, selected.end
 	eol := rulesLineEnding(text)
 	body = strings.ReplaceAll(body, "\n", eol)
 	var b strings.Builder
 	var kept []rulesHeading
-	switch {
-	case !found:
-		kept = headings
-		b.WriteString(text)
-		if text != "" && !strings.HasSuffix(text, "\n") {
-			b.WriteString(eol)
-		}
-		if text != "" {
-			b.WriteString(eol)
-		}
-		b.WriteString("## " + name + eol + body + eol)
-	case add:
+	if add {
 		kept = headings
 		at := start
 		if last := strings.TrimRight(text[start:end], " \t\r\n"); last != "" {
@@ -530,7 +485,7 @@ func editRulesSection(current []byte, name, body string, add bool) ([]byte, bool
 		}
 		b.WriteString(body + eol)
 		b.WriteString(text[at:])
-	default:
+	} else {
 		for _, h := range headings {
 			if h.start < start || h.start >= end {
 				kept = append(kept, h)
@@ -547,18 +502,15 @@ func editRulesSection(current []byte, name, body string, add bool) ([]byte, bool
 		b.WriteString(text[end:])
 	}
 	want := headingTitles(kept)
-	if !found {
-		want = append(want, "2 "+name)
-	}
 	out := b.String()
 	after, err := scanRulesHeadings(out)
 	if err != nil || strings.Join(headingTitles(after), "\n") != strings.Join(want, "\n") {
-		return nil, false, errors.New("the new text would change the file's headings (an open code block, or an underlined heading, in the text?); nothing was saved")
+		return nil, selectedRulesSection{}, errors.New("the new text would change the file's headings (an open code block, or an underlined heading, in the text?); nothing was saved")
 	}
-	if add && !found && !strings.HasPrefix(out, text) || add && found && (len(out) != len(text)+len(body)+len(eol) && len(out) != len(text)+len(body)+2*len(eol)) {
-		return nil, false, errors.New("adding the line would change other text; nothing was saved")
+	if add && (len(out) != len(text)+len(body)+len(eol) && len(out) != len(text)+len(body)+2*len(eol)) {
+		return nil, selectedRulesSection{}, errors.New("adding the line would change other text; nothing was saved")
 	}
-	return []byte(out), found, nil
+	return []byte(out), selected, nil
 }
 
 func rulesLineEnding(text string) string {
@@ -769,27 +721,39 @@ func atxHeadingTitle(s string) string {
 	return strings.TrimSpace(s)
 }
 
-func findRulesSection(text string, headings []rulesHeading, name string) (int, int, bool, error) {
-	found := -1
+func findRulesSection(text string, headings []rulesHeading, selector string) (selectedRulesSection, error) {
+	selector = strings.TrimSpace(selector)
+	ordinal, numericErr := strconv.Atoi(selector)
+	var selected selectedRulesSection
+	found, number := -1, 0
 	for i, h := range headings {
-		if h.level == 2 && strings.EqualFold(strings.TrimSpace(strings.TrimRight(h.title, ":")), name) {
-			if found >= 0 {
-				return 0, 0, false, errRulesUnclear(fmt.Sprintf("two sections are named %q", name))
-			}
-			found = i
+		if h.level != 2 {
+			continue
 		}
+		number++
+		if numericErr == nil {
+			if selector[0] == '+' || ordinal != number {
+				continue
+			}
+		} else if !strings.EqualFold(selector, h.title) && !strings.EqualFold(selector, strings.TrimSuffix(h.title, ":")) {
+			continue
+		}
+		if found >= 0 {
+			return selectedRulesSection{}, errRulesUnclear(fmt.Sprintf("two sections are named %q", selector))
+		}
+		found = i
+		selected = selectedRulesSection{title: h.title, number: number, start: h.end, end: len(text)}
 	}
 	if found < 0 {
-		return 0, 0, false, nil
+		return selectedRulesSection{}, fmt.Errorf("%w %q; use a heading in the file or its section number", errUnknownRulesSection, selector)
 	}
-	start, end := headings[found].end, len(text)
 	for _, h := range headings[found+1:] {
 		if h.level <= 2 {
-			end = h.start
+			selected.end = h.start
 			break
 		}
 	}
-	return start, end, true, nil
+	return selected, nil
 }
 
 func readRulesFile(path string) ([]byte, fs.FileMode, error) {

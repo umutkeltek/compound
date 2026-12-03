@@ -187,13 +187,11 @@ func TestRulesSetRefusesWhatWouldBreakTheFile(t *testing.T) {
 func TestReplaceRulesSectionHandlesFilesItDidNotWrite(t *testing.T) {
 	for name, tc := range map[string]struct{ in, want string }{
 		"heading is the last line": {"# R\n## Ask me first", "# R\n## Ask me first\n- new\n"},
-		"heading missing":          {"# R\n## About me\n- x", "# R\n## About me\n- x\n\n## Ask me first\n- new\n"},
-		"empty file":               {"", "## Ask me first\n- new\n"},
 		"crlf file stays crlf":     {"## Ask me first\r\n- old\r\n## Writing to me\r\n- w\r\n", "## Ask me first\r\n- new\r\n\r\n## Writing to me\r\n- w\r\n"},
 		"subheadings are its body": {"## Ask me first\n- old\n### Money\n- m\n## About me\n", "## Ask me first\n- new\n\n## About me\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, _, err := ReplaceRulesSection([]byte(tc.in), "Ask me first", "- new")
+			got, _, err := editRulesSection([]byte(tc.in), "Ask me first", "- new", false)
 			if err != nil || string(got) != tc.want {
 				t.Fatalf("got %q (%v), want %q", got, err, tc.want)
 			}
