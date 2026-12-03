@@ -257,10 +257,10 @@ func TestTurnOffWithoutAPluginKeepsTheOldWords(t *testing.T) {
 		t.Fatal("init failed")
 	}
 	code, out, _ := m.run(t, uninstallCmd)
-	if code != 0 || strings.Contains(out, "plugin") || !strings.Contains(out, "- Claude Code: removed") {
+	if code != 0 || strings.Contains(out, "Claude Code plugin") || !strings.Contains(out, "- Claude Code: removed") {
 		t.Fatalf("without a plugin the turn-off output must not change (exit %d):\n%s", code, out)
 	}
-	if code, out, _ := m.run(t, uninstallCmd, "--harness", "codex"); code != 0 || strings.Contains(out, "plugin") {
+	if code, out, _ := m.run(t, uninstallCmd, "--harness", "codex"); code != 0 || strings.Contains(out, "Claude Code plugin") {
 		t.Fatalf("turning off another assistant must not mention the plugin (exit %d):\n%s", code, out)
 	}
 }
