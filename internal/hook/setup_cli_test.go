@@ -42,6 +42,8 @@ func newSetupMachine(t *testing.T) setupMachine {
 	}
 	t.Setenv("COMPOUND_HOME", m.compoundHome)
 	t.Setenv("HOME", m.userHome)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CLAUDE_PROJECT_DIR", "")
 	t.Setenv("PATH", m.bin)
 	t.Setenv("SHELL", "/bin/zsh")
 	return m
