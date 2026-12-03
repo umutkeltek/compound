@@ -200,3 +200,39 @@ func TestReplaceRulesSectionHandlesFilesItDidNotWrite(t *testing.T) {
 		})
 	}
 }
+
+func TestRulesShowPrintsOneRuleOrOneSectionByNumber(t *testing.T) {
+	homePath := rulesHome(t)
+	path := filepath.Join(homePath, filepath.FromSlash(OperatorModelPath))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	model := "# Rules\n## First\n- one\n- two\n## Second\n- three\n  goes on here\n- four\n- five\n"
+	if err := os.WriteFile(path, []byte(model), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := runRules(t, "", "show", "--home", homePath, "2.1")
+	if code != 0 || out != "## Second\n- three\n  goes on here\n" {
+		t.Fatalf("show 2.1 = %d %q %q", code, out, errOut)
+	}
+	code, out, _ = runRules(t, "", "show", "2", "--home", homePath)
+	if code != 0 || out != "## Second\n- three\n  goes on here\n- four\n- five\n" {
+		t.Fatalf("show 2 = %d %q", code, out)
+	}
+	code, _, errOut = runRules(t, "", "show", "--home", homePath, "2.4")
+	if code != 1 || !strings.Contains(errOut, "section 2 has rules 2.1 to 2.3") {
+		t.Fatalf("show 2.4 = %d %q", code, errOut)
+	}
+	code, _, errOut = runRules(t, "", "show", "--home", homePath, "9.1")
+	if code != 1 || !strings.Contains(errOut, "up to section 2") {
+		t.Fatalf("show 9.1 = %d %q", code, errOut)
+	}
+	for _, bad := range []string{"x", "1.0", "1.x", "-1", "+1.1"} {
+		if code, _, _ := runRules(t, "", "show", "--home", homePath, bad); code != 2 {
+			t.Fatalf("show %q = %d, want 2", bad, code)
+		}
+	}
+	if code, _, _ := runRules(t, "", "show", "--home", homePath, "1", "2"); code != 2 {
+		t.Fatalf("show with two numbers must be refused")
+	}
+}

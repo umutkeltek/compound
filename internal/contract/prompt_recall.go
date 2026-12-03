@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"compound/internal/tooltopology"
 	"compound/internal/work"
 )
 
@@ -283,4 +284,111 @@ func sharedTokens(query map[string]bool, text string) int {
 		}
 	}
 	return n
+}
+
+const (
+	questionRecallRules   = 2
+	questionRecallNotes   = 3
+	questionRecallWords   = 2
+	questionRuleMinShared = 4
+)
+
+type QuestionRule struct {
+	Address string `json:"address,omitempty"`
+	Heading string `json:"heading"`
+	Text    string `json:"text"`
+	Part    bool   `json:"part,omitempty"`
+}
+
+type QuestionRecall struct {
+	Rules    []QuestionRule  `json:"rules,omitempty"`
+	Notes    []MemoryTreeHit `json:"notes,omitempty"`
+	Words    []WordsHit      `json:"words,omitempty"`
+	Problems []string        `json:"problems,omitempty"`
+}
+
+func (r QuestionRecall) Empty() bool {
+	return len(r.Rules) == 0 && len(r.Notes) == 0 && len(r.Words) == 0
+}
+
+func RecallQuestion(homePath, question string, now time.Time) QuestionRecall {
+	var out QuestionRecall
+	if strings.TrimSpace(homePath) == "" || strings.TrimSpace(question) == "" {
+		return out
+	}
+	query := briefTokens(question)
+	docs, err := operatorRuleDocs(homePath)
+	if err != nil {
+		out.Problems = append(out.Problems, err.Error())
+	}
+	headings := make(map[string]string, len(docs))
+	for i := range docs {
+		headings[docs[i].key] = docs[i].title
+		docs[i].title = ""
+	}
+	ranked := rankBriefDocs(docs, query, briefRank{minShared: questionRuleMinShared, relative: 0.5, normalize: true, noRare: true})
+	var numbered []tooltopology.OperatorRule
+	if len(ranked) > 0 {
+		if data, err := os.ReadFile(filepath.Join(homePath, filepath.FromSlash(tooltopology.OperatorModelPath))); err == nil {
+			numbered = tooltopology.OperatorRules(string(data))
+		}
+	}
+	seen := map[string]bool{}
+	for _, d := range ranked {
+		if len(out.Rules) == questionRecallRules {
+			break
+		}
+		address := ruleAddress(numbered, headings[d.key], d.text)
+		if address != "" && seen[address] {
+			continue
+		}
+		seen[address] = true
+		out.Rules = append(out.Rules, QuestionRule{Address: address, Heading: headings[d.key], Text: d.text, Part: d.part})
+	}
+	hits, treeProblems, err := FindMemoryTree(homePath, question, questionRecallNotes)
+	switch {
+	case err != nil:
+		out.Problems = append(out.Problems, "notes unreadable: "+err.Error())
+	case len(hits) > 0:
+		out.Notes = hits
+	default:
+		if _, on, _ := LoadMemoryTreeConfig(homePath); !on {
+			notes := briefNotes(homePath, Input{Task: question}, query, now, briefSemantic{}, nil)
+			out.Problems = append(out.Problems, notes.problems...)
+			for i, n := range notes.notes {
+				if i == questionRecallNotes {
+					break
+				}
+				out.Notes = append(out.Notes, MemoryTreeHit{Title: n.Title, Line: n.Line, Path: filepath.Join(n.Dir, n.File)})
+			}
+		} else if len(treeProblems) > 0 {
+			out.Problems = append(out.Problems, treeProblems...)
+		}
+	}
+	if cfg, err := LoadMemoryNotesConfig(homePath); err == nil {
+		out.Words = FindHisWords(cfg.WordsDirs, query, questionRecallWords)
+	}
+	return out
+}
+
+func ruleAddress(rules []tooltopology.OperatorRule, heading, part string) string {
+	part = strings.Join(strings.Fields(part), " ")
+	if part == "" {
+		return ""
+	}
+	heading = strings.TrimSpace(heading)
+	for _, match := range []func(tooltopology.OperatorRule) bool{
+		func(r tooltopology.OperatorRule) bool { return r.Heading == heading && r.Body() == part },
+		func(r tooltopology.OperatorRule) bool {
+			return r.Heading == heading && strings.Contains(r.Body(), part)
+		},
+		func(r tooltopology.OperatorRule) bool { return strings.Contains(r.Body(), part) },
+	} {
+		for _, rule := range rules {
+			if match(rule) {
+				return rule.Address()
+			}
+		}
+	}
+	return ""
 }

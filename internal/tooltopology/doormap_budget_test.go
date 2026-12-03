@@ -52,7 +52,7 @@ func TestSessionDoorMapWithinKeepsFailingLinesFirst(t *testing.T) {
 	}
 }
 
-func TestOperatorModelWithinRoomDropsFromTheEndAndCutsOnlyTheFirstRuleSection(t *testing.T) {
+func TestOperatorModelWithinRoomKeepsEveryHeadingAndNamesRulesLeftOut(t *testing.T) {
 	section := func(heading string, n int) string {
 		return "## " + heading + "\n" + strings.Repeat("- a rule line of about forty bytes here\n", n)
 	}
@@ -61,13 +61,18 @@ func TestOperatorModelWithinRoomDropsFromTheEndAndCutsOnlyTheFirstRuleSection(t 
 	if !strings.Contains(whole, "## Third") || strings.Contains(whole, "## Who") {
 		t.Fatalf("without a room every rule section is served and background past the budget is left out")
 	}
-	out := renderOperatorModelWithin(model, 0, 2500)
-	if len(out) > 2500 || !strings.Contains(out, "## Second") || strings.Contains(out, "## Third") ||
-		!strings.Contains(out, `"Third" (`) || !strings.Contains(out, `"Who" (`) {
-		t.Fatalf("room 2500: late rule sections go whole and are named:\n%s", out)
-	}
-	out = renderOperatorModelWithin(model, 0, 900)
-	if len(out) > 900 || !strings.Contains(out, "## First\n- a rule line") || !strings.Contains(out, `"First" (cut after `) {
-		t.Fatalf("room 900: the first rule section is served as far as whole lines fit:\n%s", out)
+	for _, room := range []int{2500, 900} {
+		out := renderOperatorModelWithin(model, 0, room)
+		if len(out) > room || !strings.Contains(out, "## First\n- a rule line of about forty bytes here\n") {
+			t.Fatalf("room %d: the first rules are served whole:\n%s", room, out)
+		}
+		for _, heading := range []string{"## Second", "## Who", "## Third"} {
+			if !strings.Contains(out, heading) {
+				t.Fatalf("room %d: heading %q lost:\n%s", room, heading, out)
+			}
+		}
+		if !strings.Contains(out, "Not served here, for lack of room: rules ") || !strings.Contains(out, "4.1-4.40. ") {
+			t.Fatalf("room %d: rules left out are named from the end of the file:\n%s", room, out)
+		}
 	}
 }

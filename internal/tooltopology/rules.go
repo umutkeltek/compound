@@ -22,11 +22,13 @@ import (
 var operatorModelTemplate []byte
 
 const (
-	RulesUsage = "usage: compound rules show|questions [--home PATH]\n" +
+	RulesUsage = "usage: compound rules show [N.M|N] [--home PATH]\n" +
+		"       compound rules questions\n" +
 		"       compound rules set --section <1-5|name> --stdin [--home PATH]\n" +
 		"       compound rules add --section <1-5|name> \"<one line>\" [--home PATH]\n" +
 		"  Your rules file (" + OperatorModelPath + " in the Compound home) is shown to every connected agent when a session starts.\n" +
-		"  show prints it; questions prints five questions that fill it, one per section, with examples;\n" +
+		"  show prints it; show 2.3 prints only rule 3 of section 2 (the number a cut rule ends with at session start), show 2 only section 2;\n" +
+		"  questions prints five questions that fill it, one per section, with examples;\n" +
 		"  set replaces the text of one section (its sub-headings too) with standard input; add puts one line at the end of a section.\n" +
 		"  Both keep every other byte of the file, refuse a read-only file, and start from the template when there is no file yet."
 	rulesSectionMaxBytes = 8 << 10
@@ -165,6 +167,9 @@ func RunRulesCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 	positional = append(positional, flags.Args()...)
 	edits := verb == "set" || verb == "add"
 	wantArgs := map[bool]int{true: 1, false: 0}[verb == "add"]
+	if verb == "show" && len(positional) == 1 {
+		wantArgs = 1
+	}
 	if len(positional) != wantArgs || (!edits && *section != "") || (verb != "set" && *fromStdin) || (edits && *section == "") || (verb == "set" && !*fromStdin) {
 		fmt.Fprintln(stderr, RulesUsage)
 		return 2
@@ -179,6 +184,9 @@ func RunRulesCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 		return 1
 	}
 	path := operatorModelFile(homePath)
+	if verb == "show" && len(positional) == 1 {
+		return showOneRule(path, positional[0], stdout, stderr)
+	}
 	if verb == "show" {
 		return showRulesFile(path, stdout, stderr)
 	}
@@ -264,6 +272,74 @@ func showRulesFile(path string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func showOneRule(path, which string, stdout, stderr io.Writer) int {
+	section, number, ok := parseRuleAddress(which)
+	if !ok {
+		fmt.Fprintf(stderr, "error: %q is not a rule number; give N.M for one rule (2.3) or N for one section\n%s\n", which, RulesUsage)
+		return 2
+	}
+	file, _, err := openRegularFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		fmt.Fprintf(stderr, "no rules file yet at %s; `compound init` writes one from the template\n", path)
+		return 1
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, "error:", err)
+		return 1
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxOperatorModelRead))
+	file.Close()
+	if err != nil {
+		fmt.Fprintln(stderr, "error:", err)
+		return 1
+	}
+	var picked []OperatorRule
+	sections := map[int]int{}
+	for _, rule := range OperatorRules(string(data)) {
+		sections[rule.Section]++
+		if rule.Section == section && (number == 0 || rule.Number == number) {
+			picked = append(picked, rule)
+		}
+	}
+	if len(picked) == 0 {
+		have := "it has no rules"
+		if n := sections[section]; n > 0 {
+			have = fmt.Sprintf("section %d has rules %d.1 to %d.%d", section, section, section, n)
+		} else if len(sections) > 0 {
+			last := 0
+			for s := range sections {
+				last = max(last, s)
+			}
+			have = fmt.Sprintf("its rules are numbered by section, up to section %d", last)
+		}
+		fmt.Fprintf(stderr, "no rule %s in %s: %s; `compound rules show` prints the whole file\n", which, path, have)
+		return 1
+	}
+	if picked[0].Heading != "" {
+		fmt.Fprintf(stdout, "## %s\n", picked[0].Heading)
+	}
+	for _, rule := range picked {
+		fmt.Fprintln(stdout, rule.Text)
+	}
+	return 0
+}
+
+func parseRuleAddress(which string) (section, number int, ok bool) {
+	sectionText, numberText, dotted := strings.Cut(strings.TrimSpace(which), ".")
+	section, err := strconv.Atoi(sectionText)
+	if err != nil || section < 0 || strings.HasPrefix(sectionText, "+") {
+		return 0, 0, false
+	}
+	if !dotted {
+		return section, 0, true
+	}
+	number, err = strconv.Atoi(numberText)
+	if err != nil || number < 1 || strings.HasPrefix(numberText, "+") {
+		return 0, 0, false
+	}
+	return section, number, true
 }
 
 func editRulesFile(homePath, path string, edit func([]byte) ([]byte, bool, error)) (bool, error) {
