@@ -16,12 +16,18 @@ import (
 const SourceObservationListSchemaVersion = "compound.source_observations_projection.v0.1"
 
 type SourceObservationListReport struct {
-	SchemaVersion string                      `json:"schema_version"`
-	GeneratedAt   string                      `json:"generated_at"`
-	AuthorityRef  string                      `json:"authority_ref"`
-	Counts        SourceObservationListCounts `json:"counts"`
-	Items         []SourceObservationListItem `json:"items"`
-	Warnings      []string                    `json:"warnings,omitempty"`
+	SchemaVersion string                        `json:"schema_version"`
+	GeneratedAt   string                        `json:"generated_at"`
+	AuthorityRef  string                        `json:"authority_ref"`
+	Counts        SourceObservationListCounts   `json:"counts"`
+	Items         []SourceObservationListItem   `json:"items"`
+	Warnings      []string                      `json:"warnings,omitempty"`
+	Unreadable    []SourceObservationUnreadable `json:"-"`
+}
+
+type SourceObservationUnreadable struct {
+	Kind    string
+	Warning string
 }
 
 type SourceObservationListCounts struct {
@@ -68,18 +74,22 @@ func ListSourceObservations(homePath string, now time.Time) (SourceObservationLi
 		if err != nil {
 			return report, err
 		}
+		unreadable := func(warning string) {
+			report.Warnings = append(report.Warnings, warning)
+			report.Unreadable = append(report.Unreadable, SourceObservationUnreadable{Kind: string(kind), Warning: warning})
+		}
 		for _, entry := range page.Entries {
 			if entry.Corruption != nil {
-				report.Warnings = append(report.Warnings, fmt.Sprintf("%s corrupt: %s", entry.EntryCursor, entry.Corruption.Code))
+				unreadable(fmt.Sprintf("%s corrupt: %s", entry.EntryCursor, entry.Corruption.Code))
 				continue
 			}
 			if entry.Record == nil {
-				report.Warnings = append(report.Warnings, fmt.Sprintf("%s corrupt: missing_record", entry.EntryCursor))
+				unreadable(fmt.Sprintf("%s corrupt: missing_record", entry.EntryCursor))
 				continue
 			}
 			var rec CandidateRecord
 			if err := json.Unmarshal(entry.Record.Body, &rec); err != nil {
-				report.Warnings = append(report.Warnings, fmt.Sprintf("%s malformed: %v", entry.EntryCursor, err))
+				unreadable(fmt.Sprintf("%s malformed: %v", entry.EntryCursor, err))
 				continue
 			}
 			if strings.TrimSpace(rec.SourceObservationID) == "" {

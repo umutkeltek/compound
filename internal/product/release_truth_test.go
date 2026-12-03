@@ -159,6 +159,38 @@ func TestReleaseTruthCorruptInventoryIsNotSuccessfulEmptyRead(t *testing.T) {
 	}
 }
 
+func TestReleaseTruthUnreadableOtherKindDoesNotInvalidateRelease(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	homePath := t.TempDir()
+	storeTruthRelease(t, homePath, now, truthRelease(now, "direct", "2.0", "20", "live", time.Hour))
+	spec, ok := candidates.SpecFor(candidates.CapabilityObs)
+	if !ok {
+		t.Fatal("missing capability observation owner")
+	}
+	inbox := filepath.Join(homePath, spec.InboxDir)
+	if err := os.MkdirAll(inbox, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stray := "stray-report-2026-07-01.json"
+	if err := os.WriteFile(filepath.Join(inbox, stray), []byte(`{"id":"","kind":"","verdict":"park"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := BuildReleaseAwareness(homePath, "product:truth", ReleaseIdentity{}, ReleaseAwarenessOptions{Now: now})
+	if err != nil {
+		t.Fatalf("a gap outside release evidence failed the release read: %v", err)
+	}
+	if got.Status != "current" {
+		t.Fatalf("status = %q, want current: %+v", got.Status, got)
+	}
+	report, err := sourceobs.LoadReleaseObservationsReport(homePath, []string{"product:truth"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Skipped) != 1 || !strings.Contains(report.Skipped[0], stray) {
+		t.Fatalf("the skipped entry must be named, not hidden: %v", report.Skipped)
+	}
+}
+
 func TestReleaseTruthLiveBuildMismatch(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	homePath := t.TempDir()

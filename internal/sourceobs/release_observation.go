@@ -201,6 +201,7 @@ func (i ReleaseObservationIssue) AppliesTo(productID string) bool {
 type ReleaseObservationsReport struct {
 	Records []ReleaseObservationRecord
 	Issues  []ReleaseObservationIssue
+	Skipped []string
 }
 
 // LoadReleaseObservationsReport scans the source projection once per call.
@@ -215,12 +216,20 @@ func LoadReleaseObservationsReport(homePath string, productIDs []string, now tim
 	if err != nil {
 		return report, err
 	}
-	if len(list.Warnings) > 0 {
-		return report, fmt.Errorf("source-observation inventory incomplete: %s", strings.Join(list.Warnings, "; "))
+	var blocking []string
+	for _, gap := range list.Unreadable {
+		if gap.Kind == string(releaseObservationCandidateKind) {
+			blocking = append(blocking, gap.Warning)
+		} else {
+			report.Skipped = append(report.Skipped, gap.Warning)
+		}
+	}
+	if len(blocking) > 0 {
+		return report, fmt.Errorf("source-observation inventory incomplete: %s", strings.Join(blocking, "; "))
 	}
 	filter := stringSet(productIDs)
 	for _, item := range list.Items {
-		if !item.IsReleaseObservation() {
+		if !item.IsReleaseObservation() || item.Kind != string(releaseObservationCandidateKind) {
 			continue
 		}
 		obs, decoded := decodeReleaseObservationFromItem(item)
