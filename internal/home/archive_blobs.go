@@ -32,27 +32,6 @@ type archiveBlobRef struct {
 	Mode   uint32 `json:"mode"`
 }
 
-func archivePackTarRel(rel string) bool {
-	dir, file := path.Split(rel)
-	classID := path.Base(path.Clean(dir))
-	if path.Clean(dir) != PackRootRel+"/"+classID {
-		return false
-	}
-	if _, ok := PackClassByID(classID); !ok {
-		return false
-	}
-	bundle, ok := strings.CutSuffix(file, packTarSuffix)
-	if !ok || bundle == "" || strings.HasPrefix(bundle, ".") {
-		return false
-	}
-	for _, c := range bundle {
-		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c == '-' || c == '_') {
-			return false
-		}
-	}
-	return true
-}
-
 func archiveSchemaHasLinks(schema string) bool {
 	return schema == ArchiveStreamSchemaV3 || schema == ArchiveStreamSchemaV4
 }
@@ -280,11 +259,11 @@ func ArchiveBlobList(archivePath string) ([]byte, error) {
 		if coldErr != nil {
 			return nil, coldErr
 		}
-		base := coldRoot
-		if base == "" {
-			base = report.sourceHome
+		from := filepath.Join(report.sourceHome, filepath.FromSlash(blob.Path))
+		if info, err := os.Lstat(from); (err != nil || !info.Mode().IsRegular()) && coldRoot != "" {
+			from = filepath.Join(coldRoot, filepath.FromSlash(blob.Path))
 		}
-		fmt.Fprintf(&out, "%s %d %s\n", blob.SHA256, blob.Size, filepath.Join(base, filepath.FromSlash(blob.Path)))
+		fmt.Fprintf(&out, "%s %d %s\n", blob.SHA256, blob.Size, from)
 	}
 	return out.Bytes(), nil
 }

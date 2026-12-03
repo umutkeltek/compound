@@ -10,6 +10,7 @@ import (
 )
 
 func TestColdRootBackupListsTarsApartAndRestorePutsThemInTheHome(t *testing.T) {
+	lowerHomeMargin(t)
 	f := newPackFixture(t, 4, 1)
 	root := setColdRoot(t, f.home)
 	if r := f.pack(t, false); r.Packed != 4 {
@@ -23,6 +24,10 @@ func TestColdRootBackupListsTarsApartAndRestorePutsThemInTheHome(t *testing.T) {
 	}
 	target := filepath.Join(t.TempDir(), "night.tar.gz")
 	if _, err := BackupWithFormat(f.home, target, ArchiveFormatStreamedV4BlobsApart, f.now); err != nil {
+		t.Fatal(err)
+	}
+	movedBack := coldTars[0]
+	if _, err := RelocatePackBundles(f.home, RelocateOptions{ClassID: "artifacts", Bundles: []string{movedBack}}); err != nil {
 		t.Fatal(err)
 	}
 	list, err := ArchiveBlobList(target)
@@ -62,7 +67,11 @@ func TestColdRootBackupListsTarsApartAndRestorePutsThemInTheHome(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if want := filepath.Join(coldDir, bundle+packTarSuffix); withPath[index.BundleSHA256] != want {
+		want := filepath.Join(coldDir, bundle+packTarSuffix)
+		if bundle == movedBack {
+			want = filepath.Join(packClassDir(f.home, class), bundle+packTarSuffix)
+		}
+		if withPath[index.BundleSHA256] != want {
 			t.Fatalf("bundle %s listed from %q, want %q", bundle, withPath[index.BundleSHA256], want)
 		}
 	}

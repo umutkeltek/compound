@@ -10,9 +10,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 const ColdRootMarkerName = ".compound-cold-root"
+
+const coldRootMarkerMaxBytes = 4096
 
 type ColdRootMissingError struct {
 	Root  string
@@ -21,7 +24,7 @@ type ColdRootMissingError struct {
 }
 
 func (e *ColdRootMissingError) Error() string {
-	return fmt.Sprintf("%s is kept on the cold root %s, which is not reachable now (is its disk mounted? the marker %s is missing): %v",
+	return fmt.Sprintf("%s is kept on the cold root %s, which this home cannot use now (is its disk mounted? its marker %s must be a regular file that names this home): %v",
 		e.What, e.Root, ColdRootMarkerName, e.Cause)
 }
 
@@ -50,15 +53,51 @@ func HomeColdRoot(homePath string) (string, error) {
 	return root, nil
 }
 
-func coldRootReady(root string) error {
-	info, err := os.Lstat(filepath.Join(root, ColdRootMarkerName))
+func coldRootMarkerDevice(r *os.Root, homePath string) (uint64, error) {
+	info, err := r.Lstat(ColdRootMarkerName)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("%s is not a regular file", filepath.Join(root, ColdRootMarkerName))
+		return 0, fmt.Errorf("%s is not a regular file", ColdRootMarkerName)
 	}
-	return nil
+	if info.Size() > coldRootMarkerMaxBytes {
+		return 0, fmt.Errorf("%s holds %d bytes; it must hold only the home's path", ColdRootMarkerName, info.Size())
+	}
+	data, err := r.ReadFile(ColdRootMarkerName)
+	if err != nil {
+		return 0, err
+	}
+	named := strings.TrimSpace(string(data))
+	if !sameHomePath(named, homePath) {
+		return 0, fmt.Errorf("%s names the home %q, not %s; one cold root serves one home", ColdRootMarkerName, named, homePath)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, fmt.Errorf("%s has no device number", ColdRootMarkerName)
+	}
+	return uint64(st.Dev), nil
+}
+
+func sameHomePath(named, homePath string) bool {
+	if named == "" || !filepath.IsAbs(named) {
+		return false
+	}
+	if filepath.Clean(named) == filepath.Clean(homePath) {
+		return true
+	}
+	a, errA := filepath.EvalSymlinks(named)
+	b, errB := filepath.EvalSymlinks(homePath)
+	return errA == nil && errB == nil && a == b
+}
+
+func coldRootReady(root, homePath string) (uint64, error) {
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return 0, err
+	}
+	defer r.Close()
+	return coldRootMarkerDevice(r, homePath)
 }
 
 func readyColdRoot(homePath, what string) (string, error) {
@@ -66,10 +105,87 @@ func readyColdRoot(homePath, what string) (string, error) {
 	if err != nil || root == "" {
 		return "", err
 	}
-	if err := coldRootReady(root); err != nil {
+	if _, err := coldRootReady(root, homePath); err != nil {
 		return "", &ColdRootMissingError{Root: root, What: what, Cause: err}
 	}
 	return root, nil
+}
+
+type tarPlace struct {
+	dir  string
+	dev  uint64
+	cold bool
+}
+
+func (p tarPlace) holds(f *os.File) error {
+	if !p.cold {
+		return nil
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || uint64(st.Dev) != p.dev {
+		return fmt.Errorf("%s is not on the cold root's disk (did the disk go away?); nothing published there", f.Name())
+	}
+	return nil
+}
+
+func prepareColdClassDir(homePath string, class PackClass, what string) (tarPlace, error) {
+	root, err := HomeColdRoot(homePath)
+	if err != nil {
+		return tarPlace{}, err
+	}
+	if root == "" {
+		return tarPlace{}, fmt.Errorf("no cold_root is set in %s", HomeConfigPath(homePath))
+	}
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return tarPlace{}, &ColdRootMissingError{Root: root, What: what, Cause: err}
+	}
+	defer r.Close()
+	dev, err := coldRootMarkerDevice(r, homePath)
+	if err != nil {
+		return tarPlace{}, &ColdRootMissingError{Root: root, What: what, Cause: err}
+	}
+	rel := filepath.Join(filepath.FromSlash(PackRootRel), class.ID)
+	if err := mkdirAllSynced(r, rel); err != nil {
+		return tarPlace{}, fmt.Errorf("make %s on the cold root %s: %w", rel, root, err)
+	}
+	return tarPlace{dir: filepath.Join(root, rel), dev: dev, cold: true}, nil
+}
+
+func mkdirAllSynced(r *os.Root, rel string) error {
+	parent := "."
+	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
+		cur := filepath.Join(parent, part)
+		info, err := r.Lstat(cur)
+		switch {
+		case err == nil && info.IsDir():
+		case err == nil:
+			return fmt.Errorf("%s is not a folder", cur)
+		case errors.Is(err, fs.ErrNotExist):
+			if err := r.Mkdir(cur, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+				return err
+			}
+			d, err := r.Open(parent)
+			if err != nil {
+				return err
+			}
+			err = d.Sync()
+			if closeErr := d.Close(); err == nil {
+				err = closeErr
+			}
+			if err != nil {
+				return err
+			}
+		default:
+			return err
+		}
+		parent = cur
+	}
+	return nil
 }
 
 func coldPackClassDir(coldRoot string, class PackClass) string {
@@ -89,7 +205,7 @@ func openPackBundle(homePath string, class PackClass, bundle string) (*os.File, 
 	if root == "" {
 		return nil, err
 	}
-	if readyErr := coldRootReady(root); readyErr != nil {
+	if _, readyErr := coldRootReady(root, homePath); readyErr != nil {
 		return nil, &ColdRootMissingError{Root: root, What: fmt.Sprintf("store %s bundle %s", class.ID, bundle), Cause: readyErr}
 	}
 	coldTar := filepath.Join(coldPackClassDir(root, class), bundle+packTarSuffix)
@@ -119,24 +235,45 @@ func packBundlePath(homePath string, class PackClass, bundle string) (string, er
 	return homeTar, nil
 }
 
-func copyFileVerified(src, dstDir, dstName, wantSHA string, wantSize int64, mode os.FileMode) error {
-	final := filepath.Join(dstDir, dstName)
+func openRegularNoFollow(p string) (*os.File, error) {
+	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		f.Close()
+		return nil, fmt.Errorf("%s is not a regular file", p)
+	}
+	return f, nil
+}
+
+func copyFileVerified(src string, dst tarPlace, dstName, wantSHA string, wantSize int64, mode os.FileMode) error {
+	final := filepath.Join(dst.dir, dstName)
 	if _, err := os.Lstat(final); err == nil {
 		return fmt.Errorf("%s already exists; refusing to replace it", final)
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	in, err := os.Open(src)
+	in, err := openRegularNoFollow(src)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	tmp, err := os.CreateTemp(dstDir, "."+dstName+".tmp-*")
+	tmp, err := os.CreateTemp(dst.dir, "."+dstName+".tmp-*")
 	if err != nil {
 		return err
 	}
 	tmpPath := tmp.Name()
 	defer os.Remove(tmpPath)
+	if err := dst.holds(tmp); err != nil {
+		tmp.Close()
+		return err
+	}
 	h := sha256.New()
 	n, err := io.Copy(io.MultiWriter(tmp, h), in)
 	if err == nil {
@@ -157,17 +294,33 @@ func copyFileVerified(src, dstDir, dstName, wantSHA string, wantSize int64, mode
 	if err := os.Link(tmpPath, final); err != nil {
 		return err
 	}
-	if err := syncDirectory(dstDir); err != nil {
+	if err := syncDirectory(dst.dir); err != nil {
 		return err
 	}
-	got, size, err := fileSHA256(final)
+	return farCopyMatches(final, dst, wantSHA, wantSize)
+}
+
+func farCopyMatches(final string, dst tarPlace, wantSHA string, wantSize int64) error {
+	f, err := openRegularNoFollow(final)
 	if err != nil {
 		return err
 	}
-	if got != wantSHA || size != wantSize {
-		return fmt.Errorf("published copy %s reads back as SHA-256 %s and %d bytes, want %s and %d", final, got, size, wantSHA, wantSize)
+	defer f.Close()
+	if err := dst.holds(f); err != nil {
+		return err
 	}
-	return nil
+	h := sha256.New()
+	size, err := io.Copy(h, f)
+	if err != nil {
+		return err
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); got != wantSHA || size != wantSize {
+		return fmt.Errorf("the copy %s reads back as SHA-256 %s and %d bytes, want %s and %d", final, got, size, wantSHA, wantSize)
+	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	return syncDirectory(dst.dir)
 }
 
 func fileSHA256(p string) (string, int64, error) {

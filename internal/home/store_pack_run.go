@@ -93,6 +93,8 @@ type packJournal struct {
 	Bundle        string   `json:"bundle"`
 	CreatedAt     string   `json:"created_at"`
 	Members       []string `json:"members"`
+	PublishByLink bool     `json:"publish_by_link,omitempty"`
+	TarSHA256     string   `json:"tar_sha256,omitempty"`
 }
 
 type packReceipt struct {
@@ -108,6 +110,9 @@ type packReceipt struct {
 	Reason  string `json:"reason,omitempty"`
 	Before  int    `json:"entries_before,omitempty"`
 	After   int    `json:"entries_after,omitempty"`
+	From    string `json:"from,omitempty"`
+	To      string `json:"to,omitempty"`
+	Undo    string `json:"undo,omitempty"`
 }
 
 // packTestHookAfterIndex runs after a bundle index is published and before any
@@ -141,10 +146,11 @@ func PackStore(homePath string, opts PackOptions) (PackReport, error) {
 		opts.MaxBundleMembers = defaultPackMaxBundleMembers
 	}
 	classDir := packClassDir(homePath, class)
-	tarDir := classDir
+	place := tarPlace{dir: classDir}
 	if coldRoot != "" {
-		tarDir = coldPackClassDir(coldRoot, class)
+		place = tarPlace{dir: coldPackClassDir(coldRoot, class), cold: true}
 	}
+	tarDir := place.dir
 	cutoff := opts.Now.Add(-opts.OlderThan)
 	report := PackReport{
 		SchemaVersion: "compound.home_pack_report.v1",
@@ -168,9 +174,9 @@ func PackStore(homePath string, opts PackOptions) (PackReport, error) {
 		if err := os.MkdirAll(filepath.Join(classDir, packLookupDir), 0o755); err != nil {
 			return report, err
 		}
-		if tarDir != classDir {
-			if err := os.MkdirAll(tarDir, 0o755); err != nil {
-				return report, err
+		if place.cold {
+			if place, err = prepareColdClassDir(homePath, class, "new bundles of store "+class.ID); err != nil {
+				return report, fmt.Errorf("refusing to pack: %w", err)
 			}
 		}
 		unlock, err := lockPackClass(classDir)
@@ -241,6 +247,10 @@ func PackStore(homePath string, opts PackOptions) (PackReport, error) {
 			}
 			nextSeq[day]++
 			bundle := fmt.Sprintf("%s-%03d", day, nextSeq[day])
+			for packNameTaken(classDir, tarDir, bundle) {
+				nextSeq[day]++
+				bundle = fmt.Sprintf("%s-%03d", day, nextSeq[day])
+			}
 			batch := members[start:end]
 			summary.Bundles = append(summary.Bundles, bundle)
 			summary.Files += len(batch)
@@ -253,7 +263,7 @@ func PackStore(homePath string, opts PackOptions) (PackReport, error) {
 			}
 			if !opts.DryRun {
 				commit := func() error {
-					return commitPackBundle(homePath, class, tarDir, bundle, day, batch, opts.Now, receipts)
+					return commitPackBundle(homePath, class, place, bundle, day, batch, opts.Now, receipts)
 				}
 				if class.archiveLock {
 					// Archive-history and restore-history move files in this
@@ -420,20 +430,32 @@ func scanPackCandidates(homePath string, class PackClass, cutoff time.Time) ([]p
 
 // commitPackBundle writes, verifies and publishes one bundle, then removes the
 // loose originals.
-func commitPackBundle(homePath string, class PackClass, tarDir, bundle, day string, members []packCandidate, now time.Time, receipts *os.File) error {
+func commitPackBundle(homePath string, class PackClass, place tarPlace, bundle, day string, members []packCandidate, now time.Time, receipts *os.File) error {
 	classDir := packClassDir(homePath, class)
-	journal := packJournal{SchemaVersion: packJournalSchema, Class: class.ID, Bundle: bundle, CreatedAt: now.UTC().Format(time.RFC3339)}
+	journal := packJournal{SchemaVersion: packJournalSchema, Class: class.ID, Bundle: bundle, CreatedAt: now.UTC().Format(time.RFC3339), PublishByLink: true}
 	for _, m := range members {
 		journal.Members = append(journal.Members, m.rel)
 	}
-	journalBytes, err := json.Marshal(journal)
-	if err != nil {
+	writeJournal := func() error {
+		journalBytes, err := json.Marshal(journal)
+		if err != nil {
+			return err
+		}
+		return writeFileSynced(classDir, bundle+packJournalSuffix, journalBytes, 0o644)
+	}
+	if err := writeJournal(); err != nil {
 		return err
 	}
-	if err := writeFileSynced(classDir, bundle+packJournalSuffix, journalBytes, 0o644); err != nil {
-		return err
+	index, err := writeVerifiedBundle(place, class, bundle, day, members, now, func(tarSHA string) error {
+		journal.TarSHA256 = tarSHA
+		return writeJournal()
+	})
+	if errors.Is(err, errPackNameTaken) {
+		if rmErr := os.Remove(filepath.Join(classDir, bundle+packJournalSuffix)); rmErr != nil {
+			return errors.Join(err, rmErr)
+		}
+		return errors.Join(err, syncDirectory(classDir))
 	}
-	index, err := writeVerifiedBundle(tarDir, class, bundle, day, members, now)
 	if err != nil {
 		return err
 	}
@@ -506,15 +528,18 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 // writeVerifiedBundle writes the tar under a temp name, fsyncs it, reads every
 // member back (as a tar stream and at its indexed offset) and compares the
 // SHA-256 with the original's, then links it into place without replacing.
-func writeVerifiedBundle(tarDir string, class PackClass, bundle, day string, members []packCandidate, now time.Time) (packIndex, error) {
+func writeVerifiedBundle(place tarPlace, class PackClass, bundle, day string, members []packCandidate, now time.Time, beforePublish func(tarSHA string) error) (packIndex, error) {
 	index := packIndex{SchemaVersion: packIndexSchema, Class: class.ID, Bundle: bundle, Day: day, CreatedAt: now.UTC().Format(time.RFC3339)}
-	tmp, err := os.CreateTemp(tarDir, "."+bundle+".tar.tmp-*")
+	tmp, err := os.CreateTemp(place.dir, "."+bundle+".tar.tmp-*")
 	if err != nil {
 		return index, err
 	}
 	tmpPath := tmp.Name()
 	defer os.Remove(tmpPath)
 	defer tmp.Close()
+	if err := place.holds(tmp); err != nil {
+		return index, err
+	}
 	cw := &countingWriter{w: tmp}
 	tw := tar.NewWriter(cw)
 	for _, m := range members {
@@ -559,10 +584,33 @@ func writeVerifiedBundle(tarDir string, class PackClass, bundle, day string, mem
 	if err := tmp.Close(); err != nil {
 		return index, err
 	}
-	if err := os.Link(tmpPath, filepath.Join(tarDir, bundle+packTarSuffix)); err != nil {
+	if err := beforePublish(bundleSHA); err != nil {
+		return index, err
+	}
+	final := filepath.Join(place.dir, bundle+packTarSuffix)
+	if err := os.Link(tmpPath, final); errors.Is(err, fs.ErrExist) {
+		return index, fmt.Errorf("%w: %s", errPackNameTaken, final)
+	} else if err != nil {
 		return index, fmt.Errorf("publish bundle %s: %w", bundle, err)
 	}
-	return index, syncDirectory(tarDir)
+	return index, syncDirectory(place.dir)
+}
+
+var errPackNameTaken = errors.New("a bundle tar with this name already exists, so nothing of this run was published; run the pack again")
+
+func packNameTaken(classDir, tarDir, bundle string) bool {
+	paths := []string{
+		filepath.Join(classDir, bundle+packTarSuffix),
+		filepath.Join(classDir, bundle+packIndexSuffix),
+		filepath.Join(classDir, bundle+packJournalSuffix),
+		filepath.Join(tarDir, bundle+packTarSuffix),
+	}
+	for _, p := range paths {
+		if _, err := os.Lstat(p); !errors.Is(err, fs.ErrNotExist) {
+			return true
+		}
+	}
+	return false
 }
 
 // verifyBundleFile reads every member back both as a tar stream and at its
@@ -718,24 +766,7 @@ func recoverPackBundle(homePath string, class PackClass, bundle string) (string,
 	if errors.Is(err, fs.ErrNotExist) {
 		// The index was never published: no reader can see the bundle and no
 		// original was removed. Roll back.
-		if err := os.Remove(filepath.Join(classDir, bundle+packTarSuffix)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return "", err
-		}
-		if coldRoot, err := readyColdRoot(homePath, "bundle "+bundle); err != nil {
-			return "", err
-		} else if coldRoot != "" {
-			coldDir := coldPackClassDir(coldRoot, class)
-			if err := os.Remove(filepath.Join(coldDir, bundle+packTarSuffix)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return "", err
-			}
-			if err := syncDirectory(coldDir); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return "", err
-			}
-		}
-		if err := os.Remove(journalPath); err != nil {
-			return "", err
-		}
-		return "rollback", syncDirectory(classDir)
+		return rollbackPackBundle(homePath, class, bundle, journalPath)
 	}
 	if err != nil {
 		return "", err
@@ -784,6 +815,58 @@ func recoverPackBundle(homePath string, class PackClass, bundle string) (string,
 		return "", err
 	}
 	return "rollforward", syncDirectory(classDir)
+}
+
+func rollbackPackBundle(homePath string, class PackClass, bundle, journalPath string) (string, error) {
+	classDir := packClassDir(homePath, class)
+	var journal packJournal
+	if data, err := os.ReadFile(journalPath); err != nil {
+		return "", err
+	} else if err := json.Unmarshal(data, &journal); err != nil {
+		journal = packJournal{}
+	}
+	dirs := []string{classDir}
+	if coldRoot, err := readyColdRoot(homePath, "bundle "+bundle); err != nil {
+		return "", err
+	} else if coldRoot != "" {
+		dirs = append(dirs, coldPackClassDir(coldRoot, class))
+	}
+	action := "rollback"
+	for _, dir := range dirs {
+		tarPath := filepath.Join(dir, bundle+packTarSuffix)
+		info, err := os.Lstat(tarPath)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		ours := false
+		switch {
+		case journal.TarSHA256 != "" && info.Mode().IsRegular():
+			sum, _, err := fileSHA256(tarPath)
+			if err != nil {
+				return "", err
+			}
+			ours = sum == journal.TarSHA256
+		case !journal.PublishByLink && dir == classDir:
+			ours = true
+		}
+		if !ours {
+			action = "rollback-kept-other-tar"
+			continue
+		}
+		if err := os.Remove(tarPath); err != nil {
+			return "", err
+		}
+		if err := syncDirectory(dir); err != nil {
+			return "", err
+		}
+	}
+	if err := os.Remove(journalPath); err != nil {
+		return "", err
+	}
+	return action, syncDirectory(classDir)
 }
 
 func writePackReceipt(f *os.File, rec packReceipt) error {

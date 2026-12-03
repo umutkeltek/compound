@@ -286,6 +286,7 @@ func writeStreamedArchiveSource(homePath, targetPath string, now time.Time, sche
 	var blobBytes int64
 	seen := make(map[[sha256.Size]byte]struct{})
 	seen[sha256.Sum256([]byte(ManifestName))] = struct{}{}
+	var packs packBodyCheck
 	err = source.walk(func(item archiveStreamItem) error {
 		rel, info := item.rel, item.info
 		if rel == ManifestName {
@@ -305,6 +306,9 @@ func writeStreamedArchiveSource(homePath, targetPath string, now time.Time, sche
 			return fmt.Errorf("archive contains duplicate source entry %s", rel)
 		}
 		seen[key] = struct{}{}
+		if info.Mode().IsRegular() {
+			packs.observe(rel)
+		}
 		if info.Mode()&os.ModeSymlink != 0 {
 			if len(links) >= archiveStreamMaxLinks {
 				return fmt.Errorf("archive link count exceeds %d", archiveStreamMaxLinks)
@@ -353,15 +357,15 @@ func writeStreamedArchiveSource(homePath, targetPath string, now time.Time, sche
 	if err := chunks.flush(); err != nil {
 		return ArchiveReport{}, err
 	}
+	coldRefs, err := packs.tarsApart(homePath)
+	if err != nil {
+		return ArchiveReport{}, err
+	}
+	if len(coldRefs) > 0 && schema != ArchiveStreamSchemaV4 {
+		return ArchiveReport{}, coldTarsNeedBlobsApart(coldRefs)
+	}
 	var blobListSHA string
 	if schema == ArchiveStreamSchemaV4 {
-		coldRefs, err := coldBundleRefs(homePath, func(rel string) bool {
-			_, walked := seen[sha256.Sum256([]byte(rel))]
-			return walked
-		})
-		if err != nil {
-			return ArchiveReport{}, fmt.Errorf("list bundle tars kept on the cold root: %w", err)
-		}
 		for _, ref := range coldRefs {
 			blobs = append(blobs, ref)
 			blobBytes += ref.Size

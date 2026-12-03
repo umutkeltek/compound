@@ -16,7 +16,7 @@ import (
 // PackUsage is the help text of `compound retention pack`.
 func PackUsage() string {
 	return "usage: compound retention pack --class ID [--older-than DUR] [--yes] [--json] [--home DIR]\n" +
-		"       compound retention pack --class ID (--to-cold | --from-cold) [--limit N] [--yes] [--json] [--home DIR]\n" +
+		"       compound retention pack --class ID (--to-cold | --from-cold) [--bundle NAME]... [--limit N] [--yes] [--json] [--home DIR]\n" +
 		"  pack files older than DUR of one store into verified day bundles under " + PackRootRel + "/<class>/;\n" +
 		"  readers resolve packed files transparently. The default and floor is 30d; for a class with a\n" +
 		"  cold floor (artifacts: 7d) it is that floor while config/home.yaml names a reachable cold_root,\n" +
@@ -26,6 +26,8 @@ func PackUsage() string {
 		"    --older-than DUR   age floor (e.g. 30d, 45d); cannot go below the class floor in effect\n" +
 		"    --to-cold          move existing bundle tars from the home to the cold root (checked copy)\n" +
 		"    --from-cold        move bundle tars from the cold root back into the home (the undo)\n" +
+		"    --bundle NAME      with --to-cold/--from-cold: move only this bundle (repeatable); each move's\n" +
+		"                       receipt names the exact command that undoes it\n" +
 		"    --limit N          with --to-cold/--from-cold: move at most N bundles\n" +
 		"    --yes              write; absent = dry run\n" +
 		"    --json             print the report as JSON\n" +
@@ -36,6 +38,7 @@ func PackUsage() string {
 func RetentionPackCLI(args []string, stdout, stderr io.Writer) int {
 	var classID, olderRaw, homeFlag, limitRaw string
 	var yes, asJSON, toCold, fromCold bool
+	var bundles []string
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; a {
 		case "-h", "--help":
@@ -49,7 +52,7 @@ func RetentionPackCLI(args []string, stdout, stderr io.Writer) int {
 			toCold = true
 		case "--from-cold":
 			fromCold = true
-		case "--class", "--older-than", "--home", "--limit":
+		case "--class", "--older-than", "--home", "--limit", "--bundle":
 			if i+1 >= len(args) {
 				fmt.Fprintf(stderr, "retention pack: %s needs a value\n%s", a, PackUsage())
 				return 2
@@ -66,6 +69,8 @@ func RetentionPackCLI(args []string, stdout, stderr io.Writer) int {
 				olderRaw = args[i]
 			case "--limit":
 				limitRaw = args[i]
+			case "--bundle":
+				bundles = append(bundles, args[i])
 			default:
 				homeFlag = args[i]
 			}
@@ -92,8 +97,8 @@ func RetentionPackCLI(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "retention pack: --older-than does not apply to --to-cold/--from-cold")
 		return 2
 	}
-	if !relocate && limitRaw != "" {
-		fmt.Fprintln(stderr, "retention pack: --limit applies only to --to-cold/--from-cold")
+	if !relocate && (limitRaw != "" || len(bundles) > 0) {
+		fmt.Fprintln(stderr, "retention pack: --limit and --bundle apply only to --to-cold/--from-cold")
 		return 2
 	}
 	limit := 0
@@ -124,7 +129,7 @@ func RetentionPackCLI(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if relocate {
-		report, runErr := RelocatePackBundles(homePath, RelocateOptions{ClassID: class.ID, ToCold: toCold, Limit: limit, DryRun: !yes})
+		report, runErr := RelocatePackBundles(homePath, RelocateOptions{ClassID: class.ID, ToCold: toCold, Limit: limit, Bundles: bundles, DryRun: !yes})
 		if asJSON {
 			enc := json.NewEncoder(stdout)
 			enc.SetIndent("", "  ")
@@ -215,7 +220,7 @@ func writeRelocateText(w io.Writer, homePath string, r RelocateReport) {
 	}
 	fmt.Fprintf(w, "- %s: %d bundles, %d bytes\n", verb, len(r.Moved), r.MovedBytes)
 	for _, b := range r.Moved {
-		fmt.Fprintf(w, "  - %s %d %s\n", b.Bundle, b.Bytes, b.SHA256)
+		fmt.Fprintf(w, "  - %s %d %s\n    undo: %s\n", b.Bundle, b.Bytes, b.SHA256, b.Undo)
 	}
 	if r.ReceiptPath != "" {
 		fmt.Fprintf(w, "- receipt: %s\n", r.ReceiptPath)

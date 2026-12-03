@@ -23,7 +23,7 @@ func setColdRoot(t *testing.T, homePath string) string {
 	if err := os.Mkdir(root, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, ColdRootMarkerName), nil, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, ColdRootMarkerName), []byte(homePath+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	writeColdRootConfig(t, homePath, root)
@@ -304,10 +304,12 @@ func TestRelocateMovesTarsToTheColdRootAndBackWithReceipts(t *testing.T) {
 	moves := map[string]int{}
 	for _, r := range packReceiptActions(t, f.home) {
 		if strings.HasPrefix(r.Action, "relocate-") {
-			if r.Phase != "committed" || len(r.SHA256) != 64 || r.Bytes <= 0 {
+			if len(r.SHA256) != 64 || r.Bytes <= 0 || !strings.Contains(r.Undo, "--bundle "+r.Bundle) {
 				t.Fatalf("receipt %+v", r)
 			}
-			moves[r.Action]++
+			if r.Phase == "committed" {
+				moves[r.Action]++
+			}
 		}
 	}
 	if moves["relocate-cold"] != 3 || moves["relocate-home"] != 1 {

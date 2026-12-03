@@ -3123,6 +3123,7 @@ func writeHomeArchive(homePath, targetPath, kind string, excluded []string, now 
 	}
 	entries := []ArchiveEntry{manifestEntry}
 	bytesWritten := manifestEntry.Size
+	var packs packBodyCheck
 	err = filepath.WalkDir(homePath, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -3158,12 +3159,18 @@ func writeHomeArchive(homePath, targetPath, kind string, excluded []string, now 
 		if err != nil {
 			return err
 		}
+		packs.observe(rel)
 		entries = append(entries, entry)
 		bytesWritten += entry.Size
 		return nil
 	})
 	if err != nil {
 		return ArchiveReport{}, err
+	}
+	if apart, err := packs.tarsApart(homePath); err != nil {
+		return ArchiveReport{}, err
+	} else if len(apart) > 0 {
+		return ArchiveReport{}, coldTarsNeedBlobsApart(apart)
 	}
 	archiveManifest := ArchiveManifest{
 		SchemaVersion:     ArchiveSchemaVersion,
