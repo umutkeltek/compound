@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Operator model: the operator's standing preferences and decisions, written
@@ -119,8 +120,8 @@ func renderOperatorModel(raw string, unread int64) string {
 
 // renderOperatorModelWithin is renderOperatorModel held to room bytes when room
 // is positive: the whole block, closing line included, stays within room.
-// Background sections give way first, then rule sections from the end of the
-// file. Each section left out is named in the closing line, never cut inside.
+// Past whole sections, every heading stays and each rule is served whole or cut
+// ("… [S.R]"); rules leave from the end only below operatorRuleMinOpening.
 func renderOperatorModelWithin(raw string, unread int64, room int) string {
 	content := strings.TrimRight(raw, " \t\r\n\v\f")
 	if strings.TrimSpace(content) == "" {
@@ -149,35 +150,10 @@ func renderOperatorModelWithin(raw string, unread int64, room int) string {
 		}
 	}
 	out := renderKeptSections(sections, keep, -1, 0, unread, room)
-	if room <= 0 {
+	if room <= 0 || len(out) <= room {
 		return out
 	}
-	for _, rule := range []bool{false, true} {
-		for i := len(sections) - 1; i >= 0 && len(out) > room; i-- {
-			if keep[i] && sections[i].rule == rule {
-				keep[i] = false
-				out = renderKeptSections(sections, keep, -1, 0, unread, room)
-			}
-		}
-	}
-	// The first rule section left out is served as far as its whole lines fit,
-	// so a rule section larger than the room still opens the block.
-	for i, section := range sections {
-		if keep[i] || !section.rule {
-			continue
-		}
-		served := 0
-		for _, line := range strings.SplitAfter(section.text, "\n") {
-			next := renderKeptSections(sections, keep, i, served+len(line), unread, room)
-			if len(next) > room {
-				break
-			}
-			served += len(line)
-			out = next
-		}
-		break
-	}
-	return out
+	return renderOperatorRulesWithin(content, unread, room)
 }
 
 // renderKeptSections serves the kept sections in file order, plus the first
@@ -230,4 +206,234 @@ func ServeSessionStart(home string, now time.Time, ttl time.Duration) string {
 		return model
 	}
 	return doorMap
+}
+
+type OperatorRule struct {
+	Section int
+	Number  int
+	Heading string
+	Text    string
+}
+
+func (r OperatorRule) Address() string {
+	return strconv.Itoa(r.Section) + "." + strconv.Itoa(r.Number)
+}
+
+func (r OperatorRule) marker() string {
+	marker, _ := ruleMarker(r.Text)
+	return marker
+}
+
+func (r OperatorRule) Body() string {
+	_, rest := ruleMarker(r.Text)
+	return strings.Join(strings.Fields(rest), " ")
+}
+
+func OperatorRules(content string) []OperatorRule {
+	_, rules := parseOperatorModel(content)
+	return rules
+}
+
+type operatorModelLine struct {
+	heading string
+	rule    int
+}
+
+func parseOperatorModel(content string) ([]operatorModelLine, []OperatorRule) {
+	var lines []operatorModelLine
+	var rules []OperatorRule
+	section, number, heading, open, comment := 0, 0, "", -1, false
+	for _, raw := range strings.Split(content, "\n") {
+		line := strings.TrimRight(raw, " \t\r")
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case comment:
+			comment = !strings.Contains(trimmed, "-->")
+			open = -1
+		case strings.HasPrefix(trimmed, "<!--"):
+			comment = !strings.Contains(trimmed[len("<!--"):], "-->")
+			open = -1
+		case trimmed == "":
+			open = -1
+		case headingLevel(line) > 0:
+			if headingLevel(line) == 2 {
+				section, number = section+1, 0
+				heading = strings.TrimSpace(strings.TrimLeft(line, "#"))
+			}
+			lines = append(lines, operatorModelLine{heading: line, rule: -1})
+			open = -1
+		case open >= 0 && !startsRule(line):
+			rules[open].Text += "\n" + line
+		default:
+			number++
+			rules = append(rules, OperatorRule{Section: section, Number: number, Heading: heading, Text: line})
+			open = len(rules) - 1
+			lines = append(lines, operatorModelLine{rule: open})
+		}
+	}
+	return lines, rules
+}
+
+func headingLevel(line string) int {
+	n := 0
+	for n < len(line) && line[n] == '#' {
+		n++
+	}
+	if n == 0 || n > 6 || (n < len(line) && line[n] != ' ' && line[n] != '\t') {
+		return 0
+	}
+	return n
+}
+
+func startsRule(line string) bool {
+	marker, _ := ruleMarker(line)
+	return marker != ""
+}
+
+func ruleMarker(text string) (marker, rest string) {
+	if len(text) >= 2 && strings.IndexByte("-*+", text[0]) >= 0 && text[1] == ' ' {
+		return text[:2], text[2:]
+	}
+	digits := 0
+	for digits < len(text) && digits < 9 && text[digits] >= '0' && text[digits] <= '9' {
+		digits++
+	}
+	if digits > 0 && digits+1 < len(text) && (text[digits] == '.' || text[digits] == ')') && text[digits+1] == ' ' {
+		return text[:digits+2], text[digits+2:]
+	}
+	return "", text
+}
+
+const operatorRuleMinOpening = 60
+
+func renderOperatorRulesWithin(content string, unread int64, room int) string {
+	lines, rules := parseOperatorModel(content)
+	longest := operatorRuleMinOpening
+	for _, rule := range rules {
+		if n := len(rule.Body()); n > longest {
+			longest = n
+		}
+	}
+	fits := func(limit, served int) (string, bool) {
+		out := renderRuleOpenings(lines, rules, limit, served, unread)
+		return out, len(out) <= room
+	}
+	if out, ok := fits(longest, len(rules)); ok {
+		return out
+	}
+	best := ""
+	for lo, hi := operatorRuleMinOpening, longest-1; lo <= hi; {
+		mid := lo + (hi-lo)/2
+		if out, ok := fits(mid, len(rules)); ok {
+			best, lo = out, mid+1
+		} else {
+			hi = mid - 1
+		}
+	}
+	if best != "" {
+		return best
+	}
+	best, _ = fits(operatorRuleMinOpening, 0)
+	served := 0
+	for lo, hi := 1, len(rules)-1; lo <= hi; {
+		mid := lo + (hi-lo)/2
+		if out, ok := fits(operatorRuleMinOpening, mid); ok {
+			best, served, lo = out, mid, mid+1
+		} else {
+			hi = mid - 1
+		}
+	}
+	// One more rule can shorten the "not served" list by more than it costs,
+	// so the size is not monotonic in the count: try the next few counts too.
+	for n := served + 1; n < len(rules) && n <= served+operatorRuleCountSlack; n++ {
+		if out, ok := fits(operatorRuleMinOpening, n); ok {
+			best = out
+		}
+	}
+	return best
+}
+
+const operatorRuleCountSlack = 4
+
+func renderRuleOpenings(lines []operatorModelLine, rules []OperatorRule, limit, served int, unread int64) string {
+	var b strings.Builder
+	b.WriteString(operatorModelHeader)
+	firstCut := ""
+	for _, line := range lines {
+		if line.rule < 0 {
+			b.WriteString("\n" + line.heading)
+			continue
+		}
+		if line.rule >= served {
+			continue
+		}
+		rule := rules[line.rule]
+		opening, cut := ruleOpening(rule.Body(), limit)
+		b.WriteString("\n" + rule.marker() + opening)
+		if cut {
+			b.WriteString("… [" + rule.Address() + "]")
+			if firstCut == "" {
+				firstCut = rule.Address()
+			}
+		}
+	}
+	b.WriteString("\n(")
+	if firstCut != "" {
+		b.WriteString("Rules are cut to fit the session start: one ending in \"… [" + firstCut + "]\" goes on; `compound rules show " +
+			firstCut + "` prints that rule whole and `compound rules show` all of them. ")
+	}
+	if served < len(rules) {
+		b.WriteString("Not served here, for lack of room: rules " + ruleRanges(rules[served:]) + ". ")
+	}
+	if unread > 0 {
+		b.WriteString(strconv.FormatInt(unread, 10) + " bytes past the " + strconv.Itoa(maxOperatorModelRead) + "-byte read limit are not read. ")
+	}
+	b.WriteString("Full text in " + OperatorModelPath + ".)")
+	return b.String()
+}
+
+func ruleRanges(rules []OperatorRule) string {
+	var parts []string
+	for i := 0; i < len(rules); {
+		j := i
+		for j+1 < len(rules) && rules[j+1].Section == rules[i].Section {
+			j++
+		}
+		part := rules[i].Address()
+		if j > i {
+			part += "-" + rules[j].Address()
+		}
+		parts = append(parts, part)
+		i = j + 1
+	}
+	return strings.Join(parts, ", ")
+}
+
+func ruleOpening(body string, limit int) (string, bool) {
+	if len(body) <= limit {
+		return body, false
+	}
+	cut := limit
+	for cut > 0 && !utf8.RuneStart(body[cut]) {
+		cut--
+	}
+	s := body[:cut]
+	if end := lastSentenceEnd(s); end >= len(s)*2/3 {
+		s = s[:end]
+	} else if space := strings.LastIndexByte(s, ' '); space >= len(s)/2 {
+		s = s[:space]
+	}
+	if trimmed := strings.TrimRight(s, " ,;:(-–—"); trimmed != "" {
+		s = trimmed
+	}
+	return s, true
+}
+
+func lastSentenceEnd(s string) int {
+	for i := len(s) - 2; i >= 0; i-- {
+		if strings.IndexByte(".!?;", s[i]) >= 0 && s[i+1] == ' ' {
+			return i + 1
+		}
+	}
+	return -1
 }

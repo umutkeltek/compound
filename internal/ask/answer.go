@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"compound/internal/contract"
 	"compound/internal/policy"
 )
 
@@ -29,6 +30,7 @@ const (
 	StatusAnswered = "answered" // the command ran and its output is the answer
 	StatusCommand  = "command"  // the command is printed for the caller to run
 	StatusMiss     = "miss"     // no entry cleared the threshold
+	StatusRecalled = "recalled"
 )
 
 // Runner runs one command line. The default runs this same executable.
@@ -71,27 +73,29 @@ type Options struct {
 	Runner    Runner
 	Now       func() time.Time
 	Harness   string
+	Recall    func(question string) contract.QuestionRecall
 }
 
 // Answer is what ask prints.
 type Answer struct {
-	SchemaVersion string    `json:"schema_version"`
-	Question      string    `json:"question"`
-	Status        string    `json:"status"`
-	Entry         string    `json:"entry,omitempty"`
-	Summary       string    `json:"summary,omitempty"`
-	Command       string    `json:"command,omitempty"`
-	Ran           bool      `json:"ran"`
-	NotRunReason  string    `json:"not_run_reason,omitempty"`
-	ExitCode      *int      `json:"exit_code,omitempty"`
-	Text          string    `json:"answer,omitempty"`
-	Truncated     bool      `json:"truncated,omitempty"`
-	Focus         string    `json:"focus,omitempty"`
-	Fresh         Freshness `json:"fresh"`
-	Why           Match     `json:"why"`
-	MissLogged    string    `json:"miss_logged,omitempty"`
-	MissLogError  string    `json:"miss_log_error,omitempty"`
-	NameProblems  []string  `json:"name_problems,omitempty"`
+	SchemaVersion string                   `json:"schema_version"`
+	Question      string                   `json:"question"`
+	Status        string                   `json:"status"`
+	Entry         string                   `json:"entry,omitempty"`
+	Summary       string                   `json:"summary,omitempty"`
+	Command       string                   `json:"command,omitempty"`
+	Ran           bool                     `json:"ran"`
+	NotRunReason  string                   `json:"not_run_reason,omitempty"`
+	ExitCode      *int                     `json:"exit_code,omitempty"`
+	Text          string                   `json:"answer,omitempty"`
+	Truncated     bool                     `json:"truncated,omitempty"`
+	Focus         string                   `json:"focus,omitempty"`
+	Fresh         Freshness                `json:"fresh"`
+	Why           Match                    `json:"why"`
+	MissLogged    string                   `json:"miss_logged,omitempty"`
+	MissLogError  string                   `json:"miss_log_error,omitempty"`
+	Recall        *contract.QuestionRecall `json:"recall,omitempty"`
+	NameProblems  []string                 `json:"name_problems,omitempty"`
 }
 
 // Freshness says how current the answer is.
@@ -117,6 +121,16 @@ func Ask(c Catalog, m *Matcher, question string, opts Options) Answer {
 	if !match.Hit() {
 		ans.Status = StatusMiss
 		ans.Fresh = Freshness{Text: "live at " + now().Format(time.RFC3339)}
+		recall := opts.Recall
+		if recall == nil && strings.TrimSpace(opts.Home) != "" {
+			recall = func(q string) contract.QuestionRecall { return contract.RecallQuestion(opts.Home, q, now()) }
+		}
+		if recall != nil {
+			if found := recall(question); !found.Empty() {
+				ans.Status, ans.Recall = StatusRecalled, &found
+				ans.Command = recallCommand(found, question)
+			}
+		}
 		return ans
 	}
 	entry := c.Entries[match.Best.entryIndex]
@@ -397,4 +411,23 @@ func (selfRunner) Run(ctx context.Context, argv []string) ([]byte, []byte, int, 
 		return stdout.Bytes(), stderr.Bytes(), -1, err
 	}
 	return stdout.Bytes(), stderr.Bytes(), 0, nil
+}
+
+func recallCommand(found contract.QuestionRecall, question string) string {
+	for _, rule := range found.Rules {
+		if rule.Address != "" {
+			return "compound rules show " + rule.Address
+		}
+	}
+	if len(found.Rules) > 0 {
+		return "compound rules show"
+	}
+	if len(found.Notes) > 0 {
+		return "compound memory tree find " + strconvQuote(question)
+	}
+	return "compound orient --task " + strconvQuote(question) + " --brief"
+}
+
+func strconvQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

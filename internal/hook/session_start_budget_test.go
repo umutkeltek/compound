@@ -124,7 +124,7 @@ func TestSessionStartStaysUnderTheCeilingWhateverTheHomeHolds(t *testing.T) {
 					t.Fatalf("neither the laws nor the line naming the command that prints them:\n%s", text)
 				}
 				if name != "real-shaped rules" {
-					if !strings.Contains(text, "full text in config/operator-model.md") {
+					if !strings.Contains(text, "Not served here, for lack of room: rules ") || !strings.Contains(text, "Full text in config/operator-model.md") {
 						t.Fatalf("rule sections left out must be named with the file that holds them:\n%s", text[len(text)-600:])
 					}
 					return
@@ -147,22 +147,25 @@ func TestSessionStartStaysUnderTheCeilingWhateverTheHomeHolds(t *testing.T) {
 	}
 }
 
-// Rule sections that cannot fit go from the end of the file, whole and named;
-// the first rules stay.
-func TestSessionStartDropsLateRuleSectionsWholeAndNamesThem(t *testing.T) {
+// Rules that do not fit whole still reach the session start: every heading,
+// every rule opening, each cut rule ending in its number.
+func TestSessionStartServesEveryRuleHeadingAndOpeningWhenTheRulesDoNotFit(t *testing.T) {
 	home := fortyDoorHome(t)
 	writeHookOperatorModel(t, home, budgetModel(55))
 	text := liveStartText(t, home, "claude_code")
 	if len(text) > SessionStartMaxBytes {
 		t.Fatalf("session-start text is %d bytes, ceiling %d", len(text), SessionStartMaxBytes)
 	}
-	if !strings.Contains(text, "- Rule 55 of Standing constraints for agents") {
-		t.Fatalf("the first rule section was not served whole")
+	for _, want := range []string{
+		"- Rule 1 of Standing constraints for agents", "- Rule 55 of Standing constraints for agents",
+		"## Standing decisions\n- Rule 1 of Standing decisions", "- Rule 8 of Standing decisions",
+		"## Who\n- Rule 1 of Who", "- Rule 10 of Who", "`compound rules show ",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("%q missing: every heading and rule opening must be served:\n%s", want, text)
+		}
 	}
-	if strings.Contains(text, "- Rule 1 of Standing decisions") || !strings.Contains(text, `"Standing decisions" (`) {
-		t.Fatalf("a late rule section past the ceiling must be left out whole and named:\n%s", text[len(text)-800:])
-	}
-	if strings.Contains(text, "- Rule 1 of Who") {
-		t.Fatalf("background must give way before any rule section")
+	if strings.Contains(text, "Not served here") {
+		t.Fatalf("no rule may be left out while openings fit:\n%s", text)
 	}
 }
