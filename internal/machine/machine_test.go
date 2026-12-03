@@ -717,3 +717,77 @@ func TestCLIExitCodes(t *testing.T) {
 		t.Fatalf("unknown kind is usage, got %d", code)
 	}
 }
+
+func diskSample(freeGB int64) Sample {
+	return Sample{PressureLevel: -1, FreePercent: -1, DataFreeBytes: freeGB * gib}
+}
+
+func TestDiskHoldStopsDiskHeavyWorkBeforeTheFloorAndNeverHoldsCleanup(t *testing.T) {
+	l := DefaultLimits()
+	if l.DiskHoldGB != 60 {
+		t.Fatalf("default hold line = %v, want 60", l.DiskHoldGB)
+	}
+	st := observed(LevelOK, 5)
+	low := diskSample(45)
+	high := diskSample(61)
+	for _, kind := range []string{"build", "go-test", "simulator"} {
+		d := Decide(kind, "k2-test", "", low, Assess(low, l), st, l, t0)
+		if d.Admit || !strings.Contains(d.Why, "45.0 GB free") || !strings.Contains(d.Why, "below 60 GB") || d.RetryAfterSeconds != 600 {
+			t.Fatalf("%s at 45 GB free must wait and say why: %+v", kind, d)
+		}
+		if d := Decide(kind, "k2-test", "", high, Assess(high, l), st, l, t0); !d.Admit {
+			t.Fatalf("%s at 61 GB free must start: %s", kind, d.Why)
+		}
+	}
+	for _, kind := range []string{"agent", "browser", "model", "maintenance"} {
+		if d := Decide(kind, "k2-test", "", low, Assess(low, l), st, l, t0); !d.Admit {
+			t.Fatalf("%s must not wait for the disk hold: %s", kind, d.Why)
+		}
+	}
+	unknown := Sample{DataFreeBytes: -1}
+	if d := Decide("build", "k2-test", "", unknown, Assess(unknown, l), st, l, t0); !d.Admit {
+		t.Fatalf("an unread disk must not hold builds: %s", d.Why)
+	}
+	off := l
+	off.DiskHoldGB = 0
+	if d := Decide("build", "k2-test", "", low, Assess(low, off), st, off, t0); !d.Admit {
+		t.Fatalf("disk_hold_gb 0 turns the hold off: %s", d.Why)
+	}
+	bad := l
+	bad.DiskHoldGB = 20
+	if err := bad.Validate(); err == nil || !strings.Contains(err.Error(), "disk_hold_gb") {
+		t.Fatalf("a hold line under disk_busy_gb must be refused: %v", err)
+	}
+}
+
+func TestDiskBusyHoldsBuildsNotAgents(t *testing.T) {
+	l := DefaultLimits()
+	s := diskSample(25)
+	r := Assess(s, l)
+	st := observed(LevelBusy, 3)
+	if d := Decide("agent", "worker", "", s, r, st, l, t0); !d.Admit {
+		t.Fatalf("a worker that frees the disk must not wait because the disk is low: %s", d.Why)
+	}
+	if d := Decide("build", "b", "", s, r, st, l, t0); d.Admit {
+		t.Fatal("a build must wait while the disk is under the hold line")
+	}
+}
+
+func TestDiskOnlyOverloadStillLetsCleanupRun(t *testing.T) {
+	l := DefaultLimits()
+	s := diskSample(10)
+	r := Assess(s, l)
+	st := observed(LevelOverloaded, 2)
+	if d := Decide("maintenance", "disk-cleanup", "", s, r, st, l, t0); !d.Admit {
+		t.Fatalf("when only the disk is overloaded, cleanup must run: %s", d.Why)
+	}
+	for _, kind := range []string{"agent", "build", "simulator"} {
+		if d := Decide(kind, "x", "", s, r, st, l, t0); d.Admit {
+			t.Fatalf("%s admitted while overloaded", kind)
+		}
+	}
+	both := Reading{Signals: append(r.Signals, Signal{Name: "memory_pressure", Dimension: "memory", Level: LevelOverloaded})}
+	if d := Decide("maintenance", "disk-cleanup", "", s, both, st, l, t0); d.Admit {
+		t.Fatal("maintenance must wait when memory is overloaded too")
+	}
+}

@@ -49,6 +49,9 @@ type incrementalStats struct {
 }
 
 func lockCorpusIndex(ctx context.Context, dir string) (func(), error) {
+	if err := checkIndexFolderReachable(dir); err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}

@@ -38,6 +38,19 @@ func (r Reading) Busy(dimension string) bool {
 	return false
 }
 
+func (r Reading) onlyDiskOverloaded() bool {
+	disk := false
+	for _, s := range r.Signals {
+		if s.Level == LevelOverloaded {
+			if s.Dimension != "disk" {
+				return false
+			}
+			disk = true
+		}
+	}
+	return disk
+}
+
 func (r Reading) Reasons() []string {
 	var out []string
 	for _, s := range r.Signals {

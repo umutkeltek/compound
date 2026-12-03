@@ -213,6 +213,8 @@ func (s *ArtifactStore) put(body []byte, dir string, mode os.FileMode) (string, 
 			return "", fmt.Errorf("artifact %s content-address collision", ref)
 		}
 		return ref, nil
+	} else if packedSameWhileColdMissing(s.home, path, hexDigest, int64(len(body)), err) {
+		return ref, nil
 	} else if !os.IsNotExist(err) {
 		return "", err
 	}
@@ -296,6 +298,9 @@ func (s *ArtifactStore) PutFileExpected(sourcePath, expectedRef string) (string,
 		return "", 0, err
 	} else if packed {
 		existingBytes, verifyErr := s.Verify(expectedRef)
+		if packedSameWhileColdMissing(s.home, path, hexDigest, written, verifyErr) {
+			return expectedRef, written, nil
+		}
 		if verifyErr != nil {
 			return "", 0, verifyErr
 		}

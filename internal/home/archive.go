@@ -127,6 +127,7 @@ type VerifyReport struct {
 	Blobs         int   `json:",omitempty"`
 	BlobBytes     int64 `json:",omitempty"`
 	OK            bool
+	sourceHome    string
 }
 
 type RestoreReport struct {

@@ -66,6 +66,7 @@ func LoadManifest(homePath string) (Manifest, error) {
 type HomeConfig struct {
 	SchemaVersion string `yaml:"schema_version,omitempty"`
 	BackupDir     string `yaml:"backup_dir,omitempty"`
+	ColdRoot      string `yaml:"cold_root,omitempty"`
 }
 
 func HomeConfigPath(homePath string) string {

@@ -38,6 +38,7 @@ type Limits struct {
 	SwapUsedOverloadedFraction float64          `json:"swap_used_overloaded_fraction"`
 	DiskBusyGB                 float64          `json:"disk_busy_gb"`
 	DiskOverloadedGB           float64          `json:"disk_overloaded_gb"`
+	DiskHoldGB                 float64          `json:"disk_hold_gb"`
 	LoadBusyPerCPU             float64          `json:"load_busy_per_cpu"`
 	LoadOverloadedPerCPU       float64          `json:"load_overloaded_per_cpu"`
 	CooldownMinutes            int              `json:"cooldown_minutes"`
@@ -75,6 +76,7 @@ func DefaultLimits() Limits {
 		SwapUsedOverloadedFraction: 1.25,
 		DiskBusyGB:                 30,
 		DiskOverloadedGB:           12,
+		DiskHoldGB:                 60,
 		LoadBusyPerCPU:             12,
 		LoadOverloadedPerCPU:       30,
 		CooldownMinutes:            10,
@@ -131,6 +133,9 @@ func (l Limits) Validate() error {
 	}
 	if l.DiskOverloadedGB > l.DiskBusyGB {
 		problems = append(problems, "disk_overloaded_gb must not exceed disk_busy_gb")
+	}
+	if l.DiskHoldGB != 0 && l.DiskHoldGB < l.DiskBusyGB {
+		problems = append(problems, "disk_hold_gb must be 0 (off) or at least disk_busy_gb")
 	}
 	if l.LoadOverloadedPerCPU < l.LoadBusyPerCPU || l.WiredOverloadedFraction < l.WiredBusyFraction ||
 		l.SwapOutOverloadedMBps < l.SwapOutBusyMBps || l.SwapUsedOverloadedFraction < l.SwapUsedBusyFraction {

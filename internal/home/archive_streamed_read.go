@@ -423,7 +423,7 @@ func readStreamedArchiveFull(archivePath string, f *os.File, restore, staged *ar
 			return VerifyReport{}, fmt.Errorf("restored archive directory count %d differs from archive %d", stagedArchiveDirs, archivedDirs)
 		}
 	}
-	return VerifyReport{Kind: ArchiveKindBackup, ArchivePath: archivePath, Files: files, Bytes: bytesTotal, Blobs: len(blobs), BlobBytes: blobBytes, OK: true}, nil
+	return VerifyReport{Kind: ArchiveKindBackup, ArchivePath: archivePath, Files: files, Bytes: bytesTotal, Blobs: len(blobs), BlobBytes: blobBytes, OK: true, sourceHome: index.SourceHome}, nil
 }
 
 func streamArchiveReadError(path string, source, decoded *boundedArchiveSource, err error) error {

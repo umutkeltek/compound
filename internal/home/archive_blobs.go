@@ -32,6 +32,27 @@ type archiveBlobRef struct {
 	Mode   uint32 `json:"mode"`
 }
 
+func archivePackTarRel(rel string) bool {
+	dir, file := path.Split(rel)
+	classID := path.Base(path.Clean(dir))
+	if path.Clean(dir) != PackRootRel+"/"+classID {
+		return false
+	}
+	if _, ok := PackClassByID(classID); !ok {
+		return false
+	}
+	bundle, ok := strings.CutSuffix(file, packTarSuffix)
+	if !ok || bundle == "" || strings.HasPrefix(bundle, ".") {
+		return false
+	}
+	for _, c := range bundle {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
 func archiveSchemaHasLinks(schema string) bool {
 	return schema == ArchiveStreamSchemaV3 || schema == ArchiveStreamSchemaV4
 }
@@ -82,7 +103,7 @@ func parseArchiveBlobList(data []byte, seen map[[sha256.Size]byte]bool) ([]archi
 	var total int64
 	for i, blob := range blobs {
 		name, ok := archiveBlobName(blob.Path)
-		if !ok || name != blob.SHA256 {
+		if !(ok && name == blob.SHA256) && !(archivePackTarRel(blob.Path) && isLowerHex64(blob.SHA256)) {
 			return nil, 0, fmt.Errorf("archive blob list entry is not a content-addressed blob: %s", blob.Path)
 		}
 		if blob.Size < 0 || fs.FileMode(blob.Mode) != fs.FileMode(blob.Mode).Perm() {
@@ -140,7 +161,10 @@ func (s *archiveBlobStore) Close() error {
 }
 
 func (s *archiveBlobStore) copyBlob(blob archiveBlobRef, w io.Writer) error {
-	name := path.Base(blob.Path)
+	name := blob.SHA256
+	if !isLowerHex64(name) {
+		return fmt.Errorf("blob list entry %s has no valid sha256", blob.Path)
+	}
 	before, err := s.root.Lstat(name)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -232,12 +256,35 @@ func ArchiveBlobList(archivePath string) ([]byte, error) {
 	}
 	defer f.Close()
 	var blobs []archiveBlobRef
-	if _, err := readStreamedArchiveFull(archivePath, f, nil, nil, nil, archiveStreamTarLimits(), defaultArchiveStreamMetadataLimits, nil, &blobs); err != nil {
+	report, err := readStreamedArchiveFull(archivePath, f, nil, nil, nil, archiveStreamTarLimits(), defaultArchiveStreamMetadataLimits, nil, &blobs)
+	if err != nil {
 		return nil, err
 	}
+	var coldRoot string
+	var coldErr error
+	coldLooked := false
 	var out bytes.Buffer
 	for _, blob := range blobs {
-		fmt.Fprintf(&out, "%s %d\n", blob.SHA256, blob.Size)
+		if _, ok := archiveBlobName(blob.Path); ok {
+			fmt.Fprintf(&out, "%s %d\n", blob.SHA256, blob.Size)
+			continue
+		}
+		if !coldLooked {
+			coldLooked = true
+			if report.sourceHome == "" {
+				coldErr = fmt.Errorf("archive keeps bundle tars apart but names no source home")
+			} else {
+				coldRoot, coldErr = HomeColdRoot(report.sourceHome)
+			}
+		}
+		if coldErr != nil {
+			return nil, coldErr
+		}
+		base := coldRoot
+		if base == "" {
+			base = report.sourceHome
+		}
+		fmt.Fprintf(&out, "%s %d %s\n", blob.SHA256, blob.Size, filepath.Join(base, filepath.FromSlash(blob.Path)))
 	}
 	return out.Bytes(), nil
 }

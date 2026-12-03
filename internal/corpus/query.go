@@ -301,6 +301,9 @@ func buildChunkID(itemID string, ordinal int) string {
 // a current SourceManifest being present at query time.
 func validateQueryItemAccess(homePath string, lane LaneConfig) (Manifest, error) {
 	dir := IndexDir(homePath, lane)
+	if err := checkIndexFolderReachable(dir); err != nil {
+		return Manifest{}, err
+	}
 	indexed, err := readManifest(dir)
 	if err != nil {
 		return Manifest{}, err

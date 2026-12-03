@@ -45,11 +45,17 @@ func Decide(kind, holder, device string, s Sample, r Reading, st State, l Limits
 	if !validKind(kind) {
 		return refuse(0, "unknown kind %q; use one of %s", kind, strings.Join(Kinds, ", "))
 	}
-	if st.Level == LevelOverloaded {
+	if st.Level == LevelOverloaded && !(kind == "maintenance" && r.onlyDiskOverloaded()) {
 		return refuse(120, "the machine is overloaded; wait until it recovers")
 	}
 	strained := st.Level == LevelBusy || st.Level == LevelRecovering
-	memoryTight := r.Busy("memory") || r.Busy("disk") || st.Level == LevelRecovering
+	memoryTight := r.Busy("memory") || st.Level == LevelRecovering
+	if localKind == "build" || localKind == "simulator" {
+		if free := gb(float64(s.DataFreeBytes)); s.DataFreeBytes > 0 && l.DiskHoldGB > 0 && free < l.DiskHoldGB {
+			return refuse(600, "the internal disk has %.1f GB free; builds, Go tests on this Mac and test phones wait below %.0f GB so the disk keeps room before its floor (the disk guard frees space every 15 minutes)",
+				free, l.DiskHoldGB)
+		}
+	}
 	reuse := kind == "simulator" && device != "" && s.Booted(device)
 	switch localKind {
 	case "simulator":

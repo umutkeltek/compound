@@ -44,6 +44,9 @@ func validateShardGate(path string, f *os.File) error {
 // compaction must remain disabled until a disabled writer has initialized the
 // gate and all old/unleased consumers have been reloaded and independently read back.
 func acquireShardRead(ctx context.Context, dir string) (func(), error) {
+	if err := checkIndexFolderReachable(dir); err != nil {
+		return nil, err
+	}
 	path := filepath.Join(dir, shardAccessLockName)
 	if ctx == nil {
 		ctx = context.Background()

@@ -355,6 +355,17 @@ func writeStreamedArchiveSource(homePath, targetPath string, now time.Time, sche
 	}
 	var blobListSHA string
 	if schema == ArchiveStreamSchemaV4 {
+		coldRefs, err := coldBundleRefs(homePath, func(rel string) bool {
+			_, walked := seen[sha256.Sum256([]byte(rel))]
+			return walked
+		})
+		if err != nil {
+			return ArchiveReport{}, fmt.Errorf("list bundle tars kept on the cold root: %w", err)
+		}
+		for _, ref := range coldRefs {
+			blobs = append(blobs, ref)
+			blobBytes += ref.Size
+		}
 		data, err := marshalArchiveBlobList(blobs)
 		if err != nil {
 			return ArchiveReport{}, err

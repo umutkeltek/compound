@@ -16,19 +16,26 @@ import (
 // PackUsage is the help text of `compound retention pack`.
 func PackUsage() string {
 	return "usage: compound retention pack --class ID [--older-than DUR] [--yes] [--json] [--home DIR]\n" +
-		"  pack files older than DUR (default and floor 30d) of one store into verified day bundles\n" +
-		"  under " + PackRootRel + "/<class>/; readers resolve packed files transparently.\n" +
+		"       compound retention pack --class ID (--to-cold | --from-cold) [--limit N] [--yes] [--json] [--home DIR]\n" +
+		"  pack files older than DUR of one store into verified day bundles under " + PackRootRel + "/<class>/;\n" +
+		"  readers resolve packed files transparently. The default and floor is 30d; for a class with a\n" +
+		"  cold floor (artifacts: 7d) it is that floor while config/home.yaml names a reachable cold_root,\n" +
+		"  and then the bundle tars are written to the cold root, not the home. A cold_root that is set\n" +
+		"  but not reachable makes the run refuse.\n" +
 		"    --class ID         required; one of " + strings.Join(PackClassIDs(), ", ") + "\n" +
-		"    --older-than DUR   age floor (e.g. 30d, 45d); cannot go below the class floor\n" +
-		"    --yes              write bundles and remove the packed originals; absent = dry run\n" +
+		"    --older-than DUR   age floor (e.g. 30d, 45d); cannot go below the class floor in effect\n" +
+		"    --to-cold          move existing bundle tars from the home to the cold root (checked copy)\n" +
+		"    --from-cold        move bundle tars from the cold root back into the home (the undo)\n" +
+		"    --limit N          with --to-cold/--from-cold: move at most N bundles\n" +
+		"    --yes              write; absent = dry run\n" +
 		"    --json             print the report as JSON\n" +
 		"    --home DIR         target home (default: $COMPOUND_HOME)\n"
 }
 
 // RetentionPackCLI is the body of `compound retention pack`; args follow "pack".
 func RetentionPackCLI(args []string, stdout, stderr io.Writer) int {
-	var classID, olderRaw, homeFlag string
-	var yes, asJSON bool
+	var classID, olderRaw, homeFlag, limitRaw string
+	var yes, asJSON, toCold, fromCold bool
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; a {
 		case "-h", "--help":
@@ -38,7 +45,11 @@ func RetentionPackCLI(args []string, stdout, stderr io.Writer) int {
 			yes = true
 		case "--json":
 			asJSON = true
-		case "--class", "--older-than", "--home":
+		case "--to-cold":
+			toCold = true
+		case "--from-cold":
+			fromCold = true
+		case "--class", "--older-than", "--home", "--limit":
 			if i+1 >= len(args) {
 				fmt.Fprintf(stderr, "retention pack: %s needs a value\n%s", a, PackUsage())
 				return 2
@@ -53,6 +64,8 @@ func RetentionPackCLI(args []string, stdout, stderr io.Writer) int {
 				classID = args[i]
 			case "--older-than":
 				olderRaw = args[i]
+			case "--limit":
+				limitRaw = args[i]
 			default:
 				homeFlag = args[i]
 			}
@@ -70,7 +83,29 @@ func RetentionPackCLI(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "retention pack: unknown class %q (one of %s)\n", classID, strings.Join(PackClassIDs(), ", "))
 		return 1
 	}
-	olderThan := class.AgeFloor
+	relocate := toCold || fromCold
+	if toCold && fromCold {
+		fmt.Fprintln(stderr, "retention pack: --to-cold and --from-cold exclude each other")
+		return 2
+	}
+	if relocate && strings.TrimSpace(olderRaw) != "" {
+		fmt.Fprintln(stderr, "retention pack: --older-than does not apply to --to-cold/--from-cold")
+		return 2
+	}
+	if !relocate && limitRaw != "" {
+		fmt.Fprintln(stderr, "retention pack: --limit applies only to --to-cold/--from-cold")
+		return 2
+	}
+	limit := 0
+	if limitRaw != "" {
+		n, err := strconv.Atoi(limitRaw)
+		if err != nil || n < 1 {
+			fmt.Fprintf(stderr, "retention pack: --limit must be a whole number of 1 or more, got %q\n", limitRaw)
+			return 2
+		}
+		limit = n
+	}
+	var olderThan time.Duration
 	if strings.TrimSpace(olderRaw) != "" {
 		parsed, err := parsePackDuration(olderRaw)
 		if err != nil {
@@ -87,6 +122,24 @@ func RetentionPackCLI(args []string, stdout, stderr io.Writer) int {
 	if err := RequireMutationCompatible(homePath); err != nil {
 		fmt.Fprintf(stderr, "retention pack: refusing %s: %v\n", homePath, err)
 		return 1
+	}
+	if relocate {
+		report, runErr := RelocatePackBundles(homePath, RelocateOptions{ClassID: class.ID, ToCold: toCold, Limit: limit, DryRun: !yes})
+		if asJSON {
+			enc := json.NewEncoder(stdout)
+			enc.SetIndent("", "  ")
+			if err := enc.Encode(report); err != nil {
+				fmt.Fprintf(stderr, "retention pack: %v\n", err)
+				return 1
+			}
+		} else {
+			writeRelocateText(stdout, homePath, report)
+		}
+		if runErr != nil {
+			fmt.Fprintf(stderr, "retention pack: %v\n", runErr)
+			return 1
+		}
+		return 0
 	}
 	report, runErr := PackStore(homePath, PackOptions{ClassID: class.ID, OlderThan: olderThan, Now: time.Now().UTC(), DryRun: !yes})
 	if asJSON {
@@ -126,6 +179,9 @@ func writePackText(w io.Writer, homePath string, r PackReport) {
 	fmt.Fprintln(w, "# retention pack")
 	fmt.Fprintf(w, "- home: %s\n", homePath)
 	fmt.Fprintf(w, "- class: %s (store %s, bundles in %s)\n", r.Class, r.Root, r.PackDir)
+	if r.TarDir != "" {
+		fmt.Fprintf(w, "- bundle tars go to the cold root: %s\n", r.TarDir)
+	}
 	fmt.Fprintf(w, "- older-than: %s (files modified before %s)\n", r.OlderThan, r.Cutoff)
 	fmt.Fprintf(w, "- dry-run: %v\n", r.DryRun)
 	fmt.Fprintf(w, "- eligible: %d files, %d bytes, in %d days\n", r.Eligible, r.EligibleBytes, len(r.Days))
@@ -143,5 +199,28 @@ func writePackText(w io.Writer, homePath string, r PackReport) {
 	}
 	if r.DryRun {
 		fmt.Fprintln(w, "- note: dry run; rerun with --yes to pack")
+	}
+}
+
+func writeRelocateText(w io.Writer, homePath string, r RelocateReport) {
+	fmt.Fprintln(w, "# retention pack: move bundle tars")
+	fmt.Fprintf(w, "- home: %s\n", homePath)
+	fmt.Fprintf(w, "- class: %s, direction: %s\n", r.Class, r.Direction)
+	fmt.Fprintf(w, "- from: %s\n- to: %s\n", r.From, r.To)
+	fmt.Fprintf(w, "- dry-run: %v\n", r.DryRun)
+	fmt.Fprintf(w, "- bundles here to move: %d, %d bytes\n", r.Candidates, r.CandidateBytes)
+	verb := "moved"
+	if r.DryRun {
+		verb = "would move"
+	}
+	fmt.Fprintf(w, "- %s: %d bundles, %d bytes\n", verb, len(r.Moved), r.MovedBytes)
+	for _, b := range r.Moved {
+		fmt.Fprintf(w, "  - %s %d %s\n", b.Bundle, b.Bytes, b.SHA256)
+	}
+	if r.ReceiptPath != "" {
+		fmt.Fprintf(w, "- receipt: %s\n", r.ReceiptPath)
+	}
+	if r.DryRun {
+		fmt.Fprintln(w, "- note: dry run; rerun with --yes to move")
 	}
 }

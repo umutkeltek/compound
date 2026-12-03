@@ -57,10 +57,11 @@ const (
 // whose files are immutable once written are declared, and every reader of a
 // declared store goes through the store-file functions in this file.
 type PackClass struct {
-	ID          string        `json:"id"`
-	Root        string        `json:"root"`
-	Description string        `json:"description"`
-	AgeFloor    time.Duration `json:"age_floor"`
+	ID           string        `json:"id"`
+	Root         string        `json:"root"`
+	Description  string        `json:"description"`
+	AgeFloor     time.Duration `json:"age_floor"`
+	ColdAgeFloor time.Duration `json:"cold_age_floor,omitempty"`
 	// Flat stores keep members directly under Root; nested stores keep a tree.
 	Flat bool `json:"flat"`
 	// eligibleName accepts the base names a writer publishes (never temps).
@@ -81,6 +82,7 @@ var packClasses = []PackClass{
 		Root:         "artifacts/sha256",
 		Description:  "public content-addressed artifacts; immutable, named by their SHA-256",
 		AgeFloor:     30 * 24 * time.Hour,
+		ColdAgeFloor: 7 * 24 * time.Hour,
 		Flat:         true,
 		eligibleName: isLowerHex64,
 	},
@@ -388,9 +390,13 @@ func packCommitInProgress(homePath string, class PackClass, bundle string) bool 
 }
 
 func openPackedMember(homePath string, class PackClass, rel string, loc packLocation) (*StoreFile, error) {
-	bundlePath := filepath.Join(packClassDir(homePath, class), loc.Bundle+packTarSuffix)
-	f, err := os.Open(bundlePath)
+	f, err := openPackBundle(homePath, class, loc.Bundle)
 	if err != nil {
+		var missing *ColdRootMissingError
+		if errors.As(err, &missing) {
+			missing.What = fmt.Sprintf("store %s: %s (packed in bundle %s)", class.ID, rel, loc.Bundle)
+			return nil, missing
+		}
 		return nil, fmt.Errorf("store %s: %s is packed in %s but the bundle cannot be opened: %w", class.ID, rel, loc.Bundle, err)
 	}
 	info, err := f.Stat()
