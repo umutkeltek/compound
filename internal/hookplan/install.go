@@ -354,7 +354,11 @@ type HookInstallReport struct {
 // InstallHooks writes (or, with check=true, only reports) Compound bindings into each requested
 // harness config under baseDir. An empty harness list means every managed harness.
 func InstallHooks(baseDir, binaryPath, scope string, harnesses []string, check bool) (HookInstallReport, error) {
-	return InstallHooksWithConfigDir(baseDir, binaryPath, scope, harnesses, "", check)
+	report, err := InstallHooksWithConfigDir(baseDir, binaryPath, scope, harnesses, "", check)
+	if err == nil && check && scope != "project" {
+		markClaudePluginConnection(baseDir, &report)
+	}
+	return report, err
 }
 
 // InstallHooksWithConfigDir supports an explicit isolated profile directory for a single

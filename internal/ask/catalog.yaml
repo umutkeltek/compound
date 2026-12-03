@@ -557,6 +557,17 @@ entries:
       - reconnect compound
       - connect compound to my assistant
     aliases: [turn on, reconnect, connect again, switch on]
+  - id: init.plugin
+    command: init
+    line: compound init --plugin
+    run: false
+    note: install command; run it yourself, after the person says yes
+    summary: finish setting Compound up when Claude Code is connected through the Compound plugin; writes no second, direct Claude Code connection
+    questions:
+      - i added the compound plugin, what now
+      - set up compound for the claude code plugin
+      - finish the compound plugin setup
+    aliases: [compound plugin, claude code plugin, plugin setup]
   - id: skills.list
     command: skills
     line: compound skills list

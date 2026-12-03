@@ -1655,8 +1655,8 @@ func fallbackTag(b bool) string {
 }
 
 // cmdHook runs fixture/live lifecycle hooks and dispatches managed hook installation.
-// Each path is capability-aware per harness.
 func cmdHook(args []string) {
+	args = hook.RoutePluginCall(args)
 	if len(args) > 0 && args[0] == "install" {
 		cmdHookInstall(args[1:])
 		return

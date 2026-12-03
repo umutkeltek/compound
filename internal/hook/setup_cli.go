@@ -36,11 +36,13 @@ const (
 	HookUninstallUsage = "usage: compound hook uninstall [--harness claude-code|claude-zai|claude-minimax|claude-qwen|claude-unattended|claude-provider-lanes|codex|opencode|oh-my-pi|all] [--scope global|project] [--config-dir DIR] [--base DIR] [--check] [--json]\n" +
 		"  removes only Compound's hook entries (or, for OpenCode and oh-my-pi, Compound's own hook file); every other setting and hook stays as it was.\n" +
 		"  With no --harness it turns Compound off for every assistant it is connected to; `compound init` connects them again."
-	InitUsage = "usage: compound init [--harness claude-code|codex|opencode|oh-my-pi] [--check] [--base DIR] [--binary PATH]\n" +
+	InitUsage = "usage: compound init [--harness claude-code|codex|opencode|oh-my-pi] [--plugin] [--check] [--base DIR] [--binary PATH]\n" +
 		"  sets Compound up for this user: creates the Compound home if it is missing, wires the hooks of every\n" +
 		"  supported harness found here (Claude Code, Codex, OpenCode, oh-my-pi), and checks that `compound` is on PATH.\n" +
 		"  --check only reports; it changes nothing and exits 1 when something still needs `compound init`\n" +
-		"  or a wired harness reports that it did not load Compound (the same rows `compound harness check` prints)."
+		"  or a wired harness reports that it did not load Compound (the same rows `compound harness check` prints).\n" +
+		"  --plugin leaves Claude Code to the Compound plugin: no direct Claude Code connection is written. Without it, init\n" +
+		"  also writes none when the plugin started a chat in the last 7 days; `--harness claude-code` writes one anyway."
 	ReceiptUsage = "usage: compound receipt last [--json] [--home PATH]\n" +
 		"  shows the newest receipt: what the last session (or closed work item) did, and where its transcript is."
 )
@@ -205,16 +207,52 @@ func RunUninstallCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "error:", err)
 		return 1
 	}
+	pluginLine := turnOffClaudePlugin(o, strings.TrimSpace(*harnessFlag), strings.TrimSpace(*configDir), time.Now())
 	if o.json {
 		printHookReport(stdout, true, "hook uninstall", report)
 	} else {
-		printUninstallReport(stdout, report)
+		printUninstallReport(stdout, report, pluginLine)
 	}
 	return laneExit(strings.TrimSpace(*harnessFlag), report)
 }
 
-func printUninstallReport(stdout io.Writer, report hookplan.HookInstallReport) {
+func turnOffClaudePlugin(o *setupOptions, harnessFlag, configDir string, now time.Time) string {
+	if o.scope != "global" || configDir != "" || (harnessFlag != "" && harnessFlag != "all" && harnessFlag != "claude-code") {
+		return ""
+	}
+	homePath := hookplan.CompoundHomeForBase(o.base)
+	if _, err := home.LoadManifest(homePath); err != nil {
+		return ""
+	}
+	state, err := hookplan.LoadClaudePluginState(homePath)
+	if err != nil {
+		state = hookplan.ClaudePluginState{}
+	}
+	path := hookplan.ClaudePluginStatePath(homePath)
+	if o.check {
+		if state.LastSeen == "" || state.Off {
+			return ""
+		}
+		return "- Claude Code plugin: would turn off -> " + path
+	}
+	if !state.Off {
+		state.Off, state.OffSince = true, now.UTC().Format(time.RFC3339)
+		if err := hookplan.SaveClaudePluginState(homePath, state); err != nil {
+			return "- Claude Code plugin: could not be turned off (" + err.Error() + ")"
+		}
+	}
+	if state.LastSeen == "" {
+		return ""
+	}
+	return "- Claude Code plugin: turned off; its calls record nothing until `compound init` -> " + path
+}
+
+func printUninstallReport(stdout io.Writer, report hookplan.HookInstallReport, pluginLine string) {
 	shown := 0
+	if pluginLine != "" {
+		fmt.Fprintln(stdout, pluginLine)
+		shown++
+	}
 	for _, e := range report.Entries {
 		label := hookplan.SetupHarnessLabel(e.Harness)
 		switch {
@@ -282,8 +320,13 @@ func RunInitCommand(args []string, stdout, stderr io.Writer) int {
 	}
 	flags, o := setupFlagSet("init", stderr)
 	only := flags.String("harness", "", "")
+	viaPlugin := flags.Bool("plugin", false, "")
 	if code, stop := parseSetupArgs(flags, args, stdout, stderr, InitUsage); stop {
 		return code
+	}
+	if *viaPlugin && *only == "claude-code" {
+		fmt.Fprintf(stderr, "error: --plugin leaves Claude Code to the plugin; --harness claude-code writes a direct connection. Pick one.\n%s\n", InitUsage)
+		return 2
 	}
 	if *only != "" && !slices.Contains(hookplan.SetupHarnessNames(), *only) {
 		fmt.Fprintf(stderr, "error: --harness must be one of %s\n%s\n", strings.Join(hookplan.SetupHarnessNames(), ", "), InitUsage)
@@ -324,13 +367,14 @@ func RunInitCommand(args []string, stdout, stderr io.Writer) int {
 	if !needsInit && !o.check {
 		seedFirstRun(homePath, time.Now(), stdout, stderr)
 	}
+	plugin := initClaudePlugin(o, homePath, needsInit, *viaPlugin, *only, time.Now(), stdout)
 
 	var found []hookplan.SetupHarness
 	var wire []string
 	for _, h := range hookplan.DetectSetupHarnesses(o.base, exec.LookPath) {
 		if *only == "" || h.Name == *only {
 			found = append(found, h)
-			if h.Present && h.Wireable {
+			if h.Present && h.Wireable && !(h.Name == "claude-code" && plugin.leaveToPlugin) {
 				wire = append(wire, h.Name)
 			}
 		}
@@ -350,6 +394,9 @@ func RunInitCommand(args []string, stdout, stderr io.Writer) int {
 	}
 	for _, h := range found {
 		switch e := entries[h.Name]; {
+		case h.Name == "claude-code" && plugin.line != "":
+			fmt.Fprintln(stdout, plugin.line)
+			needsInit = needsInit || plugin.needsInit
 		case !h.Present:
 			fmt.Fprintf(stdout, "%s: not found\n", h.Label)
 		case !h.Wireable:
@@ -365,11 +412,17 @@ func RunInitCommand(args []string, stdout, stderr io.Writer) int {
 				if fix != "" {
 					fmt.Fprintf(stdout, "  fix: %s\n", fix)
 				}
+				if h.Name == "claude-code" && plugin.alsoNote != "" {
+					fmt.Fprintln(stdout, plugin.alsoNote)
+				}
 				notWorking = notWorking || broken
 				continue
 			}
 			needsInit = needsInit || (o.check && e.Action != "ok")
 			fmt.Fprintf(stdout, "%s: %s (%s)\n", h.Label, state, e.ConfigPath)
+		}
+		if h.Name == "claude-code" && plugin.alsoNote != "" {
+			fmt.Fprintln(stdout, plugin.alsoNote)
 		}
 	}
 	if advice := pathAdvice(filepath.Dir(o.binary), os.Getenv("PATH"), os.Getenv("SHELL"), os.Getenv("HOME"), runtime.GOOS); advice != "" {
@@ -377,12 +430,17 @@ func RunInitCommand(args []string, stdout, stderr io.Writer) int {
 	}
 
 	switch {
-	case len(wire) == 0:
+	case len(wire) == 0 && plugin.line == "":
 		fmt.Fprintln(stdout, "\nNo supported harness found. Install Claude Code, Codex, OpenCode or oh-my-pi, open it once, then run `compound init` again.")
 	case o.check && needsInit:
 		fmt.Fprintln(stdout, "\nRun `compound init` to finish.")
 	case o.check && notWorking:
 		fmt.Fprintln(stdout, "\nA harness is wired but its route is not working; follow the fix above. Every row: compound harness check")
+	case !o.check && len(wire) == 0:
+		fmt.Fprintln(stdout, "\nNext: start a new chat in Claude Code. The Compound plugin gives it context when the chat starts")
+		fmt.Fprintln(stdout, "and writes a receipt when it ends.")
+		fmt.Fprintln(stdout, "Check: compound init --check   Last session: compound receipt last   Remove: uninstall the Compound plugin in Claude Code")
+		fmt.Fprintln(stdout, "Turn Compound off for every connected assistant: compound hook uninstall")
 	case !o.check:
 		next := wire[0] // the harness this run wired, else the first one already wired
 		for _, name := range wire {
