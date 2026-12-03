@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -151,7 +152,7 @@ func TestShardCompactionBoundedPassAndCancellation(t *testing.T) {
 	}
 	values := map[string][]float32{}
 	ref := ""
-	for i := 1; i <= 33; i++ {
+	for i := 1; i <= shardCompactMaxRemoved+17; i++ {
 		values[compactionHash(i)] = []float32{1, 0, 0}
 		var err error
 		ref, _, err = writeVectorShard(dir, values, 3)
@@ -411,5 +412,101 @@ func TestShardCompactionRejectsUncommittedViewAndCooperativeDeadline(t *testing.
 	r = compactRedundantShards(context.Background(), dir, m, 3, ShardCompactionConfig{Enabled: true})
 	if !r.Deferred || r.ReclaimedFiles != 0 {
 		t.Fatalf("cooperative deadline ignored: %+v", r)
+	}
+}
+
+const (
+	observedPeakNewShardsPerRefresh = 86
+	observedRefreshesPerDay         = 288
+	observedPeakDailyNewShards      = 17600
+)
+
+func redundantGenerations(t *testing.T, dir string, old int) (Manifest, []string) {
+	t.Helper()
+	if err := ensureShardAccessGate(dir); err != nil {
+		t.Fatal(err)
+	}
+	values := map[string][]float32{}
+	var refs []string
+	for i := 0; i <= old; i++ {
+		values[compactionHash(i)] = []float32{1, 0, 0}
+		ref, _, err := writeVectorShard(dir, values, 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		refs = append(refs, ref)
+	}
+	return compactionManifest(refs[len(refs)-1], 3), refs
+}
+
+func TestShardCompactionOnePassOutpacesBusiestLaneGrowth(t *testing.T) {
+	freezeCompactionClock(t)
+	if capacity := shardCompactMaxRemoved * observedRefreshesPerDay; capacity < 3*observedPeakDailyNewShards {
+		t.Fatalf("daily removal capacity %d is under 3x the observed %d new shards a day", capacity, observedPeakDailyNewShards)
+	}
+	dir := t.TempDir()
+	backlog := 2 * observedPeakNewShardsPerRefresh
+	m, _ := redundantGenerations(t, dir, backlog)
+	r := compactFixture(t, dir, m)
+	if r.ReclaimedFiles != backlog || r.Deferred || len(shardFiles(t, dir)) != 1 {
+		t.Fatalf("one pass did not clear %d redundant generations: %+v", backlog, r)
+	}
+}
+
+func TestShardCompactionVerifiesRedundancyWithoutBlockingReaders(t *testing.T) {
+	freezeCompactionClock(t)
+	dir := t.TempDir()
+	m, _ := redundantGenerations(t, dir, 2)
+	readerResult := make(chan error, 1)
+	var once sync.Once
+	read := readShardForCompaction
+	readShardForCompaction = func(d, ref string, dims int) (map[string][]float32, int64, error) {
+		once.Do(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			release, err := acquireShardRead(ctx, d)
+			if err == nil {
+				release()
+			}
+			readerResult <- err
+		})
+		return read(d, ref, dims)
+	}
+	t.Cleanup(func() { readShardForCompaction = read })
+	r := compactFixture(t, dir, m)
+	if err := <-readerResult; err != nil {
+		t.Fatalf("a query waited while the collector read shard contents: %v", err)
+	}
+	if r.ReclaimedFiles != 2 || len(shardFiles(t, dir)) != 1 {
+		t.Fatalf("collector did not finish after the reader left: %+v", r)
+	}
+}
+
+func TestShardCompactionRechecksCommittedManifestBeforeRemoval(t *testing.T) {
+	freezeCompactionClock(t)
+	dir := t.TempDir()
+	m, refs := redundantGenerations(t, dir, 2)
+	unlock, err := lockCorpusIndex(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	if err := writeJSONFile(filepath.Join(dir, "manifest.json"), m); err != nil {
+		t.Fatal(err)
+	}
+	var once sync.Once
+	read := readShardForCompaction
+	readShardForCompaction = func(d, ref string, dims int) (map[string][]float32, int64, error) {
+		once.Do(func() {
+			if err := writeJSONFile(filepath.Join(d, "manifest.json"), compactionManifest(refs[0], 3)); err != nil {
+				t.Error(err)
+			}
+		})
+		return read(d, ref, dims)
+	}
+	t.Cleanup(func() { readShardForCompaction = read })
+	r := compactRedundantShards(context.Background(), dir, m, 3, ShardCompactionConfig{Enabled: true})
+	if r.Status != "uncommitted_manifest" || r.ReclaimedFiles != 0 || len(shardFiles(t, dir)) != len(refs) {
+		t.Fatalf("removed shards after the committed manifest changed: %+v", r)
 	}
 }

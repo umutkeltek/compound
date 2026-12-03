@@ -37,16 +37,22 @@ type ShardCompactionReport struct {
 }
 
 const (
-	shardCompactMaxScanned = 512
-	shardCompactMaxRemoved = 16
-	shardCompactReadBudget = int64(64 << 20)
-	shardCompactTimeBudget = 150 * time.Millisecond
+	shardCompactMaxScanned = 4096
+	shardCompactMaxRemoved = 256
+	shardCompactReadBudget = int64(256 << 20)
+	shardCompactTimeBudget = 3 * time.Second
 )
 
 // Called only by the existing index writer, after successful complete durable
 // publication (including unchanged complete generations). No source body,
 // manifest, vectors.json rollback file, or vector entry is removed.
 var shardCompactionNow = time.Now
+var readShardForCompaction = readVectorShard
+
+type redundantShard struct {
+	name string
+	info os.FileInfo
+}
 
 func compactRedundantShards(ctx context.Context, dir string, manifest Manifest, dims int, config ShardCompactionConfig) ShardCompactionReport {
 	r := ShardCompactionReport{Protocol: shardReaderProtocol, Status: "disabled"}
@@ -62,29 +68,11 @@ func compactRedundantShards(ctx context.Context, dir string, manifest Manifest, 
 		r.Status = "incomplete_or_legacy"
 		return r
 	}
-	release, busy, err := tryShardCollection(dir)
-	if busy {
-		r.Status = "readers_busy"
-		r.Deferred = true
-		return r
-	}
-	if err != nil {
-		r.Status = "gate_error"
-		r.Error = err.Error()
-		return r
-	}
-	defer release()
-	committed, e := readManifest(dir)
-	if e != nil || !reflect.DeepEqual(committed.VectorShards, manifest.VectorShards) || committed.VectorPending != 0 || committed.VectorError != "" || committed.ModelDigest != manifest.ModelDigest || committed.EmbedderIdentity != manifest.EmbedderIdentity {
-		r.Status = "uncommitted_manifest"
-		if e != nil {
-			r.Error = e.Error()
-		}
+	if !committedManifestMatches(dir, manifest, &r) {
 		return r
 	}
 	r.Status = "complete"
 	r.FreeBytesBefore = shardFreeBytes(dir)
-	started := shardCompactionNow()
 	path := filepath.Join(dir, "vector-shards")
 	info, err := os.Lstat(path)
 	if os.IsNotExist(err) {
@@ -102,29 +90,80 @@ func compactRedundantShards(ctx context.Context, dir string, manifest Manifest, 
 		return r
 	}
 	defer root.Close()
+	redundant := findRedundantShards(ctx, dir, root, manifest, dims, &r)
+	if r.Status != "complete" || len(redundant) == 0 {
+		r.FreeBytesAfter = shardFreeBytes(dir)
+		return r
+	}
+	release, busy, err := tryShardCollection(dir)
+	if busy {
+		r.Status = "readers_busy"
+		r.Deferred = true
+		return r
+	}
+	if err != nil {
+		r.Status = "gate_error"
+		r.Error = err.Error()
+		return r
+	}
+	defer release()
+	if !committedManifestMatches(dir, manifest, &r) {
+		return r
+	}
+	for _, candidate := range redundant {
+		after, e := root.Lstat(candidate.name)
+		namedDir, de := os.Lstat(path)
+		if e != nil || de != nil || !os.SameFile(info, namedDir) || !os.SameFile(candidate.info, after) || candidate.info.Size() != after.Size() || !candidate.info.ModTime().Equal(after.ModTime()) {
+			r.RetainedUnverifiedFiles++
+			continue
+		}
+		if e := root.Remove(candidate.name); e != nil {
+			r.RetainedUnverifiedFiles++
+			r.Error = e.Error()
+			continue
+		}
+		r.ReclaimedFiles++
+		r.ReclaimedPayloadBytes += candidate.info.Size()
+		r.ReclaimedAllocatedBytes += shardAllocatedBytes(candidate.info)
+	}
+	if r.ReclaimedFiles > 0 {
+		if e := syncCorpusDirectory(path); e != nil {
+			r.Status = "sync_error"
+			r.Error = e.Error()
+		}
+	}
+	r.FreeBytesAfter = shardFreeBytes(dir)
+	return r
+}
+
+func committedManifestMatches(dir string, manifest Manifest, r *ShardCompactionReport) bool {
+	committed, e := readManifest(dir)
+	if e == nil && reflect.DeepEqual(committed.VectorShards, manifest.VectorShards) && committed.VectorPending == 0 && committed.VectorError == "" && committed.ModelDigest == manifest.ModelDigest && committed.EmbedderIdentity == manifest.EmbedderIdentity {
+		return true
+	}
+	r.Status = "uncommitted_manifest"
+	if e != nil {
+		r.Error = e.Error()
+	}
+	return false
+}
+
+func findRedundantShards(ctx context.Context, dir string, root *os.Root, manifest Manifest, dims int, r *ShardCompactionReport) []redundantShard {
 	list, err := root.Open(".")
 	if err != nil {
 		r.Status = "directory_error"
 		r.Error = err.Error()
-		return r
+		return nil
 	}
 	defer list.Close()
 	refs := map[string]bool{}
 	for _, ref := range manifest.VectorShards {
 		refs[ref] = true
 	}
+	started := shardCompactionNow()
 	current := map[string]map[string][]float32{}
-	finish := func() ShardCompactionReport {
-		if r.ReclaimedFiles > 0 {
-			if e := syncCorpusDirectory(path); e != nil {
-				r.Status = "sync_error"
-				r.Error = e.Error()
-			}
-		}
-		r.FreeBytesAfter = shardFreeBytes(dir)
-		return r
-	}
-	for r.ScannedFiles < shardCompactMaxScanned && r.ReclaimedFiles < shardCompactMaxRemoved {
+	var redundant []redundantShard
+	for r.ScannedFiles < shardCompactMaxScanned && len(redundant) < shardCompactMaxRemoved {
 		if ctx.Err() != nil || shardCompactionNow().Sub(started) >= shardCompactTimeBudget {
 			r.Deferred = true
 			break
@@ -140,9 +179,8 @@ func compactRedundantShards(ctx context.Context, dir string, manifest Manifest, 
 		if len(entries) == 0 {
 			break
 		}
-		entry := entries[0]
 		r.ScannedFiles++
-		name := entry.Name()
+		name := entries[0].Name()
 		if !strings.HasSuffix(name, ".bin") {
 			continue
 		}
@@ -159,90 +197,70 @@ func compactRedundantShards(ctx context.Context, dir string, manifest Manifest, 
 			r.Deferred = true
 			continue
 		}
-		candidate, n, e := readVectorShard(dir, ref, dims)
+		candidate, n, e := readShardForCompaction(dir, ref, dims)
 		r.ReadBytes += n
 		if e != nil {
 			r.RetainedUnverifiedFiles++
 			continue
 		}
-		unique, different, unverified := false, false, false
-		for hash, vec := range candidate {
-			prefix, e := vectorPrefix(hash)
-			if e != nil {
-				unverified = true
-				break
-			}
-			currentRef := manifest.VectorShards[prefix]
-			if currentRef == "" {
-				unique = true
-				break
-			}
-			values, loaded := current[currentRef]
-			if !loaded {
-				p, e := vectorShardPath(dir, currentRef)
-				if e != nil {
-					unverified = true
-					break
-				}
-				st, e := os.Lstat(p)
-				if e != nil || !st.Mode().IsRegular() {
-					unverified = true
-					break
-				}
-				if st.Size() > shardCompactReadBudget-r.ReadBytes {
-					r.Deferred = true
-					unverified = true
-					break
-				}
-				values, n, e = readVectorShard(dir, currentRef, dims)
-				r.ReadBytes += n
-				if e != nil {
-					unverified = true
-					break
-				}
-				current[currentRef] = values
-			}
-			preserved, ok := values[hash]
-			if !ok {
-				unique = true
-				break
-			}
-			if !sameVectorBits(vec, preserved) {
-				different = true
-				break
-			}
-		}
-		switch {
-		case unique:
+		switch shardCoverage(dir, manifest, candidate, current, dims, r) {
+		case "unique":
 			r.RetainedUniqueFiles++
-			continue
-		case different:
+		case "different":
 			r.RetainedDifferentVectorFiles++
-			continue
-		case unverified:
+		case "unverified":
 			r.RetainedUnverifiedFiles++
-			continue
+		default:
+			redundant = append(redundant, redundantShard{name: name, info: before})
 		}
-		// Revalidate names and directory identity immediately before removal.
-		after, e := root.Lstat(name)
-		namedDir, de := os.Lstat(path)
-		if e != nil || de != nil || !os.SameFile(info, namedDir) || !os.SameFile(before, after) || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
-			r.RetainedUnverifiedFiles++
-			continue
-		}
-		if e := root.Remove(name); e != nil {
-			r.RetainedUnverifiedFiles++
-			r.Error = e.Error()
-			continue
-		}
-		r.ReclaimedFiles++
-		r.ReclaimedPayloadBytes += before.Size()
-		r.ReclaimedAllocatedBytes += shardAllocatedBytes(before)
 	}
-	if r.ScannedFiles >= shardCompactMaxScanned || r.ReclaimedFiles >= shardCompactMaxRemoved {
+	if r.ScannedFiles >= shardCompactMaxScanned || len(redundant) >= shardCompactMaxRemoved {
 		r.Deferred = true
 	}
-	return finish()
+	return redundant
+}
+
+func shardCoverage(dir string, manifest Manifest, candidate map[string][]float32, current map[string]map[string][]float32, dims int, r *ShardCompactionReport) string {
+	for hash, vec := range candidate {
+		prefix, e := vectorPrefix(hash)
+		if e != nil {
+			return "unverified"
+		}
+		currentRef := manifest.VectorShards[prefix]
+		if currentRef == "" {
+			return "unique"
+		}
+		values, loaded := current[currentRef]
+		if !loaded {
+			p, e := vectorShardPath(dir, currentRef)
+			if e != nil {
+				return "unverified"
+			}
+			st, e := os.Lstat(p)
+			if e != nil || !st.Mode().IsRegular() {
+				return "unverified"
+			}
+			if st.Size() > shardCompactReadBudget-r.ReadBytes {
+				r.Deferred = true
+				return "unverified"
+			}
+			var n int64
+			values, n, e = readShardForCompaction(dir, currentRef, dims)
+			r.ReadBytes += n
+			if e != nil {
+				return "unverified"
+			}
+			current[currentRef] = values
+		}
+		preserved, ok := values[hash]
+		if !ok {
+			return "unique"
+		}
+		if !sameVectorBits(vec, preserved) {
+			return "different"
+		}
+	}
+	return "redundant"
 }
 
 func sameVectorBits(a, b []float32) bool {

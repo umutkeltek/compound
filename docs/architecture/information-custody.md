@@ -697,12 +697,20 @@ short gate protects query/doctor manifest-to-shard loading. Readers open existin
 gates without creating files; legacy layouts remain readable. Collection attempts
 an exclusive short gate without waiting; busy readers defer it explicitly.
 Loaded vector snapshots remain in memory after their read lease ends.
+Content checks run before the gate is taken, because shard files are
+content-addressed and only the writer, under its refresh lock, removes them. The
+exclusive gate is held only to re-read the committed manifest, re-check each
+candidate's identity, and unlink it, so queries never wait behind shard reads.
 
-Only a complete, durably published, re-read committed shard map is eligible.
-The existing writer collects at most 16 regular hash-named unreferenced files per
-pass, scans at most 512 directory entries, reads at most 64 MiB, and checks a
-cooperative 150 ms budget. A blocked filesystem syscall cannot obey that clock
+Only a complete, durably published, re-read committed shard map is eligible; it
+is read again under the gate, and any change refuses the whole pass.
+The existing writer collects at most 256 regular hash-named unreferenced files per
+pass, scans at most 4096 directory entries, reads at most 256 MiB, and checks a
+cooperative 3 s budget. A blocked filesystem syscall cannot obey that clock
 deadline. Budget/reader deferral is reported; it is not a completed global sweep.
+The cap is sized from a measured busiest lane (2026-12-03): one refresh about
+every 5 minutes, up to 86 new shards per refresh and about 17,600 a day, so one
+pass removes about three times the peak new-shard rate.
 Candidates beyond the bounded scan remain debt rather than implicit permission
 to widen the pass. No daemon, periodic authority, or separate retention ledger exists.
 
