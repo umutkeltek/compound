@@ -77,9 +77,6 @@ func TestABriefRuleThatFitsIsQuotedExactly(t *testing.T) {
 	}
 }
 
-// A part of a longer rule whose line is too long for the long "one part" note
-// but short enough for a short one used to crash the whole brief: the cut point
-// was computed past the end of the line (found 2026-12-02, a 352-byte line).
 func TestABriefRulePartNearTheLineLimitIsServedWhole(t *testing.T) {
 	const prefix = "Rule (Standing rules): "
 	for size := briefRuleLineMax - 110; size <= briefRuleLineMax+30; size++ {
