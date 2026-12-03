@@ -3,6 +3,7 @@ package product
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -97,11 +98,30 @@ func (f pageFixture) options() PageOptions {
 	return PageOptions{
 		Now:    time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC),
 		Config: &f.cfg,
-		growth: func(string, GrowthOptions) (Growth, error) { return f.growth, nil },
+		growth: func(_ string, o GrowthOptions) (Growth, error) {
+			if o.WindowDays == 7 {
+				return f.growth, nil
+			}
+			return f.monthGrowth(), nil
+		},
 		release: func(string, []string, time.Time) (sourceobs.ReleaseObservationsReport, error) {
 			return sourceobs.ReleaseObservationsReport{}, nil
 		},
 	}
+}
+
+func (f pageFixture) monthGrowth() Growth {
+	month := 40.0
+	out := Growth{}
+	for _, app := range f.growth.Apps {
+		kpis := map[string]GrowthKpi{}
+		if _, ok := app.Kpis["iap_units"]; ok {
+			kpis["iap_units"] = GrowthKpi{Value: &month, HasData: true, LatestDate: "2026-12-01", WindowStart: "2026-11-04", WindowEnd: "2026-12-01"}
+		}
+		app.Kpis = kpis
+		out.Apps = append(out.Apps, app)
+	}
+	return out
 }
 
 func (f pageFixture) page(t *testing.T, query string) ProductPage {
@@ -291,5 +311,64 @@ func TestProductPageStaysShortAndJSONIsThePage(t *testing.T) {
 	}
 	if code := RunPageCLI(nil, f.home, f.store, &out, &errOut); code != 2 {
 		t.Errorf("no product exit = %d, want 2", code)
+	}
+}
+
+func TestProductPageMainNumberReadsOnlyItsOwnWindowAndKind(t *testing.T) {
+	f := newPageFixture(t)
+	opts := f.options()
+	opts.growth = func(_ string, o GrowthOptions) (Growth, error) {
+		if o.WindowDays == 7 {
+			return Growth{}, errors.New("seven-day read failed")
+		}
+		return f.monthGrowth(), nil
+	}
+	p, err := BuildProductPage(f.home, f.store, "harbor", opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Numbers[0].Latest.Value != PageNoneYet {
+		t.Errorf("a failed 7-day read showed another window's value: %+v", p.Numbers[0].Latest)
+	}
+
+	order, err := os.ReadFile(f.cfg.MainNumbers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	downloads := strings.Replace(string(order), "| Harbor | Pro sales in 7 days |", "| Harbor | Downloads in 7 days |", 1)
+	writePageFile(t, f.cfg.MainNumbers, downloads)
+	p = f.page(t, "harbor")
+	if p.Numbers[0].What != "Downloads in 7 days" || p.Numbers[0].Latest.Value != PageNoneYet {
+		t.Errorf("a downloads number showed the purchase count: %+v", p.Numbers[0])
+	}
+}
+
+func TestProductPageReleaseReadsEveryMemberOfTheGroup(t *testing.T) {
+	store := whereStore(t,
+		registryBundle("product:wren-log", "Wren Log"),
+		deployedBundle("product:wrenlog", "Wren Log", "place:build-host", "make deploy"),
+	)
+	opts := PageOptions{
+		Now:    time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC),
+		Config: &PageConfig{},
+		growth: func(string, GrowthOptions) (Growth, error) { return Growth{}, nil },
+		release: func(_ string, ids []string, _ time.Time) (sourceobs.ReleaseObservationsReport, error) {
+			if !strings.Contains(strings.Join(ids, ","), "product:wrenlog") {
+				return sourceobs.ReleaseObservationsReport{}, nil
+			}
+			return sourceobs.ReleaseObservationsReport{Records: []sourceobs.ReleaseObservationRecord{{
+				Observation: sourceobs.ReleaseObservation{ProductID: "product:wrenlog", Channel: "store", Platform: "ios", ObservedVersion: "1.0", ObservedBuild: "1", ObservedState: "live", ObservedAt: "2026-12-02T08:00:00Z", SourceRevision: "r1", EvidenceRef: "https://evidence.invalid/1"},
+			}}}, nil
+		},
+	}
+	p, err := BuildProductPage(t.TempDir(), store, "Wren Log", opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.ProductID != "product:wren-log" {
+		t.Fatalf("page product = %q, want product:wren-log so the observation sits under the other member", p.ProductID)
+	}
+	if strings.HasPrefix(p.Release.Value, PageNoneYet) || p.Release.Date != "2026-12-02" {
+		t.Errorf("release observed under another member was missed: %+v", p.Release)
 	}
 }

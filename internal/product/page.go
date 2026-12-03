@@ -217,9 +217,23 @@ func BuildProductPage(homePath string, store *mem.Store, query string, opts Page
 	for m := range members {
 		names = append(names, m)
 	}
-	for key, extra := range cfg.ExtraNames {
-		if newPageNames(names).has(key) {
-			names = append(names, extra...)
+	extraKeys := make([]string, 0, len(cfg.ExtraNames))
+	for key := range cfg.ExtraNames {
+		extraKeys = append(extraKeys, key)
+	}
+	sort.Strings(extraKeys)
+	for grew := true; grew; {
+		grew = false
+		for _, key := range extraKeys {
+			if newPageNames(names).has(key) {
+				known := newPageNames(names)
+				for _, extra := range cfg.ExtraNames[key] {
+					if !known.has(extra) {
+						names = append(names, extra)
+						grew = true
+					}
+				}
+			}
 		}
 	}
 	if page.Name == "" {
@@ -579,14 +593,15 @@ func pageNumbers(homePath string, opts PageOptions, path string, pn pageNames, a
 	}
 
 	main := PageNumber{Role: "main", What: row.Main, Table: table(row.MainValue), Latest: PageField{Value: PageNoneYet}}
-	if strings.HasPrefix(row.MainRead, "A") {
+	if strings.HasPrefix(row.MainRead, "A") && countsPurchases(row.Main) {
 		window := 28
 		if m := mainWindowRe.FindStringSubmatch(row.MainRead); m != nil {
 			window, _ = strconv.Atoi(m[1])
 		}
 		latest := app
-		if window != 28 && app != nil {
-			if w, err := pageGrowthApp(homePath, opts, pn, window); err == nil && w != nil {
+		if window != 28 {
+			latest = nil
+			if w, err := pageGrowthApp(homePath, opts, pn, window); err == nil {
 				latest = w
 			}
 		}
@@ -614,6 +629,11 @@ func pageNumbers(homePath string, opts PageOptions, path string, pn pageNames, a
 	}
 	out = append(out, guard)
 	return out
+}
+
+func countsPurchases(label string) bool {
+	l := strings.ToLower(label)
+	return strings.Contains(l, "purchase") || strings.Contains(l, "sale")
 }
 
 type tryRow struct {
@@ -796,11 +816,21 @@ func pageRelease(homePath string, opts PageOptions, members []string, productID 
 	for _, skipped := range report.Skipped {
 		page.NotRead = append(page.NotRead, "release read skipped "+plainCorruption(skipped))
 	}
-	got := buildReleaseAwareness(productID, ReleaseIdentity{}, ReleaseAwarenessOptions{Now: opts.Now}, report)
+	order := append([]string{productID}, ids...)
+	var got ReleaseAwareness
+	for _, id := range order {
+		got = buildReleaseAwareness(id, ReleaseIdentity{}, ReleaseAwarenessOptions{Now: opts.Now}, report)
+		if got.Status != "unobserved" {
+			break
+		}
+	}
 	if got.Status == "unobserved" {
 		return PageField{Value: PageNoneYet + " (no release observation recorded)", Source: "release observations", Date: date}
 	}
-	return PageField{Value: got.Status, Source: "release observations", Date: date}
+	if observed := dateOnly(got.LatestObservedAt); observed != "" {
+		date = observed
+	}
+	return PageField{Value: got.Status, Source: "release observations for " + got.ProductID, Date: date}
 }
 
 func RenderProductPage(w io.Writer, p ProductPage) {
