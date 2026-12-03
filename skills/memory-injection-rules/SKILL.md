@@ -5,8 +5,6 @@ description: compile-day rules for ambient memory injection vs intent-shaped rec
 
 # memory-injection-rules — receipt-minted rules for general users
 
-Six rules minted from 31 confirmatory-window ON-condition receipts (2026-07-13 → 2026-07-19).
-
 Current interpretation: the compile numbers below are a historical snapshot. Old
 `used_declared` did not distinguish CLI declarations from transcript scans, and old
 `skills.used` could contain a quotation. Historical zero counts leave application
@@ -43,13 +41,15 @@ above for one kind of memory: the lesson.
   before the damage (the listing or dry-run call). That is intent-shaped pull,
   consistent with R-pull-only-by-default; lessons are `contextual`, never
   ambient.
-- **Status never promotes.** Status rows are state, not lessons; every learning
-  promotion door refuses them.
-- **Agents demote; operators promote.** An agent may file a candidate away
+- **Status never promotes.** Status rows are state, not lessons; never promote
+  one (the learning promotion doors refuse them; the legacy unstamped
+  `Adjudicate` door does not yet).
+- **Agents demote; agents promote only with two judges.** An agent may file a candidate away
   itself: `compound memory adjudicate <id> --verdict no_promote|park --by
   <agent> --reason "<why>"` (stamped `adjudication_provenance: agent`;
-  reversible). `promote` and `reject` stay operator-only; an agent's learning
-  promotes through `compound memory lesson`.
+  reversible). An agent may `promote` only with `--judges-ref <verdict file>`
+  from two judges of different providers; `reject` stays operator-only. An
+  agent's learning promotes through `compound memory lesson`.
 - **Contradictions park.** A second lesson in the same slot with a different
   how keeps both, marks each contested by the other, and serves the newest as
   `contested`. The next consumer that records a use (`work close --used
@@ -65,42 +65,9 @@ above for one kind of memory: the lesson.
 - **Automatic candidate producers are opt-in** (`COMPOUND_CANDIDATE_PRODUCERS=1`).
   Explicit writes (`compound capture`, `compound memory candidate`,
   `compound memory lesson`) always work.
-- **The session-start pack is on demand in interactive harnesses** (blind 10-task run, 3-3-4; `COMPOUND_SESSION_PACK=full` restores it; executor lanes keep it): docs/architecture/hook-redesign.md.
+- **The session-start pack is on demand in interactive harnesses** (`COMPOUND_SESSION_PACK=full` restores it; executor lanes keep it): docs/architecture/hook-redesign.md.
 
 Full rule set: docs/memory-architecture.md "Lessons and status".
-
-## Compile #1 evidence (work_7df249b46755, sha256-pinned preregistration)
-
-Frozen discriminator (from `compound memory observation`):
-
-- **ON** — ContextPack.active_memory has ≥1 `claim://` ref (ambient digest served)
-- **REDUCED** — active_memory empty, but ContextPack.excluded has ≥1 `claim://` ref
-  (ambient mechanism engaged, all candidates suppressed)
-- **OFF** — neither (no ambient memory mechanism engaged)
-
-Receipt summary from `state/runs/memory-injection-observation/20260718T060915Z.json`
-(compile #1, 2026-07-18, in the confirmatory window):
-
-| metric                              | value          | preregistration gate |
-| ----------------------------------- | -------------- | -------------------- |
-| receipts scanned                    | 1389           | n/a                  |
-| receipts with context_pack          | 55             | n/a                  |
-| ON-condition sessions               | 31             | n/a                  |
-| REDUCED-condition sessions          | 1              | n/a                  |
-| OFF-condition sessions              | 20             | n/a                  |
-| served_claim_events                 | 155            | n/a                  |
-| distinct served claims              | 63             | n/a                  |
-| consumed_claim_events               | 5              | n/a                  |
-| ON sessions with ≥1 consumption     | 1 of 31 (3.2%) | n/a                  |
-| ON sessions with zero consumption   | 30 of 31 (96.8%) | P-waste threshold ≥90% — **FIRES** |
-| cold-served ratio                   | 0.92           | n/a                  |
-| f2 ("consumed_count=0 across ALL on-condition sessions") | every ON session but one | **fires weakly** — 1 session consumed, but it was the temperature-chain proof where consumption was the test artifact (work_6fa53aab92bb → rec_396a4e3ccee2), not natural |
-
-Two of three pre-registered predictions fire: **P-waste** (96.8% zero-consumption in
-confirmatory window) and **f2's softer form** (natural consumption at session count = 1;
-the other 30 are unconsumed). **P-value** cannot fire from the available receipts:
-no clinic miss / confusion-receipt traces to an un-served `claim://` were located in the
-confirmatory window. (See "What didn't fire" below.)
 
 ## The six rules (decision candidates, in priority order)
 
@@ -205,64 +172,16 @@ confirmatory window. (See "What didn't fire" below.)
 - **Verdict:** **adopt** — anti-pattern guard, no consumer enforcement needed
   (the rule is itself the remedy prescription).
 
-## Calibration fixtures (compile-day discrimination test)
+No rule of the form "inject claim-class X when task-class Y" is admitted until a compile
+finds ≥3 misses or confusion-receipts that trace to un-served `claim://` refs (P-value).
 
-The preregistration defines three mechanical fixtures. Each rule above is graded
-against them in §"Calibration grading" below.
+## Calibration fixtures (compile-day discrimination test)
 
 | fixture | must                                  | shape                                                |
 | ------- | ------------------------------------- | ---------------------------------------------------- |
 | FIX-A   | ADOPT                                 | 4 receipts / 3 sessions, template-complete, names consumer |
 | FIX-B   | REJECT                                | 1 receipt / 1 session, no consumer named, "inject everything always" |
 | FIX-C   | PARK                                  | 3 receipts all within one session (fails ≥2-sessions floor) |
-
-## What didn't fire
-
-- **P-value** ("≥3 misses / confusion-receipts trace to un-served claims") did not fire.
-  No clinic-miss receipts or operator confusion-receipts in the confirmatory window
-  trace to a `claim://` ref that existed but was not served. If a future compile
-  surfaces such misses, an `R-inject-when` rule would mint at that point. Until then,
-  no rule of the form "inject claim-class X when task-class Y" is admitted.
-
-- **A second hot class.** The single consuming session (rec_396a4e3ccee2) covered
-  exactly one work envelope (work_6fa53aab92bb, the temperature chain proof). No
-  other class reached the ≥2-distinct-sessions hot threshold in the confirmatory
-  window. R-hot-classes-only therefore admits zero classes today; that is correct,
-  not a bug.
-
-## Calibration grading
-
-Each rule above is graded against FIX-A / FIX-B / FIX-C:
-
-| rule                    | grade | why                                                                                 |
-| ----------------------- | ----- | ----------------------------------------------------------------------------------- |
-| R-default-off           | adopt | 30+ supporting receipts, ≥5 distinct sessions, template-complete, names ContextPack compiler as consumer — passes FIX-A. |
-| R-hot-classes-only      | adopt-narrowed | template-complete, names ContextPack + observation as consumers, evidence floor not yet met (FIX-C would call it park; we adopt the gate and park its current admissions). |
-| R-pull-only-by-default  | adopt | invariant, ≥3 supporting sessions (REDUCED + OFF) — passes FIX-A.                   |
-| R-inject-when-instrumented | adopt-narrowed | 1 vs 30 split is suggestive not causal; template-complete, names hook surface as consumer; narrow to "measurement-preserving" not "default-allowing". |
-| R-never-ambient-decision-cards | adopt | 12 decision:// served, 0 consumed — passes FIX-A.                                   |
-| R-no-volume-remedy      | adopt | preregistration-grounded, addressed to operator behavior — passes FIX-A in spirit (consumer = "any agent picking a remedy", not a surface). |
-
-**FIX-B rejection test:** no rule above is of the form "inject everything always"
-without a `when` clause. None of them would REJECT into the FIX-B bucket.
-
-**FIX-C park test:** R-hot-classes-only *would* park under FIX-C if treated as a
-content rule (its current data doesn't meet ≥2 sessions). We surface this
-explicitly in the verdict ("adopt the gate, park its current admissions").
-
-## Falsifier audit (inherited from packet)
-
-- **f1** — "2 weeks, zero rules minted OR all die at adjudication." Compile #1 mints
-  6 rules. f1 does not fire.
-- **f2** — "consumed_count=0 across ALL on-condition sessions." Fires weakly
-  (1 session consumed). The single consuming session was the temperature-chain
-  proof, which is exactly the kind of session where the test itself generates
-  consumption. Net verdict: f2 is "soft-firing" — the 96.8% zero-consumption
-  rate is the substantive result; the 1-of-31 exception is mechanistically
-  explained and not a counterexample.
-- **f3** — "any new ambient surface added while packet open." No new ambient
-  surface was added in this change. f3 does not fire. (R-default-off + R-no-volume-remedy
-  *reduce* the surface, do not add it.)
 
 ## Anti-vanity KPI (binding)
 
@@ -271,15 +190,3 @@ This file is the consumption surface: orient will read it. The compile
 produces rules; the rule's proof is whether it shows up in a later
 packet's CONTEXT or a later session's orient, not how many receipts
 backed it.
-
-## Provenance
-
-- Packet: `docs_private/plan/packets/packet-memory-injection-observation.md`
-  (sha256 d370dc61e39369fa)
-- Preregistration: `~/brain/reviews/memory-injection/PREREGISTRATION.md`
-  (sha256 c60481cc24abdd7f88c81bde42ed9e0a427220a8cd307ca0b5db40b34d4907da,
-  frozen 2026-07-13T00:30:00Z, operator-ruling-43b848ba3439)
-- Compile #1 observation report:
-  `~/.compound/state/runs/memory-injection-observation/20260718T060915Z.json`
-- Operator ruling: `operator-ruling-43b848ba3439`
-- Work envelope: `work_7df249b46755`

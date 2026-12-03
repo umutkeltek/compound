@@ -59,8 +59,8 @@ tool output in some environments drops words.
 ## 4 · Move decision records into an ADR
 
 One ADR per decision area, numbered after the highest file in `docs/adr/`. Use the existing header
-(`Status`, `Date`, `Supersedes`, `Related`). Under a heading that names the decision, say which
-comment the text came from, then paste the text word for word, again built by script from
+(`Status`, `Date`, `Supersedes`, `Related`). Under the decision's heading, say which
+comment the text came from, then paste it, again built by script from
 `git show HEAD:<path>`. Link the issues from step 3 under `Consequences` when they belong to the same
 area.
 
@@ -72,8 +72,7 @@ Do not write new prose into the code to point at the ADR. The ADR's `Related` li
 go run ./scripts/strip-comments <files.go>
 ```
 
-It removes every comment except directives and example `// Output:` blocks, then runs gofmt. For
-TypeScript, Python and shell, delete by hand or with a script against the listed line numbers.
+For TypeScript, Python and shell, delete by hand or with a script against the listed line numbers.
 
 Then prove nothing but comments changed and nothing broke:
 
@@ -96,7 +95,7 @@ COMPOUND_COMMENT_RATCHET_UPDATE=1 go test ./internal/arch -run 'TestCommentRatch
 ```
 
 The first run passes and its `-v` log lists your files under `comments shrank`. The second pins the
-lower ceiling; it refuses while any file grew. Commit the baseline change with the slice.
+lower ceiling. Commit the baseline change with the slice.
 
 ## 7 · Report
 

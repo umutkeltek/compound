@@ -119,26 +119,11 @@ An audit that finds a real defect in *this* system has two obligations, and the 
 usually forgotten.
 
 - Fix it, with a regression test proven to fail before the fix and pass after.
-- Verify the claimed root cause against live records before you build the fix. A status note
-  says what someone concluded; the run attempts, receipts, and logs say what happened. When they
-  disagree, the note is stale and the fix built from it is the wrong fix.
+- Verify the claimed root cause against live records before you build the fix (AGENTS.md
+  §Audit-reconcile law).
 
 Record the corrected cause where the next agent will read it: a rule in `AGENTS.md` if it is an
 agent-behavior rule, a test if a check can catch it, the owning doc if it is a contract fact.
-
-## Reusable shape
-
-```text
-enumerate + pin revision
-  → one independent reader per project (mechanism / demonstrated / not-established / owner overlap)
-  → mechanical coverage attestation (assigned == covered, no gaps, no duplicates, no empty reports)
-  → depth derived from files actually read
-  → per-project verdict into an existing owner
-  → arithmetic closes (slices + parked == worth-slice, no overlap, none unassigned)
-  → public decision record + private evidence detail
-  → cite-verified, no copied prose, license stated
-  → any system defect found: live-record root cause, fix + red-to-green test, rule routed
-```
 
 ## Consumer
 
