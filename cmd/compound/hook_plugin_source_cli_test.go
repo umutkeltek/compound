@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"compound/internal/hookplan"
 )
 
 type pluginChatMachine struct {
@@ -154,7 +156,7 @@ func TestPluginAndDirectConnectionTogetherRecordEachChatOnce(t *testing.T) {
 		}
 		m.run(t, "", "init", "--plugin")
 		m.run(t, "", "hook", "install", "--harness", "claude-code", "--scope", "project")
-		if _, err := os.Stat(filepath.Join(m.project, ".claude", "settings.local.json")); err != nil {
+		if _, err := os.Stat(filepath.Join(m.project, hookplan.ConfigRel("claude-code", "project"))); err != nil {
 			t.Fatalf("project-scope direct connection missing: %v", err)
 		}
 		m.playChat(t, "chat-project", true, true)

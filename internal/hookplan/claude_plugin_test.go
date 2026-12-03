@@ -143,7 +143,7 @@ func TestProfileKeysMatchTheLaunchersKeys(t *testing.T) {
 
 func TestProjectDirectConnectionIsFoundInBothProjectSettingsFiles(t *testing.T) {
 	direct := `{"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"'/x/compound' hook pre-tool-use --live --harness claude_code"}]}]}}`
-	for _, name := range []string{"settings.json", "settings.local.json"} {
+	for _, name := range []string{claudeSettingsFile("global"), claudeSettingsFile("project")} {
 		project := t.TempDir()
 		if len(ClaudeCodeProjectDirectEvents(project)) != 0 {
 			t.Fatal("an empty project has no direct connection")

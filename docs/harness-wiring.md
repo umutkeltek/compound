@@ -171,7 +171,7 @@ Code's plugin screen once that release is out.
   raises that budget.
 - **Both connections.** For each event, the plugin's call does nothing when the direct connection
   of `compound init` or `compound hook install` has that event, in the profile's
-  `settings.json` or in the chat project's `.claude/settings.json` or `.claude/settings.local.json`.
+  `settings.json` or in the chat project's `.claude/settings.json` or its local settings file.
   The project folder is `CLAUDE_PROJECT_DIR`, which Claude Code gives to plugin hooks, or else the
   hook's own folder; the hook input's `cwd` is not used, because it can be a subfolder. Each chat
   still gets one receipt and each tool call one record. `compound init --check` names both.

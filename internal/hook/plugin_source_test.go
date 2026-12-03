@@ -114,7 +114,7 @@ func TestPluginCallReadsTheSettingsOfTheClaudeProfileInUse(t *testing.T) {
 }
 
 func TestPluginCallSeesADirectConnectionAtProjectScope(t *testing.T) {
-	for _, name := range []string{"settings.json", "settings.local.json"} {
+	for _, name := range []string{"settings.json", filepath.Base(hookplan.ConfigRel("claude-code", "project"))} {
 		m := newPluginMachine(t, true)
 		project := filepath.Join(t.TempDir(), "project")
 		writeSettings(t, filepath.Join(project, ".claude", name), directAllFour)

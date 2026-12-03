@@ -193,7 +193,7 @@ func ClaudeCodeProjectDirectEvents(projectDir string) map[string]bool {
 	if strings.TrimSpace(projectDir) == "" {
 		return events
 	}
-	for _, name := range []string{"settings.json", "settings.local.json"} {
+	for _, name := range []string{claudeSettingsFile("global"), claudeSettingsFile("project")} {
 		for event := range ClaudeCodeDirectEvents(filepath.Join(projectDir, ".claude", name)) {
 			events[event] = true
 		}
