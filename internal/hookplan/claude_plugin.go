@@ -339,7 +339,7 @@ func GuardStatus(action string) string {
 }
 
 func markClaudePluginConnection(baseDir string, report *HookInstallReport) {
-	if !claudePluginConnectionForBase(baseDir).Connected {
+	if ClaudeCodeDirectConnectionPresent(ClaudeCodeUserSettingsPath(baseDir, os.Getenv)) || !claudePluginConnectionForBase(baseDir).Connected {
 		return
 	}
 	for i, entry := range report.Entries {

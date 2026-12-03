@@ -609,7 +609,7 @@ func TestTurnOffReachesThePluginWhenTheSettingsFileCannotBeHandled(t *testing.T)
 	}
 	settings := filepath.Join(m.userHome, ".claude", "settings.json")
 	real := filepath.Join(m.userHome, "dotfiles-settings.json")
-	if err := os.WriteFile(real, []byte(`{"theme":"dark"}`), 0o600); err != nil {
+	if err := os.WriteFile(real, []byte("\xef\xbb\xbf"+`{"theme":"dark","hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"/usr/local/bin/my-own-guard --live"}]}]}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(settings); err != nil {
@@ -672,5 +672,18 @@ func TestPluginCallSeesADirectConnectionBehindAByteOrderMark(t *testing.T) {
 	writeSettings(t, filepath.Join(m.userHome, ".claude", "settings.json"), "\xef\xbb\xbf"+directAllFour)
 	if _, silent, _ := m.route(pluginArgs("post-tool-use")...); !silent {
 		t.Fatal("a byte-order mark must not hide the direct connection")
+	}
+}
+
+func TestDoctorDoesNotCallHalfADirectConnectionThePlugin(t *testing.T) {
+	m := newSetupMachine(t)
+	m.withClaude(t)
+	if code, _, _ := m.run(t, initCmd, "--plugin"); code != 0 {
+		t.Fatal("init failed")
+	}
+	writeSettings(t, filepath.Join(m.userHome, ".claude", "settings.json"), directOnlyStart)
+	report, err := hookplan.InstallHooks(m.userHome, m.binary, "", []string{"claude-code"}, true)
+	if err != nil || report.Entries[0].Action == hookplan.ClaudePluginAction || hookplan.ClaudePluginDoctorHint(m.userHome) != "" {
+		t.Fatalf("with any direct line left the doctor must report the direct connection, not the plugin: %+v %v", report.Entries, err)
 	}
 }

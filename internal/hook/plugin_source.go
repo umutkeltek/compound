@@ -2,6 +2,7 @@ package hook
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -223,5 +224,9 @@ func claudeSettingsHoldNoDirectConnection(o *setupOptions, harnessFlag, configDi
 	if err != nil {
 		return settings, false
 	}
-	return settings, !bytes.Contains(data, []byte("--live")) && !hookplan.ClaudeCodeDirectConnectionPresent(settings)
+	var parsed any
+	if json.Unmarshal(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), &parsed) == nil {
+		return settings, !hookplan.ClaudeCodeDirectConnectionPresent(settings)
+	}
+	return settings, !bytes.Contains(data, []byte("--live --harness"))
 }
