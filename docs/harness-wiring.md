@@ -135,6 +135,48 @@ the legacy `SessionReceipt.hook.ts` shim and old direct Compound SessionEnd
 commands while preserving unrelated SessionEnd hooks, including foreign hooks
 co-located in the same group.
 
+### Claude Code plugin
+
+The repository is also a plugin marketplace with one plugin, `compound` (folder `plugins/compound`).
+The plugin is a second way to connect Claude Code. Its four hooks (session start, before and after
+each tool call, session end) call a small launcher script inside the plugin. The launcher calls the
+`compound` program at `~/.local/bin/compound`, or the one on the search path, with
+`--source plugin`. The plugin also adds the skill bundles that `compound skills` offers
+(`working-methods` and `product-pipeline`), never the ceremonies for building Compound. It needs a
+release newer than 0.1.3.
+
+Add it in a Claude Code session, or from a shell:
+
+```text
+/plugin install compound --marketplace umutkeltek/compound
+claude plugin marketplace add umutkeltek/compound && claude plugin install compound@compound
+```
+
+- **Program missing.** At session start the launcher gives the assistant one note: Compound is not
+  installed here, so ask you before installing it. After your yes, the assistant runs the README's
+  installer line, set to skip setup (`COMPOUND_NO_INIT=1`), and then `compound init --plugin`, each
+  through the normal permission prompt. The launcher itself never downloads or installs anything,
+  and every other event does nothing. If you say no, the assistant runs the launcher's `decline` call, which writes
+  `~/.config/compound/claude-plugin-install-declined`; delete that file to see the note again. A
+  program too old for plugin calls is treated the same way and is never called.
+- **Both connections.** When `compound init` has also written its hooks into
+  `~/.claude/settings.json` (or the `settings.json` of `CLAUDE_CONFIG_DIR`), the plugin's calls do
+  nothing. Each chat still gets one receipt and each tool call one record. `compound init --check`
+  names both.
+- **init and the plugin.** A plugin session start notes the time in
+  `~/.compound/config/claude-code-plugin.json`. For 7 days after that, `compound init` writes no
+  direct Claude Code connection, and `compound init --check` and `compound doctor` report Claude
+  Code as connected through the plugin. Seven days covers a person who opens Claude Code once a week,
+  and keeps a removed plugin from being reported as connected for long. `compound init --plugin`
+  does the same before the first plugin chat; `compound init --harness claude-code` writes the
+  direct connection anyway.
+- **Turn off.** `compound hook uninstall` (with no harness, or `--harness claude-code`) also stops
+  the plugin's calls; `compound init` turns them on again.
+- **Remove.** Uninstall the plugin in Claude Code (`/plugin`, or
+  `claude plugin uninstall compound@compound`); its hooks go with it. The program and `~/.compound`
+  stay.
+- **Tested** with Claude Code in the terminal. The desktop app and Cowork have not been tried yet.
+
 ### Isolated Claude-family profiles
 
 Only an isolated guarded executor profile should install the blocking binding.

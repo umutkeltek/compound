@@ -177,6 +177,31 @@ function strangerRun(binary, root, name, onPath, report) {
   check('turned_off', !fs.readFileSync(settingsFile, 'utf8').includes(' hook ') && !fs.existsSync(shim), 'the hooks must be gone after the turn-off command');
   askAndRun('turn compound on again', fullPath);
   check('turned_on_again', fs.readFileSync(settingsFile, 'utf8').includes(' hook session-start ') && fs.existsSync(shim), 'init must connect them again');
+
+  const launcher = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'plugins', 'compound', 'scripts', 'compound-hook.sh');
+  const pluginEnv = `CLAUDE_PLUGIN_ROOT=${shellQuote(path.dirname(path.dirname(launcher)))} CLAUDE_PLUGIN_DATA=${shellQuote(path.join(userHome, '.claude', 'plugins', 'data', 'compound-compound'))}`;
+  const recordLines = () => ['events/hook-events.ndjson', 'events/segments/receipt', 'observed/hook-spool'].map(rel => {
+    const at = path.join(env.COMPOUND_HOME, rel);
+    if (!fs.existsSync(at)) return 0;
+    const files = fs.statSync(at).isDirectory() ? fs.readdirSync(at).map(f => path.join(at, f)) : [at];
+    return files.reduce((sum, f) => sum + fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).length, 0);
+  }).join(',');
+  const before = recordLines();
+  const bothId = `stranger-${name}-both`;
+  for (const [verb, input, extra] of [
+    ['session-start', {session_id: bothId, cwd: project, hook_event_name: 'SessionStart', source: 'startup'}, ''],
+    ['pre-tool-use', {session_id: bothId, cwd: project, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: {command: 'ls'}}, ' --spool'],
+    ['post-tool-use', {session_id: bothId, cwd: project, hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: {command: 'ls'}, tool_response: {stdout: 'a'}}, ''],
+    ['session-end-adapter', {session_id: bothId, cwd: project, hook_event_name: 'SessionEnd', transcript_path: transcript, reason: 'exit'}, ''],
+  ]) {
+    const result = mustShell(`both connections: plugin ${verb}`, `${pluginEnv} sh ${shellQuote(launcher)} ${verb}${extra}`, JSON.stringify(input));
+    check(`both_connections_plugin_${verb}_quiet`, result.stdout === '' && result.stderr === '', `stdout ${result.stdout.slice(0, 200)} stderr ${result.stderr.slice(0, 200)}`);
+  }
+  check('both_connections_record_nothing_twice', recordLines() === before, `record lines before ${before}, after ${recordLines()}`);
+  const bothCheck = mustShell('both connections: init --check', asAssistant('compound init --check', fullPath)).stdout;
+  check('both_connections_init_check_names_both', /Claude Code: wired/.test(bothCheck) && bothCheck.includes('The Compound plugin is also there'), bothCheck.slice(0, 600));
+  const direct = sessionStart('both connections: direct session start', bothId);
+  check('both_connections_direct_still_speaks', direct.includes('## Ask me first'), 'the direct connection keeps giving the start text');
 }
 
 export function strangerCheck(binary, root) {

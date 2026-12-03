@@ -1,0 +1,14 @@
+{
+  "name": "compound",
+  "displayName": "Compound",
+  "description": "Connects Claude Code to the Compound program on this computer: your rules and the newest note for the folder when a chat starts, a record of each step, and a receipt when the chat ends, all kept on this computer. Adds Compound's working methods as skills. If the program is missing, the assistant asks you before it installs anything.",
+  "author": {
+    "name": "umutkeltek",
+    "url": "https://github.com/umutkeltek"
+  },
+  "homepage": "https://github.com/umutkeltek/compound",
+  "repository": "https://github.com/umutkeltek/compound",
+  "license": "Apache-2.0",
+  "keywords": ["memory", "notes", "records", "handoff"],
+  "skills": ["./bundles/working-methods/", "./bundles/product-pipeline"]
+}

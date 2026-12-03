@@ -1,0 +1,16 @@
+{
+  "name": "compound",
+  "owner": {
+    "name": "umutkeltek",
+    "url": "https://github.com/umutkeltek"
+  },
+  "description": "Compound for Claude Code: notes and records of your assistant's work, kept on your computer.",
+  "plugins": [
+    {
+      "name": "compound",
+      "source": "./plugins/compound",
+      "description": "Connects Claude Code to the Compound program on this computer and adds Compound's working methods. If the program is missing, the assistant asks you before installing it.",
+      "category": "productivity"
+    }
+  ]
+}
