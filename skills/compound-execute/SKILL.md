@@ -59,8 +59,9 @@ fan-outs ≤3) · settled design decisions ·
 falsifier test list (red-without/green-with) · hard file boundaries (touch ONLY / do NOT touch,
 naming concurrent lanes' surfaces) · privacy law (repo is destined public; private ids only under
 `$COMPOUND_HOME`) · verification the executor runs · handoff report format.
-If the packet creates a NEW `internal/` package or organ, put its coupled arch gates (AGENTS.md
-§Build discipline) in scope.
+If the packet creates a NEW `internal/` package or organ, put its coupled arch gates in scope: the
+classification row and the `MintHome` entry in `internal/arch`, and the package-table row in
+`docs/architecture/status.md` (`go test ./internal/arch` names what is missing).
 Packet citations are evidence, not canon: before building on a cited field/symbol ("X already
 exists"), grep the struct/file it names. A premise error becomes a documented deviation + an
 additive fix, not a blocker.

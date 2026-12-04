@@ -18,7 +18,7 @@ changing:
 sort -t$'\t' -k2 -nr internal/arch/comment-ratchet-baseline.tsv | head -20
 ```
 
-Work in a worktree on a new branch (AGENTS.md, main-checkout hygiene). Keep the slice to one owner
+Work in a worktree on a new branch (AGENTS.md, working next to other agents). Keep the slice to one owner
 area so the change is easy to review.
 
 ## 1 · List every comment

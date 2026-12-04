@@ -119,8 +119,7 @@ An audit that finds a real defect in *this* system has two obligations, and the 
 usually forgotten.
 
 - Fix it, with a regression test proven to fail before the fix and pass after.
-- Verify the claimed root cause against live records before you build the fix (AGENTS.md
-  §Audit-reconcile law).
+- Verify the claimed root cause against live records before you build the fix.
 
 Record the corrected cause where the next agent will read it: a rule in `AGENTS.md` if it is an
 agent-behavior rule, a test if a check can catch it, the owning doc if it is a contract fact.

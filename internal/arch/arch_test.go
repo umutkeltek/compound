@@ -153,9 +153,16 @@ func TestInformationCustodyDoctrineIsServedAndRetirementGrade(t *testing.T) {
 			t.Errorf("information custody contract missing %q", want)
 		}
 	}
-	agents := read("AGENTS.md")
-	if !strings.Contains(agents, "docs/architecture/information-custody.md") {
-		t.Fatal("served build guide does not route executors to the custody owner")
+	routed := func(from, to string) bool {
+		for _, mention := range instructionPathMentions(from, read(from)) {
+			if mention == to {
+				return true
+			}
+		}
+		return false
+	}
+	if !routed("AGENTS.md", "docs/ARCHITECTURE.md") || !routed("docs/ARCHITECTURE.md", "docs/architecture/information-custody.md") {
+		t.Fatal("served build guide does not route executors to the custody owner through the architecture index")
 	}
 	runtime := read("docs/architecture/runtime.md")
 	for _, want := range []string{"lifecycle intention", "native`, `fallback`, `degraded`, or `unsupported`", "Installation observation is\nseparate evidence"} {

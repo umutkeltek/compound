@@ -20,8 +20,9 @@ description: After every non-trivial solved problem, extract the approach and ro
 1. **A check could catch it next time** → write the test or doctor guard now. A regression test
    proven to fail on the unfixed code is the gold standard here. For cross-cutting invariants, extend `internal/arch` checks. This is the
    best home — prefer it whenever possible.
-2. **It's an agent-behavior rule** ("a weaker model will do X wrong") → add one line to the
-   named-mistakes table in `AGENTS.md` (public-safe phrasing) — same commit as the fix.
+2. **It's an agent-behavior rule** ("a weaker model will do X wrong") → add one line under
+   "What no check catches" in `AGENTS.md` (public-safe phrasing) — same commit as the fix. The
+   file has a size ceiling (`TestInstructionRatchet`): when it is full, cut a line to add one.
 3. **It's a contract/architecture fact** → the owning doc: `docs/architecture/status.md`
    (respect its narration-line budget; package-table rows don't count — a note, not a journal), `docs/architecture/contracts/README.md`,
    or the relevant contract section. Same commit.
@@ -30,7 +31,9 @@ description: After every non-trivial solved problem, extract the approach and ro
 5. **It's a durable fact/decision about the system** → a compound memory/decision candidate
    through the governed door (`go run ./cmd/compound memory candidate …` or the distiller
    path). Candidates park; an agent promotes one only with `--judges-ref` from two providers,
-   otherwise the operator adjudicates.
+   otherwise the operator adjudicates. A durable observation about an *external* system (a
+   product, a source system, an upstream repository) enters as a SourceObservation instead:
+   `compound source observe <source-observation.yaml>`.
 6. **It's a reusable multi-step procedure** → a skill in the tracked `skills/` tree (the source of
    truth; a harness may auto-load it — e.g. Claude Code via `.claude/skills/` — but that overlay is a
    convenience, not the home), or a CapabilityGraph candidate via the intake path (`capability
@@ -38,7 +41,7 @@ description: After every non-trivial solved problem, extract the approach and ro
 7. **It's an operational finding / runbook note** — a durable operational fact (how a system is
    run, a verb, a gotcha) that is neither a compound-architecture fact nor a reusable procedure,
    and isn't worth adjudication latency → the direct-write finding home: `compound finding record
-   --topic T --body B` (placement grammar: AGENTS.md §Execution is a feedback loop). Findings are
+   --topic T --body B` (unsure where a note belongs: `compound placement target --kind <kind>`). Findings are
    recallable via `compound finding list/show`; promotion to canon stays door 5.
 
 One destination per learning — the first match, not all matches. Duplicating a learning into

@@ -179,7 +179,7 @@ Add, when they apply, before the presubmit (seconds each):
 - new tracked text files → `git add` them first; the doc-leak gate sees tracked files only (ordering hazard below);
 - CLI or `internal/` structure changes → the arch quick tests named under the ordering hazards below.
 
-Presubmit red: fix it or do not land. Never weaken a gate to turn it green (AGENTS.md §Proof discipline).
+Presubmit red: fix it or do not land. Never weaken a gate to turn it green.
 Every presubmit step is non-certifying by design: it does not produce canonical
 installed-runtime proof. Complete the scope-based canonical proof below before close.
 
@@ -438,6 +438,8 @@ test "$(git -C <MAIN-worktree> rev-parse --verify "main^{commit}")" = "$MAIN_SHA
 git -C <MAIN-worktree> merge --ff-only "$CANDIDATE_SHA"
 ```
 
+- On the presubmit path `PROOF_BASE_SHA` is the `PRESUBMIT_BASE_SHA` the presubmit ran against and
+  `CANDIDATE_SHA` is the exact commit it tested.
 - The guard is the point: if main moved since `MAIN_SHA`, **stop that landing transaction**.
   Re-read main and prove it is an ancestor of the unchanged certified H before taking a fresh
   guard. If source composition or the proof base changes, prepare and prove the new B/H first.
@@ -555,7 +557,7 @@ git -C <MAIN-worktree> merge --ff-only "$CANDIDATE_SHA"
   ```
   A non-holder release is refused (someone else's lease is never dropped by accident), and
   releasing with nothing held is an idempotent no-op — safe to run even if acquire never happened
-  (e.g. a trivial single-commit land that skipped §3). `steal --reason` (§3) remains the escape
+  (e.g. a trivial single-commit land that skipped the §3 rehearsal). `steal --reason` (§3) remains the escape
   hatch if a DIFFERENT lane needs to take over a lease this one abandoned without releasing.
 - **Use the proof path selected in §1.** For a non-core
   diff, attach the remote verifier's actual green verdict covering the landed tip and run
