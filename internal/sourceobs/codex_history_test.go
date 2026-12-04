@@ -602,3 +602,71 @@ INSERT INTO thread_history_projection_state VALUES('thread-b',10,30721);`)
 		t.Fatal("thread-b history not captured")
 	}
 }
+
+func closedCodexWALFixture(t *testing.T) string {
+	t.Helper()
+	root := nativeRoot(t)
+	sources := map[string]string{
+		"thread_history_1.sqlite": codexHistorySchema,
+		"metadata.sqlite":         "CREATE TABLE threads(id TEXT PRIMARY KEY, cwd TEXT, title TEXT); INSERT INTO threads VALUES('thread-a', '/fixture', 'Quiet archive');",
+	}
+	for name, schema := range sources {
+		fixture := filepath.Join(t.TempDir(), name)
+		nativeSQL(t, fixture, "PRAGMA journal_mode=WAL;"+schema+"PRAGMA wal_checkpoint(TRUNCATE);")
+		data, err := os.ReadFile(fixture)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+func TestCodexHistoryClosedWALCaptureLeavesSourcesUntouched(t *testing.T) {
+	root := closedCodexWALFixture(t)
+	hp := t.TempDir()
+	captureCodex(t, hp, root, "metadata.sqlite", time.Now())
+	if !strings.Contains(codexCurrentBody(t, hp, "semantic/thread-a/thread_items/0"), "Cedar archive plan") ||
+		!strings.Contains(codexCurrentBody(t, hp, "context/thread-a"), "Quiet archive") {
+		t.Fatal("closed WAL history or metadata missing from capture")
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("capture changed the source directory: %v, %v", entries, err)
+	}
+}
+
+func TestCodexHistoryWriterReturningDuringClosedWALCaptureDiscardsExport(t *testing.T) {
+	root := closedCodexWALFixture(t)
+	hp := t.TempDir()
+	metadata, err := json.Marshal(filepath.Join(root, "metadata.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := codexHistoryReader
+	t.Cleanup(func() { codexHistoryReader = reader })
+	codexHistoryReader = `import builtins
+def print(*args, **kwargs):
+    global print
+    print = builtins.print
+    writer = sqlite3.connect(` + string(metadata) + `)
+    writer.execute("UPDATE threads SET title='Updated fixture title'")
+    writer.commit()
+    writer.close()
+    print(*args, **kwargs)
+` + reader
+	_, err = CaptureCodexHistory(context.Background(), hp, "codex_history_fixture", root, "", "metadata.sqlite", time.Now())
+	if err == nil || !strings.Contains(err.Error(), "closed Codex database changed during capture") {
+		t.Fatalf("writer returning during export: %v", err)
+	}
+	if _, err := os.Stat(SourceManifestPath(hp, "codex_history_fixture")); !os.IsNotExist(err) {
+		t.Fatal("changed source advanced the checkpoint")
+	}
+	codexHistoryReader = reader
+	captureCodex(t, hp, root, "metadata.sqlite", time.Now())
+	if !strings.Contains(codexCurrentBody(t, hp, "context/thread-a"), "Updated fixture title") {
+		t.Fatal("retry did not read committed metadata")
+	}
+}

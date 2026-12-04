@@ -52,9 +52,36 @@ def message(row):
             "message": {"role": role, "content": text},
             "source": {"table": "thread_items" if "turn_id" in row else "thread_realtime_items",
                        "message_id": canonical([row.get("turn_id"), row["item_id"]])}}
+def file_generation(path):
+    stat = path.stat()
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+def has_journal(path):
+    for suffix in ("-wal", "-journal"):
+        try:
+            pathlib.Path(str(path) + suffix).lstat()
+        except FileNotFoundError:
+            continue
+        return True
+    return False
+
+def read_uri(filename, closed_databases):
+    path = pathlib.Path(filename)
+    uri = path.as_uri() + "?mode=ro"
+    if has_journal(path):
+        return uri
+    generation = file_generation(path)
+    with path.open("rb") as source:
+        header = source.read(20)
+    if not header.startswith(b"SQLite format 3\x00") or header[18:20] != b"\x02\x02" or has_journal(path):
+        return uri
+    closed_databases[path] = generation
+    return uri + "&immutable=1"
+
 def main():
     req = json.load(sys.stdin)
-    db = sqlite3.connect(pathlib.Path(req["database"]).as_uri()+"?mode=ro", uri=True, timeout=5)
+    closed_databases = {}
+    db = sqlite3.connect(read_uri(req["database"], closed_databases), uri=True, timeout=5)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA query_only=ON")
     require(db, "thread_history_projection_state", ["thread_id", "next_rollout_byte_offset", "next_rollout_ordinal"])
@@ -64,7 +91,7 @@ def main():
     columns["thread_realtime_items"] = require(db, "thread_realtime_items", ["thread_id", "item_id", "rollout_ordinal", "item_json", "item_type", "created_at_ms"])
     metadata_db = req.get("metadata_database")
     if metadata_db:
-        db.execute("ATTACH DATABASE ? AS metadata", (pathlib.Path(metadata_db).as_uri()+"?mode=ro",))
+        db.execute("ATTACH DATABASE ? AS metadata", (read_uri(metadata_db, closed_databases),))
         metadata_columns = require(db, "threads", ["id", "cwd", "title"], "metadata")
     db.execute("BEGIN")
     previous = req["previous"]
@@ -432,16 +459,19 @@ def main():
                 emit(context_key,sid,"semantic_context","threads",body)
             elif old(context_key):
                 emit(context_key,sid,"cursor","threads",{"type":"native_context_without_items","thread_id":sid})
-    print(canonical({"complete":True,"pending":pending,"reconcile_due":reconcile_due,"deferred":deferred,"seen_threads":seen,"next_thread":next_thread,"session_bodies":len(body_threads),**stats}),flush=True)
     db.rollback()
     db.close()
+    for path, generation in closed_databases.items():
+        if has_journal(path) or file_generation(path) != generation:
+            raise ValueError("closed Codex database changed during capture; retry")
+    print(canonical({"complete":True,"pending":pending,"reconcile_due":reconcile_due,"deferred":deferred,"seen_threads":seen,"next_thread":next_thread,"session_bodies":len(body_threads),**stats}),flush=True)
 
 if __name__=="__main__":
     try:
         main()
     except Exception as exc:
         detail=str(exc)
-        safe=("unsupported Codex history schema:","native item_json must be an object","Codex range has no unique ordinal index","Codex thread metadata exceeds bounded inventory","row disappeared inside read transaction")
+        safe=("closed Codex database changed during capture; retry","unsupported Codex history schema:","native item_json must be an object","Codex range has no unique ordinal index","Codex thread metadata exceeds bounded inventory","row disappeared inside read transaction")
         if isinstance(exc,ValueError) and detail.startswith(safe):
             print(detail,file=sys.stderr)
         else:

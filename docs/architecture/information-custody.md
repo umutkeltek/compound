@@ -727,7 +727,12 @@ space are reported separately; neither is a shared-block or reclaim estimate.
 The explicit corpus source format codex-history reads the configured
 thread_history_1.sqlite beneath an approved root. An optional relative
 state_database supplies supplementary thread metadata. SQLite is opened in
-read-only/query-only mode and each capture uses a read transaction. The adapter
+read-only/query-only mode and each capture uses a read transaction. A WAL-mode
+database with no WAL or rollback journal is read from its checkpointed main file
+without creating sidecars. The reader validates each such file’s identity, size,
+modification and change times, and absence of journals before emitting the final
+checkpoint. If a writer returns and changes that view, the capture retries on
+the next pass. An active WAL uses SQLite’s ordinary transaction snapshot. The adapter
 does not migrate rollouts, edit native state, or replace existing JSONL capture.
 
 Raw native rows use stable thread/table/512-ordinal source ranges. Rows of 64 KiB
