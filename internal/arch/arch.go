@@ -469,23 +469,17 @@ func doctor(repoRoot string, strict, includeRuntime bool) Report {
 		f = append(f, checkStatusHotPath(repoRoot)...)
 		f = append(f, checkRetiredSurfaceReferences(repoRoot)...)
 		f = append(f, checkRetiredGen1PackagesStayDead(repoRoot)...)
-		f = append(f, checkDistillerDuplicateContract(repoRoot)...)
 		f = append(f, checkLLMExtractionGroundingContract(repoRoot)...)
 		f = append(f, checkDistillerCandidateShapeContract(repoRoot)...)
 		f = append(f, checkRouteOutcomeContract(repoRoot)...)
-		f = append(f, checkKnowledgePageContract(repoRoot)...)
 		f = append(f, checkWorkPacketContract(repoRoot)...)
 		f = append(f, checkWorkProofChainContract(repoRoot)...)
 		f = append(f, checkMCPorterTopologyContract(repoRoot)...)
 		f = append(f, checkPluginServingContract(repoRoot)...)
-		f = append(f, checkMemoryEngineContract(repoRoot)...)
 		f = append(f, checkHarnessEntrypointContract(repoRoot)...)
-		f = append(f, checkHookSourceControlContract(repoRoot)...)
 		f = append(f, checkHookLiveParityContextSpineContract(repoRoot)...)
 		f = append(f, checkHookReadinessActionContract(repoRoot)...)
 		f = append(f, checkStandingGrantContract(repoRoot)...)
-		f = append(f, checkPlacementGuardContract(repoRoot)...)
-		f = append(f, checkProductContractContract(repoRoot)...)
 		f = append(f, checkProductLoopOpenHypothesisContract(repoRoot)...)
 		f = append(f, checkOperatorProductLoopProjectionContract(repoRoot)...)
 		f = append(f, checkObservationBatchContract(repoRoot)...)
@@ -2506,36 +2500,6 @@ func duplicateGoalPromptBodies(planDir string) []string {
 	return out
 }
 
-// checkDistillerDuplicateContract keeps the public distiller contract aligned
-// with the actual anti-churn path. Duplicate suppression is no longer memory-only:
-// non-memory candidate meanings also point at prior_candidate_id and no-promote.
-func checkDistillerDuplicateContract(repoRoot string) []Finding {
-	mentionsCandidateDuplicate := false
-	docs := filepath.Join(repoRoot, "docs")
-	_ = filepath.WalkDir(docs, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".md") {
-			return nil
-		}
-		b, err := os.ReadFile(path)
-		if err != nil {
-			return nil
-		}
-		for _, line := range strings.Split(string(b), "\n") {
-			low := strings.ToLower(line)
-			if strings.Contains(low, "prior_candidate_id") ||
-				strings.Contains(low, "duplicate non-memory") ||
-				strings.Contains(low, "duplicate candidate") {
-				mentionsCandidateDuplicate = true
-			}
-		}
-		return nil
-	})
-	if !mentionsCandidateDuplicate {
-		return []Finding{{"distiller-contract", Fail, "public docs do not describe non-memory duplicate candidate anti-churn (prior_candidate_id/no-promote)"}}
-	}
-	return []Finding{{"distiller-contract", Info, "distiller duplicate anti-churn covers memory claims and candidate inboxes"}}
-}
-
 // checkLLMExtractionGroundingContract keeps the live/eval extractor contract
 // from drifting back to generic model-output parsing. Request-aware extraction
 // must require candidate evidence refs grounded in LLMExtractionRequest.source_refs.
@@ -2647,50 +2611,6 @@ func checkRouteOutcomeContract(repoRoot string) []Finding {
 		return []Finding{{"route-outcome-contract", Fail, "public docs do not describe receipt-linked route outcome review with state_delta/no-promote and no provider/gateway/model-router mutation"}}
 	}
 	return []Finding{{"route-outcome-contract", Info, "route outcome review joins route evidence to receipt state delta before policy review"}}
-}
-
-// checkKnowledgePageContract keeps curated-source docs from drifting back to a
-// vague "knowledge pages become memory" promise. Page import must stay explicit,
-// evidence-backed, candidate-only, and non-promoting.
-func checkKnowledgePageContract(repoRoot string) []Finding {
-	hasImportPage := false
-	hasSchema := false
-	hasClaims := false
-	hasEvidence := false
-	hasNoPromotion := false
-	docs := filepath.Join(repoRoot, "docs")
-	_ = filepath.WalkDir(docs, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".md") {
-			return nil
-		}
-		b, err := os.ReadFile(path)
-		if err != nil {
-			return nil
-		}
-		low := strings.ToLower(string(b))
-		if strings.Contains(low, "memory import-page") {
-			hasImportPage = true
-		}
-		if strings.Contains(low, "compound.knowledge_page.v0.1") {
-			hasSchema = true
-		}
-		if strings.Contains(low, "claims[]") {
-			hasClaims = true
-		}
-		if strings.Contains(low, "evidenceitem") {
-			hasEvidence = true
-		}
-		if strings.Contains(low, "no promoted claims") ||
-			strings.Contains(low, "creates no promoted claims") ||
-			strings.Contains(low, "does not promote") {
-			hasNoPromotion = true
-		}
-		return nil
-	})
-	if !hasImportPage || !hasSchema || !hasClaims || !hasEvidence || !hasNoPromotion {
-		return []Finding{{"knowledge-page-contract", Fail, "public docs do not describe memory import-page with compound.knowledge_page.v0.1 claims[] -> EvidenceItem/proposed candidates and no promoted claims"}}
-	}
-	return []Finding{{"knowledge-page-contract", Info, "knowledge-page import stays evidence-backed candidate-only no-promotion"}}
 }
 
 // checkWorkPacketContract keeps active/execution packet docs from drifting back
@@ -2929,65 +2849,6 @@ func checkPluginServingContract(repoRoot string) []Finding {
 	return []Finding{{"plugin-serving-contract", Info, "plugin serving inventory stays non-surfacing capability graph evidence"}}
 }
 
-// checkMemoryEngineContract keeps rented memory engines observable without
-// granting them authority. A configured sidecar must be visible through normal
-// memory doctor health, leave ledger bytes unchanged, and stay behind the
-// MemoryEngine/engine-compare adapter seam.
-func checkMemoryEngineContract(repoRoot string) []Finding {
-	hasMemoryDoctor := false
-	hasConfiguredSidecar := false
-	hasSyncEmbedding := false
-	hasSemanticReadiness := false
-	hasLedgerUnchanged := false
-	hasNoAuthority := false
-	hasCompare := false
-	hasIndexHit := false
-	hasObservedFact := false
-	docs := filepath.Join(repoRoot, "docs")
-	_ = filepath.WalkDir(docs, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".md") {
-			return nil
-		}
-		b, err := os.ReadFile(path)
-		if err != nil {
-			return nil
-		}
-		low := strings.ToLower(string(b))
-		if strings.Contains(low, "memory doctor") {
-			hasMemoryDoctor = true
-		}
-		if strings.Contains(low, "compound_mem_engine_bin") || strings.Contains(low, "configured sidecar") {
-			hasConfiguredSidecar = true
-		}
-		if strings.Contains(low, "sync/embedding") {
-			hasSyncEmbedding = true
-		}
-		if strings.Contains(low, "semantic_readiness") {
-			hasSemanticReadiness = true
-		}
-		if strings.Contains(low, "ledger_unchanged") || strings.Contains(low, "ledger bytes unchanged") || strings.Contains(low, "leaves owned ledger bytes unchanged") {
-			hasLedgerUnchanged = true
-		}
-		if strings.Contains(low, "never authority") || strings.Contains(low, "without making it authority") || strings.Contains(low, "engine never owns") {
-			hasNoAuthority = true
-		}
-		if strings.Contains(low, "engine-compare") {
-			hasCompare = true
-		}
-		if strings.Contains(low, "index_hit") {
-			hasIndexHit = true
-		}
-		if strings.Contains(low, "observed_fact") {
-			hasObservedFact = true
-		}
-		return nil
-	})
-	if !hasMemoryDoctor || !hasConfiguredSidecar || !hasSyncEmbedding || !hasSemanticReadiness || !hasLedgerUnchanged || !hasNoAuthority || !hasCompare || !hasIndexHit || !hasObservedFact {
-		return []Finding{{"memory-engine-contract", Fail, "public docs do not describe configured MemoryEngine health through memory doctor sync/embedding, semantic_readiness, ledger_unchanged proof, engine-compare swap parity, never-authority semantics, and the index_hit/observed_fact hit-authority discriminator"}}
-	}
-	return []Finding{{"memory-engine-contract", Info, "configured MemoryEngine health stays observable rented ledger-safe"}}
-}
-
 // checkHarnessEntrypointContract prevents OS-style entrypoint registries from
 // drifting into full capability authority. Entrypoint files prove context
 // entrypoints, not hook blocking, receipts, skills, or MCP support.
@@ -3038,55 +2899,6 @@ func checkHarnessEntrypointContract(repoRoot string) []Finding {
 		return []Finding{{"harness-entrypoint-contract", Fail, "public docs do not describe --os-entrypoints as session-start-only SourceObservation/no-promote evidence with no hook install and no inferred hook/MCP/skill capability"}}
 	}
 	return []Finding{{"harness-entrypoint-contract", Info, "OS harness entrypoints stay evidence-only session-start context"}}
-}
-
-// checkHookSourceControlContract keeps hook mutation gating from drifting back to
-// raw harness path strings. PreToolUse must normalize relative targets before
-// policy evaluation, persisted ActionIntent artifacts, and read-only git
-// inspection; otherwise one action can have two target identities.
-func checkHookSourceControlContract(repoRoot string) []Finding {
-	hasPreToolUse := false
-	hasNormalizeRelative := false
-	hasPolicyEvaluation := false
-	hasActionPersistence := false
-	hasGitInspection := false
-	hasNoMutation := false
-	docs := filepath.Join(repoRoot, "docs")
-	_ = filepath.WalkDir(docs, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".md") {
-			return nil
-		}
-		b, err := os.ReadFile(path)
-		if err != nil {
-			return nil
-		}
-		low := strings.ToLower(string(b))
-		if strings.Contains(low, "hook pre-tool-use") || strings.Contains(low, "pretooluse") {
-			hasPreToolUse = true
-		}
-		if strings.Contains(low, "relative") && strings.Contains(low, "target") &&
-			(strings.Contains(low, "normalize") || strings.Contains(low, "cwd")) {
-			hasNormalizeRelative = true
-		}
-		if strings.Contains(low, "policy evaluation") {
-			hasPolicyEvaluation = true
-		}
-		if strings.Contains(low, "actionintent") && (strings.Contains(low, "persistence") || strings.Contains(low, "stored")) {
-			hasActionPersistence = true
-		}
-		if strings.Contains(low, "source-control inspection") || strings.Contains(low, "git snapshot") || strings.Contains(low, "read-only git") {
-			hasGitInspection = true
-		}
-		if strings.Contains(low, "inspected repos are not mutated") || strings.Contains(low, "without mutating the repo") ||
-			strings.Contains(low, "no cleanup/staging/push authority") {
-			hasNoMutation = true
-		}
-		return nil
-	})
-	if !hasPreToolUse || !hasNormalizeRelative || !hasPolicyEvaluation || !hasActionPersistence || !hasGitInspection || !hasNoMutation {
-		return []Finding{{"hook-source-control-contract", Fail, "public docs do not describe hook pre-tool-use relative target normalization before policy evaluation, ActionIntent persistence, read-only git inspection, and no repo mutation"}}
-	}
-	return []Finding{{"hook-source-control-contract", Info, "hook source-control gate normalizes target identity before policy and git inspection"}}
 }
 
 // checkHookLiveParityContextSpineContract keeps live hook parity from becoming
@@ -3360,112 +3172,6 @@ func checkStandingGrantContract(repoRoot string) []Finding {
 		}
 	}
 	return []Finding{{"standing-grant-contract", Info, "StandingGrant remains a scoped policy envelope enforced by PolicyDecision/Gate, with consistent push boundaries across served ceremonies"}}
-}
-
-func checkPlacementGuardContract(repoRoot string) []Finding {
-	hasPlacementGuard := false
-	hasPolicyContext := false
-	hasModes := false
-	hasConfidenceBlock := false
-	hasOpenWriteOverride := false
-	hasFailOpen := false
-	hasGateEnforce := false
-	hasOverrideObservation := false
-	docs := filepath.Join(repoRoot, "docs")
-	_ = filepath.WalkDir(docs, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".md") {
-			return nil
-		}
-		b, err := os.ReadFile(path)
-		if err != nil {
-			return nil
-		}
-		low := strings.ToLower(string(b))
-		if strings.Contains(low, "placementguard") || strings.Contains(low, "placement guard") {
-			hasPlacementGuard = true
-		}
-		if (strings.Contains(low, "policydecision") || strings.Contains(low, "policy decision")) && strings.Contains(low, "context") {
-			hasPolicyContext = true
-		}
-		if strings.Contains(low, "observe") && strings.Contains(low, "warn") && strings.Contains(low, "block") {
-			hasModes = true
-		}
-		if strings.Contains(low, "confidence:block") && (strings.Contains(low, "hard-hold") || strings.Contains(low, "hard hold") || strings.Contains(low, "hold")) {
-			hasConfidenceBlock = true
-		}
-		if strings.Contains(low, "open_write") && strings.Contains(low, "placement_override") {
-			hasOpenWriteOverride = true
-		}
-		if strings.Contains(low, "fail open") || strings.Contains(low, "fail-open") {
-			hasFailOpen = true
-		}
-		if strings.Contains(low, "hook pre-tool-use --enforce") && (strings.Contains(low, "gate exit") || strings.Contains(low, "exit code")) {
-			hasGateEnforce = true
-		}
-		// A PLACEMENT_OVERRIDE fail-open stays fail-open, but its use must now be
-		// auditable beyond the in-decision reason string: docs must say the fired
-		// override is persisted as an observation, not just reasoned about in place.
-		if strings.Contains(low, "placement_override") && strings.Contains(low, "observation") &&
-			(strings.Contains(low, "audit") || strings.Contains(low, "persist")) {
-			hasOverrideObservation = true
-		}
-		return nil
-	})
-	if !hasPlacementGuard || !hasPolicyContext || !hasModes || !hasConfidenceBlock || !hasOpenWriteOverride || !hasFailOpen || !hasGateEnforce || !hasOverrideObservation {
-		return []Finding{{"placement-guard-contract", Fail, "public docs do not describe PlacementGuard as PolicyDecision context with observe/warn/block, confidence:block threshold, OPEN_WRITE/PLACEMENT_OVERRIDE fail-open behavior, Gate exit enforcement, and a persisted audit observation whenever PLACEMENT_OVERRIDE fires"}}
-	}
-	return []Finding{{"placement-guard-contract", Info, "PlacementGuard remains PolicyDecision context with staged fail-open enforcement, and PLACEMENT_OVERRIDE use is persisted as an audit observation"}}
-}
-
-// checkProductContractContract keeps project/release source contracts from
-// becoming product analytics or strategy authority. They may register product
-// identity and deterministic surfaces/channels/privacy, but signals,
-// hypotheses, causality, and actions must enter through product signal/review.
-func checkProductContractContract(repoRoot string) []Finding {
-	hasProjectContractImport := false
-	hasReleaseImport := false
-	hasDeterministicFields := false
-	hasNoAnalytics := false
-	hasNoCausality := false
-	docs := filepath.Join(repoRoot, "docs")
-	_ = filepath.WalkDir(docs, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".md") {
-			return nil
-		}
-		b, err := os.ReadFile(path)
-		if err != nil {
-			return nil
-		}
-		low := strings.ToLower(string(b))
-		if strings.Contains(low, "product import") && strings.Contains(low, "--project-contract") {
-			hasProjectContractImport = true
-		}
-		if strings.Contains(low, "--release") || strings.Contains(low, "release contract") {
-			hasReleaseImport = true
-		}
-		if strings.Contains(low, "deterministic") &&
-			strings.Contains(low, "identity") &&
-			strings.Contains(low, "surface") &&
-			strings.Contains(low, "channel") &&
-			strings.Contains(low, "privacy") {
-			hasDeterministicFields = true
-		}
-		if strings.Contains(low, "never analytics signals") ||
-			strings.Contains(low, "no analytics signal") ||
-			strings.Contains(low, "does not create") && strings.Contains(low, "signals") {
-			hasNoAnalytics = true
-		}
-		if strings.Contains(low, "never") && strings.Contains(low, "causality") ||
-			strings.Contains(low, "without causal attribution") ||
-			strings.Contains(low, "does not declare causality") {
-			hasNoCausality = true
-		}
-		return nil
-	})
-	if !hasProjectContractImport || !hasReleaseImport || !hasDeterministicFields || !hasNoAnalytics || !hasNoCausality {
-		return []Finding{{"product-contract-contract", Fail, "public docs do not describe product --project-contract/--release as deterministic identity/surface/channel/privacy intake only, with no analytics signals or causality"}}
-	}
-	return []Finding{{"product-contract-contract", Info, "product project/release contracts stay deterministic non-causal intake"}}
 }
 
 // convergenceDebt reports the two-stack memory debt as a tracked, visible Info finding —

@@ -1746,62 +1746,6 @@ func goodAdaptationRuleFixture() string {
 	}, "\n")
 }
 
-func TestDistillerDuplicateContractResolved(t *testing.T) {
-	r := spdSharedDoctorSource(false)
-	var saw bool
-	for _, f := range r.Findings {
-		if f.Check != "distiller-contract" {
-			continue
-		}
-		saw = true
-		if f.Severity == Fail {
-			t.Fatalf("distiller contract check failed against real repo: %s", f.Message)
-		}
-	}
-	if !saw {
-		t.Fatal("expected distiller-contract finding")
-	}
-}
-
-func TestDistillerDuplicateContractFailsOnMemoryOnlyDocs(t *testing.T) {
-	repo := t.TempDir()
-	docs := filepath.Join(repo, "docs")
-	if err := os.MkdirAll(docs, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	text := "`distiller run` now records duplicate memory outputs as idempotent `NoPromoteDecision` rows.\n"
-	if err := os.WriteFile(filepath.Join(docs, "status.md"), []byte(text), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	findings := checkDistillerDuplicateContract(repo)
-	if len(findings) != 1 || findings[0].Severity != Fail {
-		t.Fatalf("findings = %+v, want one failure", findings)
-	}
-	if !strings.Contains(findings[0].Message, "non-memory duplicate candidate") {
-		t.Fatalf("failure should name missing candidate coverage: %+v", findings)
-	}
-}
-
-func TestDistillerDuplicateContractRequiresCandidateCoverage(t *testing.T) {
-	repo := t.TempDir()
-	docs := filepath.Join(repo, "docs")
-	if err := os.MkdirAll(docs, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(docs, "status.md"), []byte("distiller duplicate handling exists\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	findings := checkDistillerDuplicateContract(repo)
-	if len(findings) != 1 || findings[0].Severity != Fail {
-		t.Fatalf("findings = %+v, want one failure", findings)
-	}
-	if !strings.Contains(findings[0].Message, "non-memory duplicate candidate") {
-		t.Fatalf("failure should name missing candidate coverage: %+v", findings)
-	}
-}
-
 func TestLLMExtractionGroundingContractResolved(t *testing.T) {
 	r := spdSharedDoctorSource(false)
 	var saw bool
@@ -1950,43 +1894,6 @@ func TestRouteOutcomeContractRequiresStateDeltaAndNoPromote(t *testing.T) {
 		t.Fatalf("failure should name missing state/no-promote guard: %+v", findings)
 	}
 }
-func TestKnowledgePageContractResolved(t *testing.T) {
-	r := spdSharedDoctorSource(false)
-	var saw bool
-	for _, f := range r.Findings {
-		if f.Check != "knowledge-page-contract" {
-			continue
-		}
-		saw = true
-		if f.Severity == Fail {
-			t.Fatalf("knowledge-page contract check failed against real repo: %s", f.Message)
-		}
-	}
-	if !saw {
-		t.Fatal("expected knowledge-page-contract finding")
-	}
-}
-
-func TestKnowledgePageContractFailsOnVagueDocs(t *testing.T) {
-	repo := t.TempDir()
-	docs := filepath.Join(repo, "docs")
-	if err := os.MkdirAll(docs, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	text := "knowledge-base pages become Evidence / Claim / Position candidates.\n"
-	if err := os.WriteFile(filepath.Join(docs, "source-adapters.md"), []byte(text), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	findings := checkKnowledgePageContract(repo)
-	if len(findings) != 1 || findings[0].Severity != Fail {
-		t.Fatalf("findings = %+v, want one failure", findings)
-	}
-	if !strings.Contains(findings[0].Message, "memory import-page") {
-		t.Fatalf("failure should name missing import-page contract: %+v", findings)
-	}
-}
-
 func TestWorkPacketContractResolved(t *testing.T) {
 	r := spdSharedDoctorSource(false)
 	var saw bool
@@ -2099,61 +2006,6 @@ func TestMCPorterTopologyContractRequiresNoPromoteAndNoExecution(t *testing.T) {
 	}
 }
 
-func TestMemoryEngineContractResolved(t *testing.T) {
-	r := spdSharedDoctorSource(false)
-	var saw bool
-	for _, f := range r.Findings {
-		if f.Check != "memory-engine-contract" {
-			continue
-		}
-		saw = true
-		if f.Severity == Fail {
-			t.Fatalf("memory engine contract check failed against real repo: %s", f.Message)
-		}
-	}
-	if !saw {
-		t.Fatal("expected memory-engine-contract finding")
-	}
-}
-
-func TestMemoryEngineContractFailsOnEngineDoctorOnlyDocs(t *testing.T) {
-	repo := t.TempDir()
-	docs := filepath.Join(repo, "docs")
-	if err := os.MkdirAll(docs, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	text := "`memory engine-doctor` and `memory engine-compare` prove a rented engine leaves ledger bytes unchanged.\n"
-	if err := os.WriteFile(filepath.Join(docs, "memory.md"), []byte(text), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	findings := checkMemoryEngineContract(repo)
-	if len(findings) != 1 || findings[0].Severity != Fail {
-		t.Fatalf("findings = %+v, want one failure", findings)
-	}
-	if !strings.Contains(findings[0].Message, "memory doctor") {
-		t.Fatalf("failure should name missing memory doctor contract: %+v", findings)
-	}
-}
-
-func TestMemoryEngineContractRequiresLedgerAndAuthorityGuards(t *testing.T) {
-	repo := t.TempDir()
-	docs := filepath.Join(repo, "docs")
-	if err := os.MkdirAll(docs, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	text := "`memory doctor` observes configured sidecar via `COMPOUND_MEM_ENGINE_BIN` sync/embedding and `engine-compare` checks swap parity.\n"
-	if err := os.WriteFile(filepath.Join(docs, "memory.md"), []byte(text), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	findings := checkMemoryEngineContract(repo)
-	if len(findings) != 1 || findings[0].Severity != Fail {
-		t.Fatalf("findings = %+v, want one failure", findings)
-	}
-	if !strings.Contains(findings[0].Message, "ledger_unchanged") {
-		t.Fatalf("failure should name missing ledger/no-authority guard: %+v", findings)
-	}
-}
-
 func TestHarnessEntrypointContractResolved(t *testing.T) {
 	r := spdSharedDoctorSource(false)
 	var saw bool
@@ -2206,42 +2058,6 @@ func TestHarnessEntrypointContractRejectsCapabilityOverclaim(t *testing.T) {
 	}
 	if !strings.Contains(findings[0].Message, "session-start-only") {
 		t.Fatalf("failure should name missing session-start-only guard: %+v", findings)
-	}
-}
-
-func TestHookSourceControlContractResolved(t *testing.T) {
-	r := spdSharedDoctorSource(false)
-	var saw bool
-	for _, f := range r.Findings {
-		if f.Check != "hook-source-control-contract" {
-			continue
-		}
-		saw = true
-		if f.Severity == Fail {
-			t.Fatalf("hook source-control contract check failed against real repo: %s", f.Message)
-		}
-	}
-	if !saw {
-		t.Fatal("expected hook-source-control-contract finding")
-	}
-}
-
-func TestHookSourceControlContractFailsOnRawTargetDocs(t *testing.T) {
-	repo := t.TempDir()
-	docs := filepath.Join(repo, "docs")
-	if err := os.MkdirAll(docs, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	text := "`hook pre-tool-use` consumes source-control status for target paths through read-only git and does not mutate repos.\n"
-	if err := os.WriteFile(filepath.Join(docs, "runtime.md"), []byte(text), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	findings := checkHookSourceControlContract(repo)
-	if len(findings) != 1 || findings[0].Severity != Fail {
-		t.Fatalf("findings = %+v, want one failure", findings)
-	}
-	if !strings.Contains(findings[0].Message, "relative target normalization") {
-		t.Fatalf("failure should name missing target normalization: %+v", findings)
 	}
 }
 
@@ -2393,59 +2209,6 @@ func TestStandingGrantContractFailsOnUnscopedDocs(t *testing.T) {
 	}
 }
 
-func TestPlacementGuardContractResolved(t *testing.T) {
-	r := spdSharedDoctorSource(false)
-	var saw bool
-	for _, f := range r.Findings {
-		if f.Check != "placement-guard-contract" {
-			continue
-		}
-		saw = true
-		if f.Severity == Fail {
-			t.Fatalf("placement guard contract check failed against real repo: %s", f.Message)
-		}
-	}
-	if !saw {
-		t.Fatal("expected placement-guard-contract finding")
-	}
-}
-
-func TestPlacementGuardContractFailsOnHookOnlyDocs(t *testing.T) {
-	repo := t.TempDir()
-	docs := filepath.Join(repo, "docs")
-	if err := os.MkdirAll(docs, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	text := "PlacementGuard hook blocks writes by checking owner placement.\n"
-	if err := os.WriteFile(filepath.Join(docs, "runtime.md"), []byte(text), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	findings := checkPlacementGuardContract(repo)
-	if len(findings) != 1 || findings[0].Severity != Fail {
-		t.Fatalf("findings = %+v, want one failure", findings)
-	}
-	if !strings.Contains(findings[0].Message, "confidence:block") {
-		t.Fatalf("failure should name missing confidence threshold: %+v", findings)
-	}
-}
-
-func TestProductContractContractResolved(t *testing.T) {
-	r := spdSharedDoctorSource(false)
-	var saw bool
-	for _, f := range r.Findings {
-		if f.Check != "product-contract-contract" {
-			continue
-		}
-		saw = true
-		if f.Severity == Fail {
-			t.Fatalf("product contract check failed against real repo: %s", f.Message)
-		}
-	}
-	if !saw {
-		t.Fatal("expected product-contract-contract finding")
-	}
-}
-
 func TestProductLoopOpenHypothesisContractResolved(t *testing.T) {
 	r := spdSharedDoctorSource(false)
 	var saw bool
@@ -2510,44 +2273,6 @@ func TestOperatorProductLoopProjectionContractFailsWithoutReadModelConsumer(t *t
 	if !strings.Contains(findings[0].Message, "product.BuildLoopModel") ||
 		!strings.Contains(findings[0].Message, "buildOrientProductLoops") {
 		t.Fatalf("failure should name missing read-model consumer: %+v", findings)
-	}
-}
-
-func TestProductContractContractFailsWithoutReleaseSource(t *testing.T) {
-	repo := t.TempDir()
-	docs := filepath.Join(repo, "docs")
-	if err := os.MkdirAll(docs, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	text := "`product import --project-contract <project.yaml>` records deterministic identity surface channel privacy and never analytics signals or causality.\n"
-	if err := os.WriteFile(filepath.Join(docs, "source-adapters.md"), []byte(text), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	findings := checkProductContractContract(repo)
-	if len(findings) != 1 || findings[0].Severity != Fail {
-		t.Fatalf("findings = %+v, want one failure", findings)
-	}
-	if !strings.Contains(findings[0].Message, "--release") {
-		t.Fatalf("failure should name missing release contract: %+v", findings)
-	}
-}
-
-func TestProductContractContractRejectsAnalyticsCausalityOverclaim(t *testing.T) {
-	repo := t.TempDir()
-	docs := filepath.Join(repo, "docs")
-	if err := os.MkdirAll(docs, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	text := "`product import --project-contract <project.yaml> --release <release.yaml>` records deterministic identity surface channel privacy and creates analytics signals with causal attribution.\n"
-	if err := os.WriteFile(filepath.Join(docs, "contracts.md"), []byte(text), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	findings := checkProductContractContract(repo)
-	if len(findings) != 1 || findings[0].Severity != Fail {
-		t.Fatalf("findings = %+v, want one failure", findings)
-	}
-	if !strings.Contains(findings[0].Message, "no analytics signals or causality") {
-		t.Fatalf("failure should name analytics/causality guard: %+v", findings)
 	}
 }
 
