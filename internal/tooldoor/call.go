@@ -211,11 +211,11 @@ func callWithImages(ctx context.Context, caller Caller, server, tool string, arg
 }
 
 type oneDestinationTool struct {
-	radius, arg, prefix string
+	radius, capability, arg, prefix string
 }
 
 var oneDestinationTools = map[string]oneDestinationTool{
-	"google_search_console.submit_sitemap": {radius: "one_search_console_property", arg: "site_url", prefix: "gsc-property:"},
+	"google_search_console.submit_sitemap": {radius: "one_search_console_property", capability: "search_console.sitemap.write", arg: "site_url", prefix: "gsc-property:"},
 }
 
 func toolIntent(callID string, opts CallOptions, act ActEntry, now time.Time) envelope.ActionIntent {
@@ -224,12 +224,12 @@ func toolIntent(callID string, opts CallOptions, act ActEntry, now time.Time) en
 		reversibility = "easy"
 	}
 	target := opts.Server + "." + opts.Tool
-	destination := ""
+	destination, exact := "", false
 	if act.DestinationArg != "" {
 		var fields map[string]json.RawMessage
 		var value string
 		if json.Unmarshal(opts.Args, &fields) == nil && json.Unmarshal(fields[act.DestinationArg], &value) == nil && strings.TrimSpace(value) != "" {
-			destination = act.DestinationPre + strings.TrimSpace(value)
+			destination, exact = act.DestinationPre+strings.TrimSpace(value), value == strings.TrimSpace(value)
 		}
 	}
 	blast := "external"
@@ -237,7 +237,7 @@ func toolIntent(callID string, opts CallOptions, act ActEntry, now time.Time) en
 	switch {
 	case act.MutationClass == "local_reversible":
 		blast = "local"
-	case named && act.MutationClass == "external_side_effect" && act.DestinationArg == narrow.arg && act.DestinationPre == narrow.prefix && destination != "":
+	case named && exact && act.MutationClass == "external_side_effect" && act.Capability == narrow.capability && act.DestinationArg == narrow.arg && act.DestinationPre == narrow.prefix:
 		blast = narrow.radius
 	}
 	return envelope.ActionIntent{

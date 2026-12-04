@@ -300,6 +300,7 @@ func TestCallMatchesAOnePropertyGrantOnlyForTheNamedPropertyAndTool(t *testing.T
 		{"submit that names no property", call("google_search_console", "submit_sitemap", `{"sitemap_url":"https://a.example/sitemap.xml"}`), "external"},
 		{"another sitemap write on the granted property, same act entry", call("google_search_console", "manage_sitemaps", `{"site_url":"sc-domain:a.example","action":"delete"}`), "external"},
 		{"the same tool name on another server", call("other_console", "submit_sitemap", `{"site_url":"sc-domain:a.example","sitemap_url":"https://a.example/sitemap.xml"}`), "external"},
+		{"the granted property sent with padding", call("google_search_console", "submit_sitemap", `{"site_url":"sc-domain:a.example ","sitemap_url":"https://a.example/sitemap.xml"}`), "external"},
 	}
 	for _, held := range cases {
 		before := len(radii)
@@ -315,14 +316,19 @@ func TestCallMatchesAOnePropertyGrantOnlyForTheNamedPropertyAndTool(t *testing.T
 		"property read from another argument": func(e *ActEntry) { e.DestinationArg = "sitemap_url" },
 		"property without its kind prefix":    func(e *ActEntry) { e.DestinationPre = "" },
 		"a money class":                       func(e *ActEntry) { e.MutationClass = "financial" },
+		"another capability":                  func(e *ActEntry) { e.Capability = "browser.goal.search_console_request_indexing" },
 	} {
 		saved := *entry
 		change(entry)
 		before := len(radii)
-		if _, err := door.Call(context.Background(), granted); err == nil || len(radii) != before+1 || radii[before] == "one_search_console_property" {
+		if _, err := door.Call(context.Background(), granted); err == nil || len(radii) != before+1 || radii[before] != "external" {
 			t.Fatalf("%s: err = %v, radii %q", name, err, radii[before:])
 		}
 		*entry = saved
+	}
+	cfg.StandingGrants = nil
+	if _, err := door.Call(context.Background(), granted); err == nil || !strings.Contains(err.Error(), "held by policy") {
+		t.Fatalf("granted submit without its grant: err = %v", err)
 	}
 	if caller.calls.Load() != 1 {
 		t.Fatalf("server reached %d times, want only the granted submit", caller.calls.Load())
