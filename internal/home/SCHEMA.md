@@ -71,3 +71,5 @@ how to roll back with that supporting version's `compound home restore
 <archive> --target <new-absent-home-path>`. A future compatible schema change
 must add an explicit read/migration decision and update this file in the same
 change.
+
+Browser operations keep their audit log, receipts and evidence under `browser/`. Backups include this directory. A browser creates `browser-profiles/` on enrollment. Its signed-in profiles are excluded from backup, restore scaffolding and compaction, like `social-profiles/`. Streamed archive readers also accept the exact exclusion list written before browser profiles were registered.

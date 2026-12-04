@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 )
@@ -479,7 +480,8 @@ func validateStreamIndex(index archiveStreamIndex, chunks []archiveStreamChunk, 
 	if index.Files != files || index.Bytes != bytesTotal || index.Members != members || !reflect.DeepEqual(index.Chunks, chunks) {
 		return fmt.Errorf("archive stream final index does not match archived entries")
 	}
-	if !reflect.DeepEqual(index.ExcludedRoots, backupExcludedRoots) {
+	preBrowserProfileExclusions := []string{"env", "exports", "indexes", "lock", "projections", "secrets", "social-profiles", "tmp"}
+	if !slices.Equal(index.ExcludedRoots, backupExcludedRoots) && !slices.Equal(index.ExcludedRoots, preBrowserProfileExclusions) {
 		return fmt.Errorf("archive stream excluded roots differ from backup profile")
 	}
 	return nil

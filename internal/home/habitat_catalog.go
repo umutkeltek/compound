@@ -109,6 +109,8 @@ func buildHabitatEntries() []HabitatEntry {
 		// consumer; modeled on action-execution-plans, owned from birth.
 		active("content-post-authorizations", "content-post-authorizations", HabitatClassOperational, false, true, false),
 		active("machine", "machine", HabitatClassOperational, false, true, false),
+		active("browser", "browser", HabitatClassOperational, false, true, false),
+		active("browser-profiles", "browser-profiles", HabitatClassConfig, false, false, false),
 		active("actuator", "actuator", HabitatClassOperational, true, true, false),
 		child("actuator.budget", "actuator/budget", HabitatClassOperational, true, true, false),
 		child("actuator.outbox", "actuator/outbox", HabitatClassOperational, true, true, false),
