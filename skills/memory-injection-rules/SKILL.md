@@ -1,6 +1,6 @@
 ---
 name: memory-injection-rules
-description: compile-day rules for ambient memory injection vs intent-shaped recall. Use when product / harness / orchestrator decides whether to push a digest into the next session, or only pull on intent. Authored from receipts (work_7df249b46755 compile #1) — every rule below cites its evidence floor and named consumer. Default for general users: pull-only.
+description: compile-day rules for ambient memory injection vs intent-shaped recall. Use when product / harness / orchestrator decides whether to push a digest into the next session, or only pull on intent. Authored from receipts (work_7df249b46755 compile #1) — every rule below cites its evidence floor and named consumer. In force: a built pack serves the user's decisions.
 ---
 
 # memory-injection-rules — receipt-minted rules for general users
@@ -69,38 +69,23 @@ above for one kind of memory: the lesson.
 
 Full rule set: docs/memory-architecture.md "Lessons and status".
 
-## The six rules (decision candidates, in priority order)
+## Ruling 2026-11-23: a built pack serves decisions
 
-### R-default-off · adopt
-> **inject only when class is hot; retrieve-on-demand otherwise; never ambient by default.**
+This section replaces three candidates of compile #1: R-default-off,
+R-hot-classes-only and R-never-ambient-decision-cards. None was adopted and no
+code enforces them. That compile could not tell "not used" from "not measured"
+(top of this file), and the operator then ruled that memory is automatic and
+must be used (`memory-automatic-2026-11-23`).
 
-- **What:** general users default to pull-only intent-shaped recall. Ambient digest is OFF
-  by default; opt-in only for claim classes with proven heat.
-- **Evidence floor:** 30/31 ON sessions in the confirmatory window show consumed_count=0
-  (96.8%). The single consuming session (rec_396a4e3ccee2) was the temperature-chain proof
-  work, where consumption was the test artifact. 5+ distinct sessions, confirmatory window.
-- **Named consumer:** the ContextPack compiler in `internal/contract`, called by `compound orient` — its default for `active_memory` should be empty unless the
-  caller explicitly requests a class.
-- **Verdict:** **adopt** — P-waste fires; 96.8% zero-consumption is overwhelming.
+- **Decisions are served.** A pack carries the operator's active decisions that
+  match the task, and the orient brief lists them first
+  (`internal/contract/contract.go`, `internal/contract/orient_brief.go`).
+- **Only the push is off**, and only where a blind test found no gain: the
+  interactive session start (last bullet of the section above).
+- **Code holds the default.** To change what a pack serves, change
+  `internal/contract` and its tests, not this file.
 
-### R-hot-classes-only · adopt-narrowed
-> **inject claim class X when X has been consumed in ≥2 distinct sessions in the last
-> confirmatory window; otherwise retrieve-on-demand; never inject cold-served classes.**
-
-- **What:** admission gate for ambient injection: a claim class becomes injection-eligible
-  only after it has been observed hot (consumed in ≥2 distinct sessions) inside the most
-  recent confirmatory window. Cold-served classes (served ≥3 times, consumed 0) are
-  demoted to pull-only by definition.
-- **Evidence floor:** observed hot claims in the confirmatory window are concentrated
-  in **one** session (rec_396a4e3ccee2, 5/5 consumption, all hot claims trace there).
-  The "hot in ≥2 distinct sessions" floor is not yet met for any class — so no class
-  is currently admitted under this rule. The rule still mints, because the floor is
-  what stops cold-served from being injected as a default.
-- **Named consumer:** ContextPack compiler gate (same as R-default-off). Plus the
-  `compound memory observation` projection — its `HotClaims` section already computes
-  exactly the per-claim consumption counts this rule needs.
-- **Verdict:** **adopt-narrowed** — adopt the gate, but note that with current data
-  the gate admits zero classes, which is correct.
+## The remaining candidates of compile #1 (July 2026)
 
 ### R-pull-only-by-default · adopt
 > **always allow retrieve-on-demand; never require ambient injection to surface a claim;
@@ -134,24 +119,7 @@ Full rule set: docs/memory-architecture.md "Lessons and status".
   `receipt.skills.observation_method` and `observation_quality` for transcript scans.
   Application requires `application_method`; non-use requires actor and proof provenance.
 - **Verdict:** **adopt-narrowed** — adopt the rule, but explicit narrow: this is a
-  measurement-preservation rule, not a default-injection rule. Don't conflate with
-  R-default-off.
-
-### R-never-ambient-decision-cards · adopt
-> **inject a decision card only at a pull surface (orient / decision queue / explicit
-> recall); never serve a decision card as ambient digest; otherwise retrieve-on-demand.**
-
-- **What:** a claim whose class is "decision" (operator ruling, contract decision,
-  routing rule) must be served at a pull surface, not ambient. Ambient is for class
-  data (facts, references); decisions need the operator's hand.
-- **Evidence floor:** 12 of the 12 `decision://` refs in the served set show
-  consumed_count=0 (every ON session where a decision ref was served had zero
-  consumption of any kind). A class is "decision" if its ref prefix is
-  `decision://` or `operator-ruling://`.
-- **Named consumer:** the ContextPack compiler — `decision://` and `operator-ruling://`
-  refs go to `excluded` (so they remain available via pull) and never to
-  `active_memory` (so they are not ambient-served).
-- **Verdict:** **adopt** — class-scoped invariant, no narrowing needed.
+  measurement-preservation rule, not a default-injection rule.
 
 ### R-no-volume-remedy · adopt
 > **never respond to low consumption by raising digest volume; retrieve-on-demand instead;

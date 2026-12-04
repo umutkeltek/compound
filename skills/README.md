@@ -13,7 +13,7 @@ overlay.
 | **compound-verify** | Proving a change is ALIVE (wired, fed, cut over, provable) — not merely merged — before closing any work item. | [`compound-verify/SKILL.md`](./compound-verify/SKILL.md) |
 | **extract-approach** | After any non-trivial solved problem: extract the approach and route each learning to the owner that will consume it, in the same change. | [`extract-approach/SKILL.md`](./extract-approach/SKILL.md) |
 | **corpus-audit** | Auditing a large external repository corpus into decision-grade verdicts: per-project independent reading, mechanically attested coverage, and each project routed to an existing owner. | [`corpus-audit/SKILL.md`](./corpus-audit/SKILL.md) |
-| **memory-injection-rules** | Compiling ambient memory-injection rules from receipt evidence — what to inject, when, and never ambient by default. Default for general users: pull-only. | [`memory-injection-rules/SKILL.md`](./memory-injection-rules/SKILL.md) |
+| **memory-injection-rules** | Memory-injection rules compiled from receipt evidence: what a pack serves and what stays on demand. A built pack serves the user's decisions. | [`memory-injection-rules/SKILL.md`](./memory-injection-rules/SKILL.md) |
 | **delete-comment** | Clearing comments out of a slice of code under ADR-0008: classify each comment, delete, file issues for shortcuts, move decision records into ADRs, lower the comment ratchet. | [`delete-comment/SKILL.md`](./delete-comment/SKILL.md) |
 
 ## For your own work (optional bundles)
