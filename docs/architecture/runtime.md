@@ -71,6 +71,18 @@ SCOPE ADAPTER ID MESSAGE_ID ORIGINAL_LINE`, which prints a fixed short text
 only when the same grant, scope and sender digest authorize it; its action id
 is fixed per question, so a question gets at most one reminder. Normal action policy
 still applies when the asking agent acts on that choice.
+A paired operator device can answer through a pinned local adapter with `phone
+reply --device-scope SCOPE ADAPTER ID yes|no RECEIPT ORIGINAL_LINE`. A
+`compound.device_phone_scope.v0.1` scope names one `device_id`, the adapter's
+`adapter_sha256` and an RFC3339 `not_after`; unknown fields refuse. The answer
+needs a standing grant for `operator_notice.phone.device.answers` whose
+destination is `device:DEVICE_ID:answers:SHA256_OF_SCOPE_BYTES`, so any byte
+change to the scope needs a new grant; without one the command prints the
+policy decision and changes nothing. The question may be issued or staged and
+still open; withdrawn, expired and answered questions refuse. RECEIPT is a
+numeric id the adapter allocates; it is stored as `message_id`, and
+`answer_route` records `device:DEVICE_ID` (empty for a Telegram answer). The
+same answer and receipt from the same device again changes nothing.
 
 `compound reviews resolve --agent-work WORK --by ACTOR --decision parked`
 lets the active lease holder record a reversible decision to keep the current

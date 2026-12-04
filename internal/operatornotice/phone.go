@@ -36,6 +36,7 @@ type PhoneQuestion struct {
 	Answer    string `json:"answer,omitempty"`
 	Answered  string `json:"answered_at,omitempty"`
 	MessageID string `json:"message_id,omitempty"`
+	Route     string `json:"answer_route,omitempty"`
 	Withdrawn string `json:"withdrawn_at,omitempty"`
 }
 
@@ -78,7 +79,7 @@ func (q PhoneQuestion) validate(now time.Time) error {
 		strings.ContainsAny(q.Yes+q.No, "?") || utf8.RuneCountInString(q.line(ReturnQueueIDFor(q.ItemID, "phone"))) > 420 {
 		return fmt.Errorf("one yes/no question and a complete phone line of at most 420 characters are required")
 	}
-	if q.Actor != "" || q.IssuedAt != "" || q.Answer != "" || q.Answered != "" || q.MessageID != "" || q.Withdrawn != "" {
+	if q.Actor != "" || q.IssuedAt != "" || q.Answer != "" || q.Answered != "" || q.MessageID != "" || q.Route != "" || q.Withdrawn != "" {
 		return fmt.Errorf("phone lifecycle fields are assigned by the queue")
 	}
 	return nil
@@ -90,11 +91,12 @@ type PhoneView struct {
 	Line   string `json:"line"`
 	Status string `json:"status"`
 	Answer string `json:"answer,omitempty"`
+	Route  string `json:"answer_route,omitempty"`
 }
 
 func phoneView(e ReturnQueueEntry, now time.Time) PhoneView {
 	q := e.Phone
-	v := PhoneView{ID: e.ID, ItemID: q.ItemID, Line: q.line(e.ID), Status: "open", Answer: q.Answer}
+	v := PhoneView{ID: e.ID, ItemID: q.ItemID, Line: q.line(e.ID), Status: "open", Answer: q.Answer, Route: q.Route}
 	deadline, err := time.Parse(time.RFC3339, q.Deadline)
 	switch {
 	case q.Withdrawn != "":
@@ -282,7 +284,21 @@ func authorizePhone(homePath string, e ReturnQueueEntry, action string, external
 	return authorizePhoneForRoute(homePath, e, action, external, nil, now)
 }
 
+type phoneGrantRoute struct {
+	capability  string
+	destination string
+	preview     string
+	rollback    string
+}
+
 func authorizePhoneForRoute(homePath string, e ReturnQueueEntry, action string, external bool, route *telegramPhoneRoute, now time.Time) error {
+	if route == nil {
+		return authorizePhoneGrant(homePath, e, action, action+"\x00"+e.Phone.line(e.ID), external, nil, now)
+	}
+	return authorizePhoneGrant(homePath, e, action, action+"\x00"+e.Phone.line(e.ID), external, &phoneGrantRoute{capability: telegramPhoneCapability, destination: route.destination}, now)
+}
+
+func authorizePhoneGrant(homePath string, e ReturnQueueEntry, action, body string, external bool, route *phoneGrantRoute, now time.Time) error {
 	store, err := work.Open(homePath)
 	if err != nil {
 		return err
@@ -303,7 +319,7 @@ func authorizePhoneForRoute(homePath string, e ReturnQueueEntry, action string, 
 	intent := envelope.ActionIntent{
 		Header: envelope.Header{
 			SchemaVersion: envelope.SVActionIntent,
-			ID:            noticeActionID(e.WorkID, destination, action+"\x00"+e.Phone.line(e.ID), intentAt),
+			ID:            noticeActionID(e.WorkID, destination, body, intentAt),
 			CreatedAt:     intentAt.UTC().Format(time.RFC3339),
 			Producer:      envelope.Producer{Kind: "cli", Name: "compound"},
 			IDs:           envelope.IDs{WorkID: e.WorkID},
@@ -321,11 +337,14 @@ func authorizePhoneForRoute(homePath string, e ReturnQueueEntry, action string, 
 		intent.Target = envelope.ActionTarget{Kind: "transport", ID: destination}
 		intent.Destination = destination
 		if route != nil {
-			intent.Capability = telegramPhoneCapability
+			intent.Capability = route.capability
 			intent.Target = envelope.ActionTarget{Kind: "operator_phone_question", ID: e.ID}
 		}
 		intent.MutationClass, intent.Reversibility = "external_side_effect", "irreversible"
 		intent.RollbackPlan = "withdraw the recorded choice and let the sent message expire"
+		if route != nil && route.preview != "" {
+			intent.Preview, intent.RollbackPlan = route.preview, route.rollback
+		}
 	}
 	record, err := store.EvaluateAndRecordAction(e.WorkID, intent, now)
 	if err != nil {
@@ -338,7 +357,7 @@ func authorizePhoneForRoute(homePath string, e ReturnQueueEntry, action string, 
 }
 
 func runPhoneCLI(homePath string, args []string, stdout, stderr io.Writer, now time.Time) int {
-	const usage = "usage: compound notice return-queue phone stage WORK ACTOR FILE | list | take [--telegram-scope SCOPE ADAPTER ITEM] | reply ID yes|no MESSAGE_ID ORIGINAL_LINE | nudge --telegram-scope SCOPE ADAPTER ID MESSAGE_ID ORIGINAL_LINE | withdraw ID ACTOR (Telegram scope v0.1 lists items; v0.2 covers every staged question until not_after)"
+	const usage = "usage: compound notice return-queue phone stage WORK ACTOR FILE | list | take [--telegram-scope SCOPE ADAPTER ITEM] | reply ID yes|no MESSAGE_ID ORIGINAL_LINE | reply --device-scope SCOPE ADAPTER ID yes|no RECEIPT ORIGINAL_LINE | nudge --telegram-scope SCOPE ADAPTER ID MESSAGE_ID ORIGINAL_LINE | withdraw ID ACTOR (Telegram scope v0.1 lists items; v0.2 covers every staged question until not_after; a device scope names one paired device and its pinned adapter until not_after)"
 	var view PhoneView
 	var err error
 	switch {
@@ -379,6 +398,12 @@ func runPhoneCLI(homePath string, args []string, stdout, stderr io.Writer, now t
 		if hint, err = phoneNudge(homePath, args[2], args[3], args[4], args[5], args[6], now); err == nil {
 			fmt.Fprintln(stdout, hint)
 			return 0
+		}
+	case len(args) == 8 && args[0] == "reply" && args[1] == "--device-scope":
+		if route, routeErr := loadDevicePhoneRoute(args[2], args[3], now); routeErr != nil {
+			err = routeErr
+		} else {
+			view, err = phoneDeviceAnswer(homePath, route, args[4], args[5], args[6], args[7], now)
 		}
 	case len(args) == 5 && args[0] == "reply":
 		view, err = phoneAnswer(homePath, args[1], args[2], args[3], args[4], now)
