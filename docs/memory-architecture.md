@@ -856,3 +856,23 @@ messages only, top-level chats, last 14 days), and the operator's per-message ho
 older than two minutes before it asks `prompt-check --fresh`. A stored ask (ingestion) and a shown ask (recall)
 are separate facts: the record being fresh does not prove the right ask is served, and the tests check the
 served text, including that an ask from another folder never appears.
+
+## A task that points back at an earlier ask (2026-12-04)
+
+The record above keeps one ask per chat, its latest, cut to 400 characters. An earlier message of a long chat,
+or one section of a long message, was therefore invisible: on 2026-12-01 a fresh agent asked "find my actual
+request about the chats, who handles chat recall, and what happened" got none of the four in its brief. The
+record now also holds `said: [{at, chat, chat_ref, message_ref, text, owner, reply, reply_at, work_ids[],
+rows: [{key, what, state, next, role}]}]`: every substantive message the user typed in the window, with line
+breaks kept (at most 12,000 characters), the last reply before the user's next message there, and the tracking
+rows the writer joined to it (a row that quotes six or more of its words in a row, a row that names the message
+id, or an ask-ledger decision).
+
+`PastAskCue` decides that a task points back at the user's own words ("what I asked", "my actual request", "I
+said", Turkish forms); a bare follow-up keeps the block above. For such a task `orient --brief` cuts each
+message into passages (a heading starts one, none over 1,400 bytes), ranks them with the brief's word ranker
+(rarer words weigh more, no length bonus; a passage must share a quarter of the task's words), shows each
+message once and the same pasted text once, and prints at most three asks in at most 2,400 bytes: the user's
+words (the heading and the best line; a line a row quotes counts two words extra), each row's key, role, state
+and next step, the owner with the live state of each work id, and the reply. No match prints how many messages
+were searched; a record without `said` prints nothing. Any other task gets the same brief as before.

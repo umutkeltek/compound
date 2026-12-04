@@ -52,9 +52,10 @@ type RecentAsk struct {
 }
 
 type RecentAsks struct {
-	SchemaVersion string      `json:"schema_version,omitempty"`
-	GeneratedAt   string      `json:"generated_at,omitempty"`
-	Asks          []RecentAsk `json:"asks"`
+	SchemaVersion string        `json:"schema_version,omitempty"`
+	GeneratedAt   string        `json:"generated_at,omitempty"`
+	Asks          []RecentAsk   `json:"asks"`
+	Said          []SaidMessage `json:"said,omitempty"`
 }
 
 type FollowUpWork struct {
