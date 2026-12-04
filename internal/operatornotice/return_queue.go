@@ -371,16 +371,22 @@ const returnQueueUsage = "usage: compound notice return-queue list [--json] [--h
 	"       compound notice return-queue show <id> [--home P]\n" +
 	"       compound notice return-queue ack <id> --by <actor> [--reason TEXT] [--home P]\n" +
 	"       compound notice return-queue reopen <id> [--home P]\n" +
-	"       compound notice return-queue phone stage|list|take|reply|withdraw"
+	"       compound notice return-queue phone stage|list|take|reply|verify|nudge|withdraw"
 
 func runReturnQueueCLI(homePath string, args []string, stdout, stderr io.Writer, now time.Time) int {
+	return runReturnQueueCLIWith(homePath, args, stdout, stderr, fixedPhoneClock(now))
+}
+
+func runReturnQueueCLIWith(homePath string, args []string, stdout, stderr io.Writer, clock phoneClock) int {
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, returnQueueUsage)
 		return 2
 	}
+	if args[0] == "phone" {
+		return runPhoneCLIWith(homePath, args[1:], stdout, stderr, clock)
+	}
+	now := clock()
 	switch args[0] {
-	case "phone":
-		return runPhoneCLI(homePath, args[1:], stdout, stderr, now)
 	case "list":
 		jsonOut := false
 		for _, a := range args[1:] {

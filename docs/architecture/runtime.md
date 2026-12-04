@@ -71,18 +71,36 @@ SCOPE ADAPTER ID MESSAGE_ID ORIGINAL_LINE`, which prints a fixed short text
 only when the same grant, scope and sender digest authorize it; its action id
 is fixed per question, so a question gets at most one reminder. Normal action policy
 still applies when the asking agent acts on that choice.
-A paired operator device can answer through a pinned local adapter with `phone
-reply --device-scope SCOPE ADAPTER ID yes|no RECEIPT ORIGINAL_LINE`. A
-`compound.device_phone_scope.v0.1` scope names one `device_id`, the adapter's
-`adapter_sha256` and an RFC3339 `not_after`; unknown fields refuse. The answer
-needs a standing grant for `operator_notice.phone.device.answers` whose
-destination is `device:DEVICE_ID:answers:SHA256_OF_SCOPE_BYTES`, so any byte
-change to the scope needs a new grant; without one the command prints the
-policy decision and changes nothing. The question may be issued or staged and
-still open; withdrawn, expired and answered questions refuse. RECEIPT is a
-numeric id the adapter allocates; it is stored as `message_id`, and
-`answer_route` records `device:DEVICE_ID` (empty for a Telegram answer). The
-same answer and receipt from the same device again changes nothing.
+A paired operator device answers with its own signature: `phone reply
+--device-scope SCOPE ID yes|no RECEIPT SIGNED_AT SIGNATURE_B64`. A
+`compound.device_phone_scope.v0.2` scope names one `device_id`, the device's
+P-256 public key as base64 DER SPKI in `public_key_spki_b64`, and an RFC3339
+`not_after`; unknown fields, other key types and the retired v0.1 form refuse.
+The device signs, with SHA256withECDSA (a DER signature, sent as standard
+base64), these lines joined by a newline with no newline at the end:
+`compound.device_answer.v1`, the device id, the question id, the lowercase hex
+SHA-256 of the stored `question`, `yes`, `no` and `deadline` joined by
+newlines, the answer, and SIGNED_AT in decimal unix seconds. Compound rebuilds
+the statement from its own stored fields, so a signature over other text,
+another question, answer or device does not verify. SIGNED_AT must be no
+earlier than the question's creation and no later than ten minutes after now.
+The answer also needs a standing grant for
+`operator_notice.phone.device.answers` whose destination is
+`device:DEVICE_ID:answers:SHA256_OF_SCOPE_BYTES`, so any byte change to the
+scope (a new key, a new end) needs a new grant; without one the command prints
+the policy decision and changes nothing. The question may be issued or staged
+and still open; withdrawn, expired and answered questions refuse. RECEIPT is a
+numeric id the device allocates; it is stored as `message_id` next to
+`answer_signature` and `answer_signed_at`, and `answer_route` records
+`device:DEVICE_ID` (empty for a Telegram answer). The same answer, receipt,
+signed time and signature again changes nothing; a Telegram-form retry matches
+only a Telegram answer. `phone verify --device-scope SCOPE ID` re-checks a
+recorded device answer read-only and prints `valid` or `invalid`. `phone list`
+returns the stored `question`, `yes`, `no`, `deadline` and `created_at` next to
+the unchanged `line`, so a client need not split the line; stage refuses
+question and choice text that contains the line labels `Yes:`, `No:` or
+`No reply by`. Every locked phone change reads the clock after it holds the
+queue lock.
 
 `compound reviews resolve --agent-work WORK --by ACTOR --decision parked`
 lets the active lease holder record a reversible decision to keep the current

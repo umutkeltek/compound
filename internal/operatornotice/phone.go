@@ -37,7 +37,17 @@ type PhoneQuestion struct {
 	Answered  string `json:"answered_at,omitempty"`
 	MessageID string `json:"message_id,omitempty"`
 	Route     string `json:"answer_route,omitempty"`
+	Signature string `json:"answer_signature,omitempty"`
+	SignedAt  string `json:"answer_signed_at,omitempty"`
 	Withdrawn string `json:"withdrawn_at,omitempty"`
+}
+
+var phoneLineLabels = []string{" Yes: ", " No: ", " No reply by "}
+
+type phoneClock func() time.Time
+
+func fixedPhoneClock(now time.Time) phoneClock {
+	return func() time.Time { return now }
 }
 
 var PhoneReasons = map[string]string{
@@ -74,29 +84,41 @@ func (q PhoneQuestion) validate(now time.Time) error {
 			strings.ContainsAny(field, "\u2028\u2029") {
 			return fmt.Errorf("question, yes and no must be nonempty, single-line text")
 		}
+		for _, label := range phoneLineLabels {
+			if strings.Contains(" "+field+" ", label) {
+				return fmt.Errorf("question, yes and no must not contain the line labels \"Yes:\", \"No:\" or \"No reply by\"")
+			}
+		}
 	}
 	if !strings.HasSuffix(q.Question, "?") || strings.Count(q.Question, "?") != 1 ||
 		strings.ContainsAny(q.Yes+q.No, "?") || utf8.RuneCountInString(q.line(ReturnQueueIDFor(q.ItemID, "phone"))) > 420 {
 		return fmt.Errorf("one yes/no question and a complete phone line of at most 420 characters are required")
 	}
-	if q.Actor != "" || q.IssuedAt != "" || q.Answer != "" || q.Answered != "" || q.MessageID != "" || q.Route != "" || q.Withdrawn != "" {
+	if q.Actor != "" || q.IssuedAt != "" || q.Answer != "" || q.Answered != "" || q.MessageID != "" || q.Route != "" ||
+		q.Signature != "" || q.SignedAt != "" || q.Withdrawn != "" {
 		return fmt.Errorf("phone lifecycle fields are assigned by the queue")
 	}
 	return nil
 }
 
 type PhoneView struct {
-	ID     string `json:"id"`
-	ItemID string `json:"item_id"`
-	Line   string `json:"line"`
-	Status string `json:"status"`
-	Answer string `json:"answer,omitempty"`
-	Route  string `json:"answer_route,omitempty"`
+	ID        string `json:"id"`
+	ItemID    string `json:"item_id"`
+	Line      string `json:"line"`
+	Status    string `json:"status"`
+	Answer    string `json:"answer,omitempty"`
+	Route     string `json:"answer_route,omitempty"`
+	Question  string `json:"question"`
+	Yes       string `json:"yes"`
+	No        string `json:"no"`
+	Deadline  string `json:"deadline"`
+	CreatedAt string `json:"created_at"`
 }
 
 func phoneView(e ReturnQueueEntry, now time.Time) PhoneView {
 	q := e.Phone
-	v := PhoneView{ID: e.ID, ItemID: q.ItemID, Line: q.line(e.ID), Status: "open", Answer: q.Answer, Route: q.Route}
+	v := PhoneView{ID: e.ID, ItemID: q.ItemID, Line: q.line(e.ID), Status: "open", Answer: q.Answer, Route: q.Route,
+		Question: q.Question, Yes: q.Yes, No: q.No, Deadline: q.Deadline, CreatedAt: e.At}
 	deadline, err := time.Parse(time.RFC3339, q.Deadline)
 	switch {
 	case q.Withdrawn != "":
@@ -128,21 +150,25 @@ func ReadPhoneQuestions(homePath string, now time.Time) ([]PhoneView, error) {
 }
 
 func phoneStage(homePath, workID, actor string, q PhoneQuestion, now time.Time) (PhoneView, error) {
+	return phoneStageWith(homePath, workID, actor, q, fixedPhoneClock(now))
+}
+
+func phoneStageWith(homePath, workID, actor string, q PhoneQuestion, clock phoneClock) (PhoneView, error) {
 	if _, ok := PhoneReasons[q.Reason]; !ok {
 		return PhoneView{}, fmt.Errorf("%s", phoneReasonRefusal)
 	}
-	if err := q.validate(now); err != nil {
-		return PhoneView{}, err
-	}
-	q.Actor = actor
 	id := ReturnQueueIDFor(q.ItemID, "phone")
-	// The queue's normal key separates the phone choice from its existing
-	// deferred notification. Both use the same store and lock.
-	e := ReturnQueueEntry{
-		ID: id, At: now.UTC().Format(time.RFC3339), Kind: "phone", WorkID: workID,
-		Summary: q.Question, Status: ReturnQueueQueued, Phone: &q,
-	}
-	return phoneUpdate(homePath, now, func(entries []ReturnQueueEntry) ([]ReturnQueueEntry, ReturnQueueEntry, error) {
+	return phoneUpdate(homePath, clock, func(entries []ReturnQueueEntry, now time.Time) ([]ReturnQueueEntry, ReturnQueueEntry, error) {
+		if err := q.validate(now); err != nil {
+			return entries, ReturnQueueEntry{}, err
+		}
+		q.Actor = actor
+		// The queue's normal key separates the phone choice from its existing
+		// deferred notification. Both use the same store and lock.
+		e := ReturnQueueEntry{
+			ID: id, At: now.UTC().Format(time.RFC3339), Kind: "phone", WorkID: workID,
+			Summary: q.Question, Status: ReturnQueueQueued, Phone: &q,
+		}
 		for _, prior := range entries {
 			if prior.ID == id {
 				return entries, ReturnQueueEntry{}, fmt.Errorf("phone question %s already exists", id)
@@ -156,11 +182,15 @@ func phoneStage(homePath, workID, actor string, q PhoneQuestion, now time.Time) 
 }
 
 func phoneTake(homePath string, now time.Time) (PhoneView, error) {
-	return phoneTakeForRoute(homePath, nil, now)
+	return phoneTakeWith(homePath, nil, fixedPhoneClock(now))
 }
 
 func phoneTakeForRoute(homePath string, route *telegramPhoneRoute, now time.Time) (PhoneView, error) {
-	return phoneUpdate(homePath, now, func(entries []ReturnQueueEntry) ([]ReturnQueueEntry, ReturnQueueEntry, error) {
+	return phoneTakeWith(homePath, route, fixedPhoneClock(now))
+}
+
+func phoneTakeWith(homePath string, route *telegramPhoneRoute, clock phoneClock) (PhoneView, error) {
+	return phoneUpdate(homePath, clock, func(entries []ReturnQueueEntry, now time.Time) ([]ReturnQueueEntry, ReturnQueueEntry, error) {
 		selected := -1
 		for i, e := range entries {
 			if e.Phone == nil || e.Status != ReturnQueueQueued {
@@ -200,15 +230,19 @@ func phoneTakeForRoute(homePath string, route *telegramPhoneRoute, now time.Time
 }
 
 func phoneAnswer(homePath, id, answer, messageID, originalLine string, now time.Time) (PhoneView, error) {
+	return phoneAnswerWith(homePath, id, answer, messageID, originalLine, fixedPhoneClock(now))
+}
+
+func phoneAnswerWith(homePath, id, answer, messageID, originalLine string, clock phoneClock) (PhoneView, error) {
 	if (answer != "yes" && answer != "no") || !providerMessageID.MatchString(messageID) {
 		return PhoneView{}, fmt.Errorf("an exact yes or no and provider message id are required")
 	}
-	return phoneFindUpdate(homePath, id, now, func(e ReturnQueueEntry) (bool, error) {
+	return phoneFindUpdate(homePath, id, clock, func(e ReturnQueueEntry, now time.Time) (bool, error) {
 		q := e.Phone
 		if originalLine != q.line(id) {
 			return false, fmt.Errorf("reply does not match the issued question")
 		}
-		if q.Answer == answer && q.MessageID == messageID {
+		if q.Answer == answer && q.MessageID == messageID && q.Route == "" {
 			return false, nil
 		}
 		if e.Status != ReturnQueueQueued || phoneView(e, now).Status != "issued" {
@@ -223,7 +257,11 @@ func phoneAnswer(homePath, id, answer, messageID, originalLine string, now time.
 }
 
 func phoneWithdraw(homePath, id, actor string, now time.Time) (PhoneView, error) {
-	return phoneFindUpdate(homePath, id, now, func(e ReturnQueueEntry) (bool, error) {
+	return phoneWithdrawWith(homePath, id, actor, fixedPhoneClock(now))
+}
+
+func phoneWithdrawWith(homePath, id, actor string, clock phoneClock) (PhoneView, error) {
+	return phoneFindUpdate(homePath, id, clock, func(e ReturnQueueEntry, now time.Time) (bool, error) {
 		if actor != e.Phone.Actor || e.Phone.Answer != "" {
 			return false, fmt.Errorf("only the asker can withdraw an unanswered question")
 		}
@@ -238,14 +276,15 @@ func phoneWithdraw(homePath, id, actor string, now time.Time) (PhoneView, error)
 	})
 }
 
-func phoneUpdate(homePath string, now time.Time, update func([]ReturnQueueEntry) ([]ReturnQueueEntry, ReturnQueueEntry, error)) (PhoneView, error) {
+func phoneUpdate(homePath string, clock phoneClock, update func([]ReturnQueueEntry, time.Time) ([]ReturnQueueEntry, ReturnQueueEntry, error)) (PhoneView, error) {
 	var view PhoneView
 	err := withReturnQueueLock(homePath, func() error {
+		now := clock()
 		entries, err := readReturnQueue(homePath)
 		if err != nil {
 			return err
 		}
-		entries, entry, err := update(entries)
+		entries, entry, err := update(entries, now)
 		if err != nil || entry.Phone == nil {
 			return err
 		}
@@ -255,16 +294,17 @@ func phoneUpdate(homePath string, now time.Time, update func([]ReturnQueueEntry)
 	return view, err
 }
 
-func phoneFindUpdate(homePath, id string, now time.Time, update func(ReturnQueueEntry) (bool, error)) (PhoneView, error) {
+func phoneFindUpdate(homePath, id string, clock phoneClock, update func(ReturnQueueEntry, time.Time) (bool, error)) (PhoneView, error) {
 	var view PhoneView
 	err := withReturnQueueLock(homePath, func() error {
+		now := clock()
 		entries, err := readReturnQueue(homePath)
 		if err != nil {
 			return err
 		}
 		for _, e := range entries {
 			if e.ID == id && e.Phone != nil {
-				changed, err := update(e)
+				changed, err := update(e, now)
 				if err != nil {
 					return err
 				}
@@ -357,13 +397,17 @@ func authorizePhoneGrant(homePath string, e ReturnQueueEntry, action, body strin
 }
 
 func runPhoneCLI(homePath string, args []string, stdout, stderr io.Writer, now time.Time) int {
-	const usage = "usage: compound notice return-queue phone stage WORK ACTOR FILE | list | take [--telegram-scope SCOPE ADAPTER ITEM] | reply ID yes|no MESSAGE_ID ORIGINAL_LINE | reply --device-scope SCOPE ADAPTER ID yes|no RECEIPT ORIGINAL_LINE | nudge --telegram-scope SCOPE ADAPTER ID MESSAGE_ID ORIGINAL_LINE | withdraw ID ACTOR (Telegram scope v0.1 lists items; v0.2 covers every staged question until not_after; a device scope names one paired device and its pinned adapter until not_after)"
+	return runPhoneCLIWith(homePath, args, stdout, stderr, fixedPhoneClock(now))
+}
+
+func runPhoneCLIWith(homePath string, args []string, stdout, stderr io.Writer, clock phoneClock) int {
+	const usage = "usage: compound notice return-queue phone stage WORK ACTOR FILE | list | take [--telegram-scope SCOPE ADAPTER ITEM] | reply ID yes|no MESSAGE_ID ORIGINAL_LINE | reply --device-scope SCOPE ID yes|no RECEIPT SIGNED_AT SIGNATURE_B64 | verify --device-scope SCOPE ID | nudge --telegram-scope SCOPE ADAPTER ID MESSAGE_ID ORIGINAL_LINE | withdraw ID ACTOR (Telegram scope v0.1 lists items; v0.2 covers every staged question until not_after; a device scope v0.2 names one paired device and its P-256 public key until not_after, and each device answer carries that key's signature)"
 	var view PhoneView
 	var err error
 	switch {
 	case len(args) == 1 && args[0] == "list":
 		var views []PhoneView
-		views, err = ReadPhoneQuestions(homePath, now)
+		views, err = ReadPhoneQuestions(homePath, clock())
 		if err == nil {
 			if views == nil {
 				views = []PhoneView{}
@@ -376,16 +420,16 @@ func runPhoneCLI(homePath string, args []string, stdout, stderr io.Writer, now t
 		if err == nil {
 			var question PhoneQuestion
 			if err = json.Unmarshal(data, &question); err == nil {
-				view, err = phoneStage(homePath, args[1], args[2], question, now)
+				view, err = phoneStageWith(homePath, args[1], args[2], question, clock)
 			}
 		}
 	case (len(args) == 1 || len(args) == 5 && args[1] == "--telegram-scope") && args[0] == "take":
 		if len(args) == 1 {
-			view, err = phoneTake(homePath, now)
-		} else if route, routeErr := loadTelegramPhoneRoute(args[2], args[3], args[4], now); routeErr != nil {
+			view, err = phoneTakeWith(homePath, nil, clock)
+		} else if route, routeErr := loadTelegramPhoneRoute(args[2], args[3], args[4], clock()); routeErr != nil {
 			err = routeErr
 		} else {
-			view, err = phoneTakeForRoute(homePath, &route, now)
+			view, err = phoneTakeWith(homePath, &route, clock)
 		}
 		if err == nil {
 			if view.ID != "" {
@@ -395,20 +439,22 @@ func runPhoneCLI(homePath string, args []string, stdout, stderr io.Writer, now t
 		}
 	case len(args) == 7 && args[0] == "nudge" && args[1] == "--telegram-scope":
 		var hint string
-		if hint, err = phoneNudge(homePath, args[2], args[3], args[4], args[5], args[6], now); err == nil {
+		if hint, err = phoneNudge(homePath, args[2], args[3], args[4], args[5], args[6], clock()); err == nil {
 			fmt.Fprintln(stdout, hint)
 			return 0
 		}
 	case len(args) == 8 && args[0] == "reply" && args[1] == "--device-scope":
-		if route, routeErr := loadDevicePhoneRoute(args[2], args[3], now); routeErr != nil {
+		if route, routeErr := loadDevicePhoneRoute(args[2]); routeErr != nil {
 			err = routeErr
 		} else {
-			view, err = phoneDeviceAnswer(homePath, route, args[4], args[5], args[6], args[7], now)
+			view, err = phoneDeviceAnswer(homePath, route, args[3], args[4], args[5], args[6], args[7], clock)
 		}
+	case len(args) == 4 && args[0] == "verify" && args[1] == "--device-scope":
+		return runDeviceVerify(homePath, args[2], args[3], stdout, stderr)
 	case len(args) == 5 && args[0] == "reply":
-		view, err = phoneAnswer(homePath, args[1], args[2], args[3], args[4], now)
+		view, err = phoneAnswerWith(homePath, args[1], args[2], args[3], args[4], clock)
 	case len(args) == 3 && args[0] == "withdraw":
-		view, err = phoneWithdraw(homePath, args[1], args[2], now)
+		view, err = phoneWithdrawWith(homePath, args[1], args[2], clock)
 	default:
 		fmt.Fprintln(stderr, usage)
 		return 2

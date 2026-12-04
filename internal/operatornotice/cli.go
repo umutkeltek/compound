@@ -41,7 +41,7 @@ func RunWith(args []string, reviews ReviewsBuilder) {
 		switch args[0] {
 		case "return-queue":
 			os.Exit(runHomeVerb(args[1:], func(homePath string, rest []string) int {
-				return runReturnQueueCLI(homePath, rest, os.Stdout, os.Stderr, time.Now().UTC())
+				return runReturnQueueCLIWith(homePath, rest, os.Stdout, os.Stderr, func() time.Time { return time.Now().UTC() })
 			}))
 		case "deadman":
 			os.Exit(runHomeVerb(args[1:], func(homePath string, rest []string) int {
