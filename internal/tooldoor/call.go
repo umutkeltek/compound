@@ -210,6 +210,14 @@ func callWithImages(ctx context.Context, caller Caller, server, tool string, arg
 	return caller.Call(ctx, server, tool, args)
 }
 
+type oneDestinationTool struct {
+	radius, arg, prefix string
+}
+
+var oneDestinationTools = map[string]oneDestinationTool{
+	"google_search_console.submit_sitemap": {radius: "one_search_console_property", arg: "site_url", prefix: "gsc-property:"},
+}
+
 func toolIntent(callID string, opts CallOptions, act ActEntry, now time.Time) envelope.ActionIntent {
 	reversibility := act.Reversibility
 	if reversibility == "" {
@@ -225,11 +233,12 @@ func toolIntent(callID string, opts CallOptions, act ActEntry, now time.Time) en
 		}
 	}
 	blast := "external"
+	narrow, named := oneDestinationTools[target]
 	switch {
 	case act.MutationClass == "local_reversible":
 		blast = "local"
-	case act.BlastRadius != "" && destination != "":
-		blast = act.BlastRadius
+	case named && act.MutationClass == "external_side_effect" && act.DestinationArg == narrow.arg && act.DestinationPre == narrow.prefix && destination != "":
+		blast = narrow.radius
 	}
 	return envelope.ActionIntent{
 		Header: envelope.Header{

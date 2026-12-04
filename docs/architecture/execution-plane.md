@@ -215,11 +215,11 @@ the tool servers stay rented and keep their own credentials.
   door builds an ActionIntent for that call and asks `policy.Evaluate` with the home's
   policy and standing grants, so a local action is allowed with obligations and an
   outward or money action runs only under a matching grant. An outward call's blast radius
-  is `external`, with one exception: an `external_side_effect` entry with exact tool names,
-  `destination_arg: site_url` and `destination_prefix: gsc-property:` may name
-  `blast_radius: one_search_console_property`, and a call that names its property then
-  carries that radius, so a per-property sitemap grant can match. No other radius is
-  accepted. Anything else is refused.
+  is `external`, with one exception kept in code: `google_search_console.submit_sitemap`,
+  on an `external_side_effect` entry with `destination_arg: site_url` and
+  `destination_prefix: gsc-property:`, carries `one_search_console_property` when the call
+  names its property, so a per-property sitemap grant can match. Every other tool, and a
+  call without a property, stays `external`. Anything else is refused.
   Scripts stay read-only even for tools on the `act` list. Pictures a tool returns are
   saved under `observed/tool-door/images/<call>/` and returned as MCP image blocks.
   Each call appends one content-free line under `observed/tool-door/calls/` with the

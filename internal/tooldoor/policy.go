@@ -45,7 +45,6 @@ type ActEntry struct {
 	TimeoutSeconds int      `json:"timeout_seconds,omitempty"`
 	DestinationArg string   `json:"destination_arg,omitempty"`
 	DestinationPre string   `json:"destination_prefix,omitempty"`
-	BlastRadius    string   `json:"blast_radius,omitempty"`
 	Reason         string   `json:"reason"`
 }
 
@@ -147,16 +146,11 @@ func ValidatePolicy(policy Policy) error {
 }
 
 var (
-	actClasses          = map[string]bool{"local_reversible": true, "external_side_effect": true, "public": true, "destructive": true, "financial": true}
-	actReversibility    = map[string]bool{"": true, "easy": true, "moderate": true, "hard": true, "irreversible": true}
-	capabilityPattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,127}$`)
-	oneDestinationRadii = map[string]radiusDestination{"one_search_console_property": {arg: "site_url", prefix: "gsc-property:"}}
-	argNamePattern      = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
+	actClasses        = map[string]bool{"local_reversible": true, "external_side_effect": true, "public": true, "destructive": true, "financial": true}
+	actReversibility  = map[string]bool{"": true, "easy": true, "moderate": true, "hard": true, "irreversible": true}
+	capabilityPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,127}$`)
+	argNamePattern    = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 )
-
-type radiusDestination struct {
-	arg, prefix string
-}
 
 func validateAct(entry ActEntry) error {
 	if !ValidName(entry.Server) {
@@ -182,17 +176,6 @@ func validateAct(entry ActEntry) error {
 	}
 	if strings.ContainsAny(entry.DestinationPre, " \t\n") || len(entry.DestinationPre) > 64 || (entry.DestinationPre != "" && entry.DestinationArg == "") {
 		return errors.New("destination_prefix needs destination_arg and no spaces, at most 64 characters")
-	}
-	if entry.BlastRadius != "" {
-		want, known := oneDestinationRadii[entry.BlastRadius]
-		if !known || entry.DestinationArg != want.arg || entry.DestinationPre != want.prefix || entry.MutationClass != "external_side_effect" {
-			return fmt.Errorf("blast_radius %q: only one_search_console_property, with destination_arg site_url and destination_prefix gsc-property:, on an external_side_effect entry", entry.BlastRadius)
-		}
-		for _, tool := range entry.Tools {
-			if strings.ContainsAny(tool, "*?") {
-				return fmt.Errorf("blast_radius needs exact tool names, not %q", tool)
-			}
-		}
 	}
 	if entry.TimeoutSeconds < 0 || time.Duration(entry.TimeoutSeconds)*time.Second > MaxActCallTimeout {
 		return fmt.Errorf("timeout_seconds must be between 0 and %d", int(MaxActCallTimeout.Seconds()))
