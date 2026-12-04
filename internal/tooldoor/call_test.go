@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"compound/internal/envelope"
+	"compound/internal/policy"
 )
 
 type imageCaller struct {
@@ -248,5 +249,92 @@ func TestCallFillsTheGrantDestinationFromTheNamedArgument(t *testing.T) {
 	bad := `{"schema":"compound.tool-door.policy.v1","read_only":[],"act":[{"server":"s","tools":["x"],"mutation_class":"local_reversible","capability":"c.d","reason":"r","destination_prefix":"p:"}]}`
 	if _, err := ParsePolicy([]byte(bad)); err == nil {
 		t.Fatal("destination_prefix without destination_arg accepted")
+	}
+}
+
+func TestCallMatchesAOnePropertyGrantOnlyForTheNamedPropertyAndTool(t *testing.T) {
+	now := time.Date(2026, 12, 4, 6, 0, 0, 0, time.UTC)
+	cfg := policy.DefaultConfig()
+	cfg.StandingGrants = []policy.StandingGrant{{
+		ID:                   "grant_test_sitemap_a_example",
+		Capability:           "search_console.sitemap.write",
+		MutationClass:        "external_side_effect",
+		ReversibilityCeiling: "reversible",
+		BlastRadius:          "one_search_console_property",
+		Destination:          "gsc-property:sc-domain:a.example",
+		ExpiresAt:            now.Add(time.Hour).Format(time.RFC3339),
+	}}
+	var radii []string
+	evaluate := func(homePath string, intent envelope.ActionIntent, at time.Time) (envelope.PolicyDecision, error) {
+		radii = append(radii, intent.BlastRadius)
+		return policy.Evaluate(intent, cfg, at), nil
+	}
+	caller := &imageCaller{}
+	door := callDoor(t, caller, evaluate)
+	door.Now = func() time.Time { return now }
+	door.Catalog.Servers = append(door.Catalog.Servers, Server{Name: "google_search_console", Tools: []Tool{{Name: "submit_sitemap"}, {Name: "manage_sitemaps"}}})
+	door.Policy.Policy.Act = append(door.Policy.Policy.Act,
+		ActEntry{Server: "google_search_console", Tools: []string{"submit_sitemap"}, MutationClass: "external_side_effect", Capability: "search_console.sitemap.write", DestinationArg: "site_url", DestinationPre: "gsc-property:", BlastRadius: "one_search_console_property", Reason: "submit one sitemap to one property"},
+		ActEntry{Server: "google_search_console", Tools: []string{"manage_sitemaps"}, MutationClass: "external_side_effect", Capability: "search_console.sitemap.write", DestinationArg: "site_url", DestinationPre: "gsc-property:", Reason: "other sitemap changes"},
+	)
+	submit := func(args string) CallOptions {
+		return CallOptions{Server: "google_search_console", Tool: "submit_sitemap", Args: json.RawMessage(args), Caller: "test"}
+	}
+	granted := submit(`{"site_url":"sc-domain:a.example","sitemap_url":"https://a.example/sitemap.xml"}`)
+	if _, err := door.Call(context.Background(), granted); err != nil {
+		t.Fatalf("submit to the granted property held: %v", err)
+	}
+	if radii[0] != "one_search_console_property" {
+		t.Fatalf("granted submit carried blast radius %q", radii[0])
+	}
+	cases := []struct {
+		name   string
+		call   CallOptions
+		radius string
+	}{
+		{"submit to a property the grant does not name", submit(`{"site_url":"sc-domain:b.example","sitemap_url":"https://b.example/sitemap.xml"}`), "one_search_console_property"},
+		{"submit to the URL-prefix property of the same host", submit(`{"site_url":"https://a.example/","sitemap_url":"https://a.example/sitemap.xml"}`), "one_search_console_property"},
+		{"submit that names no property", submit(`{"sitemap_url":"https://a.example/sitemap.xml"}`), "external"},
+		{"another sitemap write on the granted property", CallOptions{Server: "google_search_console", Tool: "manage_sitemaps", Args: json.RawMessage(`{"site_url":"sc-domain:a.example","action":"delete"}`), Caller: "test"}, "external"},
+	}
+	for _, held := range cases {
+		if _, err := door.Call(context.Background(), held.call); err == nil || !strings.Contains(err.Error(), "held by policy") {
+			t.Fatalf("%s: err = %v, want held by policy", held.name, err)
+		}
+		if got := radii[len(radii)-1]; got != held.radius {
+			t.Fatalf("%s: blast radius %q, want %q", held.name, got, held.radius)
+		}
+	}
+	door.Policy.Policy.Act[len(door.Policy.Policy.Act)-2].BlastRadius = ""
+	before := len(radii)
+	if _, err := door.Call(context.Background(), granted); err == nil || len(radii) != before+1 || radii[before] != "external" {
+		t.Fatalf("submit through an entry without blast_radius: err = %v, radii %q", err, radii[before:])
+	}
+	if caller.calls.Load() != 1 {
+		t.Fatalf("server reached %d times, want only the granted submit", caller.calls.Load())
+	}
+}
+
+func TestActBlastRadiusIsOnlyTheOnePropertyRadiusOnAnExactOutwardEntry(t *testing.T) {
+	entry := func(fields string) []byte {
+		return []byte(`{"schema":"compound.tool-door.policy.v1","read_only":[],"act":[{"server":"s","capability":"c.d","reason":"r",` + fields + `}]}`)
+	}
+	property := `"destination_arg":"site_url","destination_prefix":"gsc-property:"`
+	for _, bad := range []string{
+		`"tools":["x"],"mutation_class":"external_side_effect","blast_radius":"one_search_console_property"`,
+		`"tools":["x"],"mutation_class":"external_side_effect","destination_arg":"sitemap_url","destination_prefix":"gsc-property:","blast_radius":"one_search_console_property"`,
+		`"tools":["x"],"mutation_class":"external_side_effect","destination_arg":"site_url","blast_radius":"one_search_console_property"`,
+		`"tools":["x"],"mutation_class":"external_side_effect",` + property + `,"blast_radius":"one_app_version_metadata"`,
+		`"tools":["x"],"mutation_class":"external_side_effect",` + property + `,"blast_radius":"local"`,
+		`"tools":["x"],"mutation_class":"financial",` + property + `,"blast_radius":"one_search_console_property"`,
+		`"tools":["x"],"mutation_class":"local_reversible",` + property + `,"blast_radius":"one_search_console_property"`,
+		`"tools":["submit_*"],"mutation_class":"external_side_effect",` + property + `,"blast_radius":"one_search_console_property"`,
+	} {
+		if _, err := ParsePolicy(entry(bad)); err == nil {
+			t.Fatalf("ParsePolicy accepted %s", bad)
+		}
+	}
+	if _, err := ParsePolicy(entry(`"tools":["x"],"mutation_class":"external_side_effect",` + property + `,"blast_radius":"one_search_console_property"`)); err != nil {
+		t.Fatalf("valid blast radius refused: %v", err)
 	}
 }

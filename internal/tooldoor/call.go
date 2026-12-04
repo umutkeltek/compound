@@ -215,10 +215,6 @@ func toolIntent(callID string, opts CallOptions, act ActEntry, now time.Time) en
 	if reversibility == "" {
 		reversibility = "easy"
 	}
-	blast := "external"
-	if act.MutationClass == "local_reversible" {
-		blast = "local"
-	}
 	target := opts.Server + "." + opts.Tool
 	destination := ""
 	if act.DestinationArg != "" {
@@ -227,6 +223,13 @@ func toolIntent(callID string, opts CallOptions, act ActEntry, now time.Time) en
 		if json.Unmarshal(opts.Args, &fields) == nil && json.Unmarshal(fields[act.DestinationArg], &value) == nil && strings.TrimSpace(value) != "" {
 			destination = act.DestinationPre + strings.TrimSpace(value)
 		}
+	}
+	blast := "external"
+	switch {
+	case act.MutationClass == "local_reversible":
+		blast = "local"
+	case act.BlastRadius != "" && destination != "":
+		blast = act.BlastRadius
 	}
 	return envelope.ActionIntent{
 		Header: envelope.Header{
