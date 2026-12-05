@@ -279,7 +279,7 @@ def _tick_locked(binary, home, workspace, start=False, recovery_only=False, lock
         timeout=240 if recovery_only else 540, lock_fd=lock_fd)
 
 
-def tick(binary, home, workspace, start=False, recovery_only=False, after_generation=None):
+def tick(binary, home, workspace, start=False, recovery_only=False, after_generation=None, confirm_idle=False):
     # Cover waiting/admission as well as running refresh. The kernel releases
     # this coordination lock after failures or process exit.
     lock_dir = home / "lock"
@@ -287,17 +287,23 @@ def tick(binary, home, workspace, start=False, recovery_only=False, after_genera
     with (lock_dir / "memory-refresh-launch.lock").open("a") as lock:
         # Only a hook bound to completed coverage may wait. The cap leaves
         # time before the minimum retry. The hook itself never waits.
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + (540 if confirm_idle else 30)
         while True:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except BlockingIOError:
-                if not after_generation or time.monotonic() >= deadline:
+                if confirm_idle and time.monotonic() >= deadline:
+                    raise RuntimeError("active refresh did not finish before guard recheck")
+                if not confirm_idle and (not after_generation or time.monotonic() >= deadline):
                     record = maintenance_work(binary, home)
                     print(json.dumps({"status": "already_running", "work_id": record["id"]}))
                     return
-                time.sleep(0.1)
+                time.sleep(1 if confirm_idle else 0.1)
+        if confirm_idle:
+            report = backend_health(binary)
+            if report.get("status") != "ready" or report.get("indexing_recheck") is not True:
+                return
         _tick_locked(binary, home, workspace, start=start, recovery_only=recovery_only,
                      lock_fd=lock.fileno(), after_generation=after_generation)
 
@@ -348,8 +354,11 @@ def main():
     p.add_argument("--config", type=Path)
     p.add_argument("--start", action="store_true", help="explicitly claim this service's existing ready work")
     p.add_argument("--recovery-only", action="store_true", help="run admitted backend recovery without indexing")
+    p.add_argument("--confirm-idle", action="store_true", help="verify age-only staleness under the refresh lock")
     p.add_argument("--after-generation", help="terminal correction observed in this verifying policy generation")
     a = p.parse_args()
+    if a.confirm_idle and (a.operation != "tick" or a.start or a.after_generation or a.recovery_only):
+        p.error("--confirm-idle requires an ordinary refresh tick")
     if a.after_generation and (a.operation != "tick" or a.start or a.recovery_only):
         p.error("--after-generation requires an ordinary refresh tick")
     if (a.start or a.recovery_only) and a.operation != "tick":
@@ -365,7 +374,7 @@ def main():
             recover(a.binary, a.home)
         elif a.operation == "tick":
             tick(a.binary, a.home, a.workspace, start=a.start, recovery_only=a.recovery_only,
-                 after_generation=a.after_generation)
+                 after_generation=a.after_generation, confirm_idle=a.confirm_idle)
         else:
             if a.config is None:
                 p.error("setup requires --config with approved sources")

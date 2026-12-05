@@ -11,6 +11,7 @@ import (
 // IndexingHealth is a cheap projection of the last refresh attempt. It never
 // opens source bodies, manifests or vectors, and never changes backend readiness.
 type IndexingHealth struct {
+	recheckAge          bool
 	LastAttemptAt       string `json:"last_attempt_at,omitempty"`
 	PreviousStatus      string `json:"previous_status,omitempty"`
 	Lane                string `json:"lane"`
@@ -139,6 +140,7 @@ func indexingHealth(homePath string, lanes []LaneConfig, now time.Time) (string,
 				break
 			}
 			verdict = "stale"
+			check.recheckAge = !backlog && check.CheckedAgeSeconds != nil && (status == "empty" || check.IngestionLagSeconds != nil)
 			switch indexed := status != "empty"; {
 			case indexed && check.IngestionLagSeconds == nil:
 				check.Problem = "the time of the last successful index is unknown"

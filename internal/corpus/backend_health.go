@@ -20,11 +20,12 @@ import (
 // BackendHealth is a read-only readiness probe. Recovery belongs to the admitted
 // memory-service child, never to search or embedder construction.
 type BackendHealth struct {
-	IndexingStatus string           `json:"indexing_status"`
-	IndexingIssues []string         `json:"indexing_issues"`
-	Indexing       []IndexingHealth `json:"indexing"`
-	Status         string           `json:"status"`
-	Backends       []BackendCheck   `json:"backends"`
+	IndexingRecheck bool             `json:"indexing_recheck,omitempty"`
+	IndexingStatus  string           `json:"indexing_status"`
+	IndexingIssues  []string         `json:"indexing_issues"`
+	Indexing        []IndexingHealth `json:"indexing"`
+	Status          string           `json:"status"`
+	Backends        []BackendCheck   `json:"backends"`
 }
 type BackendCheck struct {
 	RecoveryEligible    bool   `json:"recovery_eligible"`
@@ -39,8 +40,10 @@ type BackendCheck struct {
 func CheckBackends(ctx context.Context, homePath string, lanes []LaneConfig) BackendHealth {
 	report := BackendHealth{Status: "ready", Backends: []BackendCheck{}, IndexingIssues: []string{}}
 	report.IndexingStatus, report.Indexing = indexingHealth(homePath, lanes, time.Now())
+	report.IndexingRecheck = report.IndexingStatus == "stale"
 	for _, lane := range report.Indexing {
 		if lane.Problem != "" {
+			report.IndexingRecheck = report.IndexingRecheck && lane.recheckAge
 			report.IndexingIssues = append(report.IndexingIssues, lane.Lane+": "+lane.Problem)
 		}
 	}

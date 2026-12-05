@@ -180,6 +180,23 @@ class HelperAdmissionTests(unittest.TestCase):
         self.assertNotIn("--resume-verifying", commands[-1])
         self.assertIn("refresh", commands[-1])
 
+    def test_guard_confirms_only_idle_samples_still_overdue_under_lock(self):
+        idle = dict(READY, indexing_status="stale", indexing_recheck=True)
+        for report, runs in [(idle, 1), (READY, 0), (DOWN, 0), (dict(READY, indexing_status="stale"), 0)]:
+            with self.subTest(report=report), self.show_base(self.record("verifying")), patch.object(
+                    service, "backend_health", return_value=report), patch.object(service, "run") as run:
+                service.tick(self.binary, self.home, self.workspace, confirm_idle=True)
+                self.assertEqual(run.call_count, runs)
+                if runs:
+                    self.assertIn("refresh", run.call_args.args[1])
+
+    def test_guard_keeps_a_busy_refresh_red_at_its_deadline(self):
+        with patch.object(service.fcntl, "flock", side_effect=BlockingIOError), patch.object(
+                service.time, "monotonic", side_effect=[0, 541]), patch.object(service, "run") as run:
+            with self.assertRaisesRegex(RuntimeError, "active refresh"):
+                service.tick(self.binary, self.home, self.workspace, confirm_idle=True)
+            run.assert_not_called()
+
     def test_terminal_handoff_rechecks_generation_when_launch_lock_is_acquired(self):
         for generation, state, expected_advances in [
                 ("pol_prior", "verifying", 0), ("pol_seen", "held", 0), ("pol_seen", "verifying", 1)]:

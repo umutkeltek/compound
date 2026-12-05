@@ -36,7 +36,7 @@ A lane that falls behind is reported up to two hours later than before. Recall c
 
 A report written before this change has no `backlog_since`. A backlog in such a report reads `degraded` with "since an unrecorded time" until that lane's next pass.
 
-One member of the same family remains: a lane reads `stale` when no refresh ran for fifteen minutes. That happened in 2 of the 412 runs. It now names itself in `indexing_issues`.
+A source can also go fifteen minutes without a refresh when its hooks are idle. The read-only probe reports the age and sets `indexing_recheck` only if every issue is an old, dated sample with no known pending files or chunks. An active guard can request `compound-memory-service tick --confirm-idle` with its usual binary, home and workspace. The service checks again under the refresh lock and runs one admitted pass if still needed. The guard samples again for its verdict. Newly arrived input is discovered by the normal capture path. Failed, undated or overdue backlogged coverage stays visible immediately.
 
 ## Tests
 

@@ -224,3 +224,53 @@ func TestBackendHealthNamesTheLaneThatIsNotReady(t *testing.T) {
 		t.Fatalf("issues %q, want %q (%s %s)", report.IndexingIssues, want, report.Status, report.IndexingStatus)
 	}
 }
+
+func TestBackendHealthRechecksOnlyAgeWithoutKnownBacklog(t *testing.T) {
+	hp := t.TempDir()
+	now := time.Now().UTC()
+	old := now.Add(-21 * time.Minute).Format(time.RFC3339Nano)
+	lane := LaneConfig{Lane: "notes", SourceFamily: "notes", Source: &SourceConfig{}, Embedder: EmbedderConfig{Provider: "remote"}}
+	path := refreshPath(hp, lane)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		state Coverage
+		want  bool
+	}{
+		{"idle", Coverage{Status: "ok", CheckedAt: old, IndexedAt: old}, true},
+		{"empty", Coverage{Status: "empty", CheckedAt: old}, true},
+		{"allowed limit", Coverage{Status: "capture_incomplete", MissingFiles: 3, CheckedAt: old, IndexedAt: old}, true},
+		{"waiting files", Coverage{Status: "backfilling", PendingFiles: 2, BacklogSince: old, CheckedAt: old, IndexedAt: old}, false},
+		{"waiting chunks", Coverage{Status: "ok", IndexPendingChunks: 1, BacklogSince: old, CheckedAt: old, IndexedAt: old}, false},
+		{"failed", Coverage{Status: "index_failed", CheckedAt: old, IndexedAt: old}, false},
+		{"missing check time", Coverage{Status: "ok", IndexedAt: old}, false},
+		{"missing index time", Coverage{Status: "ok", CheckedAt: old}, false},
+		{"current", Coverage{Status: "ok", CheckedAt: now.Format(time.RFC3339Nano), IndexedAt: now.Format(time.RFC3339Nano)}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data, err := json.Marshal(tc.state)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			report := CheckBackends(context.Background(), hp, []LaneConfig{lane})
+			data, err = json.Marshal(report)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var wire struct {
+				Recheck bool `json:"indexing_recheck"`
+			}
+			if err := json.Unmarshal(data, &wire); err != nil {
+				t.Fatal(err)
+			}
+			if wire.Recheck != tc.want {
+				t.Fatalf("recheck = %v, want %v (%v)", wire.Recheck, tc.want, report.IndexingIssues)
+			}
+		})
+	}
+}
