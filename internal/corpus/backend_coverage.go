@@ -2,6 +2,7 @@ package corpus
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"time"
@@ -23,6 +24,9 @@ type IndexingHealth struct {
 	IngestionLagStatus  string `json:"ingestion_lag_status"`
 	PendingFiles        int    `json:"pending_files"`
 	PendingChunks       int    `json:"index_pending_chunks"`
+	BacklogSince        string `json:"backlog_since,omitempty"`
+	BacklogAgeSeconds   *int64 `json:"backlog_age_seconds,omitempty"`
+	Problem             string `json:"problem,omitempty"`
 	MissingFiles        int    `json:"missing_files"`
 	RefusedSymlinks     int    `json:"refused_symlinks"`
 	OversizedFiles      int    `json:"oversized_files"`
@@ -42,6 +46,8 @@ type IndexingHealth struct {
 }
 
 const indexingHealthStaleAfter = 15 * time.Minute
+
+const indexingBacklogGrace = 2 * time.Hour
 
 func indexingHealth(homePath string, lanes []LaneConfig, now time.Time) (string, []IndexingHealth) {
 	overall := "ready"
@@ -104,29 +110,73 @@ func indexingHealth(homePath string, lanes []LaneConfig, now time.Time) (string,
 				check.Status, status = "interrupted", "interrupted"
 			}
 		}
+		backlog := check.PendingFiles > 0 || check.PendingChunks > 0
+		check.BacklogAgeSeconds, check.Problem = nil, ""
+		if !backlog {
+			check.BacklogSince = ""
+		} else if stamp, e := time.Parse(time.RFC3339Nano, check.BacklogSince); e == nil && !stamp.After(now.Add(time.Minute)) {
+			age := int64(now.Sub(stamp) / time.Second)
+			if age < 0 {
+				age = 0
+			}
+			check.BacklogAgeSeconds = &age
+		}
 		allowedLimit := status == "capture_incomplete" &&
 			check.MissingFiles+check.RefusedSymlinks+check.OversizedFiles+check.DeferredFiles > 0
-		if status == "ok" || status == "snapshot_only" || allowedLimit {
+		catchingUp := status == "backfilling" && backlog
+		if status == "ok" || status == "snapshot_only" || allowedLimit || catchingUp {
 			if check.IngestionLagSeconds == nil {
 				check.Freshness = "unknown"
 			} else if *check.IngestionLagSeconds > int64(indexingHealthStaleAfter/time.Second) {
 				check.Freshness = "stale"
 			}
 		}
+		verdict := "ready"
+		staleAfter := int64(indexingHealthStaleAfter / time.Second)
 		switch {
-		case status == "ok", status == "empty", status == "snapshot_only", allowedLimit:
-			if check.Freshness != "fresh" && overall == "ready" {
-				overall = "stale"
+		case status == "ok", status == "empty", status == "snapshot_only", allowedLimit, catchingUp:
+			if check.Freshness == "fresh" {
+				break
+			}
+			verdict = "stale"
+			switch indexed := status != "empty"; {
+			case indexed && check.IngestionLagSeconds == nil:
+				check.Problem = "the time of the last successful index is unknown"
+			case indexed && *check.IngestionLagSeconds > staleAfter:
+				check.Problem = fmt.Sprintf("last successful index was %d min ago (limit %d)", *check.IngestionLagSeconds/60, staleAfter/60)
+			case check.CheckedAgeSeconds == nil:
+				check.Problem = "the time of the last refresh is unknown"
+			default:
+				check.Problem = fmt.Sprintf("last refresh was %d min ago (limit %d)", *check.CheckedAgeSeconds/60, staleAfter/60)
 			}
 		case status == "never_refreshed":
-			if overall == "ready" {
-				overall = "stale"
-			}
+			verdict, check.Problem = "stale", "never refreshed"
+		case status == "interrupted":
+			verdict, check.Problem = "degraded", fmt.Sprintf("the last refresh did not finish within %d min", int64(RefreshTimeout/time.Minute))
+		case status == "capture_incomplete":
+			verdict, check.Problem = "degraded", "capture is incomplete and the refresh names no limit"
+		case status == "backfilling":
+			verdict, check.Problem = "degraded", "the refresh reports a backlog and counts none"
+		case check.Status == "refreshing" && (status == "" || status == "refreshing"):
+			verdict, check.Problem = "degraded", "a refresh is running and no finished result exists before it"
+		case check.Status == "refreshing":
+			verdict, check.Problem = "degraded", fmt.Sprintf("the refresh before the one now running ended %q", status)
 		default:
-			overall = "degraded"
+			verdict, check.Problem = "degraded", fmt.Sprintf("the last refresh ended %q", status)
 		}
-		if check.PendingFiles > 0 || check.PendingChunks > 0 {
-			overall = "degraded"
+		if limit := int64(indexingBacklogGrace / time.Second); backlog && (check.BacklogAgeSeconds == nil || *check.BacklogAgeSeconds > limit) {
+			waited := "since an unrecorded time"
+			if check.BacklogAgeSeconds != nil {
+				waited = fmt.Sprintf("for %d min (limit %d)", *check.BacklogAgeSeconds/60, limit/60)
+			}
+			problem := fmt.Sprintf("backlog of %d files and %d chunks not indexed %s", check.PendingFiles, check.PendingChunks, waited)
+			if verdict == "degraded" {
+				problem = check.Problem + "; " + problem
+			}
+			verdict, check.Problem = "degraded", problem
+		}
+		if verdict == "degraded" || verdict == "stale" && overall == "ready" {
+			overall = verdict
 		}
 		checks = append(checks, check)
 	}

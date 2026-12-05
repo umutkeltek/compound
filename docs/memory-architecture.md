@@ -640,6 +640,9 @@ During a refresh, backend health reports the lane as `refreshing` and evaluates
 its previous result, original timestamps and backlog. A first or unverified
 attempt cannot establish readiness. Once the refresh deadline passes, health
 reports an interrupted attempt until a new result is available.
+A pass that leaves changed files for the next pass is ordinary work, not damage:
+health stays `ready` while that backlog is younger than two hours and names the
+lane, the count and the age once it lasts longer.
 
 Owned snapshots survive source removal. A return to earlier bytes creates a new
 observed occurrence rather than reviving a superseded version.

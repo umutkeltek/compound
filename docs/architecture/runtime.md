@@ -2078,8 +2078,15 @@ shows the limits it carries in the open: `missing_files` (deleted after capture)
 and searchable sources whose periodic re-check did not fit this run) and `settling_files`
 (live files changed since capture whose next version waits until they go quiet). A
 `capture_incomplete` lane that names one of the first four limits reads like `ok`; one that
-names none reads `degraded`. Hard refresh failures, unknown statuses, unreadable reports,
-`pending_files` and unembedded chunks still read `degraded`. Native capture re-checks
+names none reads `degraded`. Hard refresh failures, unknown statuses and unreadable reports
+still read `degraded`. A pass is bounded, so a busy lane leaves `pending_files` or unembedded
+chunks for the next pass; the refresh records when that unbroken run of backlogged passes
+began as `backlog_since` and clears it on the first pass that leaves nothing. Health shows the
+count and `backlog_age_seconds` on the lane and reads the backlog as `degraded` only once it
+has lasted more than two hours, or when its start is missing, unreadable or in the future.
+Every lane that keeps `indexing_status` from `ready` carries a `problem` sentence, and the
+report repeats them as `indexing_issues` (`lane: reason`), so a one-line alarm can name the
+lane and the number. Native capture re-checks
 captured sessions under a separate re-read byte budget, so a daily pass is not held to the
 two-session publication budget; new and changed sessions are captured first. Codex history
 capture spends each run's pack budget on uncaptured history, updates, recent tails and

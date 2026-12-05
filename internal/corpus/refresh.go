@@ -60,6 +60,7 @@ type Coverage struct {
 	CapturedFiles      int    `json:"captured_files,omitempty"`
 	UnchangedFiles     int    `json:"unchanged_files,omitempty"`
 	PendingFiles       int    `json:"pending_files,omitempty"`
+	BacklogSince       string `json:"backlog_since,omitempty"`
 	ReconcileDueFiles  int    `json:"reconcile_due_files,omitempty"`
 	SettlingFiles      int    `json:"settling_files,omitempty"`
 	Lane               string `json:"lane"`
@@ -128,6 +129,21 @@ func readRefreshCoverage(homePath string, lane LaneConfig, now time.Time) (Cover
 	return c, nil
 }
 
+func backlogStart(c Coverage, prior string) string {
+	if c.PendingFiles == 0 && c.IndexPendingChunks == 0 {
+		if hardRefreshStatuses[c.Status] {
+			return prior
+		}
+		return ""
+	}
+	began, err := time.Parse(time.RFC3339Nano, prior)
+	checked, checkedErr := time.Parse(time.RFC3339Nano, c.CheckedAt)
+	if err != nil || checkedErr != nil || began.After(checked) {
+		return c.CheckedAt
+	}
+	return prior
+}
+
 func refreshAttemptActive(lastAttempt string, now time.Time) bool {
 	started, err := time.Parse(time.RFC3339Nano, lastAttempt)
 	return err == nil && !started.After(now) && now.Sub(started) < RefreshTimeout
@@ -172,6 +188,7 @@ func Refresh(ctx context.Context, homePath string, lanes []LaneConfig, factory E
 		}
 		laneStarted := time.Now()
 		c := Coverage{Lane: lane.Lane, Status: "ok", CheckedAt: now.UTC().Format(time.RFC3339Nano)}
+		priorBacklogSince := ""
 		if err := ctx.Err(); err != nil {
 			c.Status = "cancelled"
 			c.CheckedAt = ""
@@ -188,6 +205,7 @@ func Refresh(ctx context.Context, homePath string, lanes []LaneConfig, factory E
 			if err := readJSONFile(path, &prior); err != nil {
 				prior = Coverage{}
 			}
+			priorBacklogSince = prior.BacklogSince
 			prior.PreviousStatus = prior.Status
 			prior.Lane, prior.Status, prior.LastAttemptAt = lane.Lane, "refreshing", c.CheckedAt
 			c.LastAttemptAt = c.CheckedAt
@@ -321,6 +339,7 @@ func Refresh(ctx context.Context, homePath string, lanes []LaneConfig, factory E
 		if c.RefusedSymlinks > 0 && (c.Status == "ok" || c.Status == "empty" || c.Status == "backfilling") {
 			c.Status = "capture_incomplete"
 		}
+		c.BacklogSince = backlogStart(c, priorBacklogSince)
 		c.RefreshMilliseconds = time.Since(laneStarted).Milliseconds()
 		path := refreshPath(homePath, lane)
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {

@@ -21,6 +21,7 @@ import (
 // memory-service child, never to search or embedder construction.
 type BackendHealth struct {
 	IndexingStatus string           `json:"indexing_status"`
+	IndexingIssues []string         `json:"indexing_issues"`
 	Indexing       []IndexingHealth `json:"indexing"`
 	Status         string           `json:"status"`
 	Backends       []BackendCheck   `json:"backends"`
@@ -36,8 +37,13 @@ type BackendCheck struct {
 }
 
 func CheckBackends(ctx context.Context, homePath string, lanes []LaneConfig) BackendHealth {
-	report := BackendHealth{Status: "ready", Backends: []BackendCheck{}}
+	report := BackendHealth{Status: "ready", Backends: []BackendCheck{}, IndexingIssues: []string{}}
 	report.IndexingStatus, report.Indexing = indexingHealth(homePath, lanes, time.Now())
+	for _, lane := range report.Indexing {
+		if lane.Problem != "" {
+			report.IndexingIssues = append(report.IndexingIssues, lane.Lane+": "+lane.Problem)
+		}
+	}
 	seen := map[string]bool{}
 	for _, lane := range lanes {
 		cfg := lane.Embedder
