@@ -10,6 +10,8 @@ import (
 // IndexingHealth is a cheap projection of the last refresh attempt. It never
 // opens source bodies, manifests or vectors, and never changes backend readiness.
 type IndexingHealth struct {
+	LastAttemptAt       string `json:"last_attempt_at,omitempty"`
+	PreviousStatus      string `json:"previous_status,omitempty"`
 	Lane                string `json:"lane"`
 	Status              string `json:"status"`
 	Freshness           string `json:"freshness"`
@@ -94,9 +96,17 @@ func indexingHealth(homePath string, lanes []LaneConfig, now time.Time) (string,
 			check.IngestionLagSeconds = &age
 			check.IngestionLagStatus = "known"
 		}
-		allowedLimit := check.Status == "capture_incomplete" &&
+		status := check.Status
+		if status == "refreshing" {
+			if refreshAttemptActive(check.LastAttemptAt, now) {
+				status = check.PreviousStatus
+			} else {
+				check.Status, status = "interrupted", "interrupted"
+			}
+		}
+		allowedLimit := status == "capture_incomplete" &&
 			check.MissingFiles+check.RefusedSymlinks+check.OversizedFiles+check.DeferredFiles > 0
-		if check.Status == "ok" || check.Status == "snapshot_only" || allowedLimit {
+		if status == "ok" || status == "snapshot_only" || allowedLimit {
 			if check.IngestionLagSeconds == nil {
 				check.Freshness = "unknown"
 			} else if *check.IngestionLagSeconds > int64(indexingHealthStaleAfter/time.Second) {
@@ -104,11 +114,11 @@ func indexingHealth(homePath string, lanes []LaneConfig, now time.Time) (string,
 			}
 		}
 		switch {
-		case check.Status == "ok", check.Status == "empty", check.Status == "snapshot_only", allowedLimit:
+		case status == "ok", status == "empty", status == "snapshot_only", allowedLimit:
 			if check.Freshness != "fresh" && overall == "ready" {
 				overall = "stale"
 			}
-		case check.Status == "never_refreshed":
+		case status == "never_refreshed":
 			if overall == "ready" {
 				overall = "stale"
 			}

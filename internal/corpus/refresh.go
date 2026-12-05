@@ -28,6 +28,7 @@ type SourceConfig struct {
 }
 type EmbedderFactory func(LaneConfig) (Embedder, error)
 type Coverage struct {
+	PreviousStatus  string                `json:"previous_status,omitempty"`
 	LastAttemptAt   string                `json:"last_attempt_at,omitempty"`
 	ShardCompaction ShardCompactionReport `json:"shard_compaction"`
 
@@ -120,14 +121,16 @@ func readRefreshCoverage(homePath string, lane LaneConfig, now time.Time) (Cover
 	if err := readJSONFile(refreshPath(homePath, lane), &c); err != nil {
 		return c, err
 	}
-	if c.Status == "refreshing" {
-		started, err := time.Parse(time.RFC3339Nano, c.LastAttemptAt)
-		if err != nil || started.After(now) || now.Sub(started) >= RefreshTimeout {
-			c.Status = "interrupted"
-			c.Error = "refresh deadline passed without a completed coverage record"
-		}
+	if c.Status == "refreshing" && !refreshAttemptActive(c.LastAttemptAt, now) {
+		c.Status = "interrupted"
+		c.Error = "refresh deadline passed without a completed coverage record"
 	}
 	return c, nil
+}
+
+func refreshAttemptActive(lastAttempt string, now time.Time) bool {
+	started, err := time.Parse(time.RFC3339Nano, lastAttempt)
+	return err == nil && !started.After(now) && now.Sub(started) < RefreshTimeout
 }
 
 // refreshLanesByAge gives skipped and newly configured sources their turn after
@@ -182,7 +185,10 @@ func Refresh(ctx context.Context, homePath string, lanes []LaneConfig, factory E
 			// expensive capture. A crash cannot monopolize the next pass.
 			path := refreshPath(homePath, lane)
 			var prior Coverage
-			_ = readJSONFile(path, &prior)
+			if err := readJSONFile(path, &prior); err != nil {
+				prior = Coverage{}
+			}
+			prior.PreviousStatus = prior.Status
 			prior.Lane, prior.Status, prior.LastAttemptAt = lane.Lane, "refreshing", c.CheckedAt
 			c.LastAttemptAt = c.CheckedAt
 			writeErr := os.MkdirAll(filepath.Dir(path), 0700)

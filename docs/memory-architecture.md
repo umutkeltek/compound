@@ -636,6 +636,11 @@ follows links, including outside the approved root; the strict directory and def
 batch APIs still refuse the whole batch. A linked root itself remains invalid.
 Subsequent passes resume historical backfill. Unchanged-file detection uses size and nanosecond
 mtime and reports that basis; it is not a full disk-integrity audit.
+During a refresh, backend health reports the lane as `refreshing` and evaluates
+its previous result, original timestamps and backlog. A first or unverified
+attempt cannot establish readiness. Once the refresh deadline passes, health
+reports an interrupted attempt until a new result is available.
+
 Owned snapshots survive source removal. A return to earlier bytes creates a new
 observed occurrence rather than reviving a superseded version.
 
