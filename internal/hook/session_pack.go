@@ -149,6 +149,9 @@ func composeSessionStart(fx Fixture, deps Deps, now time.Time) string {
 	if callBy != "" && !fx.Enforced {
 		head += "\n" + callBy
 	}
+	if line := backgroundWaitLine(); line != "" {
+		head += "\n" + line
+	}
 	if capgraph.Exists(deps.HomePath) {
 		head += "\n" + processPointerFor(fx, program)
 	}
@@ -164,6 +167,15 @@ func composeSessionStart(fx Fixture, deps Deps, now time.Time) string {
 		return text
 	}
 	return appendHandoffParts(text, SessionStartMaxBytes, sessionStartHandoff(deps.HomePath, fx.Cwd, program), keepForNextTimeParts(fx, deps.HomePath, program)...)
+}
+
+var t3ThreadID = func() string { return os.Getenv("T3CODE_THREAD_ID") }
+
+func backgroundWaitLine() string {
+	if strings.TrimSpace(t3ThreadID()) == "" {
+		return ""
+	}
+	return "Background waits in T3: a task whose completion notice has arrived needs no `t3_background_wait`; call it only for a task still running, with `taskIds` as a list: `{\"taskIds\": [\"<id>\"]}`."
 }
 
 func fullSessionStartOutput(fx Fixture, deps Deps, now time.Time, summary string) (string, bool) {
