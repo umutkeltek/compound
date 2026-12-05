@@ -90,10 +90,10 @@ func packReceiptActions(t *testing.T, homePath string) []packReceipt {
 	return out
 }
 
-func TestColdRootPackWritesTarsThereFromSevenDaysAndNoneInTheHome(t *testing.T) {
+func TestColdRootPackWritesTarsThereFromTwoDaysAndNoneInTheHome(t *testing.T) {
 	f := newPackFixture(t, 0, 0)
 	week := f.putAged(t, []byte("ten days old"), 10*24*time.Hour)
-	fresh := f.putAged(t, []byte("three days old"), 3*24*time.Hour)
+	fresh := f.putAged(t, []byte("one day old"), 24*time.Hour)
 	report, err := PackStore(f.home, PackOptions{ClassID: "artifacts", Now: f.now})
 	if err != nil {
 		t.Fatal(err)
@@ -107,7 +107,7 @@ func TestColdRootPackWritesTarsThereFromSevenDaysAndNoneInTheHome(t *testing.T) 
 		t.Fatal(err)
 	}
 	coldDir := filepath.Join(root, "archives", "packs", "artifacts")
-	if report.Packed != 1 || report.OlderThan != (7*24*time.Hour).String() || report.TarDir != coldDir {
+	if report.Packed != 1 || report.OlderThan != (2*24*time.Hour).String() || report.TarDir != coldDir {
 		t.Fatalf("cold root: report = %+v, want the 10-day file packed to %s", report, coldDir)
 	}
 	if got := tarsIn(t, packClassDir(f.home, mustPackClass(t, "artifacts"))); len(got) != 0 {
@@ -120,11 +120,11 @@ func TestColdRootPackWritesTarsThereFromSevenDaysAndNoneInTheHome(t *testing.T) 
 		t.Fatalf("packed file still loose: %v", err)
 	}
 	if _, err := os.Lstat(f.path(t, fresh)); err != nil {
-		t.Fatalf("3-day file was packed: %v", err)
+		t.Fatalf("1-day file was packed: %v", err)
 	}
 	f.readAll(t)
-	if _, err := PackStore(f.home, PackOptions{ClassID: "artifacts", OlderThan: 2 * 24 * time.Hour, Now: f.now}); err == nil || !strings.Contains(err.Error(), "age floor") {
-		t.Fatalf("2-day pack = %v, want an age-floor refusal", err)
+	if _, err := PackStore(f.home, PackOptions{ClassID: "artifacts", OlderThan: 24 * time.Hour, Now: f.now}); err == nil || !strings.Contains(err.Error(), "age floor") {
+		t.Fatalf("1-day pack = %v, want an age-floor refusal", err)
 	}
 }
 

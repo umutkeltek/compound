@@ -182,8 +182,8 @@ func TestPackPrivateArtifactsColdRootMissingFailsClearly(t *testing.T) {
 		t.Fatal(err)
 	}
 	coldDir := filepath.Join(root, "archives", "packs", "private-artifacts")
-	if report.Packed != 4 || report.OlderThan != (7*24*time.Hour).String() || report.TarDir != coldDir {
-		t.Fatalf("cold pack = %+v, want 4 copies from the 7-day floor written to %s", report, coldDir)
+	if report.Packed != 4 || report.OlderThan != (2*24*time.Hour).String() || report.TarDir != coldDir {
+		t.Fatalf("cold pack = %+v, want 4 copies from the 2-day floor written to %s", report, coldDir)
 	}
 	mustPrivateMode(t, coldDir, 0o700)
 	if got := tarsIn(t, packClassDir(f.home, mustPackClass(t, "private-artifacts"))); len(got) != 0 {
