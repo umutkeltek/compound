@@ -149,6 +149,9 @@ func composeSessionStart(fx Fixture, deps Deps, now time.Time) string {
 	if callBy != "" && !fx.Enforced {
 		head += "\n" + callBy
 	}
+	if line := sleepWaitLine(fx.Harness); line != "" {
+		head += "\n" + line
+	}
 	if line := backgroundWaitLine(); line != "" {
 		head += "\n" + line
 	}
@@ -176,6 +179,13 @@ func backgroundWaitLine() string {
 		return ""
 	}
 	return "Background waits in T3: a task whose completion notice has arrived needs no `t3_background_wait`; call it only for a task still running, with `taskIds` as a list: `{\"taskIds\": [\"<id>\"]}`."
+}
+
+func sleepWaitLine(harness string) string {
+	if !strings.HasPrefix(strings.TrimSpace(harness), "claude") {
+		return ""
+	}
+	return "Waits: a foreground `sleep` is blocked. To wait for a log or a file, loop on the condition (`until grep -q DONE out.log; do sleep 5; done`); for a long wait run that loop with `run_in_background: true` and act on its notice."
 }
 
 func fullSessionStartOutput(fx Fixture, deps Deps, now time.Time, summary string) (string, bool) {

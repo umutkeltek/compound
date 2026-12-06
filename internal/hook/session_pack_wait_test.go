@@ -36,3 +36,30 @@ func TestSessionStartNamesBackgroundWaitRuleOnlyInT3(t *testing.T) {
 		t.Fatalf("non-T3 session start names the wait rule:\n%s", out)
 	}
 }
+
+func TestSessionStartNamesSleepWaitForClaudeCodeNotCodex(t *testing.T) {
+	t.Setenv(SessionPackEnv, "")
+	run := func(harness string) string {
+		fx := Fixture{Hook: "session-start", Harness: harness, Cwd: "/repo/productX", RepoKind: "product", Live: true}
+		deps := baseDeps()
+		deps.HomePath = doorMapHome(t)
+		res, err := Run(fx, deps, fixedNow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.ContextOutput
+	}
+	for _, harness := range []string{"claude_code", "claude-code"} {
+		out := run(harness)
+		at := strings.Index(out, "a foreground `sleep` is blocked")
+		if at < 0 || !strings.Contains(out, "`until grep -q DONE out.log; do sleep 5; done`") || !strings.Contains(out, "`run_in_background: true`") {
+			t.Fatalf("%s session start lacks the sleep wait line:\n%s", harness, out)
+		}
+		if at > SessionStartPreviewBytes {
+			t.Fatalf("%s sleep wait line at byte %d, want inside the %d-byte preview", harness, at, SessionStartPreviewBytes)
+		}
+	}
+	if out := run("codex"); strings.Contains(out, "a foreground `sleep` is blocked") {
+		t.Fatalf("codex session start names the sleep wait line:\n%s", out)
+	}
+}
