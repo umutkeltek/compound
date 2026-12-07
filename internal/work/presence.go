@@ -212,7 +212,7 @@ func (s *Store) PresenceProjectionFor(now time.Time, optionSets ...PresenceOptio
 	projection.TailTruncated = truncated
 	for _, event := range events {
 		actor := strings.TrimSpace(event.By)
-		if actor == "" {
+		if actor == "" || event.From == "" {
 			continue
 		}
 		at, ok := parsePresenceTime(event.TS)

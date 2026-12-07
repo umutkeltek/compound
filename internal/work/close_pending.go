@@ -413,7 +413,7 @@ func (s *Store) validateClosePendingAuthority(p closePending) error {
 		eventNote = fmt.Sprintf("lease stolen from %q: %s; %s",
 			p.LeaseHolder, authority.StealReason, eventNote)
 	}
-	if p.Event.By != eventBy || p.Event.Note != eventNote {
+	if (p.Event.By != eventBy && p.Event.By != authority.Actor) || p.Event.Note != eventNote {
 		return errors.New("closing lifecycle event does not derive from frozen close authority")
 	}
 	return nil

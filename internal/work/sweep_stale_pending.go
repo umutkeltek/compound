@@ -15,9 +15,12 @@ import (
 
 	"compound/internal/envelope"
 	"compound/internal/home"
+	"compound/internal/policy"
 )
 
 const sweepStalePendingSchemaVersion = "compound.work.sweep_stale_pending.v0.1"
+
+const sweepStalePendingSchemaVersionGoverned = "compound.work.sweep_stale_pending.v0.2"
 
 const (
 	sweepStaleFaultBeforePendingPersist = "before_pending_persist"
@@ -36,20 +39,22 @@ type sweepStalePendingLease struct {
 }
 
 type sweepStalePending struct {
-	SchemaVersion           string                 `json:"schema_version"`
-	FrameSHA256             string                 `json:"frame_sha256"`
-	WorkID                  string                 `json:"work_id"`
-	FrozenAt                string                 `json:"frozen_at"`
-	ThresholdNanos          int64                  `json:"threshold_nanos"`
-	SourceWork              envelope.WorkEnvelope  `json:"source_work"`
-	SourceWorkSHA256        string                 `json:"source_work_sha256"`
-	FinalWork               envelope.WorkEnvelope  `json:"final_work"`
-	FinalWorkSHA256         string                 `json:"final_work_sha256"`
-	SourceEventCount        int                    `json:"source_event_count"`
-	SourceEventPrefixSHA256 string                 `json:"source_event_prefix_sha256"`
-	Event                   Event                  `json:"event"`
-	Lease                   sweepStalePendingLease `json:"lease"`
-	Candidate               SweepStaleCandidate    `json:"candidate"`
+	SchemaVersion           string                   `json:"schema_version"`
+	FrameSHA256             string                   `json:"frame_sha256"`
+	WorkID                  string                   `json:"work_id"`
+	FrozenAt                string                   `json:"frozen_at"`
+	ThresholdNanos          int64                    `json:"threshold_nanos"`
+	SourceWork              envelope.WorkEnvelope    `json:"source_work"`
+	SourceWorkSHA256        string                   `json:"source_work_sha256"`
+	FinalWork               envelope.WorkEnvelope    `json:"final_work"`
+	FinalWorkSHA256         string                   `json:"final_work_sha256"`
+	SourceEventCount        int                      `json:"source_event_count"`
+	SourceEventPrefixSHA256 string                   `json:"source_event_prefix_sha256"`
+	Event                   Event                    `json:"event"`
+	Lease                   sweepStalePendingLease   `json:"lease"`
+	Candidate               SweepStaleCandidate      `json:"candidate"`
+	Action                  *envelope.ActionIntent   `json:"action,omitempty"`
+	Decision                *envelope.PolicyDecision `json:"decision,omitempty"`
 }
 
 func (s *Store) sweepStalePendingPath(workID string) string {
@@ -146,8 +151,9 @@ func (s *Store) newSweepStalePending(
 }
 
 func validateSweepStalePending(pending sweepStalePending) error {
-	if pending.SchemaVersion != sweepStalePendingSchemaVersion {
-		return fmt.Errorf("schema_version %q, want %q", pending.SchemaVersion, sweepStalePendingSchemaVersion)
+	attached, err := validateSweepStalePendingAuthority(pending)
+	if err != nil {
+		return err
 	}
 	if strings.TrimSpace(pending.WorkID) == "" {
 		return errors.New("work_id is required")
@@ -233,6 +239,7 @@ func validateSweepStalePending(pending sweepStalePending) error {
 		To:                 pending.FinalWork.State,
 		By:                 "sweep-stale",
 		Note:               pending.Candidate.SweepReason,
+		Attached:           attached,
 		PreviousWorkSHA256: pending.SourceWorkSHA256,
 		WorkSHA256:         pending.FinalWorkSHA256,
 	}
@@ -265,6 +272,57 @@ func validateSweepStalePending(pending sweepStalePending) error {
 		return fmt.Errorf("frame digest %s, want %s", pending.FrameSHA256, frameSHA256)
 	}
 	return nil
+}
+
+func validateSweepStalePendingAuthority(pending sweepStalePending) ([]string, error) {
+	switch pending.SchemaVersion {
+	case sweepStalePendingSchemaVersion:
+		if pending.Action != nil || pending.Decision != nil {
+			return nil, fmt.Errorf("schema_version %q carries no action intent or policy decision", pending.SchemaVersion)
+		}
+		return nil, nil
+	case sweepStalePendingSchemaVersionGoverned:
+	default:
+		return nil, fmt.Errorf("schema_version %q, want %q or %q",
+			pending.SchemaVersion, sweepStalePendingSchemaVersion, sweepStalePendingSchemaVersionGoverned)
+	}
+	if pending.Action == nil || pending.Decision == nil {
+		return nil, fmt.Errorf("schema_version %q requires one action intent and one policy decision", pending.SchemaVersion)
+	}
+	action, decision := pending.Action, pending.Decision
+	if err := action.Validate(); err != nil {
+		return nil, fmt.Errorf("sweep action intent is invalid: %w", err)
+	}
+	if err := decision.Validate(); err != nil {
+		return nil, fmt.Errorf("sweep policy decision is invalid: %w", err)
+	}
+	if action.Actor != "sweep-stale" {
+		return nil, fmt.Errorf("sweep action intent actor %q, want %q", action.Actor, "sweep-stale")
+	}
+	if action.Target.Kind != "work" || action.Target.ID != pending.WorkID ||
+		action.IDs.WorkID != pending.WorkID || decision.IDs.WorkID != pending.WorkID {
+		return nil, fmt.Errorf("sweep action intent or policy decision does not bind work %s", pending.WorkID)
+	}
+	if decision.ActionIntentID != action.ID {
+		return nil, fmt.Errorf("sweep policy decision cites intent %q, want %q", decision.ActionIntentID, action.ID)
+	}
+	if !policy.Allowed(*decision) {
+		return nil, fmt.Errorf("sweep policy decision outcome %q does not allow the sweep", decision.Outcome)
+	}
+	if len(decision.Reasons) == 0 && strings.TrimSpace(decision.StandingGrantID) == "" {
+		return nil, errors.New("sweep policy decision cites no standing rule")
+	}
+	return []string{action.ID, decision.ID}, nil
+}
+
+func (s *Store) persistSweepStalePendingAuthority(pending sweepStalePending) error {
+	if pending.Action == nil || pending.Decision == nil {
+		return nil
+	}
+	if err := s.writeEventJSON(pending.Action.ID, pending.Action); err != nil {
+		return err
+	}
+	return s.writeEventJSON(pending.Decision.ID, pending.Decision)
 }
 
 func sameSweepStaleEvent(left, right Event) bool {
@@ -386,6 +444,9 @@ func (s *Store) completeSweepStalePending(pending sweepStalePending) error {
 		return err
 	}
 	if !published {
+		if err := s.persistSweepStalePendingAuthority(pending); err != nil {
+			return err
+		}
 		if err := s.publishSweepStaleEventAndWork(pending); err != nil {
 			return err
 		}
