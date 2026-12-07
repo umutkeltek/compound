@@ -36,6 +36,10 @@ var proofCheckCanonicalRunner = runProofCheckSealedSnapshotContext
 var proofCheckRuntimeArtifactRecorder = recordProofCheckRuntimeArtifact
 
 func cmdProofCheck(args []string) {
+	if err := work.ValidateProofCheckArgs(args); err != nil {
+		fmt.Fprintln(os.Stderr, "proof-check:", err)
+		os.Exit(2)
+	}
 	if work.HasProofRecoveryFlag(args, work.PresubmitRecoveryFlag) {
 		os.Exit(work.RunPresubmitRecoveryCLI(args, os.Stdout, os.Stderr))
 	}

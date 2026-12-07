@@ -108,4 +108,22 @@ func TestProofCheckEntryPrunesProofGoCachesOncePerRun(t *testing.T) {
 			t.Fatalf("mode %+v removed the orphan: %v", mode, err)
 		}
 	}
+
+	for _, args := range []string{
+		"--bogus-flag",
+		"--ci --bogus-flag",
+		"--ci-console --bogus-flag",
+		"--dry-run --bogus-flag",
+		"--recover-legacy-retained --bogus-flag",
+		"--timings --bogus-flag",
+		"--dev --bogus-flag",
+		"--presubmit --base 0123456789abcdef0123456789abcdef01234567 --bogus-flag",
+	} {
+		if got := run(args, "", childTemp); got != "" {
+			t.Fatalf("proof-check %s pruned before refusing the unknown flag: %q", args, got)
+		}
+		if _, err := os.Lstat(orphan); err != nil {
+			t.Fatalf("proof-check %s removed the orphan before refusing the unknown flag: %v", args, err)
+		}
+	}
 }
