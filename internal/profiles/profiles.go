@@ -140,7 +140,16 @@ func TargetsForHome(homeDir string) Targets {
 }
 
 func Render(role Role, harness Harness) string {
-	return fmt.Sprintf("%s\n\n%s%s\n", frontmatter(role, harness), strings.TrimSpace(role.Body), laneFooter(role))
+	return fmt.Sprintf("%s\n\n%s%s%s\n", frontmatter(role, harness), strings.TrimSpace(role.Body), laneFooter(role), productFirstLine(harness))
+}
+
+const claudeProductFirstLine = "\n- When the task names a product, first run `compound product page <product>` and `compound orient --harness claude_code --cwd <repo> --task \"<task>\" --brief`, and work from what they say."
+
+func productFirstLine(harness Harness) string {
+	if harness == HarnessClaude {
+		return claudeProductFirstLine
+	}
+	return ""
 }
 
 func Sync(roles []Role, targets Targets, opts SyncOptions) (SyncReport, error) {

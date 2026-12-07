@@ -905,3 +905,17 @@ func TestGenerateFromLinkedWorktreeKeepsFilesMadeWithMainOverlay(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderEndsClaudeFooterWithProductFirstLine(t *testing.T) {
+	role := Role{ID: "r", Family: "lane", Description: "d", CapabilityClass: "c", QualityTier: "t", Body: "body", Independence: true}
+	claude := Render(role, HarnessClaude)
+	if !strings.HasSuffix(claude, claudeProductFirstLine+"\n") {
+		t.Fatalf("Claude render should end with the product-first line:\n%s", claude)
+	}
+	if !strings.Contains(claude, "compound product page <product>") {
+		t.Fatalf("Claude render should name the product page command:\n%s", claude)
+	}
+	if codex := Render(role, HarnessCodex); strings.Contains(codex, "compound product page") {
+		t.Fatalf("Codex render should not carry the Claude product-first line:\n%s", codex)
+	}
+}
