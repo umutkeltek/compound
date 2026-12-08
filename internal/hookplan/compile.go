@@ -93,6 +93,7 @@ type DefaultPostureRequest struct {
 	HandlerRef      string
 	HandlerRevision string
 	ConfigScope     string
+	PromptBriefing  bool
 }
 
 type nativeBinding struct {
@@ -230,7 +231,7 @@ func compileDefaultPosture(request DefaultPostureRequest, observeVersion func(st
 		HandlerRef:         request.HandlerRef,
 		InvocationRevision: "compound.hook.semantic.v0.1",
 		HandlerRevision:    request.HandlerRevision,
-		Intentions:         defaultPostureIntentions(registryName),
+		Intentions:         defaultPostureIntentions(registryName, request.PromptBriefing),
 	}, HarnessAttestation{
 		Harness:          harnessName,
 		Family:           family,
@@ -256,10 +257,10 @@ func compileDefaultPosture(request DefaultPostureRequest, observeVersion func(st
 // reaches a session already in flight. Adapters that cannot do per-turn injection at all
 // (opencode) are never asked for it, so the request stays honest rather than compiling to
 // an unsupported intention.
-func defaultPostureIntentions(registryName string) []HarnessIntention {
+func defaultPostureIntentions(registryName string, promptBriefing bool) []HarnessIntention {
 	intentions := []HarnessIntention{IntentionPrepareContext}
-	perTurnContext := registryName != "claude_code" &&
-		(registryName == "codex" || strings.HasPrefix(registryName, "claude"))
+	perTurnContext := (registryName == "claude_code" && promptBriefing) ||
+		(registryName != "claude_code" && (registryName == "codex" || strings.HasPrefix(registryName, "claude")))
 	if perTurnContext {
 		intentions = append(intentions, IntentionPrepareTurnContext)
 	}

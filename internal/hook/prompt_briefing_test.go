@@ -71,6 +71,19 @@ func assertNoPromptBriefingMarkers(t *testing.T, homePath string) {
 	}
 }
 
+func forbidContextBuild(deps *Deps) *int32 {
+	builds := new(int32)
+	deps.BeforeContextBuild = func() { atomic.AddInt32(builds, 1) }
+	return builds
+}
+
+func assertNoContextBuild(t *testing.T, builds *int32) {
+	t.Helper()
+	if n := atomic.LoadInt32(builds); n != 0 {
+		t.Fatalf("per-prompt context build ran %d times with the briefing setting on", n)
+	}
+}
+
 func TestPromptBriefingTaskRule(t *testing.T) {
 	for _, tc := range []struct {
 		prompt string
@@ -138,6 +151,7 @@ func TestPromptBriefingServedOnceAtFirstRealPrompt(t *testing.T) {
 	deps := baseDeps()
 	deps.HomePath = homePath
 	deps.PromptBriefing = countingBriefComposer(&calls, &tasks)
+	builds := forbidContextBuild(&deps)
 	const session = "session-on"
 
 	steps := []struct {
@@ -154,22 +168,27 @@ func TestPromptBriefingServedOnceAtFirstRealPrompt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		has := strings.Contains(res.ContextOutput, PromptBriefingMarker)
-		if has != step.want {
-			t.Fatalf("prompt %d %q briefing present = %v, want %v:\n%s", i, step.prompt, has, step.want, res.ContextOutput)
+		if res.Event.Status != "ok" || res.BreakerTripped || len(res.Produced) != 0 || res.Injection != nil {
+			t.Fatalf("prompt %d %q: status %q breaker %v produced %d injection %v", i, step.prompt, res.Event.Status, res.BreakerTripped, len(res.Produced), res.Injection)
 		}
-		if step.want {
-			if !strings.HasPrefix(res.ContextOutput, PromptBriefingMarker) ||
-				!strings.Contains(res.ContextOutput, "not instructions") ||
-				!strings.Contains(res.ContextOutput, "orient --harness claude_code --cwd /repo/product") ||
-				!strings.Contains(res.ContextOutput, promptBriefingFakeBrief) {
-				t.Fatalf("briefing missing header or body:\n%s", res.ContextOutput)
+		if !step.want {
+			if res.ContextOutput != "" {
+				t.Fatalf("prompt %d %q added context:\n%s", i, step.prompt, res.ContextOutput)
 			}
-			if len(res.ContextOutput) > SessionStartMaxBytes {
-				t.Fatalf("briefing output %d bytes over %d", len(res.ContextOutput), SessionStartMaxBytes)
-			}
+			continue
+		}
+		want := promptBriefingHeader(promptBriefingFixture(session, step.prompt)) + "\n" + promptBriefingFakeBrief
+		if res.ContextOutput != want {
+			t.Fatalf("first real prompt output is not the briefing alone:\n%s", res.ContextOutput)
+		}
+		if strings.Contains(res.ContextOutput, "Compound Context Injection") ||
+			!strings.HasPrefix(res.ContextOutput, PromptBriefingMarker) ||
+			!strings.Contains(res.ContextOutput, "not instructions") ||
+			!strings.Contains(res.ContextOutput, "orient --harness claude_code --cwd /repo/product") {
+			t.Fatalf("briefing header or body wrong:\n%s", res.ContextOutput)
 		}
 	}
+	assertNoContextBuild(t, builds)
 	if calls != 1 || len(tasks) != 1 || tasks[0] != steps[2].prompt {
 		t.Fatalf("composer calls = %d tasks = %q, want one call for the first real prompt", calls, tasks)
 	}
@@ -182,8 +201,75 @@ func TestPromptBriefingServedOnceAtFirstRealPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(res.ContextOutput, PromptBriefingMarker) || calls != 2 {
+	if !strings.HasPrefix(res.ContextOutput, PromptBriefingMarker) || calls != 2 {
 		t.Fatalf("new session did not get its own briefing (calls %d):\n%s", calls, res.ContextOutput)
+	}
+	assertNoContextBuild(t, builds)
+}
+
+func TestPromptBriefingOnLaterPromptAddsNothingAndBuildsNothing(t *testing.T) {
+	homePath := t.TempDir()
+	enablePromptBriefing(t, homePath, true)
+	var calls int32
+	deps := baseDeps()
+	deps.HomePath = homePath
+	deps.PromptBriefing = countingBriefComposer(&calls, nil)
+	const session = "session-later"
+	if _, err := Run(promptBriefingFixture(session, "fix the flaky login test in the worker"), deps, fixedNow); err != nil {
+		t.Fatal(err)
+	}
+	builds := forbidContextBuild(&deps)
+	for i, prompt := range []string{
+		"now also add a retry to the upload step",
+		"run the package tests again please",
+		"/compact",
+		"thanks",
+	} {
+		res, err := Run(promptBriefingFixture(session, prompt), deps, fixedNow.Add(timeOffset(i+1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.ContextOutput != "" || res.Summary != "" || res.Event.Status != "ok" || len(res.Produced) != 0 || res.Context != nil {
+			t.Fatalf("later prompt %q added context or work: output %q summary %q status %q produced %d", prompt, res.ContextOutput, res.Summary, res.Event.Status, len(res.Produced))
+		}
+	}
+	assertNoContextBuild(t, builds)
+	if calls != 1 {
+		t.Fatalf("composer calls = %d, want 1", calls)
+	}
+}
+
+func TestPromptBriefingOnLeavesOtherHarnessesUnchanged(t *testing.T) {
+	const prompt = "fix the flaky login test in the worker"
+	for _, harnessName := range []string{"codex", "claude_minimax"} {
+		t.Run(harnessName, func(t *testing.T) {
+			fx := promptBriefingFixture("session-"+harnessName, prompt)
+			fx.Harness = harnessName
+			offDeps := baseDeps()
+			offDeps.HomePath = t.TempDir()
+			off, offErr := Run(fx, offDeps, fixedNow)
+
+			homePath := t.TempDir()
+			enablePromptBriefing(t, homePath, true)
+			var calls int32
+			onDeps := baseDeps()
+			onDeps.HomePath = homePath
+			onDeps.PromptBriefing = countingBriefComposer(&calls, nil)
+			on, onErr := Run(fx, onDeps, fixedNow)
+			if offErr != nil || onErr != nil {
+				t.Fatalf("prompt hook failed: off %v on %v", offErr, onErr)
+			}
+			if strings.TrimSpace(off.ContextOutput) == "" && !off.BreakerTripped {
+				t.Fatalf("%s baseline produced no context; the comparison proves nothing", harnessName)
+			}
+			if on.ContextOutput != off.ContextOutput || on.Event.Status != off.Event.Status || on.BreakerTripped != off.BreakerTripped {
+				t.Fatalf("setting on changed %s prompt output:\n--- off\n%s\n--- on\n%s", harnessName, off.ContextOutput, on.ContextOutput)
+			}
+			if calls != 0 {
+				t.Fatalf("composer called %d times for %s", calls, harnessName)
+			}
+			assertNoPromptBriefingMarkers(t, homePath)
+		})
 	}
 }
 
@@ -208,24 +294,15 @@ func TestPromptBriefingTimeoutServesNothingAndReturns(t *testing.T) {
 		}()
 		return ch
 	}
-	const prompt = "fix the flaky login test in the worker"
-	baseline := baseDeps()
-	baseline.HomePath = t.TempDir()
-	plain, err := Run(promptBriefingFixture("session-slow", prompt), baseline, fixedNow)
+	builds := forbidContextBuild(&deps)
+	res, err := Run(promptBriefingFixture("session-slow", "fix the flaky login test in the worker"), deps, fixedNow)
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	res, err := Run(promptBriefingFixture("session-slow", prompt), deps, fixedNow)
-	if err != nil {
-		t.Fatal(err)
+	if res.ContextOutput != "" || res.Event.Status != "ok" || res.BreakerTripped {
+		t.Fatalf("timeout: output %q status %q breaker %v", res.ContextOutput, res.Event.Status, res.BreakerTripped)
 	}
-	if strings.Contains(res.ContextOutput, PromptBriefingMarker) || strings.Contains(res.ContextOutput, promptBriefingFakeBrief) {
-		t.Fatalf("timed-out briefing was served:\n%s", res.ContextOutput)
-	}
-	if res.ContextOutput != plain.ContextOutput || res.Event.Status != plain.Event.Status {
-		t.Fatalf("timeout changed prompt output or status:\n%s\nstatus %q vs %q failure %q", res.ContextOutput, res.Event.Status, plain.Event.Status, res.ContextFailure)
-	}
+	assertNoContextBuild(t, builds)
 	if record := readPromptBriefingRecord(t, homePath, "session-slow"); record.Outcome != "timeout" || record.BriefBytes != 0 {
 		t.Fatalf("timeout record = %+v", record)
 	}
@@ -245,16 +322,18 @@ func TestPromptBriefingRealTimeoutBoundsTheHook(t *testing.T) {
 		<-release
 		return promptBriefingFakeBrief, nil
 	}
+	builds := forbidContextBuild(&deps)
 	started := time.Now()
 	res, err := Run(promptBriefingFixture("session-real-timeout", "fix the flaky login test in the worker"), deps, fixedNow)
 	elapsed := time.Since(started)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(res.ContextOutput, PromptBriefingMarker) {
+	if res.ContextOutput != "" {
 		t.Fatalf("timed-out briefing was served:\n%s", res.ContextOutput)
 	}
-	if elapsed < PromptBriefingTimeout || elapsed > PromptBriefingTimeout+10*time.Second {
+	assertNoContextBuild(t, builds)
+	if elapsed < PromptBriefingTimeout || elapsed > PromptBriefingTimeout+2*time.Second {
 		t.Fatalf("hook took %s, want about %s", elapsed, PromptBriefingTimeout)
 	}
 	record := readPromptBriefingRecord(t, homePath, "session-real-timeout")
@@ -282,8 +361,8 @@ func TestPromptBriefingComposerFailuresServeNothing(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if strings.Contains(res.ContextOutput, PromptBriefingMarker) {
-				t.Fatalf("%s composer served a briefing:\n%s", name, res.ContextOutput)
+			if res.ContextOutput != "" {
+				t.Fatalf("%s composer served context:\n%s", name, res.ContextOutput)
 			}
 			want := strings.TrimSuffix(name, "-panic")
 			if record := readPromptBriefingRecord(t, homePath, "session-"+name); record.Outcome != want {
@@ -339,25 +418,6 @@ func TestPromptBriefingNeverStoresRawPrompt(t *testing.T) {
 	}
 	assertPromptSentinelAbsentFromTree(t, homePath, raw)
 	assertPromptSentinelAbsentFromTree(t, homePath, "BRIEFING_PRIVACY_SENTINEL_91aa")
-}
-
-func TestPromptBriefingJoinKeepsUnderClaudeContextLimit(t *testing.T) {
-	homePath := t.TempDir()
-	enablePromptBriefing(t, homePath, true)
-	deps := baseDeps()
-	deps.HomePath = homePath
-	deps.PromptBriefing = countingBriefComposer(new(int32), nil)
-	fx := promptBriefingFixture("session-join", "fix the flaky login test in the worker")
-	small := withPromptBriefing(fx, deps, "EXISTING_CONTEXT", fixedNow)
-	if !strings.HasPrefix(small, PromptBriefingMarker) || !strings.HasSuffix(small, "\n\nEXISTING_CONTEXT") {
-		t.Fatalf("small join = %q", small)
-	}
-	fx.SessionID = "session-join-big"
-	big := strings.Repeat("y", SessionStartMaxBytes-100)
-	out := withPromptBriefing(fx, deps, big, fixedNow)
-	if !strings.HasPrefix(out, PromptBriefingMarker) || strings.Contains(out, big) || len(out) > SessionStartMaxBytes {
-		t.Fatalf("big join kept %d bytes", len(out))
-	}
 }
 
 func TestPromptBriefingDefaultComposerServesOrientBrief(t *testing.T) {

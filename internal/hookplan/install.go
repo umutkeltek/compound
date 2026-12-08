@@ -456,7 +456,7 @@ func installHooksImpl(
 		if strings.TrimSpace(configDir) != "" && (harness == "claude-code" || isIsolatedProfileLane(harness)) {
 			configPath = filepath.Join(configDir, "settings.json")
 		}
-		compiledBindings, _, err := compiledManagedHookBindings(binaryPath, harness, scope, allowedEvents)
+		compiledBindings, _, err := compiledManagedHookBindings(binaryPath, harness, scope, allowedEvents, CompoundHomeForBase(baseDir))
 		if err != nil {
 			return report, fmt.Errorf("%s: %w", harness, err)
 		}
@@ -666,6 +666,7 @@ func compiledManagedHookBindings(
 	harnessName string,
 	configScope string,
 	allowedEvents map[string]bool,
+	homePath string,
 ) ([]desiredHookBinding, CompiledPosture, error) {
 	registry := harness.DefaultRegistry()
 	if isIsolatedProfileLane(harnessName) {
@@ -677,6 +678,7 @@ func compiledManagedHookBindings(
 		HandlerRef:      "compound",
 		HandlerRevision: "binary:" + binaryPath,
 		ConfigScope:     configScope,
+		PromptBriefing:  harnessName == "claude-code" && PromptBriefingEnabled(homePath),
 	})
 	if err != nil {
 		return nil, CompiledPosture{}, err

@@ -10,7 +10,8 @@ import (
 	"time"
 
 	"compound/internal/contract"
-	"compound/internal/home"
+	"compound/internal/envelope"
+	"compound/internal/hookplan"
 )
 
 const (
@@ -55,25 +56,26 @@ func PromptBriefingTask(prompt string) bool {
 	return len(strings.Fields(text)) >= PromptBriefingMinWords
 }
 
-func PromptBriefingEnabled(homePath string) bool {
-	if strings.TrimSpace(homePath) == "" {
-		return false
-	}
-	cfg, _, err := home.LoadHomeConfig(homePath)
-	return err == nil && cfg.PromptBriefing
-}
-
 func promptBriefingPath(homePath, sessionID string) string {
 	return filepath.Join(homePath, filepath.FromSlash(promptBriefingSessionDir), hashStr(strings.TrimSpace(sessionID))+".json")
 }
 
-func withPromptBriefing(fx Fixture, deps Deps, existing string, now time.Time) string {
-	if !fx.Live || NormalizeHarness(fx.Harness) != "claude_code" ||
-		strings.TrimSpace(deps.HomePath) == "" || strings.TrimSpace(fx.SessionID) == "" {
-		return existing
-	}
-	if !PromptBriefingEnabled(deps.HomePath) || !PromptBriefingTask(fx.Prompt) {
-		return existing
+func promptBriefingOnly(fx Fixture, deps Deps) bool {
+	return fx.Live && NormalizeHarness(fx.Harness) == "claude_code" && hookplan.PromptBriefingEnabled(deps.HomePath)
+}
+
+func briefingOnlyPrompt(name string, fx Fixture, deps Deps, now time.Time) Result {
+	persistedFX := fx
+	persistedFX.Prompt = ""
+	persistedFX.Task = ""
+	persistedFX.WorkID = ""
+	ev := newCapabilityEvent(name, persistedFX, fx.Harness, deps, contextHookInputHash(name, fx, hookRequestedMode(name, fx)), fx.AdapterSideEffects, now)
+	return Result{Event: ev, Produced: []envelope.Envelope{}, ContextOutput: promptBriefing(fx, deps, now)}
+}
+
+func promptBriefing(fx Fixture, deps Deps, now time.Time) string {
+	if strings.TrimSpace(fx.SessionID) == "" || !PromptBriefingTask(fx.Prompt) {
+		return ""
 	}
 	path := promptBriefingPath(deps.HomePath, fx.SessionID)
 	record := promptBriefingRecord{
@@ -83,7 +85,7 @@ func withPromptBriefing(fx Fixture, deps Deps, existing string, now time.Time) s
 		Outcome:       "claimed",
 	}
 	if !claimPromptBriefing(path, record) {
-		return existing
+		return ""
 	}
 	started := hookNow(deps)
 	brief, outcome := composePromptBriefing(fx, deps, now)
@@ -101,15 +103,6 @@ func withPromptBriefing(fx Fixture, deps Deps, existing string, now time.Time) s
 		record.BriefSHA256 = hashStr(briefing)
 	}
 	_ = writePromptBriefingRecord(path, record, false)
-	if briefing == "" {
-		return existing
-	}
-	if strings.TrimSpace(existing) == "" {
-		return briefing
-	}
-	if joined := briefing + "\n\n" + existing; len(joined) <= SessionStartMaxBytes {
-		return joined
-	}
 	return briefing
 }
 

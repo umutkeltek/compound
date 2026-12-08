@@ -194,7 +194,7 @@ func UninstallHooks(
 		if strings.TrimSpace(configDir) != "" {
 			configPath = filepath.Join(configDir, "settings.json")
 		}
-		bindings, _, err := compiledManagedHookBindings(binaryPath, harnessName, scope, nil)
+		bindings, _, err := compiledManagedHookBindings(binaryPath, harnessName, scope, nil, CompoundHomeForBase(baseDir))
 		if err != nil {
 			return report, fmt.Errorf("%s: %w", harnessName, err)
 		}

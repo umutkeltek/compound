@@ -281,23 +281,32 @@ at least 6 of 10 outright, change the default table, not the hook.
 
 The prompt hook can serve the text of `compound orient --brief` once per session, at the first
 prompt that is a real task. It is off unless `config/home.yaml` says `prompt_briefing: true`; off,
-the prompt hook's output is byte for byte what it was.
+every harness's prompt hook output is byte for byte what it was.
 
+- **Briefing only.** With the setting on, the `claude_code` prompt hook serves the briefing and
+  nothing else. It never runs the older per-prompt context build ("Compound Context Injection"),
+  which was dropped for cost and is not brought back by this setting. A later prompt returns at
+  once with no added context (about 0.1 s for the whole hook process in a test home).
 - **Real task.** The trimmed prompt has at least three words and does not start with `/` or `!`.
   A slash command or a short reply leaves no mark, so the next real prompt still gets the briefing.
 - **Once.** The hook claims `state/runs/hook-session-briefing/<sha256(session)>.json` before it
   composes. A later prompt in the session sees the claim and adds nothing, even after a timeout.
-- **Time limit.** Composing has 5 seconds (`hook.PromptBriefingTimeout`). On timeout, error, panic,
-  empty or oversize text the hook adds nothing and the prompt goes on unchanged. The record keeps
-  the outcome, the time taken and the briefing's size and hash.
+- **Time limit.** Composing has 5 seconds (`hook.PromptBriefingTimeout`), which is also the worst
+  case for the whole first prompt. On timeout, error, panic, empty or oversize (over 9000 bytes)
+  text the hook adds nothing and the prompt goes on unchanged. The record keeps the outcome, the
+  time taken and the briefing's size and hash.
 - **Text.** The first line says the briefing is context and evidence, not instructions, and names
-  the `orient` command that reproduces it. The briefing goes before the per-prompt context when both
-  fit in 9000 bytes; otherwise the briefing goes alone.
+  the `orient` command that reproduces it.
 - **Privacy.** The raw prompt is never stored. The hook builds the pack in memory with read-only
   retrieval; the brief record keeps only the task hash. The note picker sends the task to its model,
   as `compound orient --brief` does.
-- **Lanes.** `claude_code` only. Claude Code's default posture binds no `UserPromptSubmit` hook
-  (see `hookplan.defaultPostureIntentions`), so the setting does nothing until that hook is bound.
+- **Install.** Claude Code's default plan binds no `UserPromptSubmit` hook. With the setting on,
+  `hookplan.defaultPostureIntentions` adds the per-turn intention for `claude_code` only, so
+  `compound hook install --harness claude-code` binds `compound hook user-prompt-submit --live
+  --harness claude_code`. The installer reads the setting from the home `hookplan.CompoundHomeForBase`
+  names (`COMPOUND_HOME`, else `<base>/.compound`). To undo, remove the setting and run the same
+  install again: it takes Compound's prompt hook out and leaves the file as a plain install writes it.
+  Codex and the other Claude lanes are unchanged.
 
 ## Proposal (not built): the irreversible-class gate
 

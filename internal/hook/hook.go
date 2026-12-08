@@ -408,9 +408,10 @@ func Run(fx Fixture, deps Deps, now time.Time) (Result, error) {
 	case "SessionStart":
 		res, err = sessionStart(name, fx, deps, now)
 	case "UserPromptSubmit":
-		res, err = userPrompt(name, fx, deps, now)
-		if err == nil {
-			res.ContextOutput = withPromptBriefing(fx, deps, res.ContextOutput, now)
+		if promptBriefingOnly(fx, deps) {
+			res = briefingOnlyPrompt(name, fx, deps, now)
+		} else {
+			res, err = userPrompt(name, fx, deps, now)
 		}
 	case "PreToolUse":
 		res, err = preToolUse(name, fx, deps, now)
