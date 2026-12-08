@@ -64,9 +64,10 @@ func LoadManifest(homePath string) (Manifest, error) {
 // HomeConfig is the optional COMPOUND_HOME/config/home.yaml operator config.
 // Absence is normal for fresh installs; doctor checks that depend on it fail open.
 type HomeConfig struct {
-	SchemaVersion string `yaml:"schema_version,omitempty"`
-	BackupDir     string `yaml:"backup_dir,omitempty"`
-	ColdRoot      string `yaml:"cold_root,omitempty"`
+	SchemaVersion  string `yaml:"schema_version,omitempty"`
+	BackupDir      string `yaml:"backup_dir,omitempty"`
+	ColdRoot       string `yaml:"cold_root,omitempty"`
+	PromptBriefing bool   `yaml:"prompt_briefing,omitempty"`
 }
 
 func HomeConfigPath(homePath string) string {

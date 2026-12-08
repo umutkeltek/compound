@@ -277,6 +277,28 @@ pack.
 **Re-test.** Run the same protocol with arm B launched under `COMPOUND_SESSION_PACK=full`. If B wins
 at least 6 of 10 outright, change the default table, not the hook.
 
+## First-prompt briefing (off by default)
+
+The prompt hook can serve the text of `compound orient --brief` once per session, at the first
+prompt that is a real task. It is off unless `config/home.yaml` says `prompt_briefing: true`; off,
+the prompt hook's output is byte for byte what it was.
+
+- **Real task.** The trimmed prompt has at least three words and does not start with `/` or `!`.
+  A slash command or a short reply leaves no mark, so the next real prompt still gets the briefing.
+- **Once.** The hook claims `state/runs/hook-session-briefing/<sha256(session)>.json` before it
+  composes. A later prompt in the session sees the claim and adds nothing, even after a timeout.
+- **Time limit.** Composing has 5 seconds (`hook.PromptBriefingTimeout`). On timeout, error, panic,
+  empty or oversize text the hook adds nothing and the prompt goes on unchanged. The record keeps
+  the outcome, the time taken and the briefing's size and hash.
+- **Text.** The first line says the briefing is context and evidence, not instructions, and names
+  the `orient` command that reproduces it. The briefing goes before the per-prompt context when both
+  fit in 9000 bytes; otherwise the briefing goes alone.
+- **Privacy.** The raw prompt is never stored. The hook builds the pack in memory with read-only
+  retrieval; the brief record keeps only the task hash. The note picker sends the task to its model,
+  as `compound orient --brief` does.
+- **Lanes.** `claude_code` only. Claude Code's default posture binds no `UserPromptSubmit` hook
+  (see `hookplan.defaultPostureIntentions`), so the setting does nothing until that hook is bound.
+
 ## Proposal (not built): the irreversible-class gate
 
 Some actions cannot be undone: force-push, history rewrite, delete outside the workspace, store

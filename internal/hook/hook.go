@@ -117,6 +117,8 @@ type Deps struct {
 	Store    *work.Store // required only for session-end; may be nil otherwise
 	HomePath string      // optional; when present session-start persists context artifacts
 
+	PromptBriefing PromptBriefingComposer
+
 	Now                         func() time.Time
 	After                       func(time.Duration) <-chan time.Time
 	BeforeContextBuild          func()
@@ -407,6 +409,9 @@ func Run(fx Fixture, deps Deps, now time.Time) (Result, error) {
 		res, err = sessionStart(name, fx, deps, now)
 	case "UserPromptSubmit":
 		res, err = userPrompt(name, fx, deps, now)
+		if err == nil {
+			res.ContextOutput = withPromptBriefing(fx, deps, res.ContextOutput, now)
+		}
 	case "PreToolUse":
 		res, err = preToolUse(name, fx, deps, now)
 	case "PostToolUse":

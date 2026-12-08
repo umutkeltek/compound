@@ -4294,14 +4294,12 @@ func cmdOrient(args []string) {
 		// The query vector for meaning match and the note picker request are
 		// started before the pack is built, so they run while the pack is
 		// built; the brief then waits for each at most its configured budget.
-		meaning := contract.StartOrientBriefMeaning(homePath, in)
-		picker := contract.StartOrientBriefPicker(homePath, in)
-		result, err := materializeOrientContextPackDetailed(homePath, in, bodyBudget, now)
+		brief, err := contract.ComposeOrientBrief(homePath, in, args, valuesFlag(args, "--facet"), now, os.Stderr, func() (envelope.ContextPack, *mem.CurrentView, error) {
+			result, err := materializeOrientContextPackDetailed(homePath, in, bodyBudget, now)
+			return result.Pack, result.MemoryView, err
+		})
 		die(err)
-		briefIn := contract.OrientBriefInput{HomePath: homePath, Input: in, Pack: result.Pack, FullCommand: contract.OrientFullPackCommand(args), Now: now, MemoryView: result.MemoryView, Meaning: meaning, Picker: picker, Facets: valuesFlag(args, "--facet")}
-		brief, served := contract.RenderOrientBriefServed(briefIn)
 		fmt.Print(brief)
-		contract.RecordBriefServed(briefIn, served, brief, os.Stderr)
 		return
 	}
 	pack, err := materializeOrientContextPack(homePath, in, bodyBudget, now)
