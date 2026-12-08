@@ -101,6 +101,13 @@ func nativeProjectedMessages(t *testing.T, body string) []string {
 	return messages
 }
 
+func nativeBudget(t *testing.T, sessions, rows int) {
+	t.Helper()
+	savedSessions, savedRows := nativeMaxSessions, nativeMaxRowExports
+	nativeMaxSessions, nativeMaxRowExports = sessions, rows
+	t.Cleanup(func() { nativeMaxSessions, nativeMaxRowExports = savedSessions, savedRows })
+}
+
 func TestNativeHermesIncrementalReconciliationAndCustody(t *testing.T) {
 	hp, root := t.TempDir(), nativeRoot(t)
 	path := filepath.Join(root, "state.db")
@@ -181,6 +188,7 @@ INSERT INTO messages(id,session_id,role,content,timestamp,_compressed_summary) V
 }
 
 func TestNativeBoundedBackfillAndDailyReconciliationResume(t *testing.T) {
+	nativeBudget(t, 2, 2048)
 	hp, root := t.TempDir(), nativeRoot(t)
 	path := filepath.Join(root, "state.db")
 	nativeSQL(t, path, hermesNativeSchema+`
@@ -232,6 +240,7 @@ INSERT INTO messages(id,session_id,role,content,timestamp) SELECT rowid,id,'user
 }
 
 func TestNativeBoundedBackfillAndReconciliationCrossUTCPeriods(t *testing.T) {
+	nativeBudget(t, 2, 2048)
 	hp, root := t.TempDir(), nativeRoot(t)
 	path := filepath.Join(root, "state.db")
 	nativeSQL(t, path, hermesNativeSchema+`
@@ -530,6 +539,7 @@ func TestNativePublicationRefusesNewerSessionCheckpoint(t *testing.T) {
 }
 
 func TestNativeRecheckOfCapturedSessionsIsSeparateAndFinishes(t *testing.T) {
+	nativeBudget(t, 2, 2048)
 	hp, root := t.TempDir(), nativeRoot(t)
 	path := filepath.Join(root, "state.db")
 	nativeSQL(t, path, hermesNativeSchema+`
@@ -583,5 +593,51 @@ INSERT INTO messages(id,session_id,role,content,timestamp) SELECT rowid,id,'user
 	}
 	if !strings.Contains(nativeRawBodies(t, hp, "s005"), "filled later") {
 		t.Fatal("raw-row change was not custodied")
+	}
+}
+
+func TestNativeBurstOfSmallSessionsCatchesUpInRowBoundedPasses(t *testing.T) {
+	hp, root := t.TempDir(), nativeRoot(t)
+	nativeSQL(t, filepath.Join(root, "opencode.db"), `
+CREATE TABLE session_v2(id TEXT PRIMARY KEY,time_updated INTEGER);
+CREATE TABLE session_message(id TEXT PRIMARY KEY,session_id TEXT,type TEXT,seq INTEGER,time_created INTEGER,time_updated INTEGER,data TEXT);
+CREATE TABLE session_part(message_id TEXT,session_id TEXT,ordinal INTEGER,type TEXT,time_created INTEGER,time_updated INTEGER,data TEXT);
+WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<150)
+INSERT INTO session_v2(id,time_updated) SELECT printf('judge%03d',i),i FROM n;
+INSERT INTO session_message SELECT id || '-ask',id,'user',1,time_updated,time_updated,'{"text":"Judge pair ' || id || '"}' FROM session_v2;
+INSERT INTO session_message SELECT id || '-verdict',id,'assistant',2,time_updated,time_updated,'{"content":[{"type":"text","text":"Verdict ' || id || '"}]}' FROM session_v2;
+`)
+	now := time.Now().UTC().Truncate(24 * time.Hour).Add(time.Hour)
+	for i, want := range [][2]int{{128, 22}, {22, 0}} {
+		pass := captureNative(t, hp, root, "opencode", now)
+		if pass.Captured != want[0] || pass.Pending != want[1] || pass.NativeRowsCaptured != 3*want[0] {
+			t.Fatalf("burst pass %d: %+v", i, pass)
+		}
+	}
+	for i := 1; i <= 150; i++ {
+		sid := fmt.Sprintf("judge%03d", i)
+		items := nativeSessionItems(t, hp, sid)
+		if len(items) != 1 {
+			t.Fatalf("burst session %s: %+v", sid, items)
+		}
+		if got := nativeProjectedMessages(t, nativeBody(t, hp, items[0])); len(got) != 2 || got[1] != "Verdict "+sid {
+			t.Fatalf("burst session %s projection: %v", sid, got)
+		}
+	}
+
+	nativeBudget(t, 128, 5)
+	hp, root = t.TempDir(), nativeRoot(t)
+	nativeSQL(t, filepath.Join(root, "state.db"), hermesNativeSchema+`
+WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<5)
+INSERT INTO sessions(id,source,started_at) SELECT printf('s%03d',i),'cli',i FROM n;
+INSERT INTO messages(session_id,role,content,timestamp) SELECT id,'user','Synthetic turn ' || id,started_at FROM sessions;
+WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<5)
+INSERT INTO messages(session_id,role,content,timestamp) SELECT 's001','assistant','Long answer ' || i,10+i FROM n;
+`)
+	for i, want := range [][3]int{{1, 4, 7}, {2, 2, 4}, {2, 0, 4}} {
+		pass := captureNative(t, hp, root, "hermes", now)
+		if pass.Captured != want[0] || pass.Pending != want[1] || pass.NativeRowsCaptured != want[2] {
+			t.Fatalf("row budget pass %d: %+v", i, pass)
+		}
 	}
 }

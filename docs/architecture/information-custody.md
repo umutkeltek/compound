@@ -625,10 +625,14 @@ A read-only SQLite transaction binds each inventory. Database/WAL identity skips
 unchanged refreshes. Session revision, message/part identity, update timestamps and
 compression flags select changed sessions. A daily full-row reconciliation catches
 content corrections without changed revision metadata. Each session's v3 manifest
-fingerprint records resumable progress, bounded to two session reads and 128 MiB
-of changed row/projection exports per pass (64 MiB per session). The small session
-batch bounds row custody publication so backfill can commit progress within a
-refresh deadline. Uncaptured sessions go first, followed by the oldest per-session
+fingerprint records resumable progress, bounded to 128 session reads, 2,048 raw
+row exports and 128 MiB of changed row/projection exports per pass (64 MiB per
+session). Row custody publication costs about 10 ms per owned item, so the row
+budget, not the session count, keeps a pass inside the refresh deadline. A pass
+always takes its first changed session, even one larger than the row budget, so a
+large session still progresses. A burst of small sessions (for example, about 950
+three-row judge sessions from one headless experiment) then clears in about eight
+passes instead of about 475. Uncaptured sessions go first, followed by the oldest per-session
 checkpoint epoch with deterministic session-ID ties. Backfill and reconciliation
 therefore keep reaching later sessions even when bounded passes cross UTC days.
 Changed sessions still read their native rows; refresh counters distinguish SQL

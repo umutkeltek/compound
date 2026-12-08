@@ -89,6 +89,8 @@ func nativeDatabaseFingerprint(path string) (string, error) {
 
 var nativeReconcileReadBytes int64 = 32 << 20
 
+var nativeMaxSessions, nativeMaxRowExports = 128, 2048
+
 type nativeSessionRecord struct {
 	Kind         string  `json:"kind"`
 	Table        string  `json:"table"`
@@ -180,7 +182,7 @@ func CaptureNativeConversations(ctx context.Context, homePath, family, root, for
 		result.SourceManifestReport = SourceManifestReport{ManifestID: existing.ID, ManifestPath: SourceManifestPath(homePath, family), AuthorityRef: SourceManifestAuthorityRef(family), ItemCount: len(existing.Items)}
 		return result, ctx.Err()
 	}
-	request, _ := json.Marshal(map[string]any{"database": path, "format": format, "previous": previous, "rows": rowFingerprints, "projection_hashes": projectionHashes, "reconcile": previousEpoch != epoch, "reconcile_epoch": epoch, "reconcile_bytes": nativeReconcileReadBytes})
+	request, _ := json.Marshal(map[string]any{"database": path, "format": format, "previous": previous, "rows": rowFingerprints, "projection_hashes": projectionHashes, "reconcile": previousEpoch != epoch, "reconcile_epoch": epoch, "reconcile_bytes": nativeReconcileReadBytes, "max_sessions": nativeMaxSessions, "max_rows": nativeMaxRowExports})
 	spool, err := newSourceManifestSnapshotBatch(128)
 	if err != nil {
 		return result, err

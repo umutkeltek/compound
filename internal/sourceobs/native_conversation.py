@@ -6,8 +6,9 @@ import pathlib
 import sqlite3
 import sys
 
-# Keep row custody publication small enough to checkpoint within refresh budgets.
-MAX_SESSIONS = 2
+# Row custody exports, not sessions, set publication cost; a pass always takes one session.
+MAX_SESSIONS = 128
+MAX_ROWS = 2048
 MAX_BYTES = 128 << 20
 MAX_SESSION_BYTES = 64 << 20
 DEFAULT_RECONCILE_BYTES = 32 << 20
@@ -205,8 +206,10 @@ def main():
         for table in (mt, pt):
             if table and db.execute('SELECT 1 FROM "' + table + '" AS m LEFT JOIN "' + st + '" AS s ON s.id=m.session_id WHERE s.id IS NULL LIMIT 1').fetchone():
                 raise ValueError("native conversation rows have no owning session: " + table)
-    count, size, pending, reconcile_due, reread = 0, 0, 0, 0, 0
+    count, size, pending, reconcile_due, reread, exported = 0, 0, 0, 0, 0, 0
     reconcile_bytes = int(request.get("reconcile_bytes") or DEFAULT_RECONCILE_BYTES)
+    max_sessions = int(request.get("max_sessions") or MAX_SESSIONS)
+    max_rows = int(request.get("max_rows") or MAX_ROWS)
     sessions = sorted(inventory(db, schema), key=lambda row: capture_priority(row, request["previous"]))
     for sid, meta, metadata_count in sessions:
         old = request["previous"].get(sid, "")
@@ -215,11 +218,12 @@ def main():
         if captured and (not request["reconcile"] or old.endswith(":" + str(request["reconcile_epoch"]))):
             print(canonical(result), flush=True)
             continue
-        if captured and (reread >= reconcile_bytes or count >= MAX_SESSIONS or size >= MAX_BYTES):
+        full = count >= max_sessions or size >= MAX_BYTES or (count and exported >= max_rows)
+        if captured and (reread >= reconcile_bytes or full):
             reconcile_due += 1
             print(canonical(result), flush=True)
             continue
-        if not captured and (count >= MAX_SESSIONS or size >= MAX_BYTES):
+        if not captured and full:
             pending += 1
             print(canonical(result), flush=True)
             continue
@@ -248,13 +252,14 @@ def main():
         changed_projection = request["projection_hashes"].get(sid) != "sha256:" + digest(projection)
         if changed_projection:
             export_bytes += len(projection.encode())
+        over = size + export_bytes > MAX_BYTES or (count and exported + len(row_exports) > max_rows)
         if captured:
             reread += len(original.encode())
             if not row_exports and not changed_projection:
                 result["fingerprint"] = fingerprint
                 print(canonical(result), flush=True)
                 continue
-            if size + export_bytes > MAX_BYTES:
+            if over:
                 if changed_projection:
                     pending += 1
                 else:
@@ -262,15 +267,16 @@ def main():
                 print(canonical(result), flush=True)
                 continue
         count += 1
-        if size + export_bytes > MAX_BYTES:
+        if over:
             pending += 1
         else:
-            for exported in row_exports:
-                print(canonical(exported), flush=True)
+            for row_export in row_exports:
+                print(canonical(row_export), flush=True)
             if changed_projection:
                 result["body"] = projection
             result["fingerprint"] = fingerprint
             size += export_bytes
+            exported += len(row_exports)
         print(canonical(result), flush=True)
     db.rollback()
     db.close()
