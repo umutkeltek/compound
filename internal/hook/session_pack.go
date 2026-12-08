@@ -115,8 +115,8 @@ func processPointerFor(fx Fixture, program string) string {
 
 // lawsPointer replaces the law line when the ceiling leaves no room for it.
 func lawsPointer(fx Fixture, program string) string {
-	harnessName, cwd := pointerHarnessAndCwd(fx)
-	return fmt.Sprintf("Tier-0 constitution laws are left out here to fit the session start; `%s orient --harness %s --cwd %s --task \"<task>\"` prints them in full.", program, harnessName, cwd)
+	harnessName, _ := pointerHarnessAndCwd(fx)
+	return fmt.Sprintf("Tier-0 constitution laws are left out here to fit the session start; `%s orient --harness %s` as above, without `--brief`, prints them in full.", program, harnessName)
 }
 
 func pointerHarnessAndCwd(fx Fixture) (string, string) {
@@ -178,14 +178,14 @@ func backgroundWaitLine() string {
 	if strings.TrimSpace(t3ThreadID()) == "" {
 		return ""
 	}
-	return "Background waits in T3: a task whose completion notice has arrived needs no `t3_background_wait`; call it only for a task still running, with `taskIds` as a list: `{\"taskIds\": [\"<id>\"]}`."
+	return "Background waits in T3: a task whose notice has arrived needs no `t3_background_wait`; for a task still running, pass a list: `{\"taskIds\": [\"<id>\"]}`."
 }
 
 func sleepWaitLine(harness string) string {
 	if !strings.HasPrefix(strings.TrimSpace(harness), "claude") {
 		return ""
 	}
-	return "Waits: a foreground `sleep` is blocked. To wait for a log or a file, loop on the condition (`until grep -q DONE out.log; do sleep 5; done`); for a long wait run that loop with `run_in_background: true` and act on its notice."
+	return "Waits: a foreground `sleep` is blocked; loop on the condition (`until grep -q DONE out.log; do sleep 5; done`), and run a long wait with `run_in_background: true`."
 }
 
 func fullSessionStartOutput(fx Fixture, deps Deps, now time.Time, summary string) (string, bool) {

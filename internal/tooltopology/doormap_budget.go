@@ -18,7 +18,7 @@ type SessionDoorMap struct {
 }
 
 // DoorMapShortenedLine replaces what a shortened door map leaves out.
-const DoorMapShortenedLine = "Door map shortened to fit the session start: passing door detail, job options, MCP servers, model routes and recent changes may be left out; `compound doors show` prints them in full, `compound harness map` the wiring."
+const DoorMapShortenedLine = "Door map shortened to fit: passing door detail, job options, MCP servers, model routes and recent changes may be left out; `compound doors show` prints them in full, `compound harness map` the wiring."
 
 // DoorMapMoreLinePrefix opens the line that counts failing or human-only
 // doors a very small budget could not hold.
