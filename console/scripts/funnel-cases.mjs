@@ -17,7 +17,7 @@ import {
   weekly,
 } from "../src/components/growth/Funnel.tsx";
 import { AppNumbers } from "../src/components/growth/AppNumbers.tsx";
-import { AdsPayback, ChangeList, CountryBoard, DayTimeline, HealthStrip, RatingsCard, SourceSplit, SubscriptionsCard, WebFunnel } from "../src/components/growth/FunnelLens.tsx";
+import { AdsPayback, ChangeList, changeText, CountryBoard, DayTimeline, HealthStrip, RatingsCard, SourceSplit, SubscriptionsCard, WebFunnel } from "../src/components/growth/FunnelLens.tsx";
 import { mapFunnelLens } from "../src/lib/funnel-lens.ts";
 import { FunnelFlow, appFlowColumns } from "../src/components/growth/FunnelFlow.tsx";
 
@@ -324,7 +324,7 @@ console.log("funnel cases ok: a monthly plan's first payments share the Paid col
   assert.ok(timeline.includes("$24.99") && !timeline.includes("Old icon"), "a change inside the days is drawn; one dated before them is not");
 
   const changes = seeAll(renderToStaticMarkup(createElement(ChangeList, { changes: lens.changes, apps: withBoard.apps, showApp: true })));
-  for (const want of ["Mar 1", "New version", "2.4.0", "Up", "14 days before", "11 days after", "paid a day", "paid per 100 downloads 8.1 → 10", "Too early, readable Mar 16", "Mixed with 1.2.0", "Price", "from $19.99", "Too few to tell"]) {
+  for (const want of ["Mar 1", "New version", "2.4.0", "Up", "14 days before", "11 days after", "paid a day", "paid per 100 downloads 8.1 → 10", "Waiting to be judged (1)", "the first can be read on Mar 16", "Mixed with 1.2.0", "Price", "from $19.99", "Too few to tell"]) {
     assert.ok(changes.includes(want), `the change list shows ${want}: ${changes}`);
   }
   assert.ok(changes.startsWith("5 changes in these days: 1 went up, 1 made no clear change, 1 overlapped another change, 1 is too recent and 1 had too few people to tell."), changes);
@@ -335,6 +335,12 @@ console.log("funnel cases ok: a monthly plan's first payments share the Paid col
   assert.equal((bunchHtml.match(/data-version-run/g) ?? []).length, 1, "close releases of one app fold into one row");
   for (const want of ["Mar 1 – Mar 9", "4 versions", "2.4.0 to 2.4.3", "Too close together", "1 is also too recent", "leave 2 weeks before the next one", "New screenshots"]) assert.ok(bunchWords.includes(want), `the folded row shows ${want}: ${bunchWords}`);
   assert.ok(bunchWords.indexOf("4 versions") < bunchWords.indexOf("New screenshots"), "the folded row sits where its newest release was");
+  const cut = changeText({ label: "Lamp Pro on sale in 9...", detail: "price try try_g_20300301_lamp: Lamp Pro on sale in 9 countries", sentence: "Price Lamp Pro (Mar 1): 1.0 paid a day. Other changes came in the same weeks (1.0.5, New icon), so this one cannot be read on its own." });
+  assert.equal(cut.title, "Lamp Pro on sale in 9 countries", "a label cut short reads as its whole detail, once");
+  assert.equal(cut.more, "", "the detail is not repeated under the title");
+  assert.ok(!/try_/.test(cut.title + cut.said), "no try codes in the words");
+  assert.equal(cut.others, "1.0.5, New icon", "the overlapping changes fold out of the sentence");
+  assert.ok(cut.said.endsWith("Other changes came in the same weeks, so this one cannot be read on its own."), cut.said);
   const noChanges = seeAll(renderToStaticMarkup(createElement(ChangeList, { changes: [], apps: withBoard.apps })));
   assert.ok(noChanges.includes("No changes in these days."), noChanges);
 

@@ -178,22 +178,69 @@ const STRIPS: Strip[] = [
   { key: "paid", label: "Paid", unit: "paid", color: MONEY },
 ];
 
-function laneOf(xs: number[]): number[] {
-  const lanes: number[] = [];
-  const lastX: number[] = [];
-  for (const x of xs) {
-    let lane = 0;
-    while (lastX[lane] != null && x - lastX[lane] < 14) lane++;
-    lanes.push(lane);
-    lastX[lane] = x;
+type Placed = { c: LensChange; x: number };
+
+function dayGroups(marks: readonly Placed[]): { x: number; items: Placed[] }[] {
+  const out: { x: number; items: Placed[] }[] = [];
+  for (const m of marks) {
+    const last = out[out.length - 1];
+    if (last && last.items[0].c.date === m.c.date) last.items.push(m);
+    else out.push({ x: m.x, items: [m] });
   }
-  return lanes;
+  return out;
+}
+
+const PILL_GAP = 10;
+
+function nearGroups(days: readonly { x: number; items: Placed[] }[]): { x: number; items: Placed[] }[] {
+  const out: { x: number; first: number; items: Placed[] }[] = [];
+  for (const d of days) {
+    const last = out[out.length - 1];
+    if (last && d.x - last.first < PILL_GAP) {
+      last.items.push(...d.items);
+      last.x = (last.first + d.x) / 2;
+    } else out.push({ x: d.x, first: d.x, items: [...d.items] });
+  }
+  return out.map(({ x, items }) => ({ x, items }));
+}
+
+function spanWords(items: readonly LensChange[]): string {
+  const first = shortDay(items[0].date);
+  const last = shortDay(items[items.length - 1].date);
+  return first === last ? first : `${first} – ${last}`;
+}
+
+const TONE_RANK: Record<string, number> = { bad: 3, good: 2, seam: 1, quiet: 0 };
+
+function dayTone(items: readonly Placed[]): string {
+  return items.map((m) => verdictTone(m.c.verdict)).sort((a, b) => (TONE_RANK[b] ?? 0) - (TONE_RANK[a] ?? 0))[0] ?? "quiet";
+}
+
+const DAY_TIP_LIMIT = 6;
+
+function DayTip({ items, names, showApp }: { items: LensChange[]; names: Map<string, string>; showApp: boolean }) {
+  if (items.length === 1) return <ChangeTip c={items[0]} names={names} showApp={showApp} />;
+  const more = items.length - DAY_TIP_LIMIT;
+  return (
+    <div className="flex max-w-xs flex-col gap-1.5">
+      <div className="font-semibold leading-snug text-ink">{spanWords(items)}: {items.length} changes</div>
+      <ul className="flex flex-col gap-1">
+        {items.slice(0, DAY_TIP_LIMIT).map((c) => (
+          <li key={`${c.productId}-${c.kind}-${c.label}`} className="leading-snug [overflow-wrap:anywhere]">
+            <span className="text-ink">{showApp ? `${names.get(c.productId) ?? ""} · ` : ""}{changeKindWords(c.kind)} {c.label}</span>
+            <span className={`ml-1 text-2xs font-semibold ${TONE_TEXT[verdictTone(c.verdict)]}`}>{verdictWords(c)}</span>
+          </li>
+        ))}
+      </ul>
+      {more > 0 ? <div className="text-2xs text-muted">and {more} more in the list below</div> : null}
+    </div>
+  );
 }
 
 function ChangeTip({ c, names, showApp }: { c: LensChange; names: Map<string, string>; showApp: boolean }) {
   const tone = verdictTone(c.verdict);
   return (
-    <div className="flex max-w-xs flex-col gap-1.5">
+    <div className="flex max-w-xs flex-col gap-1.5 [overflow-wrap:anywhere]">
       <div className="font-semibold leading-snug text-ink">
         {showApp ? `${names.get(c.productId) ?? ""} · ` : ""}
         {changeKindWords(c.kind)} {c.label}
@@ -219,41 +266,42 @@ export function DayTimeline({ daily, changes, apps, runs = [], showApp = false }
     .sort((a, b) => a.x - b.x);
   const versions = placed.filter((m) => m.c.kind === "version");
   const marks = placed.filter((m) => m.c.kind !== "version");
-  const lanes = laneOf(marks.map((m) => m.x));
-  const laneCount = marks.length ? Math.max(...lanes) + 1 : 0;
-  const top = laneCount * 24;
+  const markDays = dayGroups(marks);
+  const pills = nearGroups(markDays);
   const months = daily.map((d, i) => ({ d, i })).filter(({ d, i }) => d.date.endsWith("-01") || i === 0);
   return (
     <div className="flex flex-col gap-2" data-day-timeline>
       <div className="grid grid-cols-1 gap-x-3 sm:grid-cols-[6.5rem_minmax(0,1fr)]">
-        {top ? (
-          <>
-            <div className="hidden sm:block" />
-            <div className="relative" style={{ height: top }}>
-              {marks.map(({ c, x }, i) => {
-                const tone = verdictTone(c.verdict);
+        {markDays.length ? (
+          <div className="contents">
+            <div className="flex items-baseline gap-2 pt-2 sm:flex-col sm:justify-center sm:gap-0 sm:border-b sm:border-hair-2 sm:py-1.5 sm:pr-1">
+              <span className="text-xs font-medium text-ink">Other changes</span>
+              <span className="text-2xs tabular-nums text-faint">{marks.length} in these days</span>
+            </div>
+            <div className="relative h-7 border-b border-hair-2" data-change-marks>
+              {pills.map((g) => {
+                const tone = dayTone(g.items);
                 return (
                   <TooltipCard
-                    key={`${c.productId}-${c.kind}-${c.date}-${c.label}`}
+                    key={`marks-${g.items[0].c.date}`}
                     side="top"
                     trigger={
                       <span
                         tabIndex={0}
-                        className={`absolute inline-flex max-w-[8.5rem] -translate-x-1/2 cursor-default items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-2xs font-semibold ring-1 outline-none focus-visible:ring-2 focus-visible:ring-work ${TONE_CHIP[tone]}`}
-                        style={{ left: `${x}%`, top: lanes[i] * 24 }}
+                        className={`absolute top-1.5 inline-flex h-4 min-w-4 -translate-x-1/2 cursor-default items-center justify-center rounded-pill px-1 text-[10px] font-semibold leading-none tabular-nums ring-1 outline-none focus-visible:ring-2 focus-visible:ring-work ${TONE_CHIP[tone]}`}
+                        style={{ left: `${g.x}%` }}
                       >
-                        <span className="h-2 w-2 rounded-full sm:hidden" style={{ background: TONE_LINE[tone] }} aria-hidden />
-                        {showApp ? <span className="hidden sm:inline-flex"><AppGlyph productId={c.productId} name={names.get(c.productId) ?? c.productId} size="sm" /></span> : null}
-                        <span className="sr-only sm:not-sr-only sm:truncate">{c.label}</span>
+                        {g.items.length > 1 ? g.items.length : <span className="h-1.5 w-1.5 rounded-full" style={{ background: TONE_LINE[tone] }} aria-hidden />}
+                        <span className="sr-only">{`${spanWords(g.items.map((m) => m.c))}: ${g.items.map(({ c }) => `${showApp ? `${names.get(c.productId) ?? ""} ` : ""}${c.label}`).join("; ")}`}</span>
                       </span>
                     }
                   >
-                    <ChangeTip c={c} names={names} showApp={showApp} />
+                    <DayTip items={g.items.map((m) => m.c)} names={names} showApp={showApp} />
                   </TooltipCard>
                 );
               })}
             </div>
-          </>
+          </div>
         ) : null}
         {versions.length ? (
           <div className="contents">
@@ -321,8 +369,8 @@ export function DayTimeline({ daily, changes, apps, runs = [], showApp = false }
                     );
                   })}
                 </svg>
-                {marks.map(({ c, x }) => (
-                  <span key={`${s.key}-${c.productId}-${c.date}-${c.label}`} className="pointer-events-none absolute inset-y-0 border-l border-dashed" style={{ left: `${x}%`, borderColor: TONE_LINE[verdictTone(c.verdict)] }} aria-hidden />
+                {markDays.map((g) => (
+                  <span key={`${s.key}-${g.items[0].c.date}`} className="pointer-events-none absolute inset-y-0 border-l border-dashed" style={{ left: `${g.x}%`, borderColor: TONE_LINE[dayTone(g.items)] }} aria-hidden />
                 ))}
               </div>
             </div>
@@ -338,7 +386,7 @@ export function DayTimeline({ daily, changes, apps, runs = [], showApp = false }
         </div>
       </div>
       <p className="text-2xs text-faint">
-        Each bar is one day; grey means Apple sent no number for that day. A dashed line marks a store, price, ads or in-app change, and each tick in &quot;New versions&quot; is a release; hover one to see what it did. Every step has its own scale.
+        Each bar is one day; grey means Apple sent no number for that day. A dashed line marks a day with a store, price, ads or in-app change (a number counts the changes close together there), and each tick in &quot;New versions&quot; is a release; tap or hover one to see what it did. Every step has its own scale.
       </p>
     </div>
   );
@@ -388,24 +436,105 @@ function VerdictChip({ c }: { c: LensChange }) {
   );
 }
 
+const TRY_CODE = /\b[a-z][\w-]* try try_\w+:\s*/gi;
+const SAME_WEEKS = /^(.*?) Other changes came in the same weeks \((.+)\), so this one cannot be read on its own\.(.*)$/s;
+
+export function changeText(c: Pick<LensChange, "label" | "detail" | "sentence">): { title: string; more: string; said: string; others: string } {
+  const label = c.label.trim();
+  const stem = label.replace(/(\.\.\.|…)$/, "");
+  const detail = (c.detail ?? "").replace(TRY_CODE, "").trim();
+  const clean = (c.sentence ?? "").replace(TRY_CODE, "");
+  const m = clean.match(SAME_WEEKS);
+  const said = m ? `${m[1]} Other changes came in the same weeks, so this one cannot be read on its own.${m[3]}` : clean;
+  const others = m ? m[2] : "";
+  if (!detail || detail === label) return { title: label, more: "", said, others };
+  if (detail.startsWith(stem)) return { title: detail, more: "", said, others };
+  return { title: label, more: detail, said, others };
+}
+
 function ChangeRow({ c, names, showApp }: { c: LensChange; names: Map<string, string>; showApp: boolean }) {
+  const { title, more, said, others } = changeText(c);
   return (
     <li className="grid grid-cols-1 gap-x-4 gap-y-2 border-b border-hair-2 py-3 last:border-0 md:grid-cols-[5rem_minmax(0,1fr)_15rem_11rem] md:items-start">
-      <span className="flex flex-col">
+      <span className="flex items-baseline gap-2 md:flex-col md:gap-0">
         <span className="text-sm font-semibold tabular-nums text-ink">{shortDay(c.date)}</span>
         <span className="text-2xs text-faint">{changeKindWords(c.kind)}</span>
       </span>
-      <span className="flex min-w-0 flex-col gap-0.5">
+      <span className="flex min-w-0 flex-col gap-0.5 [overflow-wrap:anywhere]">
         <span className="flex flex-wrap items-center gap-x-2 text-sm">
           {showApp ? <AppTag productId={c.productId} names={names} /> : null}
-          <span className="font-semibold text-ink">{c.label}</span>
-          {c.detail ? <span className="text-xs text-muted">{c.detail}</span> : null}
+          <span className="line-clamp-3 font-semibold text-ink" title={title}>{title}</span>
         </span>
-        <span className="text-xs leading-snug text-muted">{c.sentence}</span>
+        {more ? <span className="line-clamp-3 text-xs text-muted" title={more}>{more}</span> : null}
+        <span className="text-xs leading-snug text-muted">{said}</span>
+        {others ? (
+          <details className="mt-0.5">
+            <summary className="cursor-pointer text-2xs font-medium text-muted hover:text-ink">Which other changes</summary>
+            <p className="mt-1 text-2xs leading-snug text-muted">{others}</p>
+          </details>
+        ) : null}
       </span>
       <SpanBars c={c} />
       <VerdictChip c={c} />
     </li>
+  );
+}
+
+const WAITING_SHOWN = 5;
+
+function WaitingTable({ items, names, showApp }: { items: LensChange[]; names: Map<string, string>; showApp: boolean }) {
+  const first = items.map((c) => c.readyOn).filter(Boolean).sort()[0] ?? "";
+  const row = (c: LensChange) => {
+    const { title, more } = changeText(c);
+    return (
+      <tr key={`${c.productId}-${c.kind}-${c.date}-${c.label}`} className="border-b border-hair-2 last:border-0 align-top">
+        <td className="whitespace-nowrap py-2 pr-3 text-xs tabular-nums text-ink">{shortDay(c.date)}</td>
+        <td className="min-w-0 py-2 pr-3 text-xs [overflow-wrap:anywhere]">
+          <span className="flex flex-wrap items-center gap-x-1.5">
+            {showApp ? <AppTag productId={c.productId} names={names} /> : null}
+            <span className="text-faint">{changeKindWords(c.kind)}</span>
+          </span>
+          <span className="line-clamp-2 text-ink" title={more || title}>{title}</span>
+        </td>
+        <td className="whitespace-nowrap py-2 text-right text-xs tabular-nums text-muted">{c.readyOn ? shortDay(c.readyOn) : "—"}</td>
+      </tr>
+    );
+  };
+  return (
+    <div className="flex flex-col gap-1 rounded-xl bg-soft px-3 py-2.5" data-change-waiting>
+      <p className="text-sm text-ink">
+        <span className="font-semibold">Waiting to be judged ({items.length})</span>{" "}
+        <span className="text-muted">A change needs 7 days of final numbers after it{first ? `; the first can be read on ${shortDay(first)}` : ""}.</span>
+      </p>
+      <table className="w-full table-fixed">
+        <colgroup>
+          <col className="w-14" />
+          <col />
+          <col className="w-20" />
+        </colgroup>
+        <thead>
+          <tr className="text-left text-2xs text-faint">
+            <th className="py-1 pr-3 font-normal">Day</th>
+            <th className="py-1 pr-3 font-normal">Change</th>
+            <th className="py-1 text-right font-normal">Readable</th>
+          </tr>
+        </thead>
+        <tbody>{items.slice(0, WAITING_SHOWN).map(row)}</tbody>
+      </table>
+      {items.length > WAITING_SHOWN ? (
+        <details>
+          <summary className="cursor-pointer py-1 text-xs font-medium text-muted hover:text-ink">{items.length - WAITING_SHOWN} more waiting</summary>
+          <table className="w-full table-fixed">
+            <colgroup>
+              <col className="w-14" />
+              <col />
+              <col className="w-20" />
+            </colgroup>
+            <tbody>{items.slice(WAITING_SHOWN).map(row)}</tbody>
+          </table>
+        </details>
+      ) : null}
+    </div>
   );
 }
 
@@ -457,6 +586,8 @@ function judgedFor(bunch: LensChange[], runs: readonly LensRun[]): LensRun | nul
   return hits.sort((a, b) => (a.lastDate < b.lastDate ? 1 : -1))[0] ?? null;
 }
 
+const ALSO_MARK = " Also in these weeks: ";
+
 function BunchRow({ run, names, showApp, judged }: { run: LensChange[]; names: Map<string, string>; showApp: boolean; judged: LensRun | null }) {
   const newest = run[0];
   const oldest = run[run.length - 1];
@@ -464,24 +595,33 @@ function BunchRow({ run, names, showApp, judged }: { run: LensChange[]; names: M
   const tone = judged ? verdictTone(judged.verdict) : "seam";
   const Icon = judged?.verdict === "up" ? ArrowUpIcon : judged?.verdict === "down" ? ArrowDownIcon : null;
   const afterDays = judged?.after?.days ?? 0;
+  const cut = judged ? judged.sentence.indexOf(ALSO_MARK) : -1;
+  const said = judged ? (cut >= 0 ? judged.sentence.slice(0, cut) : judged.sentence) : "";
+  const also = judged && cut >= 0 ? judged.sentence.slice(cut + ALSO_MARK.length).replace(/\.$/, "") : "";
   return (
     <li className="grid grid-cols-1 gap-x-4 gap-y-2 border-b border-hair-2 py-3 last:border-0 md:grid-cols-[5rem_minmax(0,1fr)_15rem_11rem] md:items-start" data-version-run>
       <span className="flex flex-col">
-        <span className="text-sm font-semibold tabular-nums text-ink">{shortDay(oldest.date)} – {shortDay(newest.date)}</span>
+        <span className="text-sm font-semibold tabular-nums text-ink">{spanWords([oldest, newest])}</span>
         <span className="text-2xs text-faint">New versions</span>
       </span>
-      <span className="flex min-w-0 flex-col gap-0.5">
+      <span className="flex min-w-0 flex-col gap-0.5 [overflow-wrap:anywhere]">
         <span className="flex flex-wrap items-center gap-x-2 text-sm">
           {showApp ? <AppTag productId={newest.productId} names={names} /> : null}
           <span className="font-semibold text-ink">{run.length} versions</span>
           <span className="text-xs text-muted">{oldest.label} to {newest.label}</span>
         </span>
         <span className="text-xs leading-snug text-muted">
-          They came too close together to judge one at a time: each had another release within 14 days.
+          Each came within 14 days of another, so one alone cannot be judged.
           {waiting ? ` ${waiting} ${waiting === 1 ? "is" : "are"} also too recent.` : ""}
           {judged ? " So they are judged together:" : " To read a release on its own, leave 2 weeks before the next one."}
         </span>
-        {judged ? <span className="text-xs leading-snug text-ink">{judged.sentence}</span> : null}
+        {judged ? <span className="text-xs leading-snug text-ink">{said}</span> : null}
+        {also ? (
+          <details className="mt-0.5">
+            <summary className="cursor-pointer text-2xs font-medium text-muted hover:text-ink">Other changes in these weeks</summary>
+            <p className="mt-1 text-2xs leading-snug text-muted">{also}</p>
+          </details>
+        ) : null}
         <span className="mt-1 block max-w-xs"><RunTicks run={run} /></span>
         <details className="mt-1">
           <summary className="cursor-pointer text-2xs font-medium text-muted hover:text-ink">Each version</summary>
@@ -535,7 +675,9 @@ export function ChangeList({ changes, apps, runs = [], showApp = false, limit = 
       </p>
     );
   }
-  const items = groupChanges(changes);
+  const grouped = groupChanges(changes);
+  const waiting = grouped.flatMap((it) => ("one" in it && it.one.verdict === "too_early" ? [it.one] : []));
+  const items = grouped.filter((it) => !("one" in it && it.one.verdict === "too_early"));
   const shown = items.slice(0, limit);
   const older = items.slice(limit);
   const row = (it: ChangeItem) =>
@@ -545,16 +687,17 @@ export function ChangeList({ changes, apps, runs = [], showApp = false, limit = 
       <BunchRow key={`run-${it.many[0].productId}`} run={it.many} names={names} showApp={showApp} judged={judgedFor(it.many, runs)} />
     );
   return (
-    <div data-change-list className="flex flex-col">
-      <p className="pb-1 text-sm text-ink" data-change-summary>{summaryWords(changes)}</p>
-      <ol className="flex flex-col">{shown.map(row)}</ol>
+    <div data-change-list className="flex flex-col gap-2">
+      <p className="text-sm text-ink" data-change-summary>{summaryWords(changes)}</p>
+      {shown.length ? <ol className="flex flex-col">{shown.map(row)}</ol> : null}
+      {waiting.length ? <WaitingTable items={waiting} names={names} showApp={showApp} /> : null}
       {older.length ? (
         <details className="group">
           <summary className="cursor-pointer py-2 text-xs font-medium text-muted hover:text-ink">{older.length} older {older.length === 1 ? "row" : "rows"}</summary>
           <ol className="flex flex-col">{older.map(row)}</ol>
         </details>
       ) : null}
-      <p className="pt-2 text-2xs text-faint">
+      <p className="text-2xs text-faint">
         Same test as the change readouts: the 14 days before against up to 14 days after, a verdict only with 7 days after and 10 events, and &quot;up&quot; or &quot;down&quot; only when chance alone would rarely give that split.
       </p>
     </div>

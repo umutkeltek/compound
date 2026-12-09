@@ -167,6 +167,36 @@ function Gauge({ t, max, leak, freeByDesign, column }: { t: FunnelTransition | u
   );
 }
 
+function StepRow({ t, column, max, leak }: { t: FunnelTransition; column: { from: string; to: string }; max: number; leak: boolean }) {
+  const judged = t.judgeable && t.rate != null;
+  const at = judged ? Math.min(100, ((t.rate ?? 0) / max) * 100) : 0;
+  const mid = t.middle != null ? Math.min(100, (t.middle / max) * 100) : null;
+  const was = judged && t.tone === "bad" && t.previousRate != null ? ` · was ${percent(t.previousRate)}` : leak && t.middle != null ? ` · middle ${percent(t.middle)}` : "";
+  return (
+    <div className={`grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-1 rounded-lg px-2 py-1.5 ${leak ? "bg-crit-soft ring-1 ring-crit-line" : ""}`} data-step-row>
+      <span className="min-w-0 text-xs leading-snug">
+        <span className="font-medium text-ink">{stepName(column.to)}</span>
+        <span className="text-faint"> · of {stepPeople(column.from)}</span>
+      </span>
+      <span className={`flex items-center gap-1 text-sm font-semibold leading-none tabular-nums ${judged ? "text-ink" : "text-faint"}`}>
+        {judged ? percent(t.rate) : "—"}
+        {judged ? <ToneGlyph tone={t.tone} /> : null}
+      </span>
+      {judged ? (
+        <span className="relative col-span-2 block h-1.5 w-full rounded-pill bg-soft-2" aria-hidden>
+          <span className="absolute inset-y-0 left-0 rounded-pill" style={{ width: `${Math.max(3, at)}%`, background: GAUGE_FILL[t.tone] }} />
+          {mid != null ? <span className="absolute -top-1 h-3.5 w-0.5 -translate-x-1/2 rounded-pill bg-ink" style={{ left: `${mid}%` }} /> : null}
+        </span>
+      ) : (
+        <span className="hatch col-span-2 block h-1.5 w-full rounded-pill bg-soft-2 text-faint" aria-hidden />
+      )}
+      <span className="col-span-2 text-2xs leading-tight text-faint tabular-nums">
+        {count(t.nTo)} of {count(t.nFrom)}{judged ? was : " · too few to judge"}
+      </span>
+    </div>
+  );
+}
+
 function LeakChip({ entry }: { entry: FunnelBoardEntry }) {
   const leak = entry.biggestLeak;
   if (!leak) return <span className="text-xs text-faint">No step clearly behind</span>;
@@ -242,6 +272,33 @@ export function LeakBoard({ board, apps }: { board: FunnelBoard; apps: readonly 
   const seenOf = (entry: FunnelBoardEntry) => entry.transitions.find((t) => t.from === firstFrom)?.nFrom ?? null;
   if (!board.apps.length) return <p className="text-sm text-muted">No app has enough visits to judge yet.</p>;
   const grid: CSSProperties = { gridTemplateColumns: `minmax(14rem, 1.5fr) repeat(${columns.length}, minmax(0, 1fr)) minmax(11rem, 1fr)` };
+  const calm = board.apps.filter((entry) => !entry.biggestLeak);
+  const card = (entry: FunnelBoardEntry, i: number) => {
+    const freeApp = free.has(entry.productId);
+    const rows = columns.map((c) => ({ c, t: entry.transitions.find((t) => c.ids.includes(t.id)) }));
+    const dark = rows.filter((r) => !r.t && !MONEY_STEPS.has(stepKey(r.c.to))).map((r) => stepName(r.c.to));
+    return (
+      <li key={entry.productId} className="flex flex-col gap-2.5 rounded-xl border border-hair bg-panel p-3">
+        <div className="flex items-start justify-between gap-3">
+          <AppCell entry={entry} app={byId.get(entry.productId)} rank={i + 1} seen={seenOf(entry)} />
+          <LeakChip entry={entry} />
+        </div>
+        <Worth entry={entry} inline />
+        <div className="flex flex-col gap-1 border-t border-hair-2 pt-2">
+          {rows.map(({ c, t }) =>
+            t ? <StepRow key={c.id} t={t} column={c} max={maxes.get(c.id) ?? 1} leak={c.ids.includes(entry.biggestLeak?.transitionId ?? "")} /> : null,
+          )}
+        </div>
+        {dark.length || freeApp ? (
+          <p className="text-2xs leading-snug text-faint">
+            {dark.length ? `Not measured yet: ${[...new Set(dark)].join(", ")}.` : ""}
+            {dark.length && freeApp ? " " : ""}
+            {freeApp ? "Free by design: no paid step." : ""}
+          </p>
+        ) : null}
+      </li>
+    );
+  };
   return (
     <div data-leak-board>
       <div className="hidden md:block">
@@ -274,31 +331,21 @@ export function LeakBoard({ board, apps }: { board: FunnelBoard; apps: readonly 
           ))}
         </ol>
       </div>
-      <ol className="flex flex-col gap-3 md:hidden">
-        {board.apps.map((entry, i) => (
-          <li key={entry.productId} className="flex flex-col gap-3 rounded-xl border border-hair bg-panel p-3">
-            <div className="flex items-start justify-between gap-3">
-              <AppCell entry={entry} app={byId.get(entry.productId)} rank={i + 1} seen={seenOf(entry)} />
-              <LeakChip entry={entry} />
-            </div>
-            <Worth entry={entry} inline />
-            <div className="grid grid-cols-2 gap-2 border-t border-hair-2 pt-2 text-sm">
-              {columns.map((c) => (
-                <span key={c.id} className="flex flex-col">
-                  <span className="px-2.5 text-2xs text-faint">{stepName(c.to)}</span>
-                  <Gauge
-                    t={entry.transitions.find((t) => c.ids.includes(t.id))}
-                    max={maxes.get(c.id) ?? 1}
-                    leak={c.ids.includes(entry.biggestLeak?.transitionId ?? "")}
-                    freeByDesign={free.has(entry.productId)}
-                    column={c}
-                  />
-                </span>
-              ))}
-            </div>
-          </li>
-        ))}
-      </ol>
+      <div className="flex flex-col gap-3 md:hidden">
+        <ol className="flex flex-col gap-3">
+          {board.apps.map((entry, i) => (entry.biggestLeak ? card(entry, i) : null))}
+        </ol>
+        {calm.length ? (
+          <details className="rounded-xl border border-hair bg-panel">
+            <summary className="cursor-pointer px-3 py-2.5 text-sm font-medium text-muted hover:text-ink">
+              {calm.length} more {calm.length === 1 ? "app" : "apps"}: no step clearly behind
+            </summary>
+            <ol className="flex flex-col gap-3 px-3 pb-3">
+              {board.apps.map((entry, i) => (entry.biggestLeak ? null : card(entry, i)))}
+            </ol>
+          </details>
+        ) : null}
+      </div>
     </div>
   );
 }

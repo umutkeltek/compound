@@ -365,14 +365,14 @@ export function GroupAudit({ app, groups, areas, look }: { app: GrowthApp; group
                 <span className="shrink-0 font-semibold text-ink">{group.title}</span>
                 <span className="hidden min-w-0 truncate text-sm text-muted md:inline">{group.question}</span>
               </span>
-              <span className="flex shrink-0 items-center gap-3 pl-5 md:pl-0">
+              <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 pl-5 md:shrink-0 md:flex-nowrap md:pl-0">
                 {moves ? (
                   <span className="inline-flex items-center gap-1.5 rounded-md border border-strong px-1.5 py-0.5 text-2xs font-medium text-ink">
                     <span className="h-1.5 w-1.5 rounded-full bg-ink" aria-hidden />
                     {moves === 1 ? "Next move here" : `${moves} next moves here`}
                   </span>
                 ) : null}
-                <span className="w-36 text-right text-xs text-muted tabular-nums">{groupAreas.length ? groupLine(counts) : "No areas yet"}</span>
+                <span className="text-xs text-muted tabular-nums md:w-36 md:text-right">{groupAreas.length ? groupLine(counts) : "No areas yet"}</span>
                 <span className="w-24">{groupAreas.length ? <StatusMixBar counts={counts} className="h-1.5" /> : null}</span>
               </span>
             </summary>
