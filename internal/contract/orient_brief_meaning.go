@@ -397,6 +397,21 @@ func briefRules(homePath string, query map[string]bool, sem briefSemantic) ([]Br
 // expand, when set, may add items to the meaning ranking (note links).
 // more counts the matching items left out.
 func wordsFirstThenMeaning(docs []briefDoc, query map[string]bool, opt briefRank, sem map[string]float64, gate float64, limit, slots int, expand func([]briefDoc) []briefDoc) ([]briefDoc, int) {
+	choice := chooseWordsThenMeaning(docs, query, opt, sem, gate, limit, slots, expand)
+	return choice.interleaved(), choice.leftOut()
+}
+
+func notesBestFirst(docs []briefDoc, query map[string]bool, opt briefRank, sem map[string]float64, gate float64, limit, slots int, expand func([]briefDoc) []briefDoc) ([]briefDoc, int) {
+	choice := chooseWordsThenMeaning(docs, query, opt, sem, gate, limit, slots, expand)
+	return choice.bestFirstByRanking(), choice.leftOut()
+}
+
+type briefChoice struct {
+	wordPart, meaningPart, rest []briefDoc
+	words, hybrid               []briefDoc
+}
+
+func chooseWordsThenMeaning(docs []briefDoc, query map[string]bool, opt briefRank, sem map[string]float64, gate float64, limit, slots int, expand func([]briefDoc) []briefDoc) briefChoice {
 	words := rankBriefDocs(docs, query, opt)
 	var hybrid []briefDoc
 	if len(sem) > 0 {
@@ -408,10 +423,11 @@ func wordsFirstThenMeaning(docs []briefDoc, query map[string]bool, opt briefRank
 		}
 	}
 	if len(hybrid) == 0 {
-		if len(words) > limit {
-			return words[:limit], len(words) - limit
+		kept := words
+		if len(kept) > limit {
+			kept = words[:limit]
 		}
-		return words, 0
+		return briefChoice{wordPart: kept, words: words}
 	}
 	in := map[string]bool{}
 	var wordPart, meaningPart, rest []briefDoc
@@ -457,26 +473,49 @@ func wordsFirstThenMeaning(docs []briefDoc, query map[string]bool, opt briefRank
 	for _, d := range hybrid {
 		take(&rest, d)
 	}
-	// Interleave the best word and meaning items, so a brief cut at the
-	// size cap (lowest first) keeps the top of both.
-	out := make([]briefDoc, 0, count())
-	for i := 0; i < len(wordPart) || i < len(meaningPart); i++ {
-		if i < len(wordPart) {
-			out = append(out, wordPart[i])
+	return briefChoice{wordPart: wordPart, meaningPart: meaningPart, rest: rest, words: words, hybrid: hybrid}
+}
+
+func (c briefChoice) interleaved() []briefDoc {
+	out := make([]briefDoc, 0, len(c.wordPart)+len(c.meaningPart)+len(c.rest))
+	for i := 0; i < len(c.wordPart) || i < len(c.meaningPart); i++ {
+		if i < len(c.wordPart) {
+			out = append(out, c.wordPart[i])
 		}
-		if i < len(meaningPart) {
-			out = append(out, meaningPart[i])
+		if i < len(c.meaningPart) {
+			out = append(out, c.meaningPart[i])
 		}
 	}
-	out = append(out, rest...)
+	return append(out, c.rest...)
+}
+
+func (c briefChoice) bestFirstByRanking() []briefDoc {
+	chosen := map[string]bool{}
+	for _, list := range [][]briefDoc{c.wordPart, c.meaningPart, c.rest} {
+		for _, d := range list {
+			chosen[d.key] = true
+		}
+	}
+	out := make([]briefDoc, 0, len(chosen))
+	for _, list := range [][]briefDoc{c.hybrid, c.words} {
+		for _, d := range list {
+			if chosen[d.key] {
+				out = append(out, d)
+				delete(chosen, d.key)
+			}
+		}
+	}
+	return out
+}
+
+func (c briefChoice) leftOut() int {
 	union := map[string]bool{}
-	for _, d := range words {
-		union[d.key] = true
+	for _, list := range [][]briefDoc{c.words, c.hybrid} {
+		for _, d := range list {
+			union[d.key] = true
+		}
 	}
-	for _, d := range hybrid {
-		union[d.key] = true
-	}
-	return out, len(union) - len(out)
+	return len(union) - len(c.wordPart) - len(c.meaningPart) - len(c.rest)
 }
 
 // expandNoteLinks adds the notes linked to or from the best notes. Agents

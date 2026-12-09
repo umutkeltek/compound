@@ -326,10 +326,10 @@ func briefNotes(homePath string, in Input, query map[string]bool, now time.Time,
 	docs, notes, problems := readNoteDocs(dirs, now)
 	semScores := sem.scores(docs, meaningKeyNote)
 	opt := briefRank{minShared: 2, relative: 0.45, normalize: true}
-	ranked, more := wordsFirstThenMeaning(docs, query, opt, semScores, briefNoteMeaningGate, orientBriefNoteLimit, briefNoteMeaningSlots,
-		func(hybrid []briefDoc) []briefDoc { return expandNoteLinks(hybrid, docs, semScores) })
 	// Best first; the brief groups them by folder when it prints them, so a
 	// brief cut at the size cap drops the lowest-ranked note first.
+	ranked, more := notesBestFirst(docs, query, opt, semScores, briefNoteMeaningGate, orientBriefNoteLimit, briefNoteMeaningSlots,
+		func(hybrid []briefDoc) []briefDoc { return expandNoteLinks(hybrid, docs, semScores) })
 	order := map[string]int{}
 	for i, d := range dirs {
 		if _, ok := order[filepath.Clean(strings.TrimSpace(d))]; !ok {

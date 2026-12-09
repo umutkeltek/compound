@@ -884,3 +884,16 @@ message once and the same pasted text once, and prints at most three asks in at 
 words (the heading and the best line; a line a row quotes counts two words extra), each row's key, role, state
 and next step, the owner with the live state of each work id, and the reply. No match prints how many messages
 were searched; a record without `said` prints nothing. Any other task gets the same brief as before.
+
+## The brief's note list is in ranking order (2026-12-09)
+
+`compound orient --brief` takes up to six notes from two rankings of the note folders: one by the words a note
+shares with the task, one by words plus meaning. It keeps the best word matches and up to two notes that only
+the meaning ranking serves. The ranked list holds them in the order of the ranking that kept each note: the
+notes the word plus meaning ranking holds, in its order, then the notes only the word ranking kept, in its
+order. The brief prints the notes it keeps grouped by folder, in this order inside a folder. Decisions and
+lessons keep their own order, the best word and meaning items alternating.
+
+At the size cap the brief drops the last note of the ranked list first, down to three, so the last note has to
+be the one the ranking puts last. Until 2026-12-09 the note list alternated word and meaning matches whatever
+their scores, and a note ranked second of six could stand fifth and be cut.
