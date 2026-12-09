@@ -241,13 +241,50 @@ func TestALongMarkerIsClippedAndTheBriefKeepsItsCap(t *testing.T) {
 	for _, line := range strings.Split(out, "\n") {
 		if strings.Contains(line, "[PARTLY OUT OF DATE: ") {
 			marked++
-			if len(line) > orientBriefNoteLineMax+2 || !strings.Contains(line, "] acme release") {
-				t.Fatalf("marker clipped so the description starts inside the line limit: %q", line)
+			warningStart, warningEnd := strings.Index(line, "[PARTLY OUT OF DATE: "), strings.Index(line, "] ")
+			if warningStart < 0 || warningEnd < warningStart || !strings.Contains(line, "] acme release") || len(line) > orientBriefNoteLineMax+(warningEnd+1-warningStart)+3 {
+				t.Fatalf("a long warning is clipped, the description after it starts inside the line it has without a warning: %q", line)
 			}
 		}
 	}
 	if marked == 0 {
 		t.Fatalf("no marked line:\n%s", out)
+	}
+}
+
+func TestAFreshnessWarningRidesBesideTheDescription(t *testing.T) {
+	home, notes := validityTestHome(t)
+	description := "acme release storage rule: rebuildable things are removed by class, the rest moves with a checked copy; the NAS fills first; no copy outside the house"
+	writeNote(t, notes, "acme-release-storage.md", "acme-release-storage", description, "")
+	setValiditySection(t, home, "  min_confidence: 0.8\n")
+	recordVerdict(t, defaultLedger(home), filepath.Join(notes, "acme-release-storage.md"), NoteStatusCheck, nil,
+		"the tiers moved and the forecast changed; the rule stands", "", briefTestNow.Add(-time.Hour))
+	out := validityBrief(home)
+	marker := "[MAY BE OUT OF DATE: the tiers moved and the forecast changed; the rule stands]"
+	i := strings.Index(out, "- acme-release-storage.md: "+marker+" ")
+	if i < 0 {
+		t.Fatalf("the warning, then the description:\n%s", out)
+	}
+	line := out[i:]
+	if end := strings.Index(line, "\n"); end >= 0 {
+		line = line[:end]
+	}
+	if want := "- acme-release-storage.md: " + marker + " " + description; line != want {
+		t.Fatalf("a warning must not cost the description its end:\n got %s\nwant %s", line, want)
+	}
+	if max := orientBriefNoteLineMax + len(marker) + 3; len(line) > max {
+		t.Fatalf("a line grows by its warning and one space only: %d bytes, %d allowed", len(line), max)
+	}
+	if !strings.Contains(out, "- acme-release-steps.md: acme release steps: bump the build and run the tests") {
+		t.Fatalf("fixture, the note without a warning:\n%s", out)
+	}
+	for _, l := range strings.Split(out, "\n") {
+		if strings.HasPrefix(l, "- ") && strings.Contains(l, ".md: ") && !strings.Contains(l, ".md: [") && len(l) > orientBriefNoteLineMax+2 {
+			t.Fatalf("a note without a warning keeps the line limit: %q", l)
+		}
+	}
+	if len(out) > OrientBriefMaxBytes {
+		t.Fatalf("cap: %d bytes", len(out))
 	}
 }
 

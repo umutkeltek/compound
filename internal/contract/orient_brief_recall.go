@@ -146,10 +146,11 @@ type BriefMemoryItem struct {
 // BriefNote is one matching note: its file, its one-line description, and
 // the folder it lives in.
 type BriefNote struct {
-	Dir   string
-	File  string
-	Title string
-	Line  string
+	Dir    string
+	File   string
+	Title  string
+	Line   string
+	Marker string
 	// DirOrder is the folder's place in the configured order; the brief
 	// prints one header per folder in that order.
 	DirOrder int

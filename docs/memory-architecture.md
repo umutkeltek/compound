@@ -746,6 +746,8 @@ recorded.
 - **Brief.** Only with a `validity:` section (without it the brief is byte-identical) and with no model call.
   A judged verdict never removes a note from the brief: the note stays with a short marker before its
   description (`OUT OF DATE since D, see <newer note>`, `PARTLY OUT OF DATE`, `MAY BE OUT OF DATE`, `ENDED D`).
+  The marker is printed before the description and does not shorten it: a line with a marker is longer by
+  the marker, the description keeps the room it has without one.
   Only a checked `replaced` verdict gives the note's place to its replacement (chains of checked verdicts up
   to 3 hops, never into a missing, personal or dead-end note; a loop stops with a marker). One line counts
   the corrections of the last 7 days.
@@ -897,3 +899,8 @@ lessons keep their own order, the best word and meaning items alternating.
 At the size cap the brief drops the last note of the ranked list first, down to three, so the last note has to
 be the one the ranking puts last. Until 2026-12-09 the note list alternated word and meaning matches whatever
 their scores, and a note ranked second of six could stand fifth and be cut.
+
+A freshness marker (the note verdicts above) makes its note line longer by the marker. The size cap does not
+change. The brief checks its cap before it adds the note picker's picks, the corrections line and the
+newest-handoff block, so those give way first; a ranked note or a memory line gives way only as before, when
+the brief without those additions is over the cap.

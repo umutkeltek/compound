@@ -174,9 +174,7 @@ func (b *briefValidity) noteAt(path string) (BriefNote, bool) {
 }
 
 func (b *briefValidity) marked(n BriefNote, res noteResolution) BriefNote {
-	if marker := noteValidityMarker(res, b.in.now); marker != "" {
-		n.Line = marker + " " + n.Line
-	}
+	n.Marker = noteValidityMarker(res, b.in.now)
 	return n
 }
 

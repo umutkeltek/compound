@@ -479,9 +479,17 @@ func orientBriefNotes(ranked []BriefNote) []string {
 			out = append(out, orientBriefNotesHeader+clipBytes(sanitizeBriefText(dir), orientBriefLineMaxBytes)+" before acting):")
 			lastDir = note.Dir
 		}
-		out = append(out, "- "+clipBytes(sanitizeBriefText(note.File+": "+note.Line), orientBriefNoteLineMax))
+		out = append(out, briefNoteLine(note))
 	}
 	return out
+}
+
+func briefNoteLine(note BriefNote) string {
+	text, room := note.File+": ", orientBriefNoteLineMax
+	if note.Marker != "" {
+		text, room = text+note.Marker+" ", room+len(note.Marker)+1
+	}
+	return "- " + clipBytes(sanitizeBriefText(text+note.Line), room)
 }
 
 func productScopedEntity(entity string) bool {
