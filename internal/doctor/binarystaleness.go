@@ -31,8 +31,22 @@ const (
 	RelationAncestor Relation = "ancestor"
 	// RelationUnknown means we could not establish the relation (empty SHAs, git
 	// errors, no embedded build SHA in the binary). Not a pass — not a verdict.
-	RelationUnknown Relation = "unknown"
+	RelationUnknown       Relation = "unknown"
+	RelationNotApplicable Relation = "not_applicable"
 )
+
+func IsCompoundSourceCheckout(repoRoot string) bool {
+	body, err := os.ReadFile(filepath.Join(repoRoot, "go.mod"))
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(body), "\n") {
+		if fields := strings.Fields(line); len(fields) == 2 && fields[0] == "module" {
+			return fields[1] == "compound"
+		}
+	}
+	return false
+}
 
 // BinaryStalenessReport is the named-signal payload the doctor surfaces. It carries the
 // installed SHA, the target tip, and the relation between them — never a bare boolean —

@@ -447,6 +447,13 @@ func CheckLaneDrift(opts RefreshLaneOptions, harnessName string) (LaneVerdict, e
 		v.RepairCommand = fmt.Sprintf("compound harness instruction-pack --harness %s --drift", harnessName)
 		return v, nil
 	}
+	if report.Drifted && report.ObservedDigest == "" {
+		if lane, lerr := LoadLaneDefault(opts.HomePath, harnessName); lerr == nil && (lane.Cwd == "" || lane.Task == "") {
+			v.Status = StatusSkipped
+			v.Detail = "not written yet; nothing to compare until a project is bound to this lane, and nothing to fix"
+			return v, nil
+		}
+	}
 	if report.Drifted {
 		v.Status = StatusDrifted
 		v.Detail = strings.Join(report.Details, "; ")

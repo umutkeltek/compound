@@ -515,7 +515,7 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	// asks whether the running binary is as new as main. Riding on its failure path
 	// served the signal only when there was no installed SHA left to compare.
 	cwd, _ := os.Getwd()
-	if repoRoot, ok := findRepoRootFrom(cwd); ok {
+	if repoRoot, ok := findRepoRootFrom(cwd); ok && doctor.IsCompoundSourceCheckout(repoRoot) {
 		rep.BinaryStaleness = doctor.ComputeBinaryStaleness(
 			repoRoot,
 			doctor.InstalledBinaryPath(),
@@ -526,8 +526,8 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		)
 	} else {
 		rep.BinaryStaleness = doctor.BinaryStalenessReport{
-			Relation: doctor.RelationUnknown,
-			Note:     "binary staleness unavailable: cwd not inside a git checkout",
+			Relation: doctor.RelationNotApplicable,
+			Note:     "not checked here: this compares a build with a Compound source checkout, and this folder is not one",
 		}
 	}
 	// 9) Harness version drift — installed binary version vs ExpectedVersion
@@ -617,7 +617,7 @@ func (r doctorReport) warningStrings() []string {
 		}
 	}
 	if r.BinaryStaleness.Relation == doctor.RelationUnknown {
-		w = append(w, "binary staleness unknown — cwd is not a git checkout; doctor could not compare installed SHA to main")
+		w = append(w, "binary staleness unknown — doctor could not compare the installed build SHA with this checkout's HEAD")
 	}
 	if r.ProjectionsStale > 0 {
 		// Deliberately a warning, not a problem: rebuilding the binary

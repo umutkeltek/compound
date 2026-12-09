@@ -350,14 +350,16 @@ While that session runs:
   transcript is.
 - **A handoff** is what was decided and what is left to do. The session start asks the agent to
   save one when a piece of work ends. The next session in the same folder is shown the newest one
-  when the start text has room. `compound orient --brief` and `compound handoff show` print it at
-  any time. Unattended (enforced) sessions do not get it at session start.
+  when the start text has room. `compound handoff show` prints it at any time, and
+  `compound orient --harness claude-code --brief` prints the whole start text. Unattended
+  (enforced) sessions do not get it at session start.
 
 Afterwards:
 
 ```sh
 compound receipt last   # what the last session did
 compound handoff show   # what the last session here decided and left to do
+compound handoff write --decided "<text>"   # keep a decision for the next session here
 compound workbench      # open and finished jobs
 ```
 
