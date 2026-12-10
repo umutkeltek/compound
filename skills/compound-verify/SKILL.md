@@ -104,18 +104,13 @@ the change.
    proof runs on `CHECKED_PROOF_BASE_SHA`, never on the inherited name. Never recapture `main^{commit}`
    here: after landing, `main` has moved, and re-reading it would certify a different
    `base...HEAD` range than the one `compound-land` proved.
-   The actor must already hold the named WorkEnvelope lease. Certifying proof is agent-invocable:
-   non-terminal, redirected, and backgrounded stdout are supported; the authoritative full report
-   is `--out`. Run it unpiped as its own command by default and preserve the actual process exit
-   because zsh pipelines can mask failure. This is shell-observation safety, not proof admission.
-   For a background run, set `--execution-timeout` on the proof command. The
-   budget covers preparation and execution. If it expires during the admitted
-   run, proof-check cancels its gate processes, saves a partial failure report
-   and finalizes the reservation.
-   Give the outer job time for the proof budget, any `--wait`, and cleanup.
-   For example, a 90-minute proof budget with a 10-minute queue wait fits in a
-   two-hour job with 20 minutes for startup and cleanup. A shorter outer limit
-   can kill the producer before it records the failure or releases the holder.
+   The actor must hold the work lease. Proof accepts redirected or background
+   output. Read the full report at `--out` and run the command unpiped to
+   preserve its exit status in zsh.
+   For background jobs, set a budget for preparation and execution, for example
+   `--execution-timeout 90m`. Give the job extra time for `--wait` and cleanup.
+   If the proof deadline fires first, the admitted run can save its partial
+   failure report and release the holder.
 
    For an exact fresh local reservation whose execution barriers have closed,
    proof-check --reconcile-quiescent PFR --work W --actor A --expected-run R
