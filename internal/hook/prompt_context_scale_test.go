@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -88,7 +89,11 @@ func TestLiveUserPromptScaleStaysInsideNativeBudget(t *testing.T) {
 	}
 
 	cpuTimes := make([]time.Duration, 0, promptScaleRuns)
+	calibration := make([]time.Duration, 0, promptScaleRuns+1)
+	promptScaleCalibrationWork()
+	runtime.GC()
 	for i := 0; i < promptScaleRuns; i++ {
+		calibration = append(calibration, promptScaleNativeCalibrationSample(t))
 		harness := "codex"
 		if i%2 == 1 {
 			harness = "claude_code"
@@ -104,6 +109,7 @@ func TestLiveUserPromptScaleStaysInsideNativeBudget(t *testing.T) {
 				Hook: "user-prompt-submit", Harness: harness, Live: true,
 				Cwd: "/repo/compound", RepoKind: "control-plane", Task: raw, Prompt: raw,
 			}, deps, fixedNow.Add(time.Duration(i)*time.Second))
+			runtime.GC()
 		}))
 		if err != nil {
 			t.Fatalf("prompt %d (%s): %v", i, harness, err)
@@ -162,14 +168,15 @@ func TestLiveUserPromptScaleStaysInsideNativeBudget(t *testing.T) {
 		}
 	}
 
-	p95, maxCPU := promptScaleP95AndMax(cpuTimes)
-	if p95 > 1200*time.Millisecond {
-		t.Fatalf("prompt CPU p95 = %s, want <= 1.2s; samples=%v", p95, cpuTimes)
+	calibration = append(calibration, promptScaleNativeCalibrationSample(t))
+	reading, err := judgePromptScaleNativeBudget(cpuTimes, calibration)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if maxCPU >= 1500*time.Millisecond {
-		t.Fatalf("prompt CPU max = %s, want < 1.5s; samples=%v", maxCPU, cpuTimes)
+	if problem := reading.problem(); problem != "" {
+		t.Fatal(problem)
 	}
-	t.Logf("prompt CPU p95=%s max=%s samples=%v", p95, maxCPU, cpuTimes)
+	t.Logf("prompt CPU p95=%s max=%s %s", reading.P95, reading.Max, reading.evidence())
 }
 
 func seedPromptScaleEntityHistory(t *testing.T, homePath string) {

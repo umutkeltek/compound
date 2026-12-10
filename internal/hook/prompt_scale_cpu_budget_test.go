@@ -10,13 +10,13 @@ import (
 	"compound/internal/work"
 )
 
-// TestLiveUserPromptScaleStaysInsideCPUTimeBudget is the always-on sibling of the load-aware
-// wall-clock test. While TestLiveUserPromptScaleStaysInsideNativeBudget SKIPS its hard
-// assertion under heavy machine load (a contested CI runner can blow the wall-clock budget
-// even with a perfect hook), this sibling asserts the SAME property in CPU time and never
-// skips. The two together pin the hook's prompt latency: wall-clock below 1.2s p95 under
-// quiet conditions, and CPU-time always below a budget — the property is never entirely
-// unguarded.
+// TestLiveUserPromptScaleStaysInsideCPUTimeBudget is the always-on sibling of the native-budget
+// test. TestLiveUserPromptScaleStaysInsideNativeBudget holds a quiet host to the raw 1.2s p95
+// and divides by how much slower than that host a fixed workload ran around every prompt, so
+// a loaded or slower host is held to the same own time. This sibling holds a tighter budget in
+// reference-host time and applies only a contention ceiling under the load signal. The two
+// together pin the hook's prompt latency: prompt CPU below 1.2s p95 with the breaker armed, and
+// reference-host CPU time always below a budget — the property is never entirely unguarded.
 //
 // The budget is in reference-host CPU time. A calibration workload runs right before every
 // prompt and once after the last; promptScaleNormalizeCPU divides each prompt's CPU time by
@@ -27,7 +27,7 @@ import (
 // reference host the factor is ~1, so the absolute 500ms p95 / 1s max budget is unchanged.
 // Under the load signal the legacy 4x contention ceiling still applies to raw CPU time.
 //
-// Like its wall-clock sibling it uses fixedNow so seeded timestamps stay deterministic.
+// Like the native-budget test it uses fixedNow so seeded timestamps stay deterministic.
 func TestLiveUserPromptScaleStaysInsideCPUTimeBudget(t *testing.T) {
 	homePath := t.TempDir()
 	seedPromptScaleMemory(t, homePath)
@@ -121,7 +121,7 @@ func TestLiveUserPromptScaleStaysInsideCPUTimeBudget(t *testing.T) {
 	//   - a 2-core CI run (id in git history): p95 1.35s on a 2-core runner inside the parallel battery, vs
 	//     the 500ms quiet budget the same binary met on an idle box (cache thrash and
 	//     scheduler effects inflate cycles for identical work). That added the 4x
-	//     contention ceiling below, under the load signal the wall-clock sibling skips on.
+	//     contention ceiling below, under the load signal the native-budget test once skipped on.
 	//   - Verifier run 20261024T214850Z-7f8262: p95 875ms on a 10-core host with 6
 	//     efficiency cores at load ~4, under the NumCPU/2 signal, so the quiet 500ms
 	//     applied. That moved the quiet budget to reference-host CPU time.
