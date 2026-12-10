@@ -2,10 +2,13 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 
 	"compound/internal/hook"
@@ -23,13 +26,51 @@ exit 0
 
 func writeExecutable(t *testing.T, path, body string) string {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatalf("mkdir for %s: %v", path, err)
-	}
-	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
-		t.Fatalf("write %s: %v", path, err)
+	if err := writeExecutableFile(path, body); err != nil {
+		t.Fatal(err)
 	}
 	return path
+}
+
+func writeExecutableFile(path, body string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fmt.Errorf("mkdir for %s: %w", path, err)
+	}
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	return nil
+}
+
+func TestWriteExecutableRunsAtOnceWhileOtherTestsFork(t *testing.T) {
+	dir := t.TempDir()
+	const writers, scripts = 8, 40
+	errs := make(chan error, writers)
+	var wg sync.WaitGroup
+	for w := 0; w < writers; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			for i := 0; i < scripts; i++ {
+				path := filepath.Join(dir, fmt.Sprintf("w%d", w), fmt.Sprintf("s%d", i))
+				if err := writeExecutableFile(path, exitZeroStubScript); err != nil {
+					errs <- err
+					return
+				}
+				if err := exec.Command(path, "hook").Run(); err != nil {
+					errs <- fmt.Errorf("run %s right after writing it: %w", path, err)
+					return
+				}
+			}
+		}(w)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Error(err)
+	}
 }
 
 // writeHookConfigFor writes a harness config whose Compound PreToolUse binding points at
