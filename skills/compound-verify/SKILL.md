@@ -108,8 +108,14 @@ the change.
    non-terminal, redirected, and backgrounded stdout are supported; the authoritative full report
    is `--out`. Run it unpiped as its own command by default and preserve the actual process exit
    because zsh pipelines can mask failure. This is shell-observation safety, not proof admission.
-   Optional --execution-timeout <positive Go duration> bounds active canonical
-   proof preparation and admitted execution; queue wait time is excluded.
+   For a background run, set `--execution-timeout` on the proof command. The
+   budget covers preparation and execution. If it expires during the admitted
+   run, proof-check cancels its gate processes, saves a partial failure report
+   and finalizes the reservation.
+   Give the outer job time for the proof budget, any `--wait`, and cleanup.
+   For example, a 90-minute proof budget with a 10-minute queue wait fits in a
+   two-hour job with 20 minutes for startup and cleanup. A shorter outer limit
+   can kill the producer before it records the failure or releases the holder.
 
    For an exact fresh local reservation whose execution barriers have closed,
    proof-check --reconcile-quiescent PFR --work W --actor A --expected-run R
