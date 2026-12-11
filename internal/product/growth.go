@@ -293,9 +293,10 @@ type Growth struct {
 var GrowthKpiKeys = []string{"proceeds_usd", "units", "first_time_downloads", "web_clicks", "web_impressions", "ad_spend_usd", "ad_conversions", "ad_cpa_usd", "iap_units", "updates", "redownloads"}
 
 // GrowthSeriesKeys lists the series keys in contract order.
-var GrowthSeriesKeys = []string{"proceeds_usd", "units", "web_clicks", "ad_spend_usd", "ad_conversions", "impressions", "product_page_views"}
+var GrowthSeriesKeys = []string{"buyers_net", "proceeds_usd", "units", "web_clicks", "ad_spend_usd", "ad_conversions", "impressions", "product_page_views"}
 
 var growthSeriesOnlyMetric = map[string]string{
+	"buyers_net":         growthBuyersNetMetric,
 	"impressions":        "app_store_connect_impressions",
 	"product_page_views": "app_store_connect_product_page_views",
 }
@@ -755,7 +756,10 @@ func (w *growthWorld) build(opts GrowthOptions) Growth {
 	}
 	var apps []ranked
 	portfolioDaily := map[string]map[string]float64{}
-	portfolioMetrics := []string{growthAdsUnconverted, growthSeriesOnlyMetric["impressions"], growthSeriesOnlyMetric["product_page_views"]}
+	portfolioMetrics := []string{growthAdsUnconverted}
+	for _, metric := range growthSeriesOnlyMetric {
+		portfolioMetrics = append(portfolioMetrics, metric)
+	}
 	for _, key := range GrowthKpiKeys {
 		if metric, ok := growthKpiMetric[key]; ok {
 			portfolioMetrics = append(portfolioMetrics, metric)
@@ -1238,7 +1242,7 @@ func growthDays(n int) string { return growthCount(float64(n), "day", "days") }
 func growthMetricSource(metric string) string {
 	switch {
 	case metric == "app_store_connect_developer_proceeds_usd", metric == "app_store_connect_units",
-		metric == "app_store_connect_iap_units", metric == "app_store_connect_app_units", metric == growthSalesFirstDownloads,
+		metric == growthBuyersNetMetric, metric == "app_store_connect_iap_units", metric == "app_store_connect_app_units", metric == growthSalesFirstDownloads,
 		metric == "app_store_connect_redownloads", metric == "app_store_connect_updates":
 		// Every field the Sales series carries (growthASCSalesValues).
 		return "App Store Connect sales"

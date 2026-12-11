@@ -22,7 +22,8 @@ func lensDays(m map[string]float64, end string, from, to int, v float64) {
 }
 
 func lensSeriesFor(end string) growthLensSeries {
-	return growthLensSeries{downloads: map[string]float64{}, paid: map[string]float64{}, refunds: map[string]float64{},
+	paid := map[string]float64{}
+	return growthLensSeries{downloads: map[string]float64{}, paid: paid, buyersNet: paid, refunds: map[string]float64{},
 		impressions: map[string]float64{}, pageViews: map[string]float64{}, end: end, asOf: end, sellsNothing: true}
 }
 
@@ -480,5 +481,31 @@ func TestGrowthFunnelLensFromTheSeries(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), `"funnel_lens":null`) || !strings.Contains(string(raw), `"lens":{"window_start"`) || strings.Contains(string(raw), `"alerts":null`) || strings.Contains(string(raw), `"overlaps":null`) {
 		t.Fatal("lens JSON must use null for a missing lens and [] for empty lists")
+	}
+}
+
+func TestGrowthSalesNetBuyers(t *testing.T) {
+	home := t.TempDir()
+	const refund = "2026-12-05"
+	const start = "2026-06-24"
+	writeASCSeries(t, home,
+		lensSalesRow("900000061", refund, map[string]any{"first_downloads": 1, "paid_units": 1, "refund_units": 1, "iap_units": 0, "buyers_net": 0,
+			"country_first_downloads": map[string]int{"US": 1}, "country_paid": map[string]int{"US": 1}, "country_buyers_net": map[string]int{"US": 0}}),
+		lensSalesRow("900000062", start, map[string]any{"first_downloads": 1, "paid_units": 1, "iap_units": 1, "subscription_paid_starts": 1, "refund_units": 0, "buyers_net": 1,
+			"country_paid": map[string]int{"US": 1}, "country_buyers_net": map[string]int{"US": 1}}))
+	rows, err := loadGrowthASCSalesSeries(home)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("sales rows: %v, %v", rows, err)
+	}
+	series := growthLensSeries{buyersNet: map[string]float64{refund: 0, start: 1}, paid: map[string]float64{refund: 1, start: 1}, downloads: map[string]float64{refund: 1, start: 1}}
+	changes := growthLensCountriesOf(rows, series, []growthLensChangeIn{{country: "US"}})
+	for _, row := range rows {
+		want := series.paid[row.Date] - *row.RefundUnits
+		ct := growthLensCountriesFrom(rows, row.Date, row.Date)
+		daily, known := changes["US"].paid[row.Date]
+		rate := growthLensPaidPer100(series, GrowthLensSpan{Start: row.Date, End: row.Date})
+		if !lensNear(rate, 100*want) || row.BuyersNet == nil || *row.BuyersNet != want || ct == nil || len(ct.Rows) != 1 || ct.Rows[0].Paid != want || !known || daily != want {
+			t.Fatalf("%s: net %v, countries %+v, daily %v, want %v", row.Date, row.BuyersNet, ct, daily, want)
+		}
 	}
 }

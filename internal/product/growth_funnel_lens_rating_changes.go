@@ -65,10 +65,10 @@ func growthLensCountriesOf(rows []growthSalesRow, s growthLensSeries, changes []
 			} else {
 				dl[r.Date] += r.CountryDownloads[ch.country]
 			}
-			if r.CountryPaid == nil {
+			if r.CountryBuyersNet == nil {
 				blindPD[r.Date] = true
 			} else {
-				pd[r.Date] += r.CountryPaid[ch.country]
+				pd[r.Date] += r.CountryBuyersNet[ch.country]
 			}
 		}
 		cs := growthLensCountrySeries{downloads: map[string]float64{}, paid: map[string]float64{}}
@@ -77,7 +77,7 @@ func growthLensCountriesOf(rows []growthSalesRow, s growthLensSeries, changes []
 				cs.downloads[d] = dl[d]
 			}
 		}
-		for d := range s.paid {
+		for d := range s.buyersNet {
 			if !blindPD[d] {
 				cs.paid[d] = pd[d]
 			}

@@ -144,7 +144,7 @@ func (c growthCtx) funnelDefs(g *growthGroup) map[string]growthFunnelDef {
 		"paywall_views": {"paywall_views", "Paywall views", true, eventsBlind("Lights up when the app sends paywall views to app-funnel."),
 			events("paywall_shown", "Paywall views", "paywall views", reading("posthog_*paywall*"))},
 		"purchases": {"purchases", "Purchases", false, "Lights up with the Sales report.", plain("Purchases", "purchases", "",
-			total("app_store_connect_iap_units"), reading("app_store_connect_iap_units"),
+			total(growthBuyersNetMetric), total("app_store_connect_iap_units"), reading("app_store_connect_iap_units"),
 			total("app_store_connect_app_units"), reading("app_store_connect_app_units"))},
 		"refunds": {"refunds", "Refunds", true, "Lights up with the Sales report's refund rows.", plain("Refunds", "refunds", "Counted by the Sales report (exact).", total(growthRefundsMetric))},
 		"trials": {"trials", "Trials", true, "Lights up with the Sales report.", func() (growthFunnelRead, string, string, string, bool) {

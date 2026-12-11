@@ -196,10 +196,10 @@ type growthLensLogLine struct {
 }
 
 type growthLensSeries struct {
-	downloads, paid, refunds, impressions, pageViews map[string]float64
-	end, asOf                                        string
-	sellsNothing                                     bool
-	byCountry                                        map[string]growthLensCountrySeries
+	downloads, paid, buyersNet, refunds, impressions, pageViews map[string]float64
+	end, asOf                                                   string
+	sellsNothing                                                bool
+	byCountry                                                   map[string]growthLensCountrySeries
 }
 
 type growthLensRecent struct {
@@ -391,7 +391,7 @@ func (c growthCtx) funnelLens(g *growthGroup, app GrowthApp) *GrowthFunnelLens {
 
 func (c growthCtx) lensSeries(g *growthGroup, rows []growthSalesRow, cells map[string][]growthLensCells) growthLensSeries {
 	asOf := growthDayStr(c.opts.AsOf)
-	s := growthLensSeries{downloads: map[string]float64{}, paid: map[string]float64{}, refunds: map[string]float64{},
+	s := growthLensSeries{buyersNet: g.daily[growthBuyersNetMetric], downloads: map[string]float64{}, paid: map[string]float64{}, refunds: map[string]float64{},
 		impressions: map[string]float64{}, pageViews: map[string]float64{}, end: c.day(c.storeEnd), asOf: asOf, sellsNothing: true}
 	for d, list := range cells {
 		for _, cl := range list {
@@ -626,7 +626,7 @@ func growthLensPaidPer100(s growthLensSeries, sp GrowthLensSpan) *float64 {
 		return nil
 	}
 	downloads, dd := growthLensSum(s.downloads, sp.Start, sp.End)
-	paid, pd := growthLensSum(s.paid, sp.Start, sp.End)
+	paid, pd := growthLensSum(s.buyersNet, sp.Start, sp.End)
 	if dd == 0 || pd == 0 || downloads <= 0 {
 		return nil
 	}
@@ -669,7 +669,7 @@ func growthLensEvaluate(productID string, ch growthLensChangeIn, all []growthLen
 	ps := s
 	if ch.country != "" {
 		cs := s.byCountry[ch.country]
-		m, ps.downloads, ps.paid = cs.downloads, cs.downloads, cs.paid
+		m, ps.downloads, ps.buyersNet = cs.downloads, cs.downloads, cs.paid
 	}
 	out := GrowthLensChange{ProductID: productID, Date: ch.date, Kind: ch.kind, Label: ch.label, Detail: ch.detail, Source: ch.source,
 		Metric: metric, SettleDays: settle, WindowDays: growthLensWindow, Overlaps: []string{}, Country: ch.country}
@@ -947,14 +947,17 @@ func growthLensCountriesFrom(rows []growthSalesRow, from, to string) *GrowthLens
 		return by[code]
 	}
 	for _, r := range rows {
-		if r.Date < from || r.Date > to || (r.CountryDownloads == nil && r.CountryPaid == nil && r.CountryProceedsUSD == nil) {
+		if r.Date < from || r.Date > to {
 			continue
+		}
+		if r.CountryBuyersNet == nil {
+			return nil
 		}
 		carried = true
 		for code, v := range r.CountryDownloads {
 			get(code).Downloads += v
 		}
-		for code, v := range r.CountryPaid {
+		for code, v := range r.CountryBuyersNet {
 			get(code).Paid += v
 		}
 		for code, v := range r.CountryProceedsUSD {

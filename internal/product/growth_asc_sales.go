@@ -45,10 +45,12 @@ type growthSalesRow struct {
 	Final                *bool              `json:"final"`
 	ProductTypes         map[string]float64 `json:"product_types"`
 	PaidUnits            *float64           `json:"paid_units"`
+	BuyersNet            *float64           `json:"buyers_net"`
 	Versions             map[string]float64 `json:"versions"`
 	USPrices             map[string]float64 `json:"us_prices"`
 	CountryDownloads     map[string]float64 `json:"country_first_downloads"`
 	CountryPaid          map[string]float64 `json:"country_paid"`
+	CountryBuyersNet     map[string]float64 `json:"country_buyers_net"`
 	CountryProceedsUSD   map[string]float64 `json:"country_proceeds_usd"`
 }
 
@@ -80,11 +82,14 @@ func growthASCSalesValues(r growthSalesRow) []struct {
 		{"app_store_connect_redownloads", r.Redownloads},
 		{"app_store_connect_updates", r.Updates},
 		{growthRefundsMetric, r.RefundUnits},
+		{growthBuyersNetMetric, r.BuyersNet},
 		{growthSalesTrialStarts, r.TrialStarts},
 		{growthSalesPaidStarts, r.PaidStarts},
 		{growthSalesRenewals, r.Renewals},
 	}
 }
+
+const growthBuyersNetMetric = "app_store_connect_buyers_net"
 
 const growthRefundsMetric = "app_store_connect_refund_units"
 
@@ -118,6 +123,12 @@ func loadGrowthASCSalesSeries(homePath string) ([]growthSalesRow, error) {
 		var r growthSalesRow
 		if json.Unmarshal(line, &r) != nil {
 			return nil
+		}
+		if r.BuyersNet == nil && r.PaidUnits != nil && r.RefundUnits != nil {
+			r.BuyersNet = growthPtr(*r.PaidUnits - *r.RefundUnits)
+		}
+		if r.CountryBuyersNet == nil && r.RefundUnits != nil && *r.RefundUnits == 0 {
+			r.CountryBuyersNet = r.CountryPaid
 		}
 		r.AppleIdentifier = strings.TrimSpace(r.AppleIdentifier)
 		r.Date = strings.TrimSpace(r.Date)
