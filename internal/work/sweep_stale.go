@@ -49,6 +49,35 @@ var sweepStaleEnvelopeStates = map[string]bool{
 	"verifying": true,
 }
 
+func standingPhoneParent(w envelope.WorkEnvelope) bool {
+	if w.State != "claimed" {
+		return false
+	}
+	var family string
+	switch w.Owner {
+	case "automation:release-worker":
+		family = "work_release_worker_phone"
+		if w.ID == family {
+			return true
+		}
+	case "automation", "automation:app-store-listener":
+		family = "work_store_event_phone"
+	case "automation:codex-checker-signin":
+		family = "work_codex_signin_phone"
+	case "automation:phone-code-queue":
+		family = "work_phone_code_queue"
+	default:
+		return false
+	}
+	generation, ok := strings.CutPrefix(w.ID, family+"_")
+	if !ok {
+		return false
+	}
+	_, dayErr := time.Parse("20060102", generation)
+	_, instantErr := time.Parse("20060102T150405Z", generation)
+	return dayErr == nil || instantErr == nil
+}
+
 // sweepStaleTargetState maps a reclaim-eligible envelope to the terminal
 // state the sweep lands it in. chosen so the audit tells a real failure
 // apart from a never-started work: claimed -> cancelled (no execution),
@@ -525,6 +554,9 @@ func sweepStaleEvaluate(s *Store, threshold time.Duration, probe SweepStaleProbe
 // a protected envelope; (zero, false, err) for an unreadable envelope (probe
 // failure — fail closed).
 func evaluateEnvelopeCandidate(s *Store, w envelope.WorkEnvelope, threshold time.Duration, probe SweepStaleProbe, now time.Time) (SweepStaleCandidate, bool, error) {
+	if standingPhoneParent(w) {
+		return SweepStaleCandidate{}, false, nil
+	}
 	target := sweepStaleTargetState(w.State)
 
 	// Rule 2: last lifecycle event must be older than threshold. An

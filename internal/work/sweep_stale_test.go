@@ -954,3 +954,57 @@ func TestSelectedSweepStaleRecoversOnlyTheExpectedPendingGeneration(t *testing.T
 		t.Fatalf("exact recovery = %+v, %v", report, err)
 	}
 }
+
+func TestSweepStaleProtectsClaimedStandingPhoneParents(t *testing.T) {
+	start := time.Now().UTC()
+	s := newExecutorTestStore(t, start)
+	for _, tc := range []struct {
+		id, owner, state, want string
+	}{
+		{"work_release_worker_phone", "automation:release-worker", "claimed", "claimed"},
+		{"work_release_worker_phone_20260101T120000Z", "automation:release-worker", "claimed", "claimed"},
+		{"work_store_event_phone_20260101", "automation", "claimed", "claimed"},
+		{"work_store_event_phone_20260101T120000Z", "automation", "claimed", "claimed"},
+		{"work_codex_signin_phone_20260101", "automation:codex-checker-signin", "claimed", "claimed"},
+		{"work_phone_code_queue_20260101", "automation:phone-code-queue", "claimed", "claimed"},
+		{"work_store_event_phone_repair_20260101", "automation", "claimed", "cancelled"},
+		{"work_release_worker_phone_20260102", "human", "claimed", "cancelled"},
+		{"work_one_time_job", "automation:release-worker", "claimed", "cancelled"},
+		{"work_release_worker_phone_20260103", "automation:release-worker", "running", "failed"},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			w, err := s.Create(CreateInput{WorkID: tc.id, Owner: tc.owner, SuccessPredicate: "fixture"}, start)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.Claim(w.ID, tc.owner, start); err != nil {
+				t.Fatal(err)
+			}
+			if tc.state == "running" {
+				if _, err := s.Advance(w.ID, AdvanceInput{To: "running", Actor: tc.owner}, start); err != nil {
+					t.Fatal(err)
+				}
+			}
+			selected := map[string]string{w.ID: ""}
+			now := start.Add(2 * DefaultSweepStaleThreshold)
+			plan, err := sweepStaleEvaluate(s, DefaultSweepStaleThreshold, newFakeProbe(), false, now, selected)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.want == tc.state {
+				if plan.Safe != 1 || len(plan.Candidates) != 0 {
+					t.Fatalf("expected protected parent: %+v", plan)
+				}
+			} else if len(plan.Candidates) != 1 || plan.Candidates[0].TargetState != tc.want {
+				t.Fatalf("expected candidate targeting %s: %+v", tc.want, plan)
+			}
+			if _, err := sweepStaleEvaluate(s, DefaultSweepStaleThreshold, newFakeProbe(), true, now, selected); err != nil {
+				t.Fatal(err)
+			}
+			got, err := s.Get(w.ID)
+			if err != nil || got.State != tc.want {
+				t.Fatalf("state = %q, want %q, error = %v", got.State, tc.want, err)
+			}
+		})
+	}
+}
