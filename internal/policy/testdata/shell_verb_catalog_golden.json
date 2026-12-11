@@ -515,18 +515,18 @@
   {
     "command": "gog gmail search foo | sh",
     "classification": {
-      "Known": false,
+      "Known": true,
       "Domain": "shell",
-      "Operation": "unknown_command",
-      "MutationClass": "security",
-      "Reversibility": "hard",
+      "Operation": "operator_gated_command",
+      "MutationClass": "destructive",
+      "Reversibility": "irreversible",
       "BlastRadius": "host",
       "TargetKind": "command",
       "Destination": "command:sha256:a8929fecddf2a6bbc1e1dd66ecf47ee71d5335a3d378c845d7bd79eafad56789",
       "RequiredSink": "shell",
       "NeedsSchema": false,
       "NeedsDestination": true,
-      "OperatorGated": false,
+      "OperatorGated": true,
       "CapturesWorkInProgress": false,
       "DesktopSurface": "none"
     }

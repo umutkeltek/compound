@@ -262,6 +262,9 @@ func classifyShellAction(
 		classification.OperatorGated = true
 		return classification
 	}
+	if shellCommandMayRunASCWrite(command, segments) {
+		return shellClassificationFor(classification, shellClassOperatorGated)
+	}
 	// The gated roster runs ahead of every narrower recognizer, because those
 	// recognizers can only DOWNGRADE: `git push --force origin main` would
 	// otherwise be classified by the generic network lane and become clearable.
@@ -273,7 +276,7 @@ func classifyShellAction(
 		if shellSegmentMayRunASCWrite(segment, 0) {
 			catalog, _, _ := ActiveShellVerbCatalog()
 			match, ok := catalog.matchSegment(segment)
-			if !ok || !match.row.requiresAppID && match.row.ID != "asc-review-submit-preview" {
+			if !ok || segment.dynamic && (!match.row.requiresAppID || match.destination != "") || !match.row.requiresAppID && match.row.ID != "asc-review-submit-preview" {
 				return shellClassificationFor(classification, shellClassOperatorGated)
 			}
 			if match.row.requiresAppID && len(segments) != 1 {
@@ -474,6 +477,9 @@ type shellSegment struct {
 	dynamic       bool
 	stdin         bool
 	heredocBodies []string
+	hereStrings   []string
+	expansions    []string
+	piped         bool
 	// writeTargets are the literal redirection destinations this segment keeps
 	// data in. The operator-gated roster runs first; the local-write recognizer
 	// then validates every target before admitting a reversible write.
@@ -511,8 +517,10 @@ func shellLex(command string) ([]shellSegment, bool) {
 		endWord()
 		if len(current.words) > 0 || current.writes {
 			segments = append(segments, current)
+			current = shellSegment{}
+			return
 		}
-		current = shellSegment{}
+		current = shellSegment{piped: current.piped}
 	}
 
 	runes := []rune(command)
@@ -651,6 +659,8 @@ func shellLex(command string) ([]shellSegment, bool) {
 			endSegment()
 			if i+1 < len(runes) && runes[i+1] == '|' {
 				i++
+			} else {
+				current.piped = true
 			}
 		case ';', '\r':
 			endSegment()
@@ -827,6 +837,7 @@ func shellReadRedirection(runes []rune, start int, word *strings.Builder, curren
 			inputOnly = false
 		}
 	}
+	hereString := string(runes[start:i+1]) == "<<<"
 	descriptorDuplication := false
 	if i+1 < len(runes) && runes[i+1] == '&' {
 		// Only <&number and >&number duplicate descriptors. In zsh,
@@ -867,6 +878,12 @@ func shellReadRedirection(runes []rune, start int, word *strings.Builder, curren
 	}
 	if target.Len() == 0 {
 		return i, false, false
+	}
+	if hereString {
+		current.hereStrings = append(current.hereStrings, target.String())
+	}
+	if strings.ContainsAny(target.String(), "$`") {
+		current.expansions = append(current.expansions, target.String())
 	}
 	if !shellLiteralLocalPath(target.String()) {
 		current.obfuscated = true
