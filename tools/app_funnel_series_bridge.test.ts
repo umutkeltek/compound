@@ -99,6 +99,8 @@ describe("app-funnel bridge", () => {
       db.run("INSERT INTO install_days VALUES ('a', ?, '2026-03-18')", [id]);
     }
     db.run("INSERT INTO install_days VALUES ('a', 'tester', '2026-03-18')");
+    db.run("INSERT INTO installs VALUES ('a', '00000000-0000-4000-8000-000000000001:production', '2026-03-17', NULL, NULL, NULL, 'production')");
+    db.run("INSERT INTO test_installs VALUES ('a','00000000-0000-4000-8000-000000000001')");
     db.run("INSERT INTO test_installs VALUES ('a', 'tester')");
     expect(db.query(COHORTS_SQL).all()).toEqual([
       { app_id: "a", asc_app_id: "900000001", cohort_week: "2026-03-16", installs: 1, activated_7d: 0, paywall_7d: 0, purchased_30d: 0, retained_d1: 0, retained_d7: 0, retained_d30: 0 },
