@@ -791,15 +791,13 @@ func knowledgeTaskFacets(entries []finding.KnowledgeEntry, cat finding.FacetCata
 		}
 		add(dim, value, true)
 	}
-	taskWords := map[string]bool{}
-	for _, w := range knowledgeWords(q.Task) {
-		taskWords[w] = true
-	}
+	taskWords := knowledgeWords(q.Task)
 	words := map[string]bool{}
-	for w := range taskWords {
+	for _, w := range taskWords {
 		words[w] = true
 	}
-	for w := range knowledgeCwdWords(q.Cwd) {
+	cwdWords := knowledgeWords(filepath.Base(filepath.Clean(strings.TrimSpace(q.Cwd))))
+	for _, w := range cwdWords {
 		words[w] = true
 	}
 	if len(words) == 0 {
@@ -826,6 +824,32 @@ func knowledgeTaskFacets(entries []finding.KnowledgeEntry, cat finding.FacetCata
 	if !sortBriefWithinDeadline(keys, knowledgeFacetLess, q.stopped) {
 		return nil, problems
 	}
+	text := " " + strings.Join(taskWords, " ") + " "
+	uncovered := []byte(text)
+	for _, alias := range cat.Aliases() {
+		if q.stopped() {
+			return nil, problems
+		}
+		parts := knowledgeWords(alias.Phrase)
+		phrase := " " + strings.Join(parts, " ") + " "
+		at := strings.Index(text, phrase)
+		if len(parts) == 0 || at < 0 {
+			continue
+		}
+		add(alias.Dim, alias.Value, false)
+		if alias.Dim == "area" && len(parts) > 1 {
+			for {
+				clear(uncovered[at+1 : at+len(phrase)-1])
+				next := strings.Index(text[at+1:], phrase)
+				if next < 0 {
+					break
+				}
+				at += next + 1
+			}
+		}
+	}
+	areaText := string(uncovered)
+	cwdText := " " + strings.Join(cwdWords, " ") + " "
 	for _, f := range keys {
 		if q.stopped() {
 			return nil, problems
@@ -844,6 +868,13 @@ func knowledgeTaskFacets(entries []finding.KnowledgeEntry, cat finding.FacetCata
 		if len(need) == 0 {
 			continue
 		}
+		if f.dim == "area" {
+			phrase := " " + strings.Join(need, " ") + " "
+			if strings.Contains(areaText, phrase) || strings.Contains(cwdText, phrase) {
+				add(f.dim, f.value, false)
+			}
+			continue
+		}
 		all := true
 		for _, w := range need {
 			if !from[w] {
@@ -853,16 +884,6 @@ func knowledgeTaskFacets(entries []finding.KnowledgeEntry, cat finding.FacetCata
 		}
 		if all {
 			add(f.dim, f.value, false)
-		}
-	}
-	text := " " + strings.Join(knowledgeWords(q.Task), " ") + " "
-	for _, alias := range cat.Aliases() {
-		if q.stopped() {
-			return nil, problems
-		}
-		phrase := " " + strings.Join(knowledgeWords(alias.Phrase), " ") + " "
-		if strings.TrimSpace(phrase) != "" && strings.Contains(text, phrase) {
-			add(alias.Dim, alias.Value, false)
 		}
 	}
 	return out, problems
@@ -901,18 +922,6 @@ func knowledgeTaskNames(task, value string) bool {
 		}
 	}
 	return false
-}
-
-func knowledgeCwdWords(cwd string) map[string]bool {
-	out := map[string]bool{}
-	repo := filepath.Base(filepath.Clean(strings.TrimSpace(cwd)))
-	if repo == "" || repo == "." || repo == string(filepath.Separator) {
-		return out
-	}
-	for _, w := range knowledgeWords(repo) {
-		out[w] = true
-	}
-	return out
 }
 
 func knowledgeWords(text string) []string {

@@ -71,12 +71,18 @@ dimensions:
         aliases: [win-back, winback]
       retention_lifecycle_messages:
         aliases: [lifecycle email, lifecycle emails, onboarding email, onboarding emails]
+      customer_requests:
+        aliases: [feature request, feature requests, asking for a feature, asked for a feature, asked for a new feature, asks for a new feature, asked us to add a feature, asking us to add a feature]
       customer_support:
         aliases: [support reply, customer reply]
       customer_ratings:
         aliases: [rating prompt, review reply]
       brand_messaging:
         aliases: [copywriting, headline, tagline, positioning statement]
+      analytics:
+        aliases: [did the last release work, did our last release work, did the release work, whether the last release worked, whether the release worked, change work on downloads, change worked on downloads, impact on downloads]
+      analytics_memory:
+        aliases: [past test showed, previous test showed, previous test found, earlier test found, past test results, what past tests found]
       analytics_experiment_design:
         aliases: [experiment design, kill test]
       analytics_ab_tests:
