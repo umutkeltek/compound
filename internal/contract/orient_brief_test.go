@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"compound/internal/envelope"
+	"compound/internal/work"
 )
 
 var briefTestNow = time.Date(2026, 3, 4, 12, 0, 0, 0, time.UTC)
@@ -249,6 +250,44 @@ func TestOrientBriefMarksStaleFactsAndFlattensLines(t *testing.T) {
 	}
 	if strings.Count(out, "\nFull pack: ") != 1 {
 		t.Fatalf("exactly one full-pack line expected:\n%s", out)
+	}
+}
+
+func TestOrientBriefDropsUnfinishedLinesWhoseWorkIsClosedNow(t *testing.T) {
+	homePath := t.TempDir()
+	repo := t.TempDir()
+	store, err := work.Open(homePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	open, err := store.Create(work.CreateInput{Owner: "fixture", SuccessPredicate: "the lantern record exists", State: "ready"}, briefTestNow.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed, err := store.Create(work.CreateInput{Owner: "fixture", SuccessPredicate: "the lantern record was dropped", State: "ready"}, briefTestNow.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Close(closed.ID, work.CloseInput{Actor: "fixture", Outcome: "cancelled", MoveType: "audit_only", Summary: "dropped after the brief was written"}, briefTestNow.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	writeRepoBriefs(t, homePath, RepoBriefs{
+		GeneratedAt: briefTestNow.Add(-time.Hour).Format(time.RFC3339),
+		Briefs: []RepoBrief{{RepoRoot: repo, Title: "Example Lantern", Lines: []string{
+			"Unfinished here: Closed lantern item — last activity 2026-03-01, ready; next: claim or cancel it [" + closed.ID + "]",
+			"Unfinished here: Open lantern item — last activity 2026-03-01, ready; next: claim or cancel it [" + open.ID + "]",
+			"Unfinished here: Unknown lantern item — last activity 2026-03-01, ready; next: claim or cancel it [work_gone_example]",
+			"State: LIVE",
+		}}},
+	})
+	out := RenderOrientBrief(OrientBriefInput{HomePath: homePath, Input: Input{Cwd: repo, RepoKind: "product"}, Pack: briefTestPack(), Now: briefTestNow})
+	if strings.Contains(out, closed.ID) {
+		t.Fatalf("an Unfinished line whose work is closed now must not be served:\n%s", out)
+	}
+	for _, want := range []string{open.ID, "work_gone_example", "- State: LIVE"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("brief must keep %q:\n%s", want, out)
+		}
 	}
 }
 

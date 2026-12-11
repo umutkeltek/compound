@@ -17,6 +17,7 @@ import (
 	"compound/internal/envelope"
 	"compound/internal/machine"
 	"compound/internal/mem"
+	"compound/internal/work"
 )
 
 // `compound orient --brief` serves the same materialized ContextPack as plain
@@ -241,9 +242,10 @@ func orientBriefFacts(in OrientBriefInput) []string {
 		title = briefLine(repoName)
 	}
 	lines := []string{title + " (" + kind + " repo)"}
-	for i, line := range match.Lines {
+	facts := withoutClosedUnfinished(in.HomePath, match.Lines)
+	for i, line := range facts {
 		if i == orientBriefFactLineLimit {
-			lines = append(lines, fmt.Sprintf("- (+%d more fact lines in %s)", len(match.Lines)-i, RepoBriefsRelPath))
+			lines = append(lines, fmt.Sprintf("- (+%d more fact lines in %s)", len(facts)-i, RepoBriefsRelPath))
 			break
 		}
 		if text := briefLine(line); text != "" {
@@ -252,6 +254,44 @@ func orientBriefFacts(in OrientBriefInput) []string {
 	}
 	lines = append(lines, briefLine(repoBriefsAge(briefs.GeneratedAt, in.Now)))
 	return lines
+}
+
+const orientBriefUnfinishedPrefix = "Unfinished here: "
+
+func withoutClosedUnfinished(homePath string, lines []string) []string {
+	var store *work.Store
+	opened := false
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
+		id := unfinishedWorkID(line)
+		if id != "" && !opened {
+			opened = true
+			store, _ = work.OpenReadOnly(homePath)
+		}
+		if id != "" && store != nil {
+			if w, err := store.Get(id); err == nil && envelope.IsTerminalWorkState(w.State) {
+				continue
+			}
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
+func unfinishedWorkID(line string) string {
+	line = strings.TrimSpace(line)
+	if !strings.HasPrefix(line, orientBriefUnfinishedPrefix) || !strings.HasSuffix(line, "]") {
+		return ""
+	}
+	open := strings.LastIndex(line, "[")
+	if open < 0 {
+		return ""
+	}
+	id := line[open+1 : len(line)-1]
+	if !strings.HasPrefix(id, "work_") || strings.ContainsAny(id, " /\\[") {
+		return ""
+	}
+	return id
 }
 
 func repoBriefsAge(generatedAt string, now time.Time) string {
