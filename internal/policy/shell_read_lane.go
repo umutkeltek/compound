@@ -476,6 +476,7 @@ type shellSegment struct {
 	obfuscated    bool
 	dynamic       bool
 	stdin         bool
+	fileInput     bool
 	heredocBodies []string
 	hereStrings   []string
 	expansions    []string
@@ -824,7 +825,9 @@ func shellReadSubstitution(runes []rune, open int) (string, int, bool) {
 // not writes; anything else is. The leading file-descriptor digit belongs to
 // the operator, not to the preceding word.
 func shellReadRedirection(runes []rune, start int, word *strings.Builder, current *shellSegment) (int, bool, bool) {
-	if digits := word.String(); digits != "" && shellAllDigits(digits) {
+	descriptor := word.String()
+	standardInput := !shellAllDigits(descriptor) || strings.TrimLeft(descriptor, "0") == ""
+	if descriptor != "" && shellAllDigits(descriptor) {
 		word.Reset()
 	}
 	i := start
@@ -887,6 +890,9 @@ func shellReadRedirection(runes []rune, start int, word *strings.Builder, curren
 	}
 	if !shellLiteralLocalPath(target.String()) {
 		current.obfuscated = true
+	}
+	if standardInput && runes[start] == '<' && !hereString {
+		current.fileInput = true
 	}
 	if descriptorDuplication {
 		targetValue := target.String()

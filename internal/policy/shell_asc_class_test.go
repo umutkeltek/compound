@@ -10,6 +10,11 @@ func TestRawStoreWriteClassHolds(t *testing.T) {
 	const submit = "asc review submit --app app-without-grant --version-id v1 --build-id b1 --confirm"
 	cfg := outsideConfig(projects, nil)
 	for _, tc := range []struct{ name, cwd, command string }{
+		{"review-unknown-program", cwd, "fixture-tool review submit"},
+		{"review-file-fed-shell", cwd, "sh < input.fixture"},
+		{"review-file-fed-interpreter", cwd, "python3 - < input.fixture"},
+		{"review-opaque-eval", cwd, `eval "$SCRIPT"`},
+		{"review-opaque-shell", cwd, `sh -c "$SCRIPT"`},
 		{"reread-upper-submit", cwd, "asc REVIEW SUBMIT --app app-without-grant --version-id v1 --build-id b1 --confirm"},
 		{"reread-mixed-release", cwd, "asc Versions Release --version-id v1 --confirm"},
 		{"reread-upper-price", pricing, "asc PRICING SCHEDULE CREATE --app app-without-grant --price-point p1"},
@@ -131,6 +136,7 @@ func TestRawSubmitDynamicWordHoldsUnderAppGrant(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct{ name, command, wantGrant string }{
+		{"literal-ungranted", "asc review submit --app app-without-grant --version-id v1 --confirm", ""},
 		{"literal", "asc review submit --app app-with-grant --version-id v1 --confirm", "grant_submit_app_with_grant"},
 		{"sender-shape", "'asc' 'review' 'submit' '--app' 'app-with-grant' '--version-id' 'v1' '--platform' 'IOS' '--build-id' 'b1' '--confirm' '--output' 'json'", "grant_submit_app_with_grant"},
 		{"quoted-variable", `asc review submit --app app-with-grant --version-id "$V" --confirm`, ""},
@@ -152,6 +158,11 @@ func TestStoreWriteClassKeepsReads(t *testing.T) {
 	const projects = "/srv/op/Projects"
 	cfg := outsideConfig(projects, nil)
 	for _, tc := range []struct{ name, command string }{
+		{"literal-search-with-flag", "ps aux | rg -F bash"},
+		{"literal-shell-with-read-variable", `sh -c 'echo "$HOME"'`},
+		{"file-fed-data", "python3 reader.py < input.fixture"},
+		{"literal-search-for-shell", "ps aux | rg bash"},
+		{"data-named-shell", "ps aux | sed -n '1p' bash"},
 		{"variable-app", `asc versions list --app "$APP"`},
 		{"upper-api-get", "asc API GET /v1/apps"},
 		{"mixed-read", "asc Apps List"},
@@ -188,8 +199,8 @@ func TestStoreWriteClassKeepsReads(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := monitorShell(t, cfg, projects+"/sample", tc.command)
-			if got.Decision.Outcome == "hold" {
-				t.Fatalf("outcome=hold capability=%s reasons=%v", got.Intent.Capability, got.Decision.Reasons)
+			if !Allowed(got.Decision) {
+				t.Fatalf("outcome=%s capability=%s reasons=%v", got.Decision.Outcome, got.Intent.Capability, got.Decision.Reasons)
 			}
 		})
 	}

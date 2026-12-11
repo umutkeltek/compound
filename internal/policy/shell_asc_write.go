@@ -35,7 +35,7 @@ func shellCommandMayRunASCWrite(text string, segments []shellSegment) bool {
 	loose := ascLooseWrite(free) || !parsed && ascLooseWrite(text)
 	carry := false
 	for _, segment := range segments {
-		fed := segment.piped || carry || blockFed
+		fed := segment.piped || carry || blockFed || segment.fileInput
 		carry = carry || fed && len(segment.words) > 0 && strings.HasPrefix(segment.words[0], "#")
 		words := ascCommandWords(segment.words)
 		if len(words) == 0 || ascReaderSegment(segment) {
@@ -45,7 +45,11 @@ func shellCommandMayRunASCWrite(text string, segments []shellSegment) bool {
 		if fed && ascDynamicWord(words[0]) || stdin && words[0] == "." {
 			return true
 		}
-		for j, word := range segment.words {
+		runnerWords := segment.words
+		if ascFilterOperands(words) {
+			runnerWords = segment.words[:len(segment.words)-len(words)+1]
+		}
+		for j, word := range runnerWords {
 			name := ascProgramName(word)
 			if stdin && (ascShells[name] || name == "parallel") || fed && (ascStdinRunners[name] || ascInterpreter(name) && ascReadsProgramFromStdin(name, segment.words[j+1:])) {
 				return true
@@ -86,10 +90,16 @@ func shellSegmentMayRunASCWrite(segment shellSegment, depth int) bool {
 				return true
 			}
 		case name == "eval":
-			return fed || ascScriptMayWrite(strings.Join(args, " "), depth, i == command)
+			return fed || ascOpaqueScript(strings.Join(args, " "), segment.dynamic) || ascScriptMayWrite(strings.Join(args, " "), depth, i == command)
 		case ascShells[name]:
 			if fed {
 				return true
+			}
+			for j, arg := range args {
+				commandFlag := arg == "--command" || strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && strings.Contains(arg, "c")
+				if commandFlag && j+1 < len(args) && ascOpaqueScript(args[j+1], segment.dynamic) {
+					return true
+				}
 			}
 			for _, script := range slices.Concat(args, segment.heredocBodies, segment.hereStrings) {
 				if ascScriptMayWrite(script, depth, i == command) {
@@ -108,6 +118,8 @@ func shellSegmentMayRunASCWrite(segment shellSegment, depth int) bool {
 			if ascFedInterpreter(name, args, replace) {
 				return true
 			}
+		case i == command && ascLiteralWriteShape(args) && shellVerbClass(name, args, FirstPartyCommandCatalog{}) == shellClassUnknown:
+			return true
 		case strings.Contains(strings.ToLower(word), "asc"):
 			if shellScriptMayRunASCWrite(word, depth) || ascLooseWrite(strings.Join(segment.words[i:], " ")) {
 				return true
@@ -165,8 +177,26 @@ func ascProgramName(word string) string {
 	return strings.TrimPrefix(shellVerbName(word), "=")
 }
 
+func ascFilterOperands(words []string) bool {
+	switch words[0] {
+	case "rg":
+		for _, arg := range words[1:] {
+			if arg == "--" {
+				break
+			}
+			if strings.HasPrefix(arg, "-") && strings.Trim(arg[1:], "Finwxi") != "" {
+				return false
+			}
+		}
+		return true
+	case "sed":
+		return shellSedIsReadOnly(words[1:])
+	}
+	return false
+}
+
 func ascSegmentReadsInput(segment shellSegment) bool {
-	return segment.stdin || len(segment.heredocBodies) > 0 || len(segment.hereStrings) > 0
+	return segment.stdin || segment.fileInput || len(segment.heredocBodies) > 0 || len(segment.hereStrings) > 0
 }
 
 func ascCommandWords(words []string) []string {
@@ -308,6 +338,38 @@ func ascFedArgs(args []string, replace string) []string {
 		fed = append(fed, arg)
 	}
 	return append(fed, "$")
+}
+
+func ascOpaqueScript(script string, expanded bool) bool {
+	if !strings.ContainsAny(script, "$`") && !strings.Contains(script, shellSubstitutionPlaceholder) {
+		return false
+	}
+	if expanded {
+		return true
+	}
+	segments, ok := shellLex(script)
+	if !ok {
+		return true
+	}
+	for _, segment := range segments {
+		words := ascCommandWords(segment.words)
+		if len(words) > 0 && ascDynamicWord(words[0]) {
+			return true
+		}
+	}
+	return false
+}
+
+func ascLiteralWriteShape(args []string) bool {
+	if slices.ContainsFunc(args, ascDynamicWord) {
+		args = slices.Clone(args)
+		for i, arg := range args {
+			if ascDynamicWord(arg) {
+				args[i] = "\x00"
+			}
+		}
+	}
+	return len(args) > 0 && ascMayWrite(args)
 }
 
 func ascDynamicWord(word string) bool {
