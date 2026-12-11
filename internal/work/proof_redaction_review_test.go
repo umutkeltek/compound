@@ -87,7 +87,7 @@ func newPublicReviewFixture(t *testing.T, mutationClass string, approve bool) pu
 	return newPublicReviewFixtureAt(t, mutationClass, approve, fixedNow, nil)
 }
 
-func newPublicReviewFixtureAt(t *testing.T, mutationClass string, approve bool, at time.Time, seeds map[string]string) publicReviewFixture {
+func newPublicReviewFixtureAt(t *testing.T, mutationClass string, approve bool, at time.Time, seeds map[string]string, extra ...PublicRedactionInput) publicReviewFixture {
 	t.Helper()
 	homePath := t.TempDir()
 	if err := home.Init(homePath, home.HomeKindGlobal, at); err != nil {
@@ -117,6 +117,7 @@ func newPublicReviewFixtureAt(t *testing.T, mutationClass string, approve bool, 
 		t.Fatal(err)
 	}
 	runProofSourceGit(t, repo, "add", "catalog.txt")
+	writeReviewFixtureFiles(t, repo, extra)
 	runProofSourceGit(t, repo, "commit", "-m", "public candidate")
 	source, err := gitrepository.CaptureCleanSnapshot(repo, base)
 	if err != nil {
@@ -133,7 +134,7 @@ func newPublicReviewFixtureAt(t *testing.T, mutationClass string, approve bool, 
 		t.Fatal(err)
 	}
 	scan, flagged := publicReviewScanFixture(t, body)
-	review := PublicRedactionReview{SchemaVersion: PublicRedactionReviewSchema, WorkID: w.ID, Source: source, Files: []PublicRedactionFile{{PublicRedactionScan: scan, Approvals: []PublicRedactionApproval{{Finding: flagged, Classification: "public_provider_identifier", EvidenceRefs: []string{"provider://synthetic/public-catalog"}}}}}}
+	review := PublicRedactionReview{SchemaVersion: PublicRedactionReviewSchema, WorkID: w.ID, Source: source, Files: publicReviewWithCleanFiles(t, PublicRedactionFile{PublicRedactionScan: scan, Approvals: []PublicRedactionApproval{{Finding: flagged, Classification: "public_provider_identifier", EvidenceRefs: []string{"provider://synthetic/public-catalog"}}}}, extra)}
 	f, err := finding.Record(s.home, finding.Finding{Topic: "synthetic-public-review", Body: string(publicReviewJSON(t, review)), ProducedBy: proofActorAlpha, WorkID: w.ID}, at.Add(2*time.Second))
 	if err != nil {
 		t.Fatal(err)

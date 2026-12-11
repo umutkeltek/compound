@@ -1237,7 +1237,8 @@ the member acceptance/delivery contract digest. Every work explicitly accepts th
 `commit:` candidate. Historical creation bases may differ when each remains an ancestor of
 the fresh proof base, or when a member's creation base is contained between that proof base
 and the reviewed head. A contained base is admitted only when every content-bearing change
-the member made appears in the one proof's own scanned inventory, read at the same exact
+the member made, including a symlink replaced by a regular file, appears in the one proof's
+added, copied or modified inventory, read at the same exact
 head, and when that member's own range passes an independent `git diff --check`. Ancestry
 alone never supplies coverage. Ancestry never supplies missing membership, review or
 acceptance.

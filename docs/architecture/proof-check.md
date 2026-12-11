@@ -66,7 +66,13 @@ JSON refuses duplicate keys under the same Unicode folding as its typed decoder.
 
 The unchanged scanner runs on every complete committed input, now requesting
 `--json`; no allowlist, self-email, public-email or auto-redaction flags are passed.
-It continues through blocking scanner exits before checking exact coverage. Raw
+It continues through blocking scanner exits before checking exact coverage.
+Every committed scan, reviewed or not, caps input at 8 MiB, except a committed
+regular file named `*.xcstrings` that is valid UTF-8 and parses as a string
+catalog (exactly `sourceLanguage`, `version` and `strings` at the top level):
+it is scanned whole with a 16 MiB cap. The cap is not stored in a review, but
+a report made at another cap differs from the fresh scan (a blocked oversize
+report against a full scan) and so fails coverage. Raw
 review and fresh scan bytes stay in the owned v0.5 report; a reviewed gate proves
 `redact-public-reviewed`, never `redact-public-clean`. The ordered profile digest
 seals the action, policy, finding and CID tuple as Compound metadata, not scanner

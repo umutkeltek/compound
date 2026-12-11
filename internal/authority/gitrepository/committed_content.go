@@ -27,10 +27,18 @@ const (
 // whitespace and embedded newlines survive byte-for-byte. Both commits must be
 // full object IDs that resolve to existing commits.
 func CommittedContentPaths(ctx context.Context, repo, baseSHA, headSHA string) ([]string, error) {
+	return committedDiffPaths(ctx, repo, baseSHA, headSHA, "ACM")
+}
+
+func CommittedScanPaths(ctx context.Context, repo, baseSHA, headSHA string) ([]string, error) {
+	return committedDiffPaths(ctx, repo, baseSHA, headSHA, "ACMT")
+}
+
+func committedDiffPaths(ctx context.Context, repo, baseSHA, headSHA, filter string) ([]string, error) {
 	if err := requireCommittedCommits(ctx, repo, baseSHA, headSHA); err != nil {
 		return nil, err
 	}
-	out, err := committedGitOutput(ctx, repo, "diff", "--no-renames", "--name-only", "--diff-filter=ACM", "-z", baseSHA+"..."+headSHA, "--")
+	out, err := committedGitOutput(ctx, repo, "diff", "--no-renames", "--name-only", "--diff-filter="+filter, "-z", baseSHA+"..."+headSHA, "--")
 	if err != nil {
 		return nil, err
 	}
@@ -82,6 +90,28 @@ func CommittedFileBody(ctx context.Context, repo, headSHA, path string) ([]byte,
 		return nil, fmt.Errorf("read committed body %q at %s: %w", path, headSHA, err)
 	}
 	return body, nil
+}
+
+func CommittedRegularFile(ctx context.Context, repo, headSHA, path string) (bool, error) {
+	if !envelope.ValidFullGitObjectID(headSHA) {
+		return false, fmt.Errorf("committed content head must be a full Git object ID")
+	}
+	if path == "" || strings.ContainsRune(path, 0) {
+		return false, fmt.Errorf("committed content path is invalid")
+	}
+	out, err := committedGitOutput(ctx, repo, "--literal-pathspecs", "ls-tree", "-z", "--full-tree", headSHA, "--", path)
+	if err != nil {
+		return false, err
+	}
+	for _, entry := range bytes.Split(out, []byte{0}) {
+		meta, name, ok := bytes.Cut(entry, []byte{'\t'})
+		if !ok || string(name) != path {
+			continue
+		}
+		fields := strings.Fields(string(meta))
+		return len(fields) == 3 && fields[1] == "blob" && (fields[0] == "100644" || fields[0] == "100755"), nil
+	}
+	return false, nil
 }
 
 // CommittedDiffCheck runs the canonical `git diff --check BASE...HEAD` over two

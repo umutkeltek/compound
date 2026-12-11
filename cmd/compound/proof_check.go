@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -1681,8 +1682,8 @@ func runProofCheckRedact(repo, baseRef string) ([]byte, error) {
 	return runProofCheckRedactContext(context.Background(), repo, baseRef)
 }
 
-// Canonical source scanning permits complete generated resources up to 8 MiB.
-// The scanner still fails closed above this bounded cap; input is never truncated.
+// Each committed body is scanned whole in one call, capped at 8 MiB, or 16 MiB for a valid string catalog.
+// Working-tree files keep the 8 MiB cap. Any body above its cap fails closed; input is never truncated or split.
 func runProofCheckRedactContext(ctx context.Context, repo, baseRef string, headRefs ...string) ([]byte, error) {
 	if len(headRefs) > 0 && strings.TrimSpace(headRefs[0]) != "" {
 		source := gitrepository.Snapshot{
@@ -1695,13 +1696,7 @@ func runProofCheckRedactContext(ctx context.Context, repo, baseRef string, headR
 		}
 		var combined bytes.Buffer
 		for _, input := range inputs {
-			cmd := proofCheckCommandContext(ctx, "redact", "--repo-visibility", "public", "--max-bytes", "8388608", "--source-path", input.Path)
-			cmd.Dir = repo
-			cmd.Stdin = bytes.NewReader(input.Body)
-			out, err := gitrepository.CommandOutput(ctx, cmd, true)
-			combined.WriteString(input.Path + ":\n")
-			combined.Write(out)
-			if err != nil {
+			if err := runProofCheckRedactBody(ctx, repo, input, &combined); err != nil {
 				return combined.Bytes(), err
 			}
 		}
@@ -1736,6 +1731,20 @@ func runProofCheckRedactContext(ctx context.Context, repo, baseRef string, headR
 		}
 	}
 	return combined.Bytes(), nil
+}
+
+func runProofCheckRedactBody(ctx context.Context, repo string, input proofCheckRedactInput, combined *bytes.Buffer) error {
+	limit, err := work.PublicRedactionInputScanLimit(input)
+	if err != nil {
+		return err
+	}
+	cmd := proofCheckCommandContext(ctx, "redact", "--repo-visibility", "public", "--max-bytes", strconv.Itoa(limit), "--source-path", input.Path)
+	cmd.Dir = repo
+	cmd.Stdin = bytes.NewReader(input.Body)
+	out, err := gitrepository.CommandOutput(ctx, cmd, true)
+	combined.WriteString(input.Path + ":\n")
+	combined.Write(out)
+	return err
 }
 
 func proofCheckChangedFiles(repo, baseRef string) ([]string, error) {
@@ -1780,7 +1789,7 @@ func proofCheckRedactInputsAtSnapshotContext(
 ) ([]proofCheckRedactInput, error) {
 	// The canonical scanner reads exact committed bodies through the shared
 	// repository owner, so a mutated caller file cannot change what it scanned.
-	paths, err := gitrepository.CommittedContentPaths(ctx, repo, source.BaseSHA, source.HeadSHA)
+	paths, err := gitrepository.CommittedScanPaths(ctx, repo, source.BaseSHA, source.HeadSHA)
 	if err != nil {
 		return nil, err
 	}
@@ -1790,7 +1799,14 @@ func proofCheckRedactInputsAtSnapshotContext(
 		if err != nil {
 			return nil, fmt.Errorf("read committed redact input %q at %s: %w", path, source.HeadSHA, err)
 		}
-		inputs = append(inputs, proofCheckRedactInput{Path: path, Body: body})
+		regular := false
+		if work.PublicRedactionCatalogCandidate(path, int64(len(body)), work.PublicRedactionDefaultMaxBytes) {
+			regular, err = gitrepository.CommittedRegularFile(ctx, repo, source.HeadSHA, path)
+			if err != nil {
+				return nil, fmt.Errorf("read committed mode of %q at %s: %w", path, source.HeadSHA, err)
+			}
+		}
+		inputs = append(inputs, proofCheckRedactInput{Path: path, Body: body, CatalogRegularFile: regular})
 	}
 	return inputs, nil
 }

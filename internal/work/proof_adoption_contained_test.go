@@ -30,6 +30,7 @@ type proofContainedBaseSpec struct {
 	memberBaseMissing bool
 	// memberBaseInvalid points the member at a malformed object id.
 	memberBaseInvalid bool
+	baseLinks         map[string]string
 }
 
 func commitLandingFiles(t *testing.T, repo string, files map[string]string, message string) {
@@ -38,6 +39,11 @@ func commitLandingFiles(t *testing.T, repo string, files map[string]string, mess
 		return
 	}
 	for name, body := range files {
+		if info, err := os.Lstat(filepath.Join(repo, name)); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			if err := os.Remove(filepath.Join(repo, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
 		writeLandingFile(t, filepath.Join(repo, name), body)
 	}
 	landingGit(t, repo, "add", "-A")
@@ -54,6 +60,11 @@ func buildProofAdoptionContainedBase(t *testing.T, spec proofContainedBaseSpec) 
 	forkBase := landingGitOutput(t, repo, "rev-parse", "HEAD")
 	if spec.memberBaseSibling {
 		commitLandingFiles(t, repo, map[string]string{"proof-base.txt": "distinct proof base\n"}, "proof base diverges")
+	}
+	for name, target := range spec.baseLinks {
+		if err := os.Symlink(target, filepath.Join(repo, name)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	commitLandingFiles(t, repo, spec.baseFiles, "proof base")
 	base := landingGitOutput(t, repo, "rev-parse", "HEAD")
@@ -229,6 +240,36 @@ func TestProofAdoptionContainedBaseRejectsUncoveredMemberDelivery(t *testing.T) 
 		t.Fatalf("reverted member delivery = %v, want inventory coverage refusal", err)
 	}
 	assertProofContainmentRefusedWithoutRecords(t, f)
+}
+
+func TestProofAdoptionContainedBaseRejectsMemberTypeChange(t *testing.T) {
+	for name, memberFiles := range map[string]map[string]string{
+		"contained_base": {"README.md": "member\n"},
+		"same_base":      nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, _, err := buildProofAdoptionContainedBase(t, proofContainedBaseSpec{
+				baseFiles:   map[string]string{"target.txt": "target\n"},
+				baseLinks:   map[string]string{"linked.txt": "target.txt"},
+				memberFiles: memberFiles,
+				headFiles:   map[string]string{"linked.txt": "regular body\n"},
+			})
+			if err == nil || !strings.Contains(err.Error(), `member change "linked.txt" is not covered`) {
+				t.Fatalf("symlink replaced by a file = %v, want inventory coverage refusal", err)
+			}
+			assertProofContainmentRefusedWithoutRecords(t, f)
+		})
+	}
+}
+
+func TestProofAdoptionSameBaseLeavesWhitespaceToTheProof(t *testing.T) {
+	_, _, err := buildProofAdoptionContainedBase(t, proofContainedBaseSpec{
+		baseFiles: map[string]string{"ws.txt": "old\n"},
+		headFiles: map[string]string{"ws.txt": "new \n"},
+	})
+	if err != nil {
+		t.Fatalf("same-base member reran the proof's own whitespace check: %v", err)
+	}
 }
 
 // TestProofAdoptionContainedBaseRejectsMemberWhitespaceInvisibleToProofRange

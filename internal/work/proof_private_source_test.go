@@ -246,7 +246,7 @@ func newPrivateSourceFixtureAt(t *testing.T, mutationClass string, approve bool,
 	return newPrivateSourceFixtureWithRoots(t, mutationClass, approve, at, seeds, false)
 }
 
-func newPrivateSourceFixtureWithRoots(t *testing.T, mutationClass string, approve bool, at time.Time, seeds map[string]string, linked bool) privateSourceFixture {
+func newPrivateSourceFixtureWithRoots(t *testing.T, mutationClass string, approve bool, at time.Time, seeds map[string]string, linked bool, extra ...PublicRedactionInput) privateSourceFixture {
 	t.Helper()
 	homePath := t.TempDir()
 	if err := home.Init(homePath, home.HomeKindGlobal, at); err != nil {
@@ -276,6 +276,7 @@ func newPrivateSourceFixtureWithRoots(t *testing.T, mutationClass string, approv
 		t.Fatal(err)
 	}
 	runProofSourceGit(t, repo, "add", "catalog.txt")
+	writeReviewFixtureFiles(t, repo, extra)
 	runProofSourceGit(t, repo, "commit", "-m", "public candidate")
 	source, err := gitrepository.CaptureCleanSnapshot(repo, base)
 	if err != nil {
@@ -307,7 +308,7 @@ func newPrivateSourceFixtureWithRoots(t *testing.T, mutationClass string, approv
 	if err != nil {
 		t.Fatal(err)
 	}
-	review := PrivateSourceReview{SchemaVersion: PrivateSourceReviewSchema, WorkID: w.ID, Source: source, SourceProfileDigest: digest, Destination: privateDestinationFixture(at), Files: []PublicRedactionFile{{PublicRedactionScan: scan, Approvals: []PublicRedactionApproval{{Finding: flagged, Classification: "private_provider_identifier", EvidenceRefs: []string{"provider://synthetic/public-catalog"}}}}}}
+	review := PrivateSourceReview{SchemaVersion: PrivateSourceReviewSchema, WorkID: w.ID, Source: source, SourceProfileDigest: digest, Destination: privateDestinationFixture(at), Files: publicReviewWithCleanFiles(t, PublicRedactionFile{PublicRedactionScan: scan, Approvals: []PublicRedactionApproval{{Finding: flagged, Classification: "private_provider_identifier", EvidenceRefs: []string{"provider://synthetic/public-catalog"}}}}, extra)}
 	f, err := finding.Record(s.home, finding.Finding{Topic: "synthetic-public-review", Body: string(publicReviewJSON(t, review)), ProducedBy: proofActorAlpha, WorkID: w.ID}, at.Add(2*time.Second))
 	if err != nil {
 		t.Fatal(err)

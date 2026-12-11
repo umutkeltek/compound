@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"reflect"
 	"sort"
+	"strconv"
 	"time"
 
 	"compound/internal/authority/gitrepository"
@@ -66,7 +67,14 @@ func runReviewedPrivateSourceRedaction(ctx context.Context, repo string, step Pr
 	combined := proofRedactionBoundedOutput{Limit: publicRedactionEvidenceLimit}
 	retained := len(evidence.Review)
 	for _, input := range inputs {
-		cmd := command(ctx, "redact", "--repo-visibility", "public", "--max-bytes", "8388608", "--source-path", input.Path, "--json")
+		if err := ctx.Err(); err != nil {
+			return combined.Bytes(), evidence, err
+		}
+		limit, err := PublicRedactionInputScanLimit(input)
+		if err != nil {
+			return combined.Bytes(), evidence, err
+		}
+		cmd := command(ctx, "redact", "--repo-visibility", "public", "--max-bytes", strconv.Itoa(limit), "--source-path", input.Path, "--json")
 		cmd.Dir, cmd.Stdin = repo, bytes.NewReader(input.Body)
 		output := proofRedactionBoundedOutput{Limit: finding.MaxBodyBytes}
 		cmd.Stdout, cmd.Stderr = &output, &output

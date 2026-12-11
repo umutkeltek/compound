@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os/exec"
 	"sort"
+	"strconv"
 	"time"
 
 	"compound/internal/authority/gitrepository"
@@ -29,8 +30,9 @@ func BindNativePublicRedactionReview(plan CanonicalProofPlan, homePath, workID, 
 }
 
 type PublicRedactionInput struct {
-	Path string
-	Body []byte
+	Path               string
+	Body               []byte
+	CatalogRegularFile bool
 }
 
 // The scanner is unchanged. JSON is requested for strict consumption; no
@@ -59,7 +61,11 @@ func RunReviewedPublicRedaction(ctx context.Context, repo string, step ProofChec
 		if err := ctx.Err(); err != nil {
 			return combined.Bytes(), evidence, err
 		}
-		cmd := command(ctx, "redact", "--repo-visibility", "public", "--max-bytes", "8388608", "--source-path", input.Path, "--json")
+		limit, err := PublicRedactionInputScanLimit(input)
+		if err != nil {
+			return combined.Bytes(), evidence, err
+		}
+		cmd := command(ctx, "redact", "--repo-visibility", "public", "--max-bytes", strconv.Itoa(limit), "--source-path", input.Path, "--json")
 		cmd.Dir = repo
 		cmd.Stdin = bytes.NewReader(input.Body)
 		output := proofRedactionBoundedOutput{Limit: finding.MaxBodyBytes}

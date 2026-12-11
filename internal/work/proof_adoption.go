@@ -275,7 +275,7 @@ func (s *Store) validateProofManifestBase(c *envelope.GitDeliveryContract, m Pro
 		return fmt.Errorf("work %s creation base is outside reviewed base lineage: %v", workID, err)
 	}
 	if ancestor {
-		return nil
+		return s.validateProofContainedBaseCoverage(ctx, c, m, workID, m.BaseSHA)
 	}
 	contained, err := gitrepository.CommittedAncestor(ctx, c.TargetWorktreeRoot, m.BaseSHA, c.ExpectedBaseSHA)
 	if err != nil || !contained {
@@ -285,7 +285,7 @@ func (s *Store) validateProofManifestBase(c *envelope.GitDeliveryContract, m Pro
 	if err != nil || !reaches {
 		return fmt.Errorf("work %s creation base does not reach the reviewed head: %v", workID, err)
 	}
-	return s.validateProofContainedBaseCoverage(ctx, c, m, workID)
+	return s.validateProofContainedBaseCoverage(ctx, c, m, workID, c.ExpectedBaseSHA)
 }
 
 // validateProofContainedBaseCoverage proves that the one canonical proof
@@ -293,12 +293,12 @@ func (s *Store) validateProofManifestBase(c *envelope.GitDeliveryContract, m Pro
 // the same immutable head, so the bodies the proof scanned are the bodies the
 // member delivered. A path the member changed that the proof never scanned is
 // a coverage hole, not a covered delivery.
-func (s *Store) validateProofContainedBaseCoverage(ctx context.Context, c *envelope.GitDeliveryContract, m ProofMemberManifest, workID string) error {
+func (s *Store) validateProofContainedBaseCoverage(ctx context.Context, c *envelope.GitDeliveryContract, m ProofMemberManifest, workID, memberBase string) error {
 	proofPaths, err := gitrepository.CommittedContentPaths(ctx, c.TargetWorktreeRoot, m.BaseSHA, m.HeadSHA)
 	if err != nil {
 		return fmt.Errorf("work %s reviewed proof inventory is unreadable: %w", workID, err)
 	}
-	memberPaths, err := gitrepository.CommittedContentPaths(ctx, c.TargetWorktreeRoot, c.ExpectedBaseSHA, m.HeadSHA)
+	memberPaths, err := gitrepository.CommittedScanPaths(ctx, c.TargetWorktreeRoot, memberBase, m.HeadSHA)
 	if err != nil {
 		return fmt.Errorf("work %s member change inventory is unreadable: %w", workID, err)
 	}
@@ -311,7 +311,10 @@ func (s *Store) validateProofContainedBaseCoverage(ctx context.Context, c *envel
 			return fmt.Errorf("work %s member change %q is not covered by the reviewed proof inventory", workID, path)
 		}
 	}
-	if err := gitrepository.CommittedDiffCheck(ctx, c.TargetWorktreeRoot, c.ExpectedBaseSHA, m.HeadSHA); err != nil {
+	if memberBase == m.BaseSHA {
+		return nil
+	}
+	if err := gitrepository.CommittedDiffCheck(ctx, c.TargetWorktreeRoot, memberBase, m.HeadSHA); err != nil {
 		return fmt.Errorf("work %s member range diff-check failed: %w", workID, err)
 	}
 	return nil

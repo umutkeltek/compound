@@ -224,3 +224,69 @@ func TestCommittedDiffCheckUsesReviewedAttributes(t *testing.T) {
 		t.Fatal("mutable attributes hid reviewed whitespace error")
 	}
 }
+
+func TestCommittedRegularFileReadsExactTreeEntry(t *testing.T) {
+	repo := initSnapshotRepo(t)
+	regular := []string{":(glob)Catalog.xcstrings", "dir/a*b.xcstrings", "dir/aXb.xcstrings", "sp ace.xcstrings ", "weird\nname.xcstrings", "dir/run.xcstrings"}
+	if err := os.Mkdir(filepath.Join(repo, "dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range regular {
+		writeSnapshotFile(t, repo, name, "{}\n")
+	}
+	if err := os.Chmod(filepath.Join(repo, "dir", "run.xcstrings"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("aXb.xcstrings", filepath.Join(repo, "dir", "link.xcstrings")); err != nil {
+		t.Fatal(err)
+	}
+	snapshotRunGit(t, repo, "add", "-A")
+	snapshotRunGit(t, repo, "commit", "-m", "tree entries")
+	head := snapshotGitOutput(t, repo, "rev-parse", "HEAD")
+	for _, name := range regular {
+		if ok, err := CommittedRegularFile(context.Background(), repo, head, name); err != nil || !ok {
+			t.Fatalf("CommittedRegularFile(%q) = %v, %v; want true", name, ok, err)
+		}
+	}
+	for _, name := range []string{"dir/link.xcstrings", "dir", "dir/a", "missing.xcstrings", "*.xcstrings", "dir/a?b.xcstrings"} {
+		if ok, err := CommittedRegularFile(context.Background(), repo, head, name); err != nil || ok {
+			t.Fatalf("CommittedRegularFile(%q) = %v, %v; want false", name, ok, err)
+		}
+	}
+}
+
+func TestCommittedScanPathsIncludeTypeChanges(t *testing.T) {
+	repo := initSnapshotRepo(t)
+	writeSnapshotFile(t, repo, "target.txt", "plain\n")
+	if err := os.Symlink("target.txt", filepath.Join(repo, "config.txt")); err != nil {
+		t.Fatal(err)
+	}
+	snapshotRunGit(t, repo, "add", "-A")
+	snapshotRunGit(t, repo, "commit", "-m", "symlink")
+	base := snapshotGitOutput(t, repo, "rev-parse", "HEAD")
+	if err := os.Remove(filepath.Join(repo, "config.txt")); err != nil {
+		t.Fatal(err)
+	}
+	writeSnapshotFile(t, repo, "config.txt", "token = planted\n")
+	snapshotRunGit(t, repo, "add", "-A")
+	snapshotRunGit(t, repo, "commit", "-m", "symlink becomes a file")
+	head := snapshotGitOutput(t, repo, "rev-parse", "HEAD")
+	paths, err := CommittedScanPaths(context.Background(), repo, base, head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) != 1 || paths[0] != "config.txt" {
+		t.Fatalf("CommittedScanPaths = %q, want the type-changed path", paths)
+	}
+	contentPaths, err := CommittedContentPaths(context.Background(), repo, base, head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(contentPaths) != 0 {
+		t.Fatalf("CommittedContentPaths = %q, want the adoption inventory unchanged", contentPaths)
+	}
+	body, err := CommittedFileBody(context.Background(), repo, head, "config.txt")
+	if err != nil || string(body) != "token = planted\n" {
+		t.Fatalf("CommittedFileBody = %q, %v", body, err)
+	}
+}
