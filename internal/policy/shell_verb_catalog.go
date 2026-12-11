@@ -184,7 +184,7 @@ func builtinShellVerbCatalogRows() []ShellVerbCatalogRow {
 			"--archive-path", "--archive-xcodebuild-flag", "--export-options", "--export-xcodebuild-flag",
 			"--initial-build-number", "--ipa-path", "--pkg-path", "--metadata-dir", "--signing-style", "--team-id",
 			"--price-point", "--price", "--base-price", "--base-territory", "--start-date", "--end-date",
-			"--return-price-point", "--tier")
+			"--return-price-point", "--tier", "--round")
 		row.BoolFlags = append(append([]string{}, ascBoolFlags...), "--submitted", "--submit", "--wait", "--clean", "--free", "--refresh")
 		if !appFlag {
 			row.DestinationFlags = nil
@@ -219,6 +219,9 @@ func builtinShellVerbCatalogRows() []ShellVerbCatalogRow {
 	reviewSubmitPreview := submit("asc-review-submit-preview", "review submit", true)
 	reviewSubmitPreview.Capability, reviewSubmitPreview.MutationClass = "app_store.read", "read"
 	reviewSubmitPreview.Reversibility, reviewSubmitPreview.BlastRadius = "none", "one_app_version"
+	reviewSubmitPreview.ValueFlags = []string{"--profile", "--app", "--version", "--version-id", "--platform",
+		"--build-id", "--build-number", "--timeout", "--poll-interval", "--output"}
+	reviewSubmitPreview.BoolFlags = []string{"--dry-run", "--confirm", "--latest", "--wait", "--pretty"}
 	reviewSubmitPreview.RequireFlags = []string{"--dry-run"}
 	reviewSubmitPreview.StrictFlags, reviewSubmitPreview.NoSubcommand = true, true
 	reviewSubmitPreview.requiresAppID = false
@@ -731,15 +734,17 @@ func (row ShellVerbCatalogRow) match(binary string, args []string, assignmentPre
 			if !known && (row.StrictFlags || !attached && matched < len(row.pattern)) {
 				return "", false
 			}
-			if !known {
+			if !known || name == "report-file" {
 				appIDParsable = false
 			}
 			if takesValue && !attached {
 				i++
 			}
 			if !takesValue {
-				parsed, _ := strconv.ParseBool(value)
-				set[name] = !attached || parsed
+				set[name] = !attached || value == "true"
+				if binary == "asc" && attached && (name == "submit" || name == "submitted" || name == "dry-run") {
+					set[name], _ = strconv.ParseBool(value)
+				}
 				if negated, ok := strings.CutPrefix(name, "no-"); ok && !attached {
 					set[negated] = false
 				}
@@ -767,7 +772,7 @@ func (row ShellVerbCatalogRow) match(binary string, args []string, assignmentPre
 		}
 	}
 	destination := row.destination(args, "", assignmentPrefix)
-	if row.requiresAppID && (!appIDParsable || destination == row.DestinationKind || destination == row.DestinationKind+":"+shellVerbCatalogUnresolved) {
+	if row.requiresAppID && (!appIDParsable || destination == row.DestinationKind || destination == row.DestinationKind+":"+shellVerbCatalogUnresolved || strings.HasPrefix(destination, row.DestinationKind+":@")) {
 		return "", true
 	}
 	return destination, true
@@ -858,7 +863,7 @@ type ShellClassifyReport struct {
 	CatalogError  string `json:"catalog_error,omitempty"`
 }
 
-const shellClassifyUsage = "usage: compound policy classify --command <text> [--json]"
+const shellClassifyUsage = "usage: compound policy classify --command <text> [--json | --intent-for-work WORK --actor ACTOR]"
 
 // RunClassifyCLI is `compound policy classify`: it classifies one shell command
 // exactly as the live hook would and names the catalog row that decided it.
@@ -866,10 +871,23 @@ const shellClassifyUsage = "usage: compound policy classify --command <text> [--
 // exits 1 with the error naming the row.
 func RunClassifyCLI(args []string, firstPartyCommands FirstPartyCommandCatalog, stdout, stderr io.Writer) int {
 	command, haveCommand, jsonOut := "", false, false
+	var workID, actor string
 	for i := 0; i < len(args); i++ {
 		switch arg := args[i]; {
 		case arg == "--json":
 			jsonOut = true
+		case (arg == "--intent-for-work" || arg == "--actor") && i+1 < len(args):
+			i++
+			value := strings.TrimSpace(args[i])
+			if value == "" || strings.HasPrefix(value, "-") {
+				fmt.Fprintln(stderr, shellClassifyUsage)
+				return 2
+			}
+			if arg == "--actor" {
+				actor = value
+			} else {
+				workID = value
+			}
 		case arg == "--command" && i+1 < len(args):
 			i++
 			command, haveCommand = args[i], true
@@ -880,7 +898,7 @@ func RunClassifyCLI(args []string, firstPartyCommands FirstPartyCommandCatalog, 
 			return 2
 		}
 	}
-	if !haveCommand || strings.TrimSpace(command) == "" {
+	if !haveCommand || strings.TrimSpace(command) == "" || (workID == "") != (actor == "") || (workID != "" && jsonOut) {
 		fmt.Fprintln(stderr, shellClassifyUsage)
 		return 2
 	}
@@ -900,12 +918,27 @@ func RunClassifyCLI(args []string, firstPartyCommands FirstPartyCommandCatalog, 
 		fmt.Fprintln(stderr, "policy classify: load policy:", err)
 		return 1
 	}
-	classification := classifyToolAction(ToolActionRequest{
+	request := ToolActionRequest{
+		WorkID:             workID,
+		Actor:              actor,
 		Tool:               "Bash",
 		Arguments:          map[string]any{"command": command},
 		FirstPartyCommands: firstPartyCommands,
 		Cwd:                cwd,
-	}, cfg)
+	}
+	if workID != "" {
+		if catalogErr != nil {
+			fmt.Fprintln(stderr, "policy classify:", catalogErr)
+			return 1
+		}
+		intent := MonitorToolAction(request, cfg, time.Now()).Intent
+		if err := json.NewEncoder(stdout).Encode(intent); err != nil {
+			fmt.Fprintln(stderr, "policy classify:", err)
+			return 1
+		}
+		return 0
+	}
+	classification := classifyToolAction(request, cfg)
 	report := ShellClassifyReport{
 		Command:       command,
 		Capability:    actionCapability(classification),

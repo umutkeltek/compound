@@ -200,11 +200,27 @@ func TestStoreReleaseGrantsNameTheApp(t *testing.T) {
 	})
 	for _, command := range []string{
 		"asc review submit --app app-without-grant --confirm",
+		"asc --report-file report.xml review submit --app app-with-grant --dry-run",
 		"asc review submit --app app-without-grant --confirm > result.json",
 		"asc review submit --app $APP --confirm",
 	} {
 		if got := monitorShell(t, cfg, "/srv/op/Projects/sample", command); Allowed(got.Decision) {
 			t.Errorf("store release authorized without an app-specific grant: %+v", got.Decision)
+		}
+	}
+}
+
+func TestShellASCPriceRequiresLiteralAppAndNoReportFile(t *testing.T) {
+	catalogTestHome(t)
+	const projects = "/srv/op/Projects"
+	cfg := outsideConfig(projects, nil)
+	for _, command := range []string{
+		"asc pricing schedule create --app=@env:APP_ID --free",
+		"asc --report-file report.xml pricing schedule create --app app-with-grant --free",
+	} {
+		got := monitorShell(t, cfg, projects+"/decisions/pricing/sample", command)
+		if got.Intent.Capability != "app_store.price.write" || got.Intent.Destination != "" || Allowed(got.Decision) {
+			t.Errorf("%q: destination %q, capability %q, outcome %q", command, got.Intent.Destination, got.Intent.Capability, got.Decision.Outcome)
 		}
 	}
 }

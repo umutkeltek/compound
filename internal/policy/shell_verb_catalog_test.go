@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"compound/internal/envelope"
 )
 
 // catalogTestHome points the classifier at an empty, disposable COMPOUND_HOME so
@@ -489,6 +491,33 @@ func TestRunClassifyCLIReportsCatalogRowOrFallback(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), "catalog_row: gog-gmail-read") {
 		t.Fatalf("classification still prints from the built-ins:\n%s", stdout.String())
+	}
+}
+
+func TestClassifiedShellIntentUsesExistingAppGrant(t *testing.T) {
+	catalogTestHome(t)
+	cfg := outsideConfig("/srv/op/Projects", nil)
+	for _, tc := range []struct{ app, grant string }{
+		{"app-with-grant", "grant_submit_app_with_grant"},
+		{"app-without-grant", ""},
+	} {
+		command := "'asc' 'review' 'submit' '--app' '" + tc.app + "' '--version-id' 'v1' '--platform' 'IOS' '--build-id' 'b1' '--confirm' '--output' 'json'"
+		var stdout, stderr bytes.Buffer
+		code := RunClassifyCLI([]string{"--command", command, "--intent-for-work", "work_example", "--actor", "sender"}, FirstPartyCommandCatalog{}, &stdout, &stderr)
+		var intent envelope.ActionIntent
+		if code != 0 || json.Unmarshal(stdout.Bytes(), &intent) != nil {
+			t.Fatalf("classify exit %d, output %s, error %s", code, stdout.String(), stderr.String())
+		}
+		if err := intent.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		if intent.IDs.WorkID != "work_example" || intent.Actor != "sender" || intent.Destination != "asc-app:"+tc.app || intent.Target.Kind != "command" || intent.Capability != "app_store.review.submit" {
+			t.Fatalf("unexpected shell intent: %+v", intent)
+		}
+		pd := Evaluate(intent, cfg, envelopeNow())
+		if Allowed(pd) != (tc.grant != "") || pd.StandingGrantID != tc.grant {
+			t.Errorf("app %s: outcome %s, grant %s", tc.app, pd.Outcome, pd.StandingGrantID)
+		}
 	}
 }
 
