@@ -1,8 +1,8 @@
 import "./test_timeout.ts";
 import { afterAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { COHORTS_SQL, STEPS_SQL, cohortComplete, readAppFunnel, writeOutputs, type Runner } from "./app_funnel_series_bridge.ts";
 import { createTestTempScope } from "./test_support.ts";
 
@@ -84,25 +84,36 @@ describe("app-funnel bridge", () => {
     expect(cohortComplete("2026-02-09", "2026-03-17")).toBe(false);
     expect(cohortComplete("2026-02-09", "2026-03-18")).toBe(true);
   });
-  test("weekly cohorts leave out the installs listed as test installs", () => {
+  const collector = process.env.APP_FUNNEL_ROOT ?? resolve(import.meta.dir, "../../app-funnel");
+  const migrations = join(collector, "worker", "migrations");
+  test.skipIf(!process.env.APP_FUNNEL_ROOT && !existsSync(migrations))(
+    "weekly cohorts use the installed collector schema (APP_FUNNEL_ROOT)", () => {
     const db = new Database(":memory:");
-    db.run("CREATE TABLE apps (app_id TEXT PRIMARY KEY, asc_app_id TEXT)");
-    db.run(`CREATE TABLE installs (app_id TEXT NOT NULL, install_id TEXT NOT NULL, install_day TEXT NOT NULL,
-      activated_at TEXT, first_paywall_at TEXT, first_purchase_at TEXT, env TEXT, PRIMARY KEY (app_id, install_id))`);
-    db.run("CREATE TABLE install_days (app_id TEXT NOT NULL, install_id TEXT NOT NULL, day TEXT NOT NULL)");
-    db.run("CREATE TABLE test_installs (app_id TEXT NOT NULL, install_id TEXT NOT NULL, PRIMARY KEY (app_id, install_id))");
-    db.run("CREATE VIEW install_classification AS SELECT i.app_id, i.install_id, CASE WHEN t.install_id IS NULL AND i.env='production' THEN 'customer' ELSE 'unclassified' END AS install_class FROM installs i LEFT JOIN test_installs t ON i.app_id=t.app_id AND substr(i.install_id,1,36)=t.install_id");
-    db.run("INSERT INTO apps VALUES ('a', '900000001')");
-    db.run("INSERT INTO installs VALUES ('a', 'real', '2026-03-17', NULL, NULL, NULL, 'production'), ('a', 'tester', '2026-03-17', '2026-03-17T10:00:00Z', '2026-03-17T10:01:00Z', NULL, 'production')");
-    for (const env of ["sandbox", "xcode", null]) {
-      const id = env ?? "unresolved";
-      db.run("INSERT INTO installs VALUES ('a', ?, '2026-03-17', '2026-03-18', NULL, NULL, ?)", [id, env]);
-      db.run("INSERT INTO install_days VALUES ('a', ?, '2026-03-18')", [id]);
+    for (const migration of readdirSync(migrations).filter(file => file.endsWith(".sql")).sort()) {
+      db.exec(readFileSync(join(migrations, migration), "utf8"));
     }
-    db.run("INSERT INTO install_days VALUES ('a', 'tester', '2026-03-18')");
-    db.run("INSERT INTO installs VALUES ('a', '00000000-0000-4000-8000-000000000001:production', '2026-03-17', NULL, NULL, NULL, 'production')");
-    db.run("INSERT INTO test_installs VALUES ('a','00000000-0000-4000-8000-000000000001')");
-    db.run("INSERT INTO test_installs VALUES ('a', 'tester')");
+    db.run("INSERT INTO apps(app_id,app_key,name,asc_app_id,model,created_at) VALUES ('a','key','Example','900000001','free','2026-03-17')");
+    const source = "00000000-0000-4000-8000-000000000001";
+    db.run("INSERT INTO test_installs VALUES ('a',?)", [source]);
+    const cases = [
+      ["real", "production", 1, null, "customer"],
+      ["unverified", "production", 0, null, "unclassified"],
+      ["missing", null, 0, null, "unclassified"],
+      ["sandbox", "sandbox", 0, null, "test"],
+      ["xcode", "xcode", 0, null, "test"],
+      [source + ":production", "production", 1, null, "test"],
+      ["rotated", "production", 1, source, "test"],
+    ] as const;
+    for (const [id, env, verified, parent, classification] of cases) {
+      db.run(`INSERT INTO installs(app_id,install_id,install_day,first_seen_at,env,verified_production,source_install_id)
+        VALUES ('a', ?, '2026-03-17','2026-03-17',?,?,?)`, [id, env, verified, parent]);
+      if (classification !== "customer") {
+        db.run("UPDATE installs SET activated_at='2026-03-18' WHERE install_id=?", [id]);
+        db.run("INSERT INTO install_days VALUES ('a', ?, '2026-03-18')", [id]);
+      }
+      expect(db.query("SELECT install_class FROM install_classification WHERE install_id=?").get(id))
+        .toEqual({ install_class: classification });
+    }
     expect(db.query(COHORTS_SQL).all()).toEqual([
       { app_id: "a", asc_app_id: "900000001", cohort_week: "2026-03-16", installs: 1, activated_7d: 0, paywall_7d: 0, purchased_30d: 0, retained_d1: 0, retained_d7: 0, retained_d30: 0 },
     ]);
