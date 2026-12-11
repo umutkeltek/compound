@@ -93,6 +93,41 @@ func TestCanonicalConsumerOwnedXcodeAllowsSkipDiagnostic(t *testing.T) {
 	}
 }
 
+func TestCanonicalConsumerOwnedXcodeRuntimeWarning(t *testing.T) {
+	const warning = `{"nodeType":"Runtime Warning","name":"This method can lead to UI unresponsiveness if called on the main thread.","sourceLocation":{"filePath":"Test.swift","lineNumber":51}}`
+	const skip = `{"nodeType":"Skip Message","name":"Physical-device only"}`
+	for _, tc := range []struct {
+		name, result, children string
+		valid                  bool
+	}{
+		{"passed", "Passed", warning, true},
+		{"skipped", "Skipped", warning, true},
+		{"skipped with reason", "Skipped", skip + "," + warning, true},
+		{"unknown leaf", "Passed", strings.Replace(warning, "Runtime Warning", "Unknown Warning", 1), false},
+		{"blank name", "Passed", `{"nodeType":"Runtime Warning","name":" "}`, false},
+		{"hidden result", "Passed", `{"nodeType":"Runtime Warning","name":"Warning","result":"Failed"}`, false},
+		{"hidden identifier", "Passed", `{"nodeType":"Runtime Warning","name":"Warning","nodeIdentifier":"hidden"}`, false},
+		{"nested children", "Passed", `{"nodeType":"Runtime Warning","name":"Warning","children":[{}]}`, false},
+		{"nested tests", "Skipped", `{"nodeType":"Runtime Warning","name":"Warning","testNodes":[{}]}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			report, evidence, reservation := consumerOwnedReportFixture(t, "xcresult")
+			parent := `"result":"` + tc.result + `"`
+			tree := string(evidence["tests"].([]byte))
+			evidence["tests"] = []byte(strings.Replace(tree, parent, parent+`,"children":[`+tc.children+`]`, 1))
+			if err := validateConsumerOwnedFixture(t, report, reservation); (err == nil) != tc.valid {
+				t.Fatalf("want valid=%t, got %v", tc.valid, err)
+			}
+		})
+	}
+	report, evidence, reservation := consumerOwnedReportFixture(t, "xcresult")
+	tree := string(evidence["tests"].([]byte))
+	evidence["tests"] = []byte(strings.Replace(tree, `"testNodes":[`, `"testNodes":[`+warning+",", 1))
+	if err := validateConsumerOwnedFixture(t, report, reservation); err == nil {
+		t.Fatal("accepted orphan runtime warning")
+	}
+}
+
 func TestCanonicalConsumerOwnedXcodeRejectsMalformedSkipDiagnostics(t *testing.T) {
 	const skip = `{"name":"Physical-device only","nodeType":"Skip Message"}`
 	const skipped = `"nodeIdentifier":"HardwareTests/testCamera()","result":"Skipped"`

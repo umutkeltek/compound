@@ -196,6 +196,8 @@ func validateConsumerXcodeReport(c CanonicalConsumer, summaryBody, testsBody []b
 			// Skipped cases may carry a native skip reason.
 			argumentNames := map[string]bool{}
 			parentDeviceIDs := map[string]bool{}
+			hasSkipMessage := false
+			messageCount := 0
 			for _, diagnostic := range n.Children {
 				switch diagnostic.NodeType {
 				case "Failure Message", "Skip Message":
@@ -203,9 +205,20 @@ func validateConsumerXcodeReport(c CanonicalConsumer, summaryBody, testsBody []b
 						len(diagnostic.Children)+len(diagnostic.TestNodes) != 0 {
 						return fmt.Errorf("unsupported or nested Xcode test diagnostic")
 					}
-					if diagnostic.NodeType == "Skip Message" &&
-						(len(n.Children) != 1 || strings.TrimSpace(diagnostic.Name) == "") {
+					messageCount++
+					if diagnostic.NodeType == "Skip Message" {
+						hasSkipMessage = true
+						if strings.TrimSpace(diagnostic.Name) == "" {
+							return fmt.Errorf("Xcode Skip Message requires a single nonblank reason")
+						}
+					}
+					if hasSkipMessage && messageCount > 1 {
 						return fmt.Errorf("Xcode Skip Message requires a single nonblank reason")
+					}
+				case "Runtime Warning":
+					if strings.TrimSpace(diagnostic.Name) == "" || diagnostic.NodeIdentifier != "" || diagnostic.Result != "" ||
+						len(diagnostic.Children)+len(diagnostic.TestNodes) != 0 {
+						return fmt.Errorf("invalid Xcode Runtime Warning under %s", n.NodeIdentifier)
 					}
 				case "Arguments":
 					if n.Result != "Passed" {
@@ -256,6 +269,9 @@ func validateConsumerXcodeReport(c CanonicalConsumer, summaryBody, testsBody []b
 		}
 		// These nodes are valid only in the explicit diagnostic
 		// branches above. Never flatten one found at root or under a group.
+		if n.NodeType == "Runtime Warning" {
+			return fmt.Errorf("orphan Xcode Runtime Warning outside Test Case")
+		}
 		if n.NodeType == "Skip Message" {
 			return fmt.Errorf("orphan Xcode Skip Message outside Skipped Test Case")
 		}
