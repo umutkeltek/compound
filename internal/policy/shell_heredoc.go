@@ -9,6 +9,7 @@ import "strings"
 type shellHeredoc struct {
 	delimiter string
 	stripTabs bool
+	segment   int
 	quoted    bool
 }
 
@@ -48,9 +49,10 @@ func shellReadHeredoc(runes []rune, start int) (shellHeredoc, int, bool) {
 	return doc, i - 1, true
 }
 
-func shellConsumeHeredocs(runes []rune, start int, docs []shellHeredoc) (int, bool) {
+func shellConsumeHeredocs(runes []rune, start int, docs []shellHeredoc, segments []shellSegment) (int, bool) {
 	i := start
 	for _, doc := range docs {
+		bodyStart := i
 		found := false
 		for i < len(runes) {
 			begin := i
@@ -65,6 +67,10 @@ func shellConsumeHeredocs(runes []rune, start int, docs []shellHeredoc) (int, bo
 				line = strings.TrimLeft(line, "\t")
 			}
 			if line == doc.delimiter {
+				if doc.segment < len(segments) {
+					segment := &segments[doc.segment]
+					segment.heredocBodies = append(segment.heredocBodies, string(runes[bodyStart:begin]))
+				}
 				found = true
 				break
 			}

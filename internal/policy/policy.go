@@ -214,6 +214,18 @@ func Evaluate(ai envelope.ActionIntent, cfg Config, now time.Time) envelope.Poli
 	return EvaluateWithContext(ai, cfg, EvaluationContext{}, now)
 }
 
+func EvaluateWithDestinationGrant(ai envelope.ActionIntent, cfg Config, now time.Time) envelope.PolicyDecision {
+	pd := Evaluate(ai, cfg, now)
+	if !Allowed(pd) {
+		return pd
+	}
+	g, _, ok := matchGrant(cfg.StandingGrants, ai, cfg, now)
+	if ok && pd.StandingGrantID != "" && g.ID == pd.StandingGrantID && g.Destination != "" && g.Destination == ai.Destination {
+		return pd
+	}
+	return raiseActionDecision(pd, "hold", "execution requires a current standing grant for this destination", ai, now)
+}
+
 // EvaluateWithContext applies live runtime observations after the declarative
 // baseline. Context can only raise caution or add evidence; it never relaxes a
 // decision.
@@ -733,7 +745,12 @@ func grantEnvelopeMisses(g StandingGrant, ai envelope.ActionIntent, cfg Config, 
 		}
 	}
 	switch ai.Capability {
-	case "app_store.review.submit", "app_store.version.release", "app_store.price.write":
+	case "app_store.review.submit", "app_store.version.release":
+		if ai.Target.Kind == "command" && strings.TrimSpace(g.TargetPath) == "" {
+			reasons = append(reasons, fmt.Sprintf("standing grant %q must name a target path for a raw store command", id))
+		}
+		fallthrough
+	case "app_store.price.write":
 		if ai.Target.Kind == "command" && (g.Destination == "" || !strings.HasPrefix(ai.Destination, "asc-app:") || ai.Destination == "asc-app:") {
 			reasons = append(reasons, fmt.Sprintf("standing grant %q must name the target app", id))
 		}

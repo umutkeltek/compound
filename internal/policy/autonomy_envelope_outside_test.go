@@ -151,8 +151,8 @@ func TestShellASCAppWritesRequireMatchingGrants(t *testing.T) {
 			command, cwd, capability, grant string
 		}{
 			{"asc --profile fixture review submit --app app-without-grant --version-id v1 --build-id b1 --confirm", projects + "/sample", "app_store.review.submit", ""},
-			{"asc review submit --app app-with-grant --version-id v1 --build-id b1 --confirm", projects + "/sample", "app_store.review.submit", "grant_submit_app_with_grant"},
-			{"asc publish appstore --app app-with-grant --ipa sample.ipa --version 1.0 --submit --confirm", projects + "/sample", "app_store.review.submit", "grant_submit_app_with_grant"},
+			{"asc review submit --app app-with-grant --version-id v1 --build-id b1 --confirm", projects + "/sample", "app_store.review.submit", ""},
+			{"asc publish appstore --app app-with-grant --ipa sample.ipa --version 1.0 --submit --confirm", projects + "/sample", "app_store.review.submit", ""},
 			{"asc submit create --app app-without-grant", projects + "/sample", "app_store.review.submit", ""},
 			{"asc versions release --version-id v1 --confirm", projects + "/sample", "app_store.version.release", ""},
 			{"asc pricing schedule create --app app-without-grant --price-point p1", projects + "/decisions/pricing/sample", "app_store.price.write", ""},

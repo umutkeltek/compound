@@ -494,9 +494,16 @@ func TestRunClassifyCLIReportsCatalogRowOrFallback(t *testing.T) {
 	}
 }
 
-func TestClassifiedShellIntentUsesExistingAppGrant(t *testing.T) {
+func TestClassifiedShellIntentRequiresAppAndPathGrant(t *testing.T) {
 	catalogTestHome(t)
-	cfg := outsideConfig("/srv/op/Projects", nil)
+	cwd := t.TempDir()
+	t.Chdir(cwd)
+	cfg := outsideConfig(cwd, nil)
+	for i := range cfg.StandingGrants {
+		if cfg.StandingGrants[i].ID == "grant_submit_app_with_grant" {
+			cfg.StandingGrants[i].TargetPath = cwd
+		}
+	}
 	for _, tc := range []struct{ app, grant string }{
 		{"app-with-grant", "grant_submit_app_with_grant"},
 		{"app-without-grant", ""},

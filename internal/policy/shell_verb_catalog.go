@@ -254,6 +254,7 @@ func builtinShellVerbCatalogRows() []ShellVerbCatalogRow {
 		submit("asc-submit-legacy-create", "submit create", true),
 		legacySubmit,
 		ascAppWrite("asc-versions-release", "versions release", "app_store.version.release", "one_app_version", false),
+		ascAppWrite("asc-versions-phased-release", "versions phased-release create|update", "app_store.version.release", "one_app_version", false),
 		price("asc-price-schedule-create", "pricing schedule create", true),
 		price("asc-price-ppp", "pricing ppp", true),
 		price("asc-iap-price-schedules-create", "iap pricing schedules create", false),
@@ -629,28 +630,6 @@ func (c ShellVerbCatalog) matchSegment(segment shellSegment) (shellVerbCatalogMa
 		}
 	}
 	return shellVerbCatalogMatch{}, false
-}
-
-func shellContainsAppWrite(segments []shellSegment) bool {
-	for _, segment := range segments {
-		words, ok := shellStripControlKeywords(segment.words)
-		if !ok {
-			continue
-		}
-		fields, ok := shellStripCommandPrefixes(words)
-		if !ok || len(fields) == 0 || shellVerbName(fields[0]) != "asc" {
-			continue
-		}
-		catalog, _, _ := ActiveShellVerbCatalog()
-		for _, row := range catalog.rows {
-			if row.requiresAppID {
-				if _, ok := row.match("asc", fields[1:], false); ok {
-					return true
-				}
-			}
-		}
-	}
-	return false
 }
 
 // shellCatalogExecutableTrusted admits a bare program name (resolved through

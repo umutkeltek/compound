@@ -265,9 +265,21 @@ func classifyShellAction(
 	// The gated roster runs ahead of every narrower recognizer, because those
 	// recognizers can only DOWNGRADE: `git push --force origin main` would
 	// otherwise be classified by the generic network lane and become clearable.
+	hasAppWrite := false
 	for _, segment := range segments {
 		if shellSegmentOperatorGated(segment, cwd) {
 			return shellClassificationFor(classification, shellClassOperatorGated)
+		}
+		if shellSegmentMayRunASCWrite(segment, 0) {
+			catalog, _, _ := ActiveShellVerbCatalog()
+			match, ok := catalog.matchSegment(segment)
+			if !ok || !match.row.requiresAppID && match.row.ID != "asc-review-submit-preview" {
+				return shellClassificationFor(classification, shellClassOperatorGated)
+			}
+			if match.row.requiresAppID && len(segments) != 1 {
+				return shellClassificationFor(classification, shellClassOperatorGated)
+			}
+			hasAppWrite = true
 		}
 		if shellSegmentCapturesWorkInProgress(segment, cwd) {
 			classification.CapturesWorkInProgress = true
@@ -309,7 +321,7 @@ func classifyShellAction(
 		}
 	}
 	classification = applyShellVerbCatalog(shellClassificationFor(classification, worst), command, segments, firstPartyCommands)
-	if classification.CatalogRow == "" && shellContainsAppWrite(segments) {
+	if hasAppWrite && classification.CatalogRow == "" {
 		return shellClassificationFor(classification, shellClassOperatorGated)
 	}
 	return classification
@@ -456,11 +468,12 @@ func shellClassificationFor(classification ActionClassification, class string) A
 // whether it redirects output somewhere that keeps the data, and whether a word
 // was spliced together across a quote boundary.
 type shellSegment struct {
-	words      []string
-	writes     bool
-	obfuscated bool
-	dynamic    bool
-	stdin      bool
+	words         []string
+	writes        bool
+	obfuscated    bool
+	dynamic       bool
+	stdin         bool
+	heredocBodies []string
 	// writeTargets are the literal redirection destinations this segment keeps
 	// data in. The operator-gated roster runs first; the local-write recognizer
 	// then validates every target before admitting a reversible write.
@@ -599,6 +612,7 @@ func shellLex(command string) ([]shellSegment, bool) {
 				if !ok {
 					return nil, false
 				}
+				doc.segment = len(segments)
 				heredocs = append(heredocs, doc)
 				current.stdin = true
 				i = end
@@ -643,7 +657,7 @@ func shellLex(command string) ([]shellSegment, bool) {
 		case '\n':
 			endSegment()
 			if len(heredocs) > 0 {
-				end, ok := shellConsumeHeredocs(runes, i+1, heredocs)
+				end, ok := shellConsumeHeredocs(runes, i+1, heredocs, segments)
 				if !ok {
 					return nil, false
 				}

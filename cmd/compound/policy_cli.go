@@ -64,8 +64,11 @@ func cmdPolicy(args []string) {
 			os.Exit(code)
 		}
 	case "evaluate":
-		if len(args) != 2 {
-			fmt.Fprintln(os.Stderr, "usage: compound policy evaluate <action-intent.json>")
+		evaluate := policy.Evaluate
+		if len(args) == 3 && args[2] == "--require-destination-grant" {
+			evaluate = policy.EvaluateWithDestinationGrant
+		} else if len(args) != 2 {
+			fmt.Fprintln(os.Stderr, "usage: compound policy evaluate <action-intent.json> [--require-destination-grant]")
 			os.Exit(2)
 		}
 		ai := loadActionIntent(args[1])
@@ -73,7 +76,7 @@ func cmdPolicy(args []string) {
 			fmt.Fprintln(os.Stderr, "error: invalid action intent:", err)
 			os.Exit(1)
 		}
-		pd := policy.Evaluate(ai, policyConfig(), time.Now())
+		pd := evaluate(ai, policyConfig(), time.Now())
 		printJSON(pd)
 		os.Exit(gateExit(pd))
 	case "import-placement-rules":
