@@ -205,3 +205,33 @@ func TestStoreWriteClassKeepsReads(t *testing.T) {
 		})
 	}
 }
+
+func TestStoreWriteClassLeavesGovernedDoorsToAwayGrant(t *testing.T) {
+	catalogTestHome(t)
+	const cwd = awayProjects + "/lanes/sample-lane"
+	const step = awayProjects + "/release/sample-app/step-build.sh"
+	const wrapper = awayProjects + "/lanes/bin/asc"
+	cfg := awayBuildConfig(false, awayBuildGrant())
+	for _, tc := range []struct{ name, command string }{
+		{"locked-archive", "timeout 1800 with-lock xcode-archive sample-app -- /bin/zsh " + step},
+		{"lock-help", "with-lock --help"},
+		{"governed-door", "zsh " + awayProjects + "/release/gov.sh work_sample lane:sample build " + step},
+		{"lane-guard", "lane-guard"},
+		{"wrapper-read", "ASC_READ_ONLY=1 " + wrapper + " versions list --app app-with-grant"},
+		{"wrapper-read-pipe", "ASC_READ_ONLY=1 " + wrapper + " versions list --app app-with-grant --output json | python3 -m json.tool"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, hook := awayHook(t, cfg, cwd, tc.command, EvaluationContext{})
+			if got.Intent.Capability != "shell.unknown_command" || got.Intent.MutationClass != "security" {
+				t.Fatalf("classified %s/%s, want shell.unknown_command/security", got.Intent.Capability, got.Intent.MutationClass)
+			}
+			if hook.Outcome != "allow_with_obligations" || hook.StandingGrantID != "grant_away_build_commands" {
+				t.Fatalf("outcome=%s grant=%q reasons=%v", hook.Outcome, hook.StandingGrantID, hook.Reasons)
+			}
+		})
+	}
+	got, hook := awayHook(t, cfg, cwd, wrapper+" review submit --app app-without-grant --version-id v1 --confirm", EvaluationContext{})
+	if Allowed(hook) || hook.StandingGrantID != "" {
+		t.Fatalf("wrapper submit: outcome=%s capability=%s grant=%q", hook.Outcome, got.Intent.Capability, hook.StandingGrantID)
+	}
+}
