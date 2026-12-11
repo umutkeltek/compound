@@ -88,11 +88,16 @@ describe("app-funnel bridge", () => {
     const db = new Database(":memory:");
     db.run("CREATE TABLE apps (app_id TEXT PRIMARY KEY, asc_app_id TEXT)");
     db.run(`CREATE TABLE installs (app_id TEXT NOT NULL, install_id TEXT NOT NULL, install_day TEXT NOT NULL,
-      activated_at TEXT, first_paywall_at TEXT, first_purchase_at TEXT, PRIMARY KEY (app_id, install_id))`);
+      activated_at TEXT, first_paywall_at TEXT, first_purchase_at TEXT, env TEXT, PRIMARY KEY (app_id, install_id))`);
     db.run("CREATE TABLE install_days (app_id TEXT NOT NULL, install_id TEXT NOT NULL, day TEXT NOT NULL)");
     db.run("CREATE TABLE test_installs (app_id TEXT NOT NULL, install_id TEXT NOT NULL, PRIMARY KEY (app_id, install_id))");
     db.run("INSERT INTO apps VALUES ('a', '900000001')");
-    db.run("INSERT INTO installs VALUES ('a', 'real', '2026-03-17', NULL, NULL, NULL), ('a', 'tester', '2026-03-17', '2026-03-17T10:00:00Z', '2026-03-17T10:01:00Z', NULL)");
+    db.run("INSERT INTO installs VALUES ('a', 'real', '2026-03-17', NULL, NULL, NULL, 'production'), ('a', 'tester', '2026-03-17', '2026-03-17T10:00:00Z', '2026-03-17T10:01:00Z', NULL, 'production')");
+    for (const env of ["sandbox", "xcode", null]) {
+      const id = env ?? "unresolved";
+      db.run("INSERT INTO installs VALUES ('a', ?, '2026-03-17', '2026-03-18', NULL, NULL, ?)", [id, env]);
+      db.run("INSERT INTO install_days VALUES ('a', ?, '2026-03-18')", [id]);
+    }
     db.run("INSERT INTO install_days VALUES ('a', 'tester', '2026-03-18')");
     db.run("INSERT INTO test_installs VALUES ('a', 'tester')");
     expect(db.query(COHORTS_SQL).all()).toEqual([
