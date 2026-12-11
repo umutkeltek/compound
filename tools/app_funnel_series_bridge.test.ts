@@ -91,6 +91,7 @@ describe("app-funnel bridge", () => {
       activated_at TEXT, first_paywall_at TEXT, first_purchase_at TEXT, env TEXT, PRIMARY KEY (app_id, install_id))`);
     db.run("CREATE TABLE install_days (app_id TEXT NOT NULL, install_id TEXT NOT NULL, day TEXT NOT NULL)");
     db.run("CREATE TABLE test_installs (app_id TEXT NOT NULL, install_id TEXT NOT NULL, PRIMARY KEY (app_id, install_id))");
+    db.run("CREATE VIEW install_classification AS SELECT i.app_id, i.install_id, CASE WHEN t.install_id IS NULL AND i.env='production' THEN 'customer' ELSE 'unclassified' END AS install_class FROM installs i LEFT JOIN test_installs t ON i.app_id=t.app_id AND substr(i.install_id,1,36)=t.install_id");
     db.run("INSERT INTO apps VALUES ('a', '900000001')");
     db.run("INSERT INTO installs VALUES ('a', 'real', '2026-03-17', NULL, NULL, NULL, 'production'), ('a', 'tester', '2026-03-17', '2026-03-17T10:00:00Z', '2026-03-17T10:01:00Z', NULL, 'production')");
     for (const env of ["sandbox", "xcode", null]) {

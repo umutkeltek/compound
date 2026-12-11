@@ -63,7 +63,7 @@ export const COHORTS_SQL =
   `${within("activated_at", 7)} AS activated_7d, ${within("first_paywall_at", 7)} AS paywall_7d, ${within("first_purchase_at", 30)} AS purchased_30d, ` +
   `${back(1)} AS retained_d1, ${back(7)} AS retained_d7, ${back(30)} AS retained_d30 ` +
   "FROM installs i LEFT JOIN apps a ON a.app_id = i.app_id " +
-  "WHERE i.env = 'production' AND NOT EXISTS (SELECT 1 FROM test_installs t WHERE t.app_id = i.app_id AND t.install_id = substr(i.install_id, 1, 36)) " +
+  "JOIN install_classification c ON c.app_id = i.app_id AND c.install_id = i.install_id WHERE c.install_class = 'customer' " +
   "GROUP BY i.app_id, cohort_week ORDER BY cohort_week, i.app_id";
 
 function apiResult(response: unknown, what: string): unknown {
