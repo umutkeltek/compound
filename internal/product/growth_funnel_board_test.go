@@ -75,19 +75,11 @@ func TestGrowthFunnelBoardReproducesTheSnapshot(t *testing.T) {
 	}
 
 	ledger := boardRow(t, b, "product:example-ledger")
-	leak := ledger.BiggestLeak
-	if leak == nil || leak.Kind != GrowthLeakFell || leak.TransitionID != paid {
-		t.Fatalf("ledger leak %+v, want the paid step that fell", leak)
-	}
 	tr := boardTransition(t, ledger, paid)
-	if !nearPtr(tr.Rate, 0.083, 0.0005) || !nearPtr(tr.PreviousRate, 0.108, 0.0005) || tr.Tone != growthToneBad || !tr.Judgeable {
-		t.Fatalf("ledger paid step %+v, want 8.3%% down from 10.8%%, judged and marked", tr)
-	}
-	if ledger.Worth == nil || !nearPtr(ledger.Worth.USDMonth, 270, 5) || ledger.Worth.DownloadsMonth != nil {
-		t.Fatalf("ledger worth %+v, want about $270 a month and no download figure", ledger.Worth)
-	}
-	if !strings.Contains(leak.Sentence, "8.3%") || !strings.Contains(leak.Sentence, "10.8%") {
-		t.Fatalf("ledger sentence %q must carry both rates", leak.Sentence)
+	if ledger.BiggestLeak != nil || ledger.Worth != nil || tr.Tone == growthToneBad || !tr.Judgeable ||
+		!nearPtr(tr.Rate, 0.083, 0.0005) || !nearPtr(tr.PreviousRate, 0.108, 0.0005) ||
+		tr.ComparisonNote != "too few to call: 42 of 505 against 62 of 575" {
+		t.Fatalf("ledger paid comparison %+v, leak %+v, worth %+v", tr, ledger.BiggestLeak, ledger.Worth)
 	}
 
 	arcade := boardRow(t, b, "product:example-arcade")
@@ -109,7 +101,7 @@ func TestGrowthFunnelBoardReproducesTheSnapshot(t *testing.T) {
 	if care := boardRow(t, b, "product:example-care"); care.BiggestLeak != nil || care.Worth != nil {
 		t.Fatalf("care %+v: a step a few percent under the middle is inside the neutral band, not a leak", care)
 	}
-	if b.Apps[0].ProductID != "product:example-ledger" || b.Apps[1].ProductID != "product:example-listener" || b.Apps[2].ProductID != "product:example-arcade" {
+	if b.Apps[0].ProductID != "product:example-listener" || b.Apps[1].ProductID != "product:example-arcade" {
 		t.Fatalf("ranking %s, %s, %s; want money first, then downloads", b.Apps[0].ProductID, b.Apps[1].ProductID, b.Apps[2].ProductID)
 	}
 	wantFew := []string{"product:example-couples", "product:example-fishing", "product:example-mileage", "product:example-paycheck", "product:example-sun"}
@@ -408,5 +400,63 @@ func TestGrowthFunnelReadsTheAppFunnelBridge(t *testing.T) {
 	}
 	if g.FunnelBoard == nil || g.FunnelBoard.WindowStart == "" {
 		t.Fatalf("funnel_board = %+v, want a dated board", g.FunnelBoard)
+	}
+}
+
+func TestGrowthPaidDropEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name, paidStep                               string
+		buyers, visitors, priorBuyers, priorVisitors float64
+		fell                                         bool
+		note                                         string
+	}{
+		{"sparse", "purchases", 1, 54, 3, 68, false, "too few to call: 1 of 54 against 3 of 68"},
+		{"two-sided threshold", "purchases", 0, 30, 4, 30, false, "too few to call: 0 of 30 against 4 of 30"},
+		{"zero buyers", "purchases", 0, 100, 10, 100, true, ""},
+		{"modest drop", "first_payments", 30, 450, 53, 528, true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := GrowthApp{ProductID: "example", Name: "Example", Funnel: []GrowthFunnelStage{
+				{ID: "impressions", Status: GrowthMeasured, Value: growthPtr(1000)},
+				{ID: "first_time_downloads", Status: GrowthMeasured, Value: &tc.visitors, Previous: &tc.priorVisitors},
+				{ID: tc.paidStep, Status: GrowthMeasured, Value: &tc.buyers, Previous: &tc.priorBuyers},
+			}}
+			b := buildGrowthFunnelBoard([]GrowthApp{app}, "", "", 28)
+			row := boardRow(t, b, app.ProductID)
+			paid := boardTransition(t, row, growthTransitionID("first_time_downloads", tc.paidStep))
+			if !paid.Judgeable {
+				t.Fatalf("missed eligible paid step %+v", paid)
+			}
+			if tc.fell {
+				if row.BiggestLeak == nil || row.BiggestLeak.Kind != GrowthLeakFell || row.BiggestLeak.TransitionID != paid.ID || paid.Tone != growthToneBad {
+					t.Fatalf("want a paid fall, got leak %+v, step %+v", row.BiggestLeak, paid)
+				}
+			} else if row.BiggestLeak != nil || row.Worth != nil || paid.Tone == growthToneBad {
+				t.Fatalf("inconclusive paid step reported as a leak: %+v", row)
+			}
+			if tc.note != "" {
+				var output strings.Builder
+				RenderGrowthText(&output, Growth{FunnelBoard: b})
+				if !strings.Contains(output.String(), tc.note) {
+					t.Fatalf("missing comparison in text: %s", output.String())
+				}
+				body, err := json.Marshal(paid)
+				if err != nil || !strings.Contains(string(body), tc.note) {
+					t.Fatalf("want %q in %s, err %v", tc.note, body, err)
+				}
+			}
+		})
+	}
+}
+
+func TestGrowthFisherThreshold(t *testing.T) {
+	if growthFisherBelowTenth(0, 9, 1, 1) {
+		t.Fatal("p exactly 1/10 must be inconclusive")
+	}
+	if !growthFisherBelowTenth(0, 10, 1, 1) {
+		t.Fatal("p exactly 1/11 must qualify")
+	}
+	if growthFisherBelowTenth(0, 100, 12, 10) || growthFisherBelowTenth(0.5, 100, 10, 100) {
+		t.Fatal("non-binomial counts cannot support a paid fall")
 	}
 }

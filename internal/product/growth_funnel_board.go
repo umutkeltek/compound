@@ -28,19 +28,20 @@ type GrowthFunnelBoardApp struct {
 }
 
 type GrowthFunnelTransition struct {
-	ID           string   `json:"id"`
-	From         string   `json:"from"`
-	To           string   `json:"to"`
-	Rate         *float64 `json:"rate"`
-	PreviousRate *float64 `json:"previous_rate"`
-	Middle       *float64 `json:"middle"`
-	NFrom        float64  `json:"n_from"`
-	NTo          float64  `json:"n_to"`
-	Judgeable    bool     `json:"judgeable"`
-	Tone         string   `json:"tone"`
+	ID             string   `json:"id"`
+	From           string   `json:"from"`
+	To             string   `json:"to"`
+	Rate           *float64 `json:"rate"`
+	PreviousRate   *float64 `json:"previous_rate"`
+	Middle         *float64 `json:"middle"`
+	NFrom          float64  `json:"n_from"`
+	NTo            float64  `json:"n_to"`
+	Judgeable      bool     `json:"judgeable"`
+	Tone           string   `json:"tone"`
+	ComparisonNote string   `json:"comparison_note,omitempty"`
 
-	rate, previousRate, middle float64
-	hasPrevious, hasMiddle     bool
+	rate, previousRate, middle       float64
+	hasPrevious, hasMiddle, paidFall bool
 }
 
 type GrowthFunnelLeak struct {
@@ -137,6 +138,12 @@ func growthBoardTransitions(steps []growthBoardStep) []GrowthFunnelTransition {
 			enoughTo = true
 		}
 		t.Judgeable = t.Rate != nil && a.v >= growthBoardMinFrom && enoughTo
+		if growthPaidSteps[b.id] && t.Rate != nil && t.hasPrevious && t.rate < t.previousRate {
+			t.paidFall = t.Judgeable && growthFisherBelowTenth(b.v, a.v, *b.previous, *a.previous)
+			if !t.paidFall {
+				t.ComparisonNote = fmt.Sprintf("too few to call: %v of %v against %v of %v", b.v, a.v, *b.previous, *a.previous)
+			}
+		}
 		out = append(out, t)
 	}
 	return out
@@ -274,7 +281,7 @@ func growthBiggestLeak(app GrowthApp, ts []GrowthFunnelTransition, from, to stri
 				below.worth = growthLeakWorth(app, ts, i, t.middle, from, to, month)
 			}
 		}
-		if growthPaidSteps[t.To] && t.hasPrevious && t.rate < t.previousRate {
+		if t.paidFall {
 			drop := (t.previousRate - t.rate) / t.previousRate
 			if fell == nil || drop > (fell.t.previousRate-fell.t.rate)/fell.t.previousRate {
 				fell = &growthLeakCandidate{t: t, kind: GrowthLeakFell, target: t.previousRate}

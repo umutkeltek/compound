@@ -12,6 +12,7 @@ export type FunnelTransition = {
   middle: number | null;
   nFrom: number | null;
   nTo: number | null;
+  comparisonNote?: string;
   judgeable: boolean;
   tone: FunnelTone;
 };
@@ -60,6 +61,7 @@ function mapTransition(v: unknown): FunnelTransition {
     middle: num(o.middle),
     nFrom: num(o.n_from),
     nTo: num(o.n_to),
+    comparisonNote: str(o.comparison_note),
     judgeable: o.judgeable === true,
     tone: TONES.has(str(o.tone) as FunnelTone) ? (str(o.tone) as FunnelTone) : "neutral",
   };

@@ -142,7 +142,7 @@ function Gauge({ t, max, leak, freeByDesign, column }: { t: FunnelTransition | u
       <div className="flex flex-col gap-1.5 px-2.5 py-2">
         <span className="text-md font-semibold leading-none text-faint">—</span>
         <span className="hatch block h-1.5 w-full rounded-pill bg-soft-2 text-faint" aria-hidden />
-        <span className="text-2xs leading-tight text-faint tabular-nums">{count(t.nTo)} of {count(t.nFrom)} · too few to judge</span>
+        <span className="text-2xs leading-tight text-faint tabular-nums">{t.comparisonNote || `${count(t.nTo)} of ${count(t.nFrom)} · too few to judge`}</span>
       </div>
     );
   }
@@ -162,7 +162,7 @@ function Gauge({ t, max, leak, freeByDesign, column }: { t: FunnelTransition | u
         <span className="absolute inset-y-0 left-0 rounded-pill" style={{ width: `${Math.max(3, at)}%`, background: GAUGE_FILL[t.tone] }} />
         {mid != null ? <span className="absolute -top-1 h-3.5 w-0.5 -translate-x-1/2 rounded-pill bg-ink" style={{ left: `${mid}%` }} /> : null}
       </span>
-      <span className="text-2xs leading-tight text-faint tabular-nums">{count(t.nTo)} of {count(t.nFrom)}{was}</span>
+      <span className="text-2xs leading-tight text-faint tabular-nums">{t.comparisonNote || `${count(t.nTo)} of ${count(t.nFrom)}${was}`}</span>
     </div>
   );
 }
@@ -191,7 +191,7 @@ function StepRow({ t, column, max, leak }: { t: FunnelTransition; column: { from
         <span className="hatch col-span-2 block h-1.5 w-full rounded-pill bg-soft-2 text-faint" aria-hidden />
       )}
       <span className="col-span-2 text-2xs leading-tight text-faint tabular-nums">
-        {count(t.nTo)} of {count(t.nFrom)}{judged ? was : " · too few to judge"}
+        {t.comparisonNote || `${count(t.nTo)} of ${count(t.nFrom)}${judged ? was : " · too few to judge"}`}
       </span>
     </div>
   );

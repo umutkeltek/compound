@@ -432,4 +432,13 @@ func RenderGrowthText(w io.Writer, model Growth) {
 			fmt.Fprintf(w, "  next: %s (%s): %s\n", m.Title, m.Kind, m.Brief)
 		}
 	}
+	if model.FunnelBoard != nil {
+		for _, row := range model.FunnelBoard.Apps {
+			for _, step := range row.Transitions {
+				if step.ComparisonNote != "" {
+					fmt.Fprintf(w, "%s (%s): %s\n", row.Name, growthStepPeople[step.To], step.ComparisonNote)
+				}
+			}
+		}
+	}
 }

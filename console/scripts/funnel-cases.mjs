@@ -76,7 +76,7 @@ const board = {
       transitions: [
         t("seen_page", "impressions", "product_page_views", 700, 20, { middle: 0.04, tone: "bad" }),
         t("page_download", "product_page_views", "first_time_downloads", 20, 18, { middle: 0.48 }),
-        t("download_paid", "first_time_downloads", "purchases", 18, 1, { middle: 0.07 }),
+        t("download_paid", "first_time_downloads", "purchases", 18, 1, { middle: 0.07, comparison_note: "too few to call: 1 of 18 against 3 of 20" }),
       ],
       biggest_leak: { transition_id: "seen_page", kind: "below_middle", sentence: "Few people tap the card in search." },
       worth: { usd_month: null, downloads_month: 5, basis: "middle" },
@@ -158,6 +158,7 @@ console.log("funnel cases ok: funnel_board maps, unknown stays unknown, absent b
   assert.ok(flowHtml.includes("data-flow-table") && flow.includes("Only a count inside an app lights these steps."), "the numbers table says why a step is dark");
 
   const boardHtml = renderToStaticMarkup(createElement(LeakBoard, { board: b, apps: withBoard.apps }));
+  assert.ok(boardHtml.includes("too few to call: 1 of 18 against 3 of 20"));
   const words = seeAll(boardHtml);
   assert.ok(words.indexOf("Pocket Log") < words.indexOf("Tide Chart") && words.indexOf("Tide Chart") < words.indexOf("Quiet Lamp"), "apps keep the board's ranking");
   for (const want of ["One-time purchase", "Monthly plan", "Buying fell", "Store page", "Store card", "≈ $215", "+48", "downloads a month", "was 11.0%", "no paid step", "too few to judge"]) {
