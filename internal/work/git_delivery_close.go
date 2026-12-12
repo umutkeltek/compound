@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -62,7 +63,7 @@ func (s *Store) gitDeliveryRequirementSignal(w envelope.WorkEnvelope, moveType s
 	if moveType == "audit_only" {
 		return "", nil
 	}
-	if signal, err := gitScopedPathSignal("work target_surface", w.TargetSurface); signal != "" || err != nil {
+	if signal, err := gitScopedPathSignal("work target_surface", w.TargetSurface, false); signal != "" || err != nil {
 		return signal, err
 	}
 	for _, runID := range w.ActionIntentIDs {
@@ -89,14 +90,15 @@ func (s *Store) gitDeliveryRequirementSignal(w envelope.WorkEnvelope, moveType s
 		if covered {
 			continue
 		}
-		if signal, err := gitScopedPathSignal("recorded ActionIntent "+runID+" target.path", action.Target.Path); signal != "" || err != nil {
+		explicitDelivery := slices.Contains([]string{envelope.DeliveryPrivateRuntime, envelope.DeliveryInstalledPackage, "package", "git_worktree", envelope.DeliveryWorktreeRetirement}, action.Target.Kind)
+		if signal, err := gitScopedPathSignal("recorded ActionIntent "+runID+" target.path", action.Target.Path, !explicitDelivery); signal != "" || err != nil {
 			return signal, err
 		}
 	}
 	return "", nil
 }
 
-func gitScopedPathSignal(source, value string) (string, error) {
+func gitScopedPathSignal(source, value string, allowIgnored bool) (string, error) {
 	value = strings.TrimSpace(value)
 	if value == "" || !filepath.IsAbs(value) {
 		return "", nil
@@ -108,7 +110,52 @@ func gitScopedPathSignal(source, value string) (string, error) {
 	if !found {
 		return "", nil
 	}
+	if allowIgnored {
+		ignored, err := untrackedIgnoredTarget(root, value)
+		if err != nil {
+			return "", fmt.Errorf("inspect %s %q for git_delivery scope: %w", source, value, err)
+		}
+		if ignored {
+			return "", nil
+		}
+	}
 	return fmt.Sprintf("%s %q resolves inside Git worktree %q", source, value, root), nil
+}
+
+func untrackedIgnoredTarget(root, value string) (bool, error) {
+	value = filepath.Clean(value)
+	parent, err := canonicalSourceAdmissionPath(filepath.Dir(value))
+	if err != nil {
+		return false, err
+	}
+	path, err := filepath.Rel(root, filepath.Join(parent, filepath.Base(value)))
+	if err != nil || path == "." || !filepath.IsLocal(path) {
+		return false, err
+	}
+	if _, err := privateDeliveryGit(root, "check-ignore", "-q", "--", "./"+filepath.ToSlash(path)); err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 1 {
+			return false, nil
+		}
+		return false, err
+	}
+	info, err := os.Lstat(value)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	if info != nil && info.Mode()&os.ModeSymlink != 0 {
+		return false, nil
+	}
+	for _, args := range [][]string{
+		{"ls-files", "--cached", "-z", "--", path},
+		{"diff", "--cached", "--no-renames", "--diff-filter=D", "--name-only", "-z", "--", path},
+	} {
+		tracked, err := privateDeliveryGit(root, args...)
+		if err != nil || len(tracked) != 0 {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 // canonicalGitRootForPath accepts a repository, directory, file, or not-yet-created

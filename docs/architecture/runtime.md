@@ -388,8 +388,11 @@ An operator-provenanced same-state `work advance` may bind `--delivery-action`,
 `advance-plan` emits that tuple and exact expected state/policy/action-generation guards.
 The evidence must bind canonical repository identity, the original action bytes, finite
 ignored private-overlay files, custodied before/after bodies and an actual readback
-Receipt/Transition. Tracked files, symlinks, arbitrary ignored source, broad repository
-targets and uncovered mutations retain the Git-delivery gate. Binding is immutable;
+Receipt/Transition. Tracked files, symlinks, broad repository
+targets and uncovered mutations declared as private-runtime or installed-package delivery retain the Git-delivery gate.
+For ordinary action targets, an ignored path with no tracked files in the index or HEAD
+requires only the normal close receipt. The work target surface, explicit delivery contracts
+and commit artifacts continue to require their existing proof. Binding is immutable;
 custody, live hashes and the consumer chain are revalidated before terminal publication.
 An interrupted binding may recover only its exact request. Once terminal authority
 exists, frozen close cleanup may finish without rejecting legitimate later edits.
