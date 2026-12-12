@@ -248,7 +248,10 @@ func TestStoreLendRefusesIndirectSubmitsForAnAppWithoutGrant(t *testing.T) {
 		{"nice-store-variable", "X=$STORE\nnice -n 5 $X " + storeLendSubmitWithout},
 		{"env-i-store-variable", "X=$STORE\nenv -i $X " + storeLendSubmitWithout},
 	}
-	if _, err := exec.LookPath("timeout"); err == nil {
+	if timeout, err := exec.LookPath("timeout"); err == nil {
+		if err := os.Symlink(timeout, filepath.Join(bin, "timeout")); err != nil {
+			t.Fatal(err)
+		}
 		refusals = append(refusals,
 			struct{ name, script string }{"timeout-variable", "X=asc\ntimeout -s KILL 60 $X " + storeLendSubmitWithout},
 			struct{ name, script string }{"timeout-store-variable", "X=$STORE\ntimeout -s KILL 60 $X " + storeLendSubmitWithout})
