@@ -235,7 +235,7 @@ func TestPresubmitRetryLineageRecoversFailedNativeExecution(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	history, err := buildAttachedRunAttemptHistory(w.RunAttemptIDs, attempts)
+	history, err := buildAttachedRunAttemptHistory(w.RunAttemptIDs, attempts, nil)
 	if err != nil || !history.SuccessfulRetryPredecessors[first.RunAttemptID] {
 		t.Fatalf("native retry still wedges unchanged close validator: %+v %v", history, err)
 	}

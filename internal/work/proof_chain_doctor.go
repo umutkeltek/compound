@@ -460,7 +460,7 @@ func (s *Store) checkRunAttemptProof(w envelope.WorkEnvelope, events []Event, ra
 		attachedAttempts[rattID] = ra
 		eligibleIDs = append(eligibleIDs, rattID)
 	}
-	history, lineageErr := buildAttachedRunAttemptHistory(eligibleIDs, attachedAttempts)
+	history, lineageErr := buildAttachedRunAttemptHistory(eligibleIDs, attachedAttempts, s.retryLineageExecuted(w))
 	if lineageErr != nil {
 		report.Counts.InvalidRunAttempt++
 		addProofChainProblem(report, item, "run_attempt_invalid", "run attempt retry lineage is invalid: "+lineageErr.Error())

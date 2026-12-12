@@ -985,7 +985,7 @@ func (s *Store) refreshClosePendingAfterSweptClaim(pending closePending) (closeP
 		}
 		currentAttempts[id] = attempt
 	}
-	history, err := buildAttachedRunAttemptHistory(pending.FinalWork.RunAttemptIDs, currentAttempts)
+	history, err := buildAttachedRunAttemptHistory(pending.FinalWork.RunAttemptIDs, currentAttempts, s.retryLineageExecuted(pending.FinalWork))
 	if err != nil {
 		return pending, err
 	}

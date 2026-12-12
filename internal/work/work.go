@@ -2991,6 +2991,16 @@ type attachedRunAttemptHistory struct {
 	ReplacedClaimReservations   map[string][]string
 }
 
+func (s *Store) retryLineageExecuted(w envelope.WorkEnvelope) func(runattempt.RunAttempt) bool {
+	return func(ra runattempt.RunAttempt) bool {
+		if runAttemptHasExecuted(ra) {
+			return true
+		}
+		verified, err := s.committedVerifiedProofRunAttempt(w, ra)
+		return err == nil && verified
+	}
+}
+
 func runAttemptHasExecuted(ra runattempt.RunAttempt) bool {
 	if ra.Origin != runattempt.OriginHarnessExecution {
 		return false
@@ -3069,7 +3079,10 @@ func runAttemptSweptSideEffectFreeReservation(ra runattempt.RunAttempt) bool {
 		!runAttemptHasExecuted(ra)
 }
 
-func buildAttachedRunAttemptHistory(ids []string, attempts map[string]runattempt.RunAttempt) (attachedRunAttemptHistory, error) {
+func buildAttachedRunAttemptHistory(ids []string, attempts map[string]runattempt.RunAttempt, executed func(runattempt.RunAttempt) bool) (attachedRunAttemptHistory, error) {
+	if executed == nil {
+		executed = runAttemptHasExecuted
+	}
 	history := attachedRunAttemptHistory{
 		SuccessfulRetryPredecessors: map[string]bool{},
 		ReplacedClaimReservations:   map[string][]string{},
@@ -3108,7 +3121,7 @@ func buildAttachedRunAttemptHistory(ids []string, attempts map[string]runattempt
 	}
 	for _, id := range orderedIDs {
 		ra, ok := attempts[id]
-		if !ok || ra.Status != runattempt.StatusSucceeded || !runAttemptHasExecuted(ra) {
+		if !ok || ra.Status != runattempt.StatusSucceeded || !executed(ra) {
 			continue
 		}
 		for predecessorID := parents[id]; predecessorID != ""; predecessorID = parents[predecessorID] {
@@ -3234,7 +3247,7 @@ func (s *Store) buildRunAttemptTerminalizationPlans(
 		}
 		attempts[id] = ra
 	}
-	history, err := buildAttachedRunAttemptHistory(closing.RunAttemptIDs, attempts)
+	history, err := buildAttachedRunAttemptHistory(closing.RunAttemptIDs, attempts, s.retryLineageExecuted(closing))
 	if err != nil {
 		return nil, err
 	}
