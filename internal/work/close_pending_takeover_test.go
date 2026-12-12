@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"compound/internal/landlease"
 	"compound/internal/runattempt"
 )
 
@@ -540,5 +541,80 @@ func TestCloseTakeoverDoesNotFinishWhenAnAttemptLostItsAuthority(t *testing.T) {
 	plan, err := s.TakeOverClosePending(workID, ClosePendingTakeoverInput{Actor: "claude_code:c486", Reason: "holder gone", Probe: takeoverProbe{}}, closeAt.Add(48*time.Hour))
 	if err != nil || plan.Mode != ClosePendingTakeoverHandover || !strings.Contains(strings.Join(plan.Drifted, ";"), "authority") {
 		t.Fatalf("plan = %+v err = %v, want handover for lost authority", plan, err)
+	}
+}
+
+func TestCloseTakeoverRechecksProofLeaseAtAdmission(t *testing.T) {
+	s := newStore(t)
+	id, _, _, at := freezeAbandonedSchedulerClose(t, s, "takeover-lease", false)
+	now := at.Add(48 * time.Hour)
+	probe := NewDefaultSweepStaleProbe(s.home)
+	probe.Now = func() time.Time { return now }
+	in := ClosePendingTakeoverInput{Actor: "codex", Reason: "scheduler stopped", Probe: probe}
+	plan, err := s.TakeOverClosePending(id, in, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = landlease.ProofResource(s.home).Acquire("codex:test:"+id, time.Hour, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Apply, in.Mode, in.FrameSHA256 = true, plan.Mode, plan.FrameSHA256
+	result, err := s.TakeOverClosePending(id, in, now)
+	if err == nil || !strings.Contains(err.Error(), "held land lease") || result.Applied {
+		t.Fatalf("takeover with newly held proof lease = %+v, err = %v", result, err)
+	}
+	if _, present, err := s.loadClosePending(id); err != nil || !present {
+		t.Fatalf("frozen frame present=%v err=%v", present, err)
+	}
+}
+
+func TestCloseTakeoverRejectsUnsafeRecordDirectory(t *testing.T) {
+	for _, kind := range []string{"missing", "file", "symlink", "parent", "unreadable"} {
+		t.Run(kind, func(t *testing.T) {
+			s := newStore(t)
+			id := "work_retry"
+			base := filepath.Join(s.home, "work", "close-pending-takeovers")
+			dir := filepath.Join(base, id)
+			other := filepath.Join(s.home, "other")
+			if err := os.MkdirAll(other, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(other, "foreign.json"), []byte("{}"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			if kind != "parent" {
+				err = os.MkdirAll(base, 0o700)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch kind {
+			case "file":
+				err = os.WriteFile(dir, nil, 0o600)
+			case "symlink":
+				err = os.Symlink(other, dir)
+			case "parent":
+				err = os.Symlink(other, base)
+			case "unreadable":
+				if os.Geteuid() == 0 {
+					t.Skip("root can list unreadable directories")
+				}
+				err = os.Mkdir(dir, 0o100)
+				defer os.Chmod(dir, 0o700)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = s.TakeOverClosePending(id, ClosePendingTakeoverInput{Actor: "codex", Reason: "retry", Probe: takeoverProbe{}}, fixedNow)
+			if kind == "missing" {
+				if !errors.Is(err, errNoFrozenClose) {
+					t.Fatalf("missing directory: %v", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), dir) || strings.Contains(err.Error(), "foreign.json") || errors.Is(err, errNoFrozenClose) {
+				t.Fatalf("unsafe directory %s: %v", dir, err)
+			}
+		})
 	}
 }

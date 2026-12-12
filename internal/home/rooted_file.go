@@ -84,7 +84,29 @@ func EnsureRootedDirectoryDurable(homePath, path, kind string, perm os.FileMode)
 	return nil
 }
 
+func ReadRootedDirectory(homePath, path, kind string) ([]os.DirEntry, error) {
+	root, relativePath, displayPath, err := openRootedPath(homePath, path, kind)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	var entries []os.DirEntry
+	_, err = inspectRootedDirectory(root, relativePath, displayPath, kind, func(dir *os.File) error {
+		var readErr error
+		entries, readErr = dir.ReadDir(-1)
+		return readErr
+	})
+	if err != nil {
+		return nil, err
+	}
+	return entries, nil
+}
+
 func rootedDirectoryExists(root *os.Root, relativePath, displayPath, kind string) (bool, error) {
+	return inspectRootedDirectory(root, relativePath, displayPath, kind, nil)
+}
+
+func inspectRootedDirectory(root *os.Root, relativePath, displayPath, kind string, visit func(*os.File) error) (bool, error) {
 	before, err := lstatRootedDirectoryPath(root, relativePath, displayPath, kind, false)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
@@ -106,13 +128,19 @@ func rootedDirectoryExists(root *os.Root, relativePath, displayPath, kind string
 		_ = directory.Close()
 		return false, err
 	}
-	closeErr := directory.Close()
-	if closeErr != nil {
-		return false, closeErr
-	}
 	leaf := before[len(before)-1]
 	if !sameRootedPath(before, after) || !opened.IsDir() || !os.SameFile(leaf, opened) {
+		_ = directory.Close()
 		return false, fmt.Errorf("%s directory must be stable beneath compound home: %s", kind, displayPath)
+	}
+	if visit != nil {
+		if err := visit(directory); err != nil {
+			_ = directory.Close()
+			return false, err
+		}
+	}
+	if err := directory.Close(); err != nil {
+		return false, err
 	}
 	return true, nil
 }

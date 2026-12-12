@@ -38,13 +38,13 @@ class CLI:
         self.command_timeout = command_timeout
 
     def call(self, *args):
-        left = self.deadline - time.monotonic()
-        if left <= 0:
+        timeout = 900 if args[:2] == ('work', 'close') else min(self.command_timeout, self.deadline - time.monotonic())
+        if timeout <= 0:
             raise TickError('tick deadline exceeded')
         p = subprocess.Popen([self.binary, *map(str, args)], text=True,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
         try:
-            out, err = p.communicate(timeout=min(self.command_timeout, left))
+            out, err = p.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
             terminate_child(p)
             raise TickError('Compound command timed out: ' + ' '.join(args[:2]))

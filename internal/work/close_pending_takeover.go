@@ -93,7 +93,11 @@ func (s *Store) TakeOverClosePending(workID string, in ClosePendingTakeoverInput
 		plan, pending, err := s.planClosePendingTakeover(workID, actor, reason, minAge, in.Probe, now)
 		out = plan
 		if errors.Is(err, errNoFrozenClose) {
-			if open := s.unresolvedClosePendingTakeovers(workID); len(open) > 0 {
+			open, listErr := s.unresolvedClosePendingTakeovers(workID)
+			if listErr != nil {
+				return listErr
+			}
+			if len(open) > 0 {
 				return fmt.Errorf("%w; these takeover records have no result, so their outcome is unknown: %s", err, strings.Join(open, ", "))
 			}
 		}
@@ -387,6 +391,10 @@ func (s *Store) applyClosePendingTakeover(out *ClosePendingTakeover, pending clo
 		if err := s.closePendingTakeoverQuiet(pending.WorkID, minAge, now); err != nil {
 			return err
 		}
+		if earlier, ok := probe.(*DefaultSweepStaleProbe); ok {
+			probe = &DefaultSweepStaleProbe{Home: earlier.Home, Runner: earlier.Runner, Now: earlier.Now,
+				AttemptLivenessThreshold: earlier.AttemptLivenessThreshold, ListAttempts: earlier.ListAttempts}
+		}
 		if err := closePendingTakeoverProbe(pending.WorkID, probe); err != nil {
 			return err
 		}
@@ -462,11 +470,11 @@ func (s *Store) closePendingEventPublished(pending closePending) (bool, error) {
 	return false, nil
 }
 
-func (s *Store) unresolvedClosePendingTakeovers(workID string) []string {
+func (s *Store) unresolvedClosePendingTakeovers(workID string) ([]string, error) {
 	dir := filepath.Join(s.home, "work", "close-pending-takeovers", workID)
-	entries, err := os.ReadDir(dir)
+	entries, err := home.ReadRootedDirectory(s.home, dir, "work close takeover")
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("list takeover records in %s: %w", dir, err)
 	}
 	var open []string
 	for _, entry := range entries {
@@ -481,7 +489,8 @@ func (s *Store) unresolvedClosePendingTakeovers(workID string) []string {
 			open = append(open, path)
 		}
 	}
-	return open
+	slices.Sort(open)
+	return open, nil
 }
 
 func (s *Store) closePendingTakeoverPath(record ClosePendingTakeover, suffix string) (string, error) {

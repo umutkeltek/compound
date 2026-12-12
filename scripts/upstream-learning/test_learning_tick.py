@@ -22,6 +22,19 @@ class FakeCLI:
         raise AssertionError(a)
 
 class Tests(unittest.TestCase):
+    def test_close_has_its_own_budget(self):
+        for timeout in (90, 330):
+            with patch.object(tick.subprocess, 'Popen') as start:
+                child = start.return_value
+                child.returncode = 0
+                child.communicate.return_value = ('ok', '')
+                cli = tick.CLI('compound', time.monotonic() - 1, timeout)
+                cli.call('work', 'close', 'work_fixture')
+                child.communicate.assert_called_once_with(timeout=900)
+                with self.assertRaises(tick.TickError):
+                    cli.call('work', 'show', 'work_fixture')
+                start.assert_called_once()
+
     def fixture(self,out):
         (out/'pending').mkdir();(out/'content'/'sha256').mkdir(parents=True)
         raw=b'untrusted source text';h=hashlib.sha256(raw).hexdigest();body=out/'content'/'sha256'/(h+'.txt');body.write_bytes(raw)
