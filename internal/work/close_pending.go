@@ -865,6 +865,10 @@ func (s *Store) publishClosePendingEventAndWork(pending closePending) error {
 // authoritative boundary other than writing the recovery frame itself. It is
 // deliberately conservative: uncertainty retains the frame for exact recovery.
 func (s *Store) closePendingAuthorityStarted(pending closePending) (bool, error) {
+	return s.closePendingAuthorityCrossed(pending, true)
+}
+
+func (s *Store) closePendingAuthorityCrossed(pending closePending, attemptStatusCounts bool) (bool, error) {
 	current, err := s.Get(pending.WorkID)
 	if err != nil {
 		return true, err
@@ -901,7 +905,7 @@ func (s *Store) closePendingAuthorityStarted(pending closePending) (bool, error)
 		if err != nil {
 			return true, err
 		}
-		if currentAttempt.TerminalizationIntent != nil || currentAttempt.Status != frozen.Attempt.Status ||
+		if currentAttempt.TerminalizationIntent != nil || (attemptStatusCounts && currentAttempt.Status != frozen.Attempt.Status) ||
 			currentAttempt.TerminalizationOwner != frozen.Attempt.TerminalizationOwner ||
 			currentAttempt.TerminalizationReceiptID != frozen.Attempt.TerminalizationReceiptID ||
 			currentAttempt.TerminalizationTransitionID != frozen.Attempt.TerminalizationTransitionID {
@@ -1191,6 +1195,21 @@ func (s *Store) completeClosePending(pending closePending, in CloseInput, now ti
 	if inputSHA != pending.InputSHA256 {
 		return res, closeRecoveryRequired("work %s retry input %s differs from frozen input %s", pending.WorkID, inputSHA, pending.InputSHA256)
 	}
+	return s.resumeClosePending(pending, in, now)
+}
+
+func (s *Store) resumeClosePending(pending closePending, in CloseInput, now time.Time) (CloseResult, error) {
+	return s.resumeClosePendingAdmitted(pending, in, now, nil)
+}
+
+func (s *Store) resumeClosePendingAdmitted(pending closePending, in CloseInput, now time.Time, admitted func() error) (CloseResult, error) {
+	failBeforeAuthority := s.failClosePendingBeforeAuthority
+	if admitted != nil {
+		failBeforeAuthority = func(pending closePending, cause error) error {
+			return closeRecoveryRequired("work %s takeover finish stopped and kept its frozen close: %w", pending.WorkID, cause)
+		}
+	}
+	res := CloseResult{Work: pending.SourceWork, Receipt: pending.Receipt, Transition: pending.Transition}
 	current, err := s.Get(pending.WorkID)
 	if err != nil {
 		return res, err
@@ -1211,7 +1230,7 @@ func (s *Store) completeClosePending(pending closePending, in CloseInput, now ti
 	if err := s.verifyClosePendingLease(pending, currentIsFinal); err != nil {
 		return res, err
 	}
-	if !currentIsFinal {
+	if !currentIsFinal && admitted == nil {
 		pending, err = s.refreshClosePendingAfterSweptClaim(pending)
 		if err != nil {
 			return res, err
@@ -1225,7 +1244,7 @@ func (s *Store) completeClosePending(pending closePending, in CloseInput, now ti
 		}
 		referenceTransaction, err = startGitReferenceTransaction(pending.Git.RepositoryPath, pending.Git.Expectations)
 		if err != nil {
-			return res, s.failClosePendingBeforeAuthority(pending, fmt.Errorf("prepare Git reference transaction: %w", err))
+			return res, failBeforeAuthority(pending, fmt.Errorf("prepare Git reference transaction: %w", err))
 		}
 	}
 	referenceFinished := false
@@ -1233,7 +1252,7 @@ func (s *Store) completeClosePending(pending closePending, in CloseInput, now ti
 		if err := s.validateBoundGitDelivery(pending.SourceWork); err != nil {
 			abortErr := referenceTransaction.Abort()
 			referenceFinished = true
-			return res, s.failClosePendingBeforeAuthority(pending, errors.Join(fmt.Errorf("final repository identity revalidation: %w", err), abortErr))
+			return res, failBeforeAuthority(pending, errors.Join(fmt.Errorf("final repository identity revalidation: %w", err), abortErr))
 		}
 	}
 	defer func() {
@@ -1270,6 +1289,11 @@ func (s *Store) completeClosePending(pending closePending, in CloseInput, now ti
 	// lock — PrepareTerminalization and CompletePreparedTerminalization take
 	// only the per-attempt inode — so this outer holder does not recurse.
 	if err := s.withCloseAdmissionLock(pending.WorkID, func() error {
+		if admitted != nil {
+			if err := admitted(); err != nil {
+				return abortReference(err)
+			}
+		}
 		if !currentIsFinal {
 			// Mint/start/complete share this admission inode. Recheck the
 			// discovery made before frame preparation while they are excluded.
@@ -1278,12 +1302,12 @@ func (s *Store) completeClosePending(pending closePending, in CloseInput, now ti
 				censusErr = fmt.Errorf("work %s runattempt census changed before terminal publication; retry close with the complete history", pending.WorkID)
 			}
 			if censusErr != nil {
-				return s.failClosePendingBeforeAuthority(pending, abortReference(censusErr))
+				return failBeforeAuthority(pending, abortReference(censusErr))
 			}
 		}
 		if prepErr := s.prepareRunAttemptTerminalizations(plans); prepErr != nil {
 			res = CloseResult{Work: pending.SourceWork, Receipt: pending.Receipt, Transition: pending.Transition}
-			return s.failClosePendingBeforeAuthority(pending, abortReference(prepErr))
+			return failBeforeAuthority(pending, abortReference(prepErr))
 		}
 		closeAfterTerminalizationPrepare()
 		if pending.LeaseStolen && !currentIsFinal {

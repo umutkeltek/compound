@@ -118,7 +118,7 @@ type workVerbHelp struct {
 	Example string
 }
 
-const genericWorkUsage = "usage: compound work <create-plan|admit-plan|review-card-plan|create|import-packet|show|execution-authority|list|leases|active-packet-proof|proof-chain-doctor|reconcile-run-attempts|run-attempt-link|continue|dispatch-plan|dispatch-claim|dispatch-execute|dispatch-advance|dispatch-close-plan|dispatch-close|dispatch-step|claim-plan|claim|delivery-capture|advance-plan|advance|delegate|steer|attach|collaborate|observe-run|land-check|verifier-verdict|proof-review|proof-manifest|proof-adopt|salvage-plan|private-source-publish|action-plan|act|close-plan|close|set-aside|sweep-stale|reseal|bind-app> ..."
+const genericWorkUsage = "usage: compound work <create-plan|admit-plan|review-card-plan|create|import-packet|show|execution-authority|list|leases|active-packet-proof|proof-chain-doctor|reconcile-run-attempts|run-attempt-link|continue|dispatch-plan|dispatch-claim|dispatch-execute|dispatch-advance|dispatch-close-plan|dispatch-close|dispatch-step|claim-plan|claim|delivery-capture|advance-plan|advance|delegate|steer|attach|collaborate|observe-run|land-check|verifier-verdict|proof-review|proof-manifest|proof-adopt|salvage-plan|private-source-publish|action-plan|act|close-plan|close|close-takeover|set-aside|sweep-stale|reseal|bind-app> ..."
 
 var workVerbHelpByName = map[string]workVerbHelp{
 	"bind-app": {
@@ -282,6 +282,7 @@ var workVerbHelpByName = map[string]workVerbHelp{
 		Usage:   "usage: compound work set-aside <begin|end> <work_id> ...\n  begin <work_id> --candidate <full-sha> --file <path> [--file ...] --by <actor> --reason \"<why the dirt is foreign>\" [--json]\n  end <work_id> [--by <actor>] [--json]",
 		Example: "compound work set-aside begin work_abc123 --candidate 0123456789012345678901234567890123456789 --file internal/foo.go --by codex --reason \"neighbor lane WIP\"",
 	},
+	"close-takeover": {Usage: work.ClosePendingTakeoverUsage, Example: "compound work close-takeover work_abc123 --actor claude_code:c486 --reason \"scheduler died mid-close\" --dry-run"},
 	"sweep-stale": {
 		Usage:   work.SweepStaleUsage,
 		Example: "compound work sweep-stale --dry-run --threshold 48h",
@@ -336,6 +337,9 @@ func workCommandNeedsWritableStore(sub string, args []string) bool {
 	}
 	if sub == "sweep-stale" {
 		return work.SweepStaleCLIRequiresWritableStore(args)
+	}
+	if sub == "close-takeover" {
+		return work.ClosePendingTakeoverCLIRequiresWritableStore(args)
 	}
 	if _, governed := workMutationArgSpecs[sub]; governed {
 		return workMutationArgumentsError(sub, args) == nil &&
@@ -2212,6 +2216,9 @@ func cmdWork(args []string) {
 		// two never run on the same byte; each owns its organ.
 		store := openWorkStore()
 		os.Exit(work.RunWorkSweepStaleCLI(rest, store, homePath, time.Now(), os.Stdout, os.Stderr))
+	case "close-takeover":
+		store := openWorkStore()
+		os.Exit(work.RunWorkClosePendingTakeoverCLI(rest, store, homePath, time.Now(), os.Stdout, os.Stderr))
 	case "reseal":
 		// reseal is the governed repair door for terminal envelopes whose
 		// recorded custody seal no longer matches their bytes (the 71
