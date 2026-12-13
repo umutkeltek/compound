@@ -2,12 +2,17 @@ package product
 
 import (
 	"encoding/json"
+	"errors"
+	"flag"
 	"fmt"
+	"io"
+	"slices"
 	"strings"
 	"time"
 
 	"compound/internal/candidates"
 	"compound/internal/envelope"
+	"compound/internal/eventstore"
 )
 
 // HypothesisDraftExpectedEffectPlaceholder is declared by the producer, in
@@ -28,6 +33,8 @@ const HypothesisDraftExpectedEffectPlaceholderPrefix = "OPERATOR MUST WRITE"
 // Metrics and ObservationWindow are optional refinements of the draft's own
 // fields; ReviewedBy names the approving human (empty defaults to "operator").
 type HypothesisApproveInput struct {
+	SettleApprovalID  string   `json:"settle_approval_id,omitempty"`
+	Reason            string   `json:"reason,omitempty"`
 	ResumeApprovalID  string   `json:"resume_approval_id,omitempty"`
 	CandidateID       string   `json:"candidate_id"`
 	ExpectedEffect    string   `json:"expected_effect"`
@@ -80,8 +87,18 @@ func HypothesisApprove(homePath string, in HypothesisApproveInput, now time.Time
 	if candidateID == "" {
 		return HypothesisApproveResult{}, fmt.Errorf("candidate id required")
 	}
-	if strings.TrimSpace(in.ResumeApprovalID) != "" {
-		return resumeHypothesisApproval(homePath, in)
+	if in.SettleApprovalID != "" || in.Reason != "" {
+		if strings.TrimSpace(in.SettleApprovalID) == "" || strings.TrimSpace(in.Reason) == "" || strings.TrimSpace(in.ReviewedBy) == "" {
+			return HypothesisApproveResult{}, fmt.Errorf("settlement requires --settle-approval, --reason and --reviewed-by")
+		}
+		if in.ResumeApprovalID != "" || in.ExpectedEffect != "" || len(in.Metrics) != 0 || in.ObservationWindow != "" {
+			return HypothesisApproveResult{}, fmt.Errorf("settlement cannot resume or change the original approval")
+		}
+	}
+	if in.ResumeApprovalID != "" || in.SettleApprovalID != "" {
+		return withHypothesisApprovalLock(homePath, candidateID, func() (HypothesisApproveResult, error) {
+			return recoverHypothesisApproval(homePath, in, now)
+		})
 	}
 	expectedEffect := strings.TrimSpace(in.ExpectedEffect)
 	if expectedEffect == "" {
@@ -123,6 +140,24 @@ func HypothesisApprove(homePath string, in HypothesisApproveInput, now time.Time
 		return HypothesisApproveResult{}, fmt.Errorf("product hypothesis %s is missing product_id: cannot receipt an approval on the product loop", candidateID)
 	}
 	approvalID := stableID("pha_", candidateID, expectedEffect, actor, now.UTC().Format(time.RFC3339Nano))
+	return withHypothesisApprovalLock(homePath, candidateID, func() (HypothesisApproveResult, error) {
+		return publishHypothesisApproval(homePath, record, candidate, in, actor, approvalID, now)
+	})
+}
+
+func publishHypothesisApproval(homePath string, record candidates.Record, candidate HypothesisCandidate, in HypothesisApproveInput, actor, approvalID string, now time.Time) (HypothesisApproveResult, error) {
+	candidateID := record.ID
+	events, err := eventstore.Open(homePath)
+	if err != nil {
+		return HypothesisApproveResult{}, err
+	}
+	exists, err := events.Exists(stableID("tr_", approvalAbandonedKind, candidate.ProductID, approvalID))
+	if err != nil {
+		return HypothesisApproveResult{}, err
+	}
+	if exists {
+		return HypothesisApproveResult{}, fmt.Errorf("approval %s was abandoned, result unknown", approvalID)
+	}
 	candidate = projectHypothesisApproval(candidate, in, actor, approvalID)
 	snapshot, snapshotRef, err := freezeHypothesisApproval(homePath, record, candidate, in, actor, approvalID, now)
 	if err != nil {
@@ -167,6 +202,19 @@ func HypothesisApprove(homePath string, in HypothesisApproveInput, now time.Time
 	return result, nil
 }
 
+func withHypothesisApprovalLock(homePath, candidateID string, run func() (HypothesisApproveResult, error)) (result HypothesisApproveResult, err error) {
+	release, err := lockProductOperation(homePath, stableID("product-hypothesis-approval-", candidateID))
+	if err != nil {
+		return result, err
+	}
+	defer func() {
+		if unlockErr := release(); unlockErr != nil {
+			err = errors.Join(err, unlockErr)
+		}
+	}()
+	return run()
+}
+
 // approvalTransitionInput names the three approval records one act can produce:
 // the intent, and the committed or refused outcome that settles it.
 type approvalTransitionInput struct {
@@ -200,4 +248,39 @@ func buildApprovalTransition(candidate HypothesisCandidate, in approvalTransitio
 		EvidenceRefs: candidate.EvidenceRefs,
 		Summary:      in.Summary,
 	}, now)
+}
+
+func RunHypothesisApproveCLI(args []string, homePath string, stdout, stderr io.Writer, now time.Time) int {
+	const usage = "usage: compound product hypothesis-approve <candidate_id> (--expected-effect <sentence> [--metrics m1,m2] [--window <span>] [--reviewed-by <actor>]|--resume-approval <id>|--settle-approval <id> --reason <text> --reviewed-by <actor>)"
+	if len(args) == 0 || strings.TrimSpace(args[0]) == "" {
+		fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	in := HypothesisApproveInput{CandidateID: args[0]}
+	flags := flag.NewFlagSet("hypothesis-approve", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	flags.Usage = func() { fmt.Fprintln(stderr, usage) }
+	flags.StringVar(&in.ExpectedEffect, "expected-effect", "", "")
+	flags.StringVar(&in.ResumeApprovalID, "resume-approval", "", "")
+	flags.StringVar(&in.SettleApprovalID, "settle-approval", "", "")
+	flags.StringVar(&in.Reason, "reason", "", "")
+	flags.StringVar(&in.ReviewedBy, "reviewed-by", "", "")
+	flags.StringVar(&in.ObservationWindow, "window", "", "")
+	metrics := flags.String("metrics", "", "")
+	if err := flags.Parse(args[1:]); err != nil {
+		return 2
+	}
+	if flags.NArg() != 0 || (in.ExpectedEffect == "" && in.ResumeApprovalID == "" && in.SettleApprovalID == "") ||
+		(slices.Contains(args[1:], "--settle-approval") && strings.TrimSpace(in.SettleApprovalID) == "") {
+		flags.Usage()
+		return 2
+	}
+	in.Metrics = compact(strings.Split(*metrics, ","))
+	result, err := HypothesisApprove(homePath, in, now)
+	if err != nil {
+		fmt.Fprintln(stderr, "product hypothesis-approve:", err)
+		return 1
+	}
+	fmt.Fprint(stdout, RenderHypothesisApprovalResult(result))
+	return 0
 }

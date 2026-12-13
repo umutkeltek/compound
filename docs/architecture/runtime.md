@@ -1443,9 +1443,9 @@ authorize a second execution.
 Product-hypothesis approval is a different door with its own record.
 `product hypothesis-approve` publishes an immutable
 `product_hypothesis_approve_intent` transition before it touches the candidate,
-then exactly one settled outcome: `product_hypothesis_approve` when the
-exact-generation CAS replaced the candidate, or
-`product_hypothesis_approve_refused` when a concurrent writer won it. Only the
+then exactly one settled outcome. A successful exact-generation CAS records
+`product_hypothesis_approve`. A concurrent writer winning the race leads to
+`product_hypothesis_approve_refused` when the refusal can be recorded. Only the
 committed outcome names the approval act in `after_refs`, so a crash between
 intent and outcome reads as "intent, no outcome".
 The intent binds one private ArtifactStore snapshot containing the original request,
@@ -1460,6 +1460,12 @@ rewrites the candidate, including after a newer measurement. Missing/conflicting
 witnesses or legacy intents without snapshots remain `recovery_required`; intent
 alone never proves commitment. Ordinary retries detect an unsettled witness and
 point to the original resume command instead of minting another approval.
+For an unresolved intent with no outcome or surviving write witness, run
+`product hypothesis-approve <candidate_id> --settle-approval <approval_id> --reason <text> --reviewed-by <actor>`.
+This records `product_hypothesis_approve_abandoned` with the reviewer, reason,
+original intent, snapshot and current candidate digest. Resume reports
+“abandoned, result unknown” even after a later approval. Neither operation changes
+the candidate. Approval, resume and settlement share a nonblocking lock per candidate.
 This is the same recoverable
 publication shape as the work-action handoff above, not the same mechanism: no
 `ExactActionApproval` grant, lease, or policy decision is involved.

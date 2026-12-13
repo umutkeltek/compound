@@ -213,7 +213,7 @@ func cmdProduct(args []string) {
 	case "hypothesis-plan":
 		commandFlags{"--candidate ID", "--target PATH"}.require("product hypothesis-plan", args[1:])
 	case "hypothesis-approve":
-		commandFlags{"--expected-effect TEXT", "--resume-approval ID", "--metrics LIST", "--window SPAN", "--reviewed-by ACTOR"}.require("product hypothesis-approve", args[1:])
+		commandFlags{"--expected-effect TEXT", "--resume-approval ID", "--settle-approval ID", "--reason TEXT", "--metrics LIST", "--window SPAN", "--reviewed-by ACTOR"}.require("product hypothesis-approve", args[1:])
 	case "observation-verdict-plan":
 		commandFlags{"--verdict PATH", "--target PATH"}.require("product observation-verdict-plan", args[1:])
 	case "review-plan":
@@ -482,18 +482,9 @@ func cmdProduct(args []string) {
 		fmt.Printf("- required_evidence: %d\n- evidence_refs: %d\n", len(plan.ReviewDraft.RequiredEvidence), len(plan.EvidenceRefs))
 		fmt.Printf("- plan: %s\n- review: %s\n- signal_draft: %s\n", paths.PlanPath, paths.ReviewPath, paths.SignalDraftPath)
 	case "hypothesis-approve":
-		rest := args[1:]
-		effect, resume := strings.TrimSpace(valueFlag(rest, "--expected-effect")), strings.TrimSpace(valueFlag(rest, "--resume-approval"))
-		if len(rest) == 0 || strings.TrimSpace(rest[0]) == "" || (effect == "" && resume == "") {
-			fmt.Fprintln(os.Stderr, "usage: compound product hypothesis-approve <candidate_id> (--expected-effect <sentence>|--resume-approval <approval_id>) [--metrics m1,m2] [--window <span>] [--reviewed-by <actor>]")
-			os.Exit(2)
+		if code := product.RunHypothesisApproveCLI(args[1:], homePath, os.Stdout, os.Stderr, time.Now()); code != 0 {
+			os.Exit(code)
 		}
-		res, err := product.HypothesisApprove(homePath, product.HypothesisApproveInput{CandidateID: rest[0], ResumeApprovalID: resume, ExpectedEffect: effect, Metrics: splitContentDraftEvidence(valueFlag(rest, "--metrics")), ObservationWindow: valueFlag(rest, "--window"), ReviewedBy: valueFlag(rest, "--reviewed-by")}, time.Now())
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "product hypothesis-approve:", err)
-			os.Exit(1)
-		}
-		fmt.Print(product.RenderHypothesisApprovalResult(res))
 	case "observation-verdict-plan":
 		verdictPath := valueFlag(args[1:], "--verdict")
 		targetPath := valueFlag(args[1:], "--target")

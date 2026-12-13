@@ -80,6 +80,10 @@ func TestHypothesisApprovalResumesCommittedOutcomeInFreshProcess(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			settlement := HypothesisApproveInput{CandidateID: candidateID, SettleApprovalID: approvalID, Reason: "Review interruption", ReviewedBy: "reviewer"}
+			if _, err := HypothesisApprove(homePath, settlement, tProduct); err == nil {
+				t.Fatal("settled an approval whose write survived")
+			}
 			cmd := exec.Command(os.Args[0], "-test.run=^TestHypothesisApprovalResumeProcessHelper$")
 			cmd.Env = append(os.Environ(), "COMPOUND_TEST_APPROVAL_RESUME=1", "COMPOUND_TEST_APPROVAL_HOME="+homePath,
 				"COMPOUND_TEST_APPROVAL_CANDIDATE="+candidateID, "COMPOUND_TEST_APPROVAL_ID="+approvalID)
@@ -308,6 +312,11 @@ func TestHypothesisApprovalRefusalRecoveryDoesNotInventCommit(t *testing.T) {
 			if err == nil || approvalID == "" {
 				t.Fatalf("fixture did not exercise a refused CAS: id=%q err=%v", approvalID, err)
 			}
+			if !failOutcome {
+				if _, err := HypothesisApprove(homePath, HypothesisApproveInput{CandidateID: candidateID, SettleApprovalID: approvalID, ReviewedBy: "reviewer", Reason: "Review interruption"}, tProduct); err == nil {
+					t.Fatal("settled an existing refusal")
+				}
+			}
 			if failOutcome && (initial.Candidate.ExpectedEffect != "" || initial.Candidate.Result != "") {
 				t.Fatalf("uncertain refusal reported proposed candidate as observed state: %+v", initial.Candidate)
 			}
@@ -331,6 +340,120 @@ func TestHypothesisApprovalRefusalRecoveryDoesNotInventCommit(t *testing.T) {
 				if claimsCommittedApproval(tr) {
 					t.Fatalf("refused CAS gained committed history: %+v", tr)
 				}
+			}
+		})
+	}
+}
+
+func TestHypothesisApprovalSettlementRequiresExclusiveReview(t *testing.T) {
+	homePath := t.TempDir()
+	id := mintHypothesisDraftFixture(t, homePath, "product:approval-settlement", "synthetic change", []string{"activation"})
+	settle := HypothesisApproveInput{CandidateID: id, Reason: "Original result unknown", ReviewedBy: "reviewer"}
+	restore := swapRecordLoopTransition(func(h string, tr envelope.Transition) error {
+		if err := RecordTransition(h, tr); err != nil {
+			return err
+		}
+		settle.SettleApprovalID = pdlaw2ApprovalIDOf(tr, "product_hypothesis_approve_intent")
+		for _, request := range []HypothesisApproveInput{settle, {CandidateID: id, ResumeApprovalID: settle.SettleApprovalID}} {
+			if _, err := HypothesisApprove(h, request, tProduct); err == nil || !strings.Contains(err.Error(), "busy") {
+				t.Fatalf("active writer did not exclude recovery: %v", err)
+			}
+		}
+		return errors.New("interrupted after intent")
+	})
+	approve := HypothesisApproveInput{CandidateID: id, ExpectedEffect: "Activation rises."}
+	_, err := HypothesisApprove(homePath, approve, tProduct)
+	restore()
+	if err == nil || settle.SettleApprovalID == "" {
+		t.Fatalf("missing interrupted intent: %v", err)
+	}
+	before := pdlawTreeDigest(t, homePath)
+	for _, mutate := range []func(*HypothesisApproveInput){
+		func(in *HypothesisApproveInput) { in.Reason = "  " },
+		func(in *HypothesisApproveInput) { in.ReviewedBy = "  " },
+		func(in *HypothesisApproveInput) { in.CandidateID = "different" },
+		func(in *HypothesisApproveInput) { in.SettleApprovalID = "missing" },
+		func(in *HypothesisApproveInput) { in.ExpectedEffect = "new effect" },
+		func(in *HypothesisApproveInput) { in.ResumeApprovalID = in.SettleApprovalID },
+	} {
+		bad := settle
+		mutate(&bad)
+		if _, err := HypothesisApprove(homePath, bad, tProduct); err == nil {
+			t.Fatalf("invalid settlement accepted: %+v", bad)
+		}
+	}
+	if len(approvalTransitionTrail(t, homePath, id)) != 1 {
+		t.Fatal("invalid request settled the intent")
+	}
+	for _, path := range pdlawTreeDiff(before, pdlawTreeDigest(t, homePath)) {
+		if !strings.Contains(path, "lock/") {
+			t.Fatalf("invalid request changed %s", path)
+		}
+	}
+	restore = swapRecordLoopTransition(func(string, envelope.Transition) error { return errors.New("settlement failed") })
+	failed, err := HypothesisApprove(homePath, settle, tProduct)
+	restore()
+	if err == nil || failed.TransitionID != "" || failed.Status != "recovery_required" {
+		t.Fatalf("failed settlement claimed a terminal outcome: %+v %v", failed, err)
+	}
+	var out, stderr bytes.Buffer
+	args := []string{id, "--settle-approval", settle.SettleApprovalID, "--reason", settle.Reason, "--reviewed-by", settle.ReviewedBy}
+	if code := RunHypothesisApproveCLI(args, homePath, &out, &stderr, tProduct); code != 0 || !strings.Contains(out.String(), "status: abandoned, result unknown") {
+		t.Fatalf("settle CLI: %d %s %s", code, out.String(), stderr.String())
+	}
+	var replay bytes.Buffer
+	if code := RunHypothesisApproveCLI([]string{id, "--resume-approval", settle.SettleApprovalID}, homePath, &replay, &stderr, tProduct); code != 0 || replay.String() != out.String() {
+		t.Fatalf("resume CLI: %d %s %s", code, replay.String(), stderr.String())
+	}
+	if _, err := HypothesisApprove(homePath, approve, tProduct); err == nil {
+		t.Fatal("identical approval replay reopened an abandoned operation")
+	}
+}
+
+func TestHypothesisApprovalSettlementRejectsMismatchedIntentAndExistingCommit(t *testing.T) {
+	for _, mode := range []string{"wrong intent", "unreadable snapshot", "existing commit"} {
+		t.Run(mode, func(t *testing.T) {
+			h := t.TempDir()
+			id := mintHypothesisDraftFixture(t, h, "product:settlement-fixture", "synthetic change", []string{"activation"})
+			var approvalID string
+			restore := swapRecordLoopTransition(func(homePath string, tr envelope.Transition) error {
+				if original := pdlaw2ApprovalIDOf(tr, "product_hypothesis_approve_intent"); original != "" {
+					approvalID = original
+					switch mode {
+					case "wrong intent":
+						tr.Producer.LaneID = "different-actor"
+					case "unreadable snapshot":
+						bogus := "artifact:sha256:" + strings.Repeat("a", 64)
+						tr.ActionRefs = []string{tr.SourceTraceID, bogus}
+						tr.EvidenceRefs = []string{bogus}
+					}
+				}
+				if err := RecordTransition(homePath, tr); err != nil {
+					return err
+				}
+				if mode != "existing commit" {
+					return errors.New("interrupted after intent")
+				}
+				return nil
+			})
+			original, err := loadHypothesisCandidate(h, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = HypothesisApprove(h, HypothesisApproveInput{CandidateID: id, ExpectedEffect: "Activation rises."}, tProduct)
+			restore()
+			if approvalID == "" || (mode == "existing commit") != (err == nil) {
+				t.Fatalf("bad fixture: %v", err)
+			}
+			if mode == "existing commit" {
+				if err := writeHypothesisCandidate(h, original); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := pdlawTreeDigest(t, h)
+			result, err := HypothesisApprove(h, HypothesisApproveInput{CandidateID: id, SettleApprovalID: approvalID, Reason: "Result unknown", ReviewedBy: "reviewer"}, tProduct)
+			if err == nil || result.TransitionID != "" || len(pdlawTreeDiff(before, pdlawTreeDigest(t, h))) != 0 {
+				t.Fatalf("invalid settlement changed history: %+v %v", result, err)
 			}
 		})
 	}

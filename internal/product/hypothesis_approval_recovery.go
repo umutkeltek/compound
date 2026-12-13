@@ -3,6 +3,7 @@ package product
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -170,7 +171,7 @@ func readHypothesisApprovalSnapshot(homePath string, intent envelope.Transition,
 	if err := json.Unmarshal(snapshot.Preimage, &before); err != nil {
 		return snapshot, ref, err
 	}
-	if before.ID != candidateID || before.ProductID != snapshot.ProductID || strings.TrimSpace(snapshot.Request.CandidateID) != candidateID || snapshot.Request.ResumeApprovalID != "" {
+	if before.ID != candidateID || before.ProductID != snapshot.ProductID || strings.TrimSpace(snapshot.Request.CandidateID) != candidateID || snapshot.Request.ResumeApprovalID != "" || snapshot.Request.SettleApprovalID != "" || snapshot.Request.Reason != "" {
 		return snapshot, ref, fmt.Errorf("approval payload candidate binding is invalid")
 	}
 	at, err := time.Parse(time.RFC3339Nano, snapshot.CreatedAt)
@@ -208,25 +209,34 @@ func approvalRecoveryRequired(result HypothesisApproveResult, err error) (Hypoth
 	return result, fmt.Errorf("recovery_required: approval %s: %w; resume the original with hypothesis-approve %s --resume-approval %s", result.ApprovalID, err, result.Candidate.ID, result.ApprovalID)
 }
 
-func resumeHypothesisApproval(homePath string, in HypothesisApproveInput) (HypothesisApproveResult, error) {
+func recoverHypothesisApproval(homePath string, in HypothesisApproveInput, now time.Time) (HypothesisApproveResult, error) {
+	settling := in.SettleApprovalID != ""
 	id := strings.TrimSpace(in.ResumeApprovalID)
+	if settling {
+		id = strings.TrimSpace(in.SettleApprovalID)
+	}
 	result := HypothesisApproveResult{ApprovalID: id, Candidate: HypothesisCandidate{ID: strings.TrimSpace(in.CandidateID)}}
-	if in.ExpectedEffect != "" || len(in.Metrics) > 0 || in.ObservationWindow != "" || in.ReviewedBy != "" {
+	if !settling && (id == "" || in.ExpectedEffect != "" || len(in.Metrics) > 0 || in.ObservationWindow != "" || in.ReviewedBy != "") {
 		return approvalRecoveryRequired(result, fmt.Errorf("resume cannot change the original sentence, parameters or actor"))
 	}
 	current, err := candidates.ReadRecord(homePath, candidates.ProductHypothesis, result.Candidate.ID)
 	if err != nil {
 		return approvalRecoveryRequired(result, err)
 	}
-	if err := json.Unmarshal(current.Body, &result.Candidate); err != nil {
+	var candidate HypothesisCandidate
+	if err := json.Unmarshal(current.Body, &candidate); err != nil {
 		return approvalRecoveryRequired(result, err)
 	}
+	if candidate.ID != result.Candidate.ID || candidate.ProductID == "" || candidate.Kind != string(candidates.ProductHypothesis) || candidate.SchemaVersion != ProductHypothesisCandidate {
+		return approvalRecoveryRequired(result, fmt.Errorf("candidate does not match the requested product hypothesis"))
+	}
+	result.Candidate = candidate
 	events, err := eventstore.Open(homePath)
 	if err != nil {
 		return approvalRecoveryRequired(result, err)
 	}
 	intentID := stableID("tr_", "product_hypothesis_approve_intent", result.Candidate.ProductID, id)
-	record, err := events.Read(intentID)
+	record, err := events.ReadRegular(intentID, "hypothesis approval transition")
 	if err != nil {
 		return approvalRecoveryRequired(result, fmt.Errorf("read original intent: %w", err))
 	}
@@ -243,17 +253,47 @@ func resumeHypothesisApproval(homePath string, in HypothesisApproveInput) (Hypot
 	if err != nil {
 		return approvalRecoveryRequired(result, err)
 	}
-	_, committedErr := events.Read(committed.ID)
+	_, committedErr := events.ReadRegular(committed.ID, "hypothesis approval transition")
 	refusedID := stableID("tr_", "product_hypothesis_approve_refused", snapshot.ProductID, id)
-	refusedRecord, refusedErr := events.Read(refusedID)
+	refusedRecord, refusedErr := events.ReadRegular(refusedID, "hypothesis approval transition")
 	if committedErr != nil && !errors.Is(committedErr, os.ErrNotExist) {
 		return approvalRecoveryRequired(result, committedErr)
 	}
 	if refusedErr != nil && !errors.Is(refusedErr, os.ErrNotExist) {
 		return approvalRecoveryRequired(result, refusedErr)
 	}
+	abandonedID := stableID("tr_", approvalAbandonedKind, snapshot.ProductID, id)
+	abandoned, abandonedErr := events.ReadRegular(abandonedID, "hypothesis approval transition")
+	if abandonedErr != nil && !errors.Is(abandonedErr, os.ErrNotExist) {
+		return approvalRecoveryRequired(result, abandonedErr)
+	}
+	witnessed := current.Digest == snapshot.PostDigest || slices.Contains(candidate.CommittedApprovalIDs, id)
+	if settling {
+		if committedErr == nil || refusedErr == nil || abandonedErr == nil || witnessed {
+			return result, fmt.Errorf("approval %s already has an outcome or a successful write witness", id)
+		}
+		tr, err := approvalAbandonment(snapshot, ref, intent.ID, current.Digest, strings.TrimSpace(in.ReviewedBy), strings.TrimSpace(in.Reason), now)
+		if err != nil {
+			return result, err
+		}
+		if err := recordLoopTransition(homePath, tr); err != nil {
+			return approvalRecoveryRequired(result, err)
+		}
+		result.Status, result.TransitionID = "abandoned", tr.ID
+		return result, nil
+	}
+	if abandonedErr == nil {
+		if committedErr == nil || refusedErr == nil || witnessed {
+			return approvalRecoveryRequired(result, fmt.Errorf("conflicting abandonment and approval evidence"))
+		}
+		if err := validateApprovalAbandonment(abandoned.Bytes, snapshot, ref, intent.ID); err != nil {
+			return approvalRecoveryRequired(result, err)
+		}
+		result.Status, result.TransitionID = "abandoned", abandonedID
+		return result, nil
+	}
 	if refusedErr == nil {
-		if committedErr == nil || slices.Contains(result.Candidate.CommittedApprovalIDs, id) {
+		if committedErr == nil || witnessed {
 			return approvalRecoveryRequired(result, fmt.Errorf("conflicting refusal and committed evidence"))
 		}
 		var refused envelope.Transition
@@ -268,7 +308,7 @@ func resumeHypothesisApproval(homePath string, in HypothesisApproveInput) (Hypot
 		result.Status, result.TransitionID = "refused", refusedID
 		return result, fmt.Errorf("approval %s was refused; recovery leaves the current candidate unchanged", id)
 	}
-	if committedErr != nil && current.Digest != snapshot.PostDigest && !slices.Contains(result.Candidate.CommittedApprovalIDs, id) {
+	if committedErr != nil && !witnessed {
 		return approvalRecoveryRequired(result, fmt.Errorf("no committed outcome or surviving replacement witness; current generation %s is not proof of whether this approval committed", current.Digest))
 	}
 	// PutJSON is immutable and idempotent: a raced or retried outcome must
@@ -278,6 +318,43 @@ func resumeHypothesisApproval(homePath string, in HypothesisApproveInput) (Hypot
 	}
 	result.Status, result.TransitionID = "committed", committed.ID
 	return result, nil
+}
+
+const approvalAbandonedKind = "product_hypothesis_approve_abandoned"
+const approvalAbandonedSummary = "abandoned, result unknown: "
+
+func approvalAbandonment(snapshot hypothesisApprovalSnapshot, ref, intentID, digest, actor, reason string, now time.Time) (envelope.Transition, error) {
+	candidateRef := "product_hypothesis:" + snapshot.CandidateID
+	tr, err := BuildLoopTransition(LoopTransitionInput{
+		Kind: approvalAbandonedKind, ProductID: snapshot.ProductID, ObjectID: snapshot.ApprovalID,
+		Actor: actor, SourceTrace: "product_hypothesis_approve:" + snapshot.CandidateID,
+		BeforeRefs: []string{candidateRef, intentID}, AfterRefs: []string{candidateRef},
+		EvidenceRefs: []string{ref, intentID, digest}, Summary: approvalAbandonedSummary + reason,
+	}, now)
+	tr.ActionRefs = append(tr.ActionRefs, ref, intentID)
+	return tr, err
+}
+
+func validateApprovalAbandonment(body []byte, snapshot hypothesisApprovalSnapshot, ref, intentID string) error {
+	var tr envelope.Transition
+	if err := json.Unmarshal(body, &tr); err != nil {
+		return err
+	}
+	at, err := time.Parse(time.RFC3339, tr.CreatedAt)
+	reason, ok := strings.CutPrefix(tr.StateDelta, approvalAbandonedSummary)
+	if err != nil || !ok || strings.TrimSpace(reason) == "" || tr.Producer.LaneID == "" || len(tr.EvidenceRefs) != 3 {
+		return fmt.Errorf("invalid approval abandonment")
+	}
+	digest := tr.EvidenceRefs[2]
+	raw, err := hex.DecodeString(strings.TrimPrefix(digest, "sha256:"))
+	if err != nil || len(raw) != sha256.Size || !strings.HasPrefix(digest, "sha256:") {
+		return fmt.Errorf("invalid candidate digest in approval abandonment")
+	}
+	expected, err := approvalAbandonment(snapshot, ref, intentID, digest, tr.Producer.LaneID, reason, at)
+	if err != nil || !equalReviewValue(tr, expected) {
+		return fmt.Errorf("recorded abandonment does not match the original approval")
+	}
+	return nil
 }
 
 func pendingHypothesisApproval(homePath string, candidate HypothesisCandidate) (string, error) {
@@ -299,7 +376,11 @@ func pendingHypothesisApproval(homePath string, candidate HypothesisCandidate) (
 
 // Approval history and the current measured candidate are separate facts.
 func RenderHypothesisApprovalResult(result HypothesisApproveResult) string {
+	status := result.Status
+	if status == "abandoned" {
+		status = "abandoned, result unknown"
+	}
 	return fmt.Sprintf("# product hypothesis-approve %s\n\n- approval: %s\n- status: %s\n- candidate_expected_effect: %s\n- candidate_result: %s\n- verdict: %s\n- next_action: %s\n- transition: %s\n",
-		result.Candidate.ID, result.ApprovalID, result.Status, result.Candidate.ExpectedEffect,
+		result.Candidate.ID, result.ApprovalID, status, result.Candidate.ExpectedEffect,
 		result.Candidate.Result, result.Candidate.Verdict, result.Candidate.NextAction, result.TransitionID)
 }

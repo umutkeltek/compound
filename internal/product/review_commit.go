@@ -444,6 +444,10 @@ func settleReview(homePath string, snapshot reviewSnapshot, ref string) (ReviewR
 }
 
 func lockReviewOperation(homePath, reviewID string) (func() error, error) {
+	return lockProductOperation(homePath, stableID("product-review-", reviewID))
+}
+
+func lockProductOperation(homePath, name string) (func() error, error) {
 	root, err := os.OpenRoot(homePath)
 	if err != nil {
 		return nil, err
@@ -457,7 +461,7 @@ func lockReviewOperation(homePath, reviewID string) (func() error, error) {
 	if err != nil || !directory.IsDir() {
 		return nil, fmt.Errorf("review lock directory is not a regular directory: %v", err)
 	}
-	path := filepath.Join("lock", stableID("product-review-", reviewID)+".lock")
+	path := filepath.Join("lock", name+".lock")
 	f, err := openReviewOperationLock(root, path)
 	if err != nil {
 		return nil, err
@@ -481,7 +485,7 @@ func lockReviewOperation(homePath, reviewID string) (func() error, error) {
 		return nil, errors.Join(err, f.Close())
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		return nil, errors.Join(fmt.Errorf("review operation busy or unavailable: %w", err), f.Close())
+		return nil, errors.Join(fmt.Errorf("product operation busy or unavailable: %w", err), f.Close())
 	}
 	if err := verify(); err != nil {
 		return nil, errors.Join(err, syscall.Flock(int(f.Fd()), syscall.LOCK_UN), f.Close())
