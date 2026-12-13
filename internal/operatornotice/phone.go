@@ -140,13 +140,36 @@ func ReadPhoneQuestions(homePath string, now time.Time) ([]PhoneView, error) {
 	if err != nil {
 		return nil, err
 	}
+	closed := phoneJobClosed(homePath)
 	var views []PhoneView
 	for _, e := range entries {
-		if e.Phone != nil {
-			views = append(views, phoneView(e, now))
+		if e.Phone == nil {
+			continue
 		}
+		v := phoneView(e, now)
+		if (v.Status == "open" || v.Status == "issued") && closed(e.WorkID) {
+			v.Status = "job_closed"
+		}
+		views = append(views, v)
 	}
 	return views, nil
+}
+
+func phoneJobClosed(homePath string) func(string) bool {
+	store, err := work.Open(homePath)
+	seen := map[string]bool{}
+	return func(workID string) bool {
+		if err != nil || workID == "" {
+			return false
+		}
+		if v, ok := seen[workID]; ok {
+			return v
+		}
+		w, getErr := store.Get(workID)
+		v := getErr == nil && w.State != "claimed" && w.State != "running" && w.State != "verifying"
+		seen[workID] = v
+		return v
+	}
 }
 
 func phoneStage(homePath, workID, actor string, q PhoneQuestion, now time.Time) (PhoneView, error) {
@@ -192,8 +215,9 @@ func phoneTakeForRoute(homePath string, route *telegramPhoneRoute, now time.Time
 func phoneTakeWith(homePath string, route *telegramPhoneRoute, clock phoneClock) (PhoneView, error) {
 	return phoneUpdate(homePath, clock, func(entries []ReturnQueueEntry, now time.Time) ([]ReturnQueueEntry, ReturnQueueEntry, error) {
 		selected := -1
+		closed := phoneJobClosed(homePath)
 		for i, e := range entries {
-			if e.Phone == nil || e.Status != ReturnQueueQueued {
+			if e.Phone == nil || e.Status != ReturnQueueQueued || closed(e.WorkID) {
 				continue
 			}
 			state := phoneView(e, now).Status
