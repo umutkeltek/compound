@@ -143,8 +143,9 @@ carries the derived scope under `presubmit.plan`.
 
 A native presubmit can route its Go test gates through a private route at
 `$COMPOUND_HOME/config/presubmit-remote-go.json` (behavior: `docs/architecture/runtime.md`,
-“Presubmit remote Go test gates”). Configure the host's
-`sshd` with `ClientAliveInterval` to drop dead clients.
+“Presubmit remote Go test gates”). After the archive, the client sends a byte every
+10 seconds; the Linux gate stops the test process group on EOF or after 45 seconds
+without a byte. A held or unreadable VM pool worker hold selects local fallback.
 
 The verdict field before `out=` is `go_test_host=remote` for routed gates,
 `local` when no route is set, `local_fallback` when the run chose local with a
