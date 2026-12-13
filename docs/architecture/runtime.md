@@ -479,6 +479,12 @@ timestamps without changing their modification times, bytes, or modes. This
 prevents temporary-directory age cleanup from treating newly cloned APFS inputs
 as stale. Refresh is cancellable, does not follow symlinks, and fails closed on
 filesystem errors; source inputs and cleanup policy remain unchanged.
+No symlink in the sealed copy may point outside its input: a link with an
+absolute target, a relative target that leaves the input, or no resolvable
+target would let a gate read bytes outside the snapshot. Under
+`docs_private/plan`, where other lanes keep adding such links, each one is left
+out of the sealed copy and named in the report's `warnings`. Under any other
+input the proof refuses before any gate and lists every such link with its fix.
 
 External Go/Xcode required tests use the source-sealed
 [native consumer proof contract](contracts/native-consumer-proof.md), including

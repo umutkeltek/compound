@@ -28,7 +28,7 @@ func runProofCheckSealedSnapshotContext(
 		return proofCheckReport{}, err
 	}
 	ctx = context.WithValue(ctx, proofCheckCacheOriginKey{}, originalRepo)
-	sealedRepo, cleanup, err := prepareProofCheckSealedWorkspace(ctx, originalRepo, source)
+	sealedRepo, leftOut, cleanup, err := prepareProofCheckSealedWorkspace(ctx, originalRepo, source)
 	if err != nil {
 		return proofCheckReport{}, err
 	}
@@ -46,6 +46,7 @@ func runProofCheckSealedSnapshotContext(
 		runErr = errors.Join(runErr, fmt.Errorf("remove sealed proof workspace: %w", cleanupErr))
 	}
 	report.Repo = originalRepo
+	report.Warnings = append(report.Warnings, leftOut...)
 	return report, runErr
 }
 
@@ -53,14 +54,12 @@ func prepareProofCheckSealedWorkspace(
 	ctx context.Context,
 	repo string,
 	source gitrepository.Snapshot,
-) (string, func() error, error) {
+) (string, []string, func() error, error) {
 	tmpRoot, err := os.MkdirTemp("", "compound-proofcheck-sealed-*")
 	if err != nil {
-		return "", nil, fmt.Errorf("create sealed proof workspace: %w", err)
+		return "", nil, nil, fmt.Errorf("create sealed proof workspace: %w", err)
 	}
-	cleanup := func() error {
-		return removeProofCheckSealedWorkspace(tmpRoot)
-	}
+	cleanup := func() error { return removeProofCheckSealedWorkspace(tmpRoot) }
 	sealedRepo := filepath.Join(tmpRoot, "repo")
 	if output, cloneErr := proofCheckCommandContext(
 		ctx,
@@ -74,7 +73,7 @@ func prepareProofCheckSealedWorkspace(
 		sealedRepo,
 	).CombinedOutput(); cloneErr != nil {
 		cleanupErr := cleanup()
-		return "", nil, fmt.Errorf(
+		return "", nil, nil, fmt.Errorf(
 			"clone sealed proof workspace: %w",
 			errors.Join(
 				fmt.Errorf("%w: %s", cloneErr, strings.TrimSpace(string(output))),
@@ -96,7 +95,7 @@ func prepareProofCheckSealedWorkspace(
 		source.HeadSHA,
 	).CombinedOutput(); checkoutErr != nil {
 		cleanupErr := cleanup()
-		return "", nil, fmt.Errorf(
+		return "", nil, nil, fmt.Errorf(
 			"checkout sealed proof head %s: %w",
 			source.HeadSHA,
 			errors.Join(
@@ -105,11 +104,11 @@ func prepareProofCheckSealedWorkspace(
 			),
 		)
 	}
-	if err := work.CopyProofCeremonyInputs(ctx, repo, sealedRepo, proofCheckCommandContext); err != nil {
-		cleanupErr := cleanup()
-		return "", nil, errors.Join(err, cleanupErr)
+	leftOut, err := work.CopyProofCeremonyInputs(ctx, repo, sealedRepo, proofCheckCommandContext)
+	if err != nil {
+		return "", nil, nil, errors.Join(err, cleanup())
 	}
-	return sealedRepo, cleanup, nil
+	return sealedRepo, leftOut, cleanup, nil
 }
 
 // removeProofCheckSealedWorkspace removes a workspace that may hold read-only

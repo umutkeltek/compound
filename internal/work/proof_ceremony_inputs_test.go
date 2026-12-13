@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -26,7 +27,7 @@ func TestCopyProofCeremonyInputsFillsAFreshWorktreeFromTheMainCheckout(t *testin
 	writeCeremonyInput(t, filepath.Join(worktree, "docs_private", "profiles", "overlay.json"), "worktree overlay\n")
 
 	sealed := t.TempDir()
-	if err := CopyProofCeremonyInputs(context.Background(), worktree, sealed, exec.CommandContext); err != nil {
+	if _, err := CopyProofCeremonyInputs(context.Background(), worktree, sealed, exec.CommandContext); err != nil {
 		t.Fatal(err)
 	}
 	for relativePath, want := range map[string]string{
@@ -79,4 +80,142 @@ func TestRefreshProofCeremonyInputAccessFailsClosed(t *testing.T) {
 			t.Fatalf("refresh error = %v, want missing-input error", err)
 		}
 	})
+}
+
+func TestCopyProofCeremonyInputsLeavesOutPlanLinksThatLeaveThePlanAndNamesEach(t *testing.T) {
+	source, sealed := t.TempDir(), t.TempDir()
+	plan := filepath.Join(source, "docs_private", "plan")
+	writeCeremonyInput(t, filepath.Join(plan, "notes", "row.md"), "row\n")
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	writeCeremonyInput(t, outside, "mutable outside bytes\n")
+	escaping, err := filepath.Rel(filepath.Join(plan, "stage"), outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	links := map[string]string{
+		"notes/inside":   "row.md",
+		"debug/latest":   outside,
+		"stage/tool":     escaping,
+		"stage/dangling": "missing",
+	}
+	for name, target := range links {
+		link := filepath.Join(plan, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	left, err := CopyProofCeremonyInputs(context.Background(), source, sealed, exec.CommandContext)
+	if err != nil {
+		t.Fatalf("links that leave docs_private/plan must not stop the proof: %v", err)
+	}
+	joined := strings.Join(left, "\n")
+	for _, name := range []string{"debug/latest", "stage/tool", "stage/dangling"} {
+		if !strings.Contains(joined, "docs_private/plan/"+name+" -> ") {
+			t.Errorf("left-out list %q does not name docs_private/plan/%s", joined, name)
+		}
+		if _, err := os.Lstat(filepath.Join(sealed, "docs_private", "plan", filepath.FromSlash(name))); !os.IsNotExist(err) {
+			t.Errorf("sealed copy still holds docs_private/plan/%s: %v", name, err)
+		}
+	}
+	if len(left) != 3 || strings.Contains(joined, "notes/inside") {
+		t.Fatalf("left-out list = %q, want exactly the three links that leave the plan", left)
+	}
+	body, err := os.ReadFile(filepath.Join(sealed, "docs_private", "plan", "notes", "inside"))
+	if err != nil || string(body) != "row\n" {
+		t.Fatalf("inside link in sealed copy = %q (err %v), want it kept and resolving", body, err)
+	}
+	if _, err := os.Lstat(filepath.Join(plan, "debug", "latest")); err != nil {
+		t.Fatalf("source link must stay untouched: %v", err)
+	}
+}
+
+func TestCopyProofCeremonyInputsRefusalNamesEveryLeavingLinkWithItsFix(t *testing.T) {
+	source, sealed := t.TempDir(), t.TempDir()
+	modules := filepath.Join(source, "console", "node_modules")
+	writeCeremonyInput(t, filepath.Join(modules, "pkg", "index.js"), "module.exports = 1\n")
+	outside := filepath.Join(t.TempDir(), "outside.js")
+	writeCeremonyInput(t, outside, "mutable outside bytes\n")
+	escaping, err := filepath.Rel(filepath.Join(modules, "b"), outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, target := range map[string]string{"a/abs": outside, "b/escape": escaping, "c/ok": "../pkg/index.js"} {
+		link := filepath.Join(modules, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = CopyProofCeremonyInputs(context.Background(), source, sealed, exec.CommandContext)
+	if err == nil {
+		t.Fatal("a link leaving console/node_modules must still refuse the proof")
+	}
+	message := err.Error()
+	for _, want := range []string{filepath.Join(modules, "a", "abs"), filepath.Join(modules, "b", "escape"), "absolute", "relative path inside"} {
+		if !strings.Contains(message, want) {
+			t.Errorf("refusal %q does not contain %q", message, want)
+		}
+	}
+	if strings.Contains(message, filepath.Join(modules, "c", "ok")) {
+		t.Errorf("refusal %q names a link that stays inside", message)
+	}
+	if _, err := os.Lstat(filepath.Join(sealed, "console", "node_modules")); !os.IsNotExist(err) {
+		t.Fatalf("refused input must not reach the sealed copy: %v", err)
+	}
+}
+
+func TestCopyProofCeremonyInputsLeavesOutPlanLinksInsideReadOnlyFolders(t *testing.T) {
+	source, sealed := t.TempDir(), t.TempDir()
+	folder := filepath.Join(source, "docs_private", "plan", "stage")
+	writeCeremonyInput(t, filepath.Join(folder, "row.md"), "row\n")
+	if err := os.Symlink(t.TempDir(), filepath.Join(folder, "latest")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(folder, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = os.Chmod(folder, 0o755)
+		_ = os.Chmod(filepath.Join(sealed, "docs_private", "plan", "stage"), 0o755)
+	})
+	left, err := CopyProofCeremonyInputs(context.Background(), source, sealed, exec.CommandContext)
+	if err != nil {
+		t.Fatalf("a read-only plan folder must not stop the proof: %v", err)
+	}
+	if len(left) != 1 || !strings.Contains(left[0], "docs_private/plan/stage/latest -> ") {
+		t.Fatalf("left-out list = %q, want the link in the read-only folder", left)
+	}
+	copied := filepath.Join(sealed, "docs_private", "plan", "stage")
+	if _, err := os.Lstat(filepath.Join(copied, "latest")); !os.IsNotExist(err) {
+		t.Fatalf("sealed copy still holds the link: %v", err)
+	}
+	info, err := os.Stat(copied)
+	if err != nil || info.Mode().Perm() != 0o555 {
+		t.Fatalf("sealed folder mode = %v (err %v), want the source mode 0555 kept", info.Mode().Perm(), err)
+	}
+}
+
+func TestProofCeremonyLinkLeavesNamesALinkThroughAnotherLink(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Symlink(t.TempDir(), filepath.Join(root, "b")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("b", filepath.Join(root, "a")); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := proofCeremonyLinkLeaves(resolved, filepath.Join(root, "a"), "b"); got != "resolves outside the input through another link" {
+		t.Fatalf("reason = %q", got)
+	}
+	if got := proofCeremonyLinkLeaves(resolved, filepath.Join(root, "x"), "../outside"); got != "target does not resolve" {
+		t.Fatalf("reason = %q", got)
+	}
 }

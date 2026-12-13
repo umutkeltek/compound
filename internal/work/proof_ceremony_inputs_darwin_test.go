@@ -39,7 +39,7 @@ func TestCopyProofCeremonyInputsRefreshesClonedAccessTimes(t *testing.T) {
 		t.Fatal(err)
 	}
 	started := time.Now().Truncate(time.Second)
-	if err := CopyProofCeremonyInputs(context.Background(), source, sealed, exec.CommandContext); err != nil {
+	if _, err := CopyProofCeremonyInputs(context.Background(), source, sealed, exec.CommandContext); err != nil {
 		t.Fatal(err)
 	}
 	for _, relative := range paths {

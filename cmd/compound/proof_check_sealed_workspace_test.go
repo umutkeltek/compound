@@ -272,7 +272,7 @@ func TestPrepareProofCheckSealedWorkspaceCopiesOnlyCeremonyInputsAndCleansUp(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	sealedRepo, cleanup, err := prepareProofCheckSealedWorkspace(t.Context(), repo, source)
+	sealedRepo, _, cleanup, err := prepareProofCheckSealedWorkspace(t.Context(), repo, source)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,7 +351,7 @@ func TestPrepareProofCheckSealedWorkspaceRemovesReadOnlyCeremonyInput(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	sealedRepo, cleanup, err := prepareProofCheckSealedWorkspace(t.Context(), repo, source)
+	sealedRepo, _, cleanup, err := prepareProofCheckSealedWorkspace(t.Context(), repo, source)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -442,7 +442,7 @@ func TestPrepareProofCheckSealedWorkspacePreservesSourceLeakOverlayForDoctor(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	sealedRepo, cleanup, err := prepareProofCheckSealedWorkspace(t.Context(), repo, source)
+	sealedRepo, _, cleanup, err := prepareProofCheckSealedWorkspace(t.Context(), repo, source)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -503,16 +503,16 @@ func TestPrepareProofCheckSealedWorkspaceRejectsEscapingSymlinks(t *testing.T) {
 		},
 	}
 	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name+" under console/node_modules refuses", func(t *testing.T) {
 			repo, source := proofCheckSealedIgnoredInputRepo(t)
-			linkDir := filepath.Join(repo, "docs_private", "plan")
+			linkDir := filepath.Join(repo, "console", "node_modules")
 			if err := os.MkdirAll(linkDir, 0o755); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.Symlink(tc.target(t, linkDir), filepath.Join(linkDir, "escape")); err != nil {
 				t.Fatal(err)
 			}
-			sealedRepo, cleanup, err := prepareProofCheckSealedWorkspace(t.Context(), repo, source)
+			sealedRepo, _, cleanup, err := prepareProofCheckSealedWorkspace(t.Context(), repo, source)
 			if cleanup != nil {
 				cleanup()
 			}
@@ -523,6 +523,46 @@ func TestPrepareProofCheckSealedWorkspaceRejectsEscapingSymlinks(t *testing.T) {
 				t.Fatalf("escaping symlink error = %v, want symlink refusal", err)
 			}
 		})
+		t.Run(tc.name+" under docs_private/plan is left out and named", func(t *testing.T) {
+			repo, source := proofCheckSealedIgnoredInputRepo(t)
+			linkDir := filepath.Join(repo, "docs_private", "plan")
+			if err := os.MkdirAll(linkDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(tc.target(t, linkDir), filepath.Join(linkDir, "escape")); err != nil {
+				t.Fatal(err)
+			}
+			sealedRepo, leftOut, cleanup, err := prepareProofCheckSealedWorkspace(t.Context(), repo, source)
+			if err != nil {
+				t.Fatalf("a link leaving docs_private/plan stopped the proof: %v", err)
+			}
+			defer cleanup()
+			if _, err := os.Lstat(filepath.Join(sealedRepo, "docs_private", "plan", "escape")); !os.IsNotExist(err) {
+				t.Fatalf("escaping symlink admitted into sealed workspace %s: %v", sealedRepo, err)
+			}
+			if len(leftOut) != 1 || !strings.Contains(leftOut[0], "docs_private/plan/escape -> ") {
+				t.Fatalf("left-out record = %q, want the escaping link named", leftOut)
+			}
+		})
+	}
+}
+
+func TestSealedProofReportNamesPlanLinksLeftOutOfTheSealedCopy(t *testing.T) {
+	repo, source := proofCheckSealedIgnoredInputRepo(t)
+	planDir := filepath.Join(repo, "docs_private", "plan", "debug")
+	if err := os.MkdirAll(planDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(planDir, "latest")); err != nil {
+		t.Fatal(err)
+	}
+	report, err := runProofCheckSealedSnapshotContext(t.Context(), repo, true, source, false, false, time.Now())
+	if err != nil {
+		t.Fatalf("sealed proof with a plan link that leaves the plan: %v", err)
+	}
+	joined := strings.Join(report.Warnings, "\n")
+	if !strings.Contains(joined, "docs_private/plan/debug/latest -> ") || !strings.Contains(joined, "absolute target") {
+		t.Fatalf("report warnings = %q, want the left-out plan link named", report.Warnings)
 	}
 }
 
@@ -570,7 +610,7 @@ exit 42
 	})
 
 	ctx := proofCheckContextWithExecutionBarrier(context.Background(), barrier)
-	if _, _, err := prepareProofCheckSealedWorkspace(ctx, t.TempDir(), gitrepository.Snapshot{}); err == nil {
+	if _, _, _, err := prepareProofCheckSealedWorkspace(ctx, t.TempDir(), gitrepository.Snapshot{}); err == nil {
 		t.Fatal("fake preparation helper unexpectedly succeeded")
 	}
 	waitForProofCheckTestPath(t, startedPath)
@@ -703,7 +743,7 @@ func startProofCheckSealedWorkspaceTest(t *testing.T) (context.CancelFunc, <-cha
 	})
 	go func() {
 		defer close(finished)
-		_, _, err := prepareProofCheckSealedWorkspace(ctx, repo, gitrepository.Snapshot{})
+		_, _, _, err := prepareProofCheckSealedWorkspace(ctx, repo, gitrepository.Snapshot{})
 		done <- err
 	}()
 	return cancel, done, finished

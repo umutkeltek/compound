@@ -70,7 +70,7 @@ func TestProofCommandsPreserveCallerCacheAcrossSealedWorkspaces(t *testing.T) {
 				ctx := context.WithValue(context.Background(), proofCheckCacheOriginKey{}, repo)
 				var previousSealedRepo string
 				for range 2 {
-					sealedRepo, cleanup, err := prepareProofCheckSealedWorkspace(ctx, repo, source)
+					sealedRepo, _, cleanup, err := prepareProofCheckSealedWorkspace(ctx, repo, source)
 					if err != nil {
 						t.Fatal(err)
 					}
