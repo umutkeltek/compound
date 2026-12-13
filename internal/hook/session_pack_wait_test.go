@@ -63,3 +63,23 @@ func TestSessionStartNamesSleepWaitForClaudeCodeNotCodex(t *testing.T) {
 		t.Fatalf("codex session start names the sleep wait line:\n%s", out)
 	}
 }
+
+func TestSessionStartNamesShellChainEndForClaudeCodeAndCodex(t *testing.T) {
+	t.Setenv(SessionPackEnv, "")
+	for _, harness := range []string{"claude_code", "codex"} {
+		fx := Fixture{Hook: "session-start", Harness: harness, Cwd: "/repo/productX", RepoKind: "product", Live: true}
+		deps := baseDeps()
+		deps.HomePath = doorMapHome(t)
+		res, err := Run(fx, deps, fixedNow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := strings.Index(res.ContextOutput, "losing `ls`/`cat X 2>/dev/null` needs `|| true`.")
+		if at < 0 || strings.Count(res.ContextOutput, "2>/dev/null` needs `|| true`") != 1 {
+			t.Fatalf("%s session start lacks the shell chain line:\n%s", harness, res.ContextOutput)
+		}
+		if at > SessionStartPreviewBytes {
+			t.Fatalf("%s shell chain line at byte %d, want inside the %d-byte preview", harness, at, SessionStartPreviewBytes)
+		}
+	}
+}

@@ -152,6 +152,9 @@ func composeSessionStart(fx Fixture, deps Deps, now time.Time) string {
 	if line := sleepWaitLine(fx.Harness); line != "" {
 		head += "\n" + line
 	}
+	if line := shellChainLine(fx.Harness); line != "" {
+		head += "\n" + line
+	}
 	if line := backgroundWaitLine(); line != "" {
 		head += "\n" + line
 	}
@@ -181,11 +184,20 @@ func backgroundWaitLine() string {
 	return "Background waits in T3: a task whose notice has arrived needs no `t3_background_wait`; for a task still running, pass a list: `{\"taskIds\": [\"<id>\"]}`."
 }
 
+const closingProbe = "a closing `ls`/`cat X 2>/dev/null` needs `|| true`."
+
+func shellChainLine(harness string) string {
+	if strings.HasPrefix(strings.TrimSpace(harness), "claude") {
+		return ""
+	}
+	return "Shell chains: the last command sets the exit code, so " + closingProbe
+}
+
 func sleepWaitLine(harness string) string {
 	if !strings.HasPrefix(strings.TrimSpace(harness), "claude") {
 		return ""
 	}
-	return "Waits: a foreground `sleep` is blocked; loop on the condition (`until grep -q DONE out.log; do sleep 5; done`), and run a long wait with `run_in_background: true`."
+	return "Waits: a foreground `sleep` is blocked; loop on the condition (`until grep -q DONE out.log; do sleep 5; done`), long ones with `run_in_background: true`. A closing `ls`/`cat X 2>/dev/null` needs `|| true`."
 }
 
 func fullSessionStartOutput(fx Fixture, deps Deps, now time.Time, summary string) (string, bool) {
