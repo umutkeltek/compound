@@ -33,6 +33,12 @@ func Run(args []string) {
 		}
 	}
 	r := Doctor(repo, strict)
+	if strict {
+		if err := checkDeadcode(repo); err != nil {
+			r.Findings = append(r.Findings, Finding{"deadcode", Fail, err.Error()})
+			r.OK = false
+		}
+	}
 	for _, f := range r.Findings {
 		fmt.Printf("  [%-4s] %-14s %s\n", f.Severity, f.Check, f.Message)
 	}

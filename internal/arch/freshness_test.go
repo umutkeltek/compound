@@ -326,3 +326,25 @@ func TestInstalledSidecarScriptsCoverInstallScript(t *testing.T) {
 		}
 	}
 }
+
+func FuzzParseBuildSHA(f *testing.F) {
+	for _, s := range []string{"", "dev", "cAfE123", "bad sha", "(build deadbeef)", "\x00"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		got := ParseBuildSHA(s)
+		if got != "" && !strings.Contains(s, "(build "+got+")") {
+			t.Fatalf("returned a build absent from %q", s)
+		}
+		if s == "" || strings.ContainsAny(s, "()") {
+			return
+		}
+		want := s
+		if s != "dev" && strings.Trim(s, "0123456789abcdefABCDEF") != "" {
+			want = ""
+		}
+		if parsed := ParseBuildSHA("compound v1 (build " + s + ")"); parsed != want {
+			t.Fatalf("parsed %q as %q, want %q", s, parsed, want)
+		}
+	})
+}
