@@ -156,7 +156,7 @@ func ReadPhoneQuestions(homePath string, now time.Time) ([]PhoneView, error) {
 }
 
 func phoneJobClosed(homePath string) func(string) bool {
-	store, err := work.Open(homePath)
+	store, err := work.OpenReadOnly(homePath)
 	seen := map[string]bool{}
 	return func(workID string) bool {
 		if err != nil || workID == "" {
