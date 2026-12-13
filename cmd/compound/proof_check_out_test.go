@@ -925,6 +925,10 @@ func TestProofCheckOutTruthfulExitOneOnRedBattery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	outputPolicy, err := os.ReadFile(filepath.Join(inventoryGuardRepoRoot(t), "internal", "proofscope", "test_output.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	redTest := "package fixture\n\nimport \"testing\"\n\n" +
 		"func TestAlwaysFails(t *testing.T) {\n\tt.Fatal(\"deliberate red for proof-check --out falsifier\")\n}\n"
 	for name, body := range map[string][]byte{
@@ -932,6 +936,7 @@ func TestProofCheckOutTruthfulExitOneOnRedBattery(t *testing.T) {
 		"red_test.go":                                 []byte(redTest),
 		"scripts/testbattery/main.go":                 driver,
 		"internal/proofscope/test_phases.go":          phasePolicy,
+		"internal/proofscope/test_output.go":          outputPolicy,
 		"scripts/testbattery/source_inventory.go":     inventoryDriver,
 		"scripts/testbattery/credential_alignment.go": alignmentDriver,
 		"internal/home/home.go":                       []byte("package home\n"),

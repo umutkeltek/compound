@@ -84,7 +84,7 @@ func TestPresubmitRemoteGoRunsLocalPlatformTests(t *testing.T) {
 	fakeRemotePresubmitPlatformPackage(t, repo)
 	step := fakeRemotePresubmitPlatformStep()
 	report := fake.report(ctx, repo, []ProofCheckStep{step}, time.Minute)
-	want := append(slices.Clone(step.Command[:5]), "-run", "^(TestBranches|TestOnlyMac|TestOther)$", "compound/internal/sample")
+	want := append(slices.Clone(step.Command[:6]), "-run", "^(TestBranches|TestOnlyMac|TestOther)$", "compound/internal/sample")
 	if report.Status != "ok" || len(fake.gateArgs) != 1 || !slices.Equal(fake.gateArgs[0][11:], step.Command[1:]) ||
 		len(fake.localArgs) != 1 || !slices.Equal(fake.localArgs[0], want) {
 		t.Fatalf("wanted original remote argv and local argv %q; gates=%d local=%q report=%+v", want, len(fake.gateArgs), fake.localArgs, report)
@@ -113,7 +113,7 @@ func TestPresubmitRemoteGoFiltersLocalTests(t *testing.T) {
 			writeCeremonyInput(t, filepath.Join(repo, "internal", "sample", "x_darwin_test.go"),
 				"package sample\nfunc TestCeremony() {}\nfunc TestDoctor() {}\nfunc TestOther() {}\n")
 			step := fakeRemotePresubmitPlatformStep()
-			step.Command = slices.Insert(step.Command, 5, tt.flags...)
+			step.Command = slices.Insert(step.Command, 6, tt.flags...)
 			report := fake.report(ctx, repo, []ProofCheckStep{step}, time.Minute)
 			if report.Status != "ok" || len(fake.gateArgs) != 1 {
 				t.Fatalf("remote step failed: %+v", report)
@@ -124,7 +124,7 @@ func TestPresubmitRemoteGoFiltersLocalTests(t *testing.T) {
 				}
 				return
 			}
-			want := append(slices.Clone(step.Command[:5]), "-run", tt.want, "compound/internal/sample")
+			want := append(slices.Clone(step.Command[:6]), "-run", tt.want, "compound/internal/sample")
 			if len(fake.localArgs) != 1 || !slices.Equal(fake.localArgs[0], want) {
 				t.Fatalf("local argv = %q; want %q", fake.localArgs, want)
 			}
@@ -190,7 +190,8 @@ func TestPresubmitRemoteGoRequiresPackageResultsAndSuccessfulEnd(t *testing.T) {
 		{"no tests", "ok compound/internal/sample 0.01s [no tests to run]\nok compound/internal/plain 0.01s", "exit=0", "compound/internal/sample reported [no tests to run]", false},
 		{"failed end", "ok compound/internal/sample 0.01s\nok compound/internal/plain 0.01s", "exit=1", "missing end marker with exit=0", false},
 		{"missing end", "ok compound/internal/sample 0.01s\nok compound/internal/plain 0.01s", "", "missing end marker with exit=0", false},
-		{"package with no test files", "ok compound/internal/sample 0.01s\n?\tcompound/internal/plain\t[no test files]", "exit=0", "", true},
+		{"all skipped", "{\"Action\":\"skip\",\"Package\":\"compound/internal/sample\",\"Test\":\"TestOne\"}\nok compound/internal/sample 0.01s\nok compound/internal/plain 0.01s", "exit=0", "no tests passed", false},
+		{"package with no test files", "{\"Action\":\"pass\",\"Package\":\"compound/internal/sample\",\"Test\":\"TestOne\"}\nok compound/internal/sample 0.01s\n?\tcompound/internal/plain\t[no test files]", "exit=0", "", true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			fake := newPresubmitRemoteGoFake(t)

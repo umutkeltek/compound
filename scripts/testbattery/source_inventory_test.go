@@ -96,11 +96,16 @@ func sourceFixture(t *testing.T) string {
 		t.Fatal("cannot locate production driver")
 	}
 	// Include the production phase policy used by the copied driver.
-	phasePolicy, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "internal", "proofscope", "test_phases.go"))
-	if err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"test_phases.go", "test_output.go"} {
+		body, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "internal", "proofscope", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sourceWrite(t, repo, "internal/proofscope/"+name, string(body))
 	}
-	sourceWrite(t, repo, "internal/proofscope/test_phases.go", string(phasePolicy))
+	for _, pkg := range []string{"home", "work", "release", "proofscope"} {
+		sourceWrite(t, repo, "internal/"+pkg+"/gate_test.go", "package "+pkg+"\nimport \"testing\"\nfunc TestGate(t *testing.T) {}\n")
+	}
 	entries, err := os.ReadDir(filepath.Dir(file))
 	if err != nil {
 		t.Fatal(err)
@@ -372,4 +377,15 @@ func sourceCommitFixture(t *testing.T, repo string) string {
 		t.Fatal(err)
 	}
 	return strings.TrimSpace(string(out))
+}
+
+func TestHomeGateRequiresANonSkippedTest(t *testing.T) {
+	for _, body := range []string{"package home\n", "package home\nimport \"testing\"\nfunc TestSkip(t *testing.T){ t.SkipNow() }\n"} {
+		repo := sourceFixture(t)
+		sourceWrite(t, repo, "internal/home/gate_test.go", body)
+		out, err := sourceRun(t, repo, "home")
+		if err == nil || !strings.Contains(out, "no tests passed") {
+			t.Fatalf("empty test gate returned %v: %s", err, out)
+		}
+	}
 }

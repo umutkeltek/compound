@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"compound/internal/authority/gitrepository"
+	"compound/internal/proofscope"
 )
 
 type PresubmitRemoteEvidence struct {
@@ -108,6 +109,7 @@ func RunPresubmitRemoteGoGate(ctx context.Context, repo string, step ProofCheckS
 	if end != nil {
 		evidence.LoadEnd = string(end[2])
 	}
+	output, testErr := goGateOutput(output)
 	if runErr != nil {
 		if ExitCodeFromRunErr(runErr) == 255 {
 			output = bytes.ReplaceAll(output, []byte(route.Host), []byte("<remote-host>"))
@@ -129,6 +131,9 @@ func RunPresubmitRemoteGoGate(ctx context.Context, repo string, step ProofCheckS
 	if err := validatePresubmitGoResults(output, testCommand.packages); err != nil {
 		return appendPresubmitGoDiagnostic(output, err), evidence, err
 	}
+	if testErr != nil {
+		return appendPresubmitGoDiagnostic(output, testErr), evidence, testErr
+	}
 	if localTests == 0 {
 		return output, evidence, nil
 	}
@@ -136,15 +141,39 @@ func RunPresubmitRemoteGoGate(ctx context.Context, repo string, step ProofCheckS
 	output = appendPresubmitGoLine(output, fmt.Sprintf("presubmit-remote: local-only tests=%d packages=%d", localTests, len(localPackages)))
 	step.Command = localArgv
 	localOutput, err := runLocal(ctx, repo, step)
+	localOutput, testErr = goGateOutput(localOutput)
 	output = append(output, localOutput...)
 	if err == nil {
-		if err = validatePresubmitGoResults(localOutput, localPackages); err != nil {
+		err = validatePresubmitGoResults(localOutput, localPackages)
+		if err == nil {
+			err = testErr
+		}
+		if err != nil {
 			output = appendPresubmitGoDiagnostic(output, err)
 		}
 	} else if len(localOutput) == 0 {
 		output = appendPresubmitGoDiagnostic(output, err)
 	}
 	return output, evidence, err
+}
+
+func goGateOutput(raw []byte) ([]byte, error) {
+	var out bytes.Buffer
+	results := &proofscope.GoTestOutput{Out: &out}
+	_, _ = results.Write(raw)
+	err := results.Finish()
+	return out.Bytes(), err
+}
+
+func CheckLocalGoGate(step ProofCheckStep, output []byte, err error) ([]byte, error) {
+	if len(step.Command) < 3 || step.Command[0] != "go" || step.Command[1] != "test" || step.Command[2] != "-json" {
+		return output, err
+	}
+	output, check := goGateOutput(output)
+	if err == nil && check != nil {
+		return appendPresubmitGoDiagnostic(output, check), check
+	}
+	return output, err
 }
 
 func validatePresubmitGoResults(output []byte, packages []string) error {

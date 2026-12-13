@@ -129,7 +129,7 @@ func TestLandingResourceAuthorityRejectsForeignWorkAndIdentityDrift(t *testing.T
 	if err != nil || good.RepositoryFingerprint != w.GitDelivery.RepositoryFingerprint {
 		t.Fatalf("key: %+v %v", good, err)
 	}
-	_, err = s.MutateLandingResource(w.ID, LandingResourceMutation{Actor: proofActorBeta, Holder: "codex:" + w.ID, Operation: "acquire", TTL: time.Minute}, fixedNow.Add(2*time.Second))
+	_, err = s.MutateLandingResource(w.ID, LandingResourceMutation{Actor: proofActorBeta, Holder: "codex:lane:" + w.ID, Operation: "acquire", TTL: time.Minute}, fixedNow.Add(2*time.Second))
 	if err == nil {
 		t.Fatal("foreign actor acquired")
 	}
@@ -322,7 +322,7 @@ func TestLandingStealApprovalCannotTransferChangedHolder(t *testing.T) {
 			if _, err := resource.Acquire("predecessor:B", time.Minute, now); err != nil {
 				t.Fatal(err)
 			}
-			in := LandingResourceMutation{Actor: proofActorAlpha, Holder: "codex:" + w.ID, Operation: "steal", Reason: "reviewed transfer"}
+			in := LandingResourceMutation{Actor: proofActorAlpha, Holder: "codex:lane:" + w.ID, Operation: "steal", Reason: "reviewed transfer"}
 			_, held := s.MutateLandingResource(w.ID, in, now)
 			grant := approveResourceAction(t, s, held, now)
 			if _, err := resource.Release("predecessor:B", now.Add(time.Second)); err != nil {
@@ -539,5 +539,37 @@ func TestResourceMigrationRequiresExactApprovalDespiteStandingGrant(t *testing.T
 	approveResourceAction(t, s, held, now)
 	if _, err := s.MigrateCoordinationResources(w.ID, in, now.Add(3*time.Second)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestScopedLandingHolderFields(t *testing.T) {
+	repo, base, _ := sharedLandingReadyRepo(t)
+	s := newStore(t)
+	w, err := s.Create(CreateInput{Owner: "codex", Actor: proofActorAlpha, SuccessPredicate: "check holder", GitDelivery: localGitDelivery(repo, base)}, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Claim(w.ID, proofActorAlpha, fixedNow.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	now := fixedNow.Add(time.Minute)
+	mutate := func(op, holder string) error {
+		_, err := s.MutateLandingResource(w.ID, LandingResourceMutation{Actor: proofActorAlpha, Holder: holder, Operation: op, TTL: time.Minute, Reason: "fixture"}, now)
+		return err
+	}
+	for _, bad := range []string{w.ID, "codex:" + w.ID, ":lane:" + w.ID, "codex::" + w.ID, "codex: a:" + w.ID, "codex:" + w.ID + ":lane", "codex:lane:" + w.ID + "x", "codex:lane:" + w.ID + ":extra"} {
+		for _, op := range []string{"acquire", "steal"} {
+			if err := mutate(op, bad); err == nil || !strings.Contains(err.Error(), "harness:session:work_id") {
+				t.Fatalf("%s accepted or misdiagnosed %q: %v", op, bad, err)
+			}
+		}
+	}
+	for _, holder := range []string{"codex:lane:" + w.ID, "codex:lane:" + w.ID + ":" + base} {
+		if err := mutate("acquire", holder); err != nil {
+			t.Fatal(err)
+		}
+		if err := mutate("release", holder); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

@@ -44,7 +44,7 @@ func landLeaseUsage() string {
 		"    retire only the approved exact orphan journal under a current writer pause.\n" +
 		" compound land-lease migrate --work W --actor A --operator operator:ID --evidence REF --writers-paused --expires RFC3339 [--backing-home P]\n" +
 		" cut over after governed writer quiescence and legacy resource validation.\n" +
-		"after scoped cutover, landing verbs require --work and --actor; holder includes exact work_id as a colon-delimited component. The key comes from bound Git delivery; status --proof selects the separate proof resource.\n" +
+		"after scoped cutover, landing verbs require --work and --actor; holder is harness:session:work_id[:commit_sha]. The key comes from bound Git delivery; status --proof selects the separate proof resource.\n" +
 		"the land-lease is a COORDINATION HINT (it records who holds the right to land); it never mutates repo\n" +
 		"state and the compound-land ceremony is the consumer that acts on it. No provider/network calls."
 }

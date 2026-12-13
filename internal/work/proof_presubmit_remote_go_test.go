@@ -261,7 +261,7 @@ func fakePresubmitGoResultLines(argv []string) string {
 	var output strings.Builder
 	for _, arg := range argv {
 		if strings.HasPrefix(arg, "compound/") {
-			fmt.Fprintf(&output, "ok  %s 0.01s\n", arg)
+			fmt.Fprintf(&output, "{\"Action\":\"pass\",\"Package\":%q,\"Test\":\"TestOne\"}\nok  %s 0.01s\n", arg, arg)
 		}
 	}
 	return output.String()
@@ -630,8 +630,8 @@ func TestPresubmitRemoteGoBudgetCutDefersBlockedSSH(t *testing.T) {
 		!strings.Contains(report.Steps[0].SkipReason, "cut this gate") || report.Steps[0].ExitCode != 0 {
 		t.Fatalf("cancelled remote gate did not defer: %+v", report)
 	}
-	if !slices.Equal(report.PresubmitBudgetDeferred, step.Command[5:]) {
-		t.Fatalf("deferred packages = %q, want %q", report.PresubmitBudgetDeferred, step.Command[5:])
+	if !slices.Equal(report.PresubmitBudgetDeferred, step.Command[6:]) {
+		t.Fatalf("deferred packages = %q, want %q", report.PresubmitBudgetDeferred, step.Command[6:])
 	}
 	assertPresubmitRemoteGoVerdict(t, report, "remote")
 }

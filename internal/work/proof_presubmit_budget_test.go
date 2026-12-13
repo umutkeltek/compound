@@ -11,7 +11,7 @@ import (
 )
 
 func presubmitBudgetGoTest(name, ref string, pkgs ...string) ProofCheckStep {
-	return ProofCheckStep{Name: name, Command: append([]string{"go", "test", "-short", "-count=1", ProofCheckPresubmitTestTimeout}, pkgs...), ProofRef: ref}
+	return ProofCheckStep{Name: name, Command: append([]string{"go", "test", "-json", "-short", "-count=1", ProofCheckPresubmitTestTimeout}, pkgs...), ProofRef: ref}
 }
 
 // presubmitBudgetSteps is the real gate order: build, vet, doctor, then the
@@ -179,7 +179,7 @@ func TestPresubmitGatesRunChangedPackagesFirst(t *testing.T) {
 	for _, step := range ProofCheckPresubmitGates(strings.Repeat("a", 40), strings.Repeat("b", 40), "compound", plan, nil) {
 		if strings.HasPrefix(step.Name, "go-test") {
 			order = append(order, step.Name)
-			got[step.Name] = step.Command[5:]
+			got[step.Name] = step.Command[6:]
 		}
 	}
 	wantOrder := []string{"go-test-changed", "go-test-changed-work", "go-test", "go-test-cli-readers-cli"}

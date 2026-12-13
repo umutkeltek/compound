@@ -401,45 +401,22 @@ git worktree add --detach /tmp/land-rehearsal <your-branch>
 # merge/rebase against a fresh fetch of main there; run the presubmit in the rehearsal tree
 ```
 
-Acquire the land-lease AFTER the presubmit completes green and before touching the real
-main — it serializes the guard+merge window (complementary to, not a replacement for, the
-`MAIN_SHA` guard below, which is the real correctness check). Before resource cutover, the battery must find
-the shared lease free. After cutover, it reserves independent proof capacity and
-other landings can advance main during the battery; always re-read main for the
-fresh-SHA guard. Check `compound land-lease status --proof --json` for proof
-capacity. Scoped landing mutations require their work and actor:
+After a green presubmit and any required pre-land proof, take the scoped lease.
+Set `WORK` and `ACTOR` to the work ID and its current owner, `HOLDER` to
+`<harness>:<session>:<work_id>`, and `CANDIDATE_SHA` to the exact tested commit.
+For an abandoned lease, use `compound land-lease steal --work "$WORK" --actor "$ACTOR" --holder "$HOLDER" --reason "<evidence>"` only after the stale-owner check in §0.
 
 ```bash
-compound land-lease acquire --holder "<harness>:<session>:<work_id>" --work <work_id> --actor "<harness>:<lane>" --wait --timeout 120
+compound land-lease acquire --holder "$HOLDER" --work "$WORK" --actor "$ACTOR" --wait --timeout 120
 ```
 
-Use a structured holder string — `<harness>:<session>:<work_id>` (e.g.
-`claude:fable-2026-07-14:work_af4c4bb47e0`), never a bare `"codex"`/`"claude"` — a bare name can't
-be traced back to a lane or reasoned about later if it goes stale. A LIVE competing holder makes
-`acquire` refuse outright (non-zero exit, current holder printed on stderr) or, with `--wait`, poll
-until the lease frees or `--timeout` elapses — either way you are blocked from landing until it
-clears; that block is the point, not a bug to route around. If the printed holder is provably
-stale (its lane is dead/gone), the escape hatch is
-`compound land-lease steal --work <work_id> --actor "<harness>:<lane>" --holder "<harness>:<session>:<work_id>" --reason "<why>"` — a reason is
-required and the steal is auditable (`prior_holder`/`steal_reason` show up in the next `status`).
-
-Then land on the real main:
+Run the landing command separately from the bound main checkout. If main moved,
+recheck ancestry and proof coverage before taking a new guard.
 
 ```bash
-test "$(git -C <MAIN-worktree> symbolic-ref --quiet HEAD)" = refs/heads/main &&
-MAIN_SHA=$(git -C <MAIN-worktree> rev-parse --verify "main^{commit}") &&
-git -C <MAIN-worktree> merge-base --is-ancestor "$PROOF_BASE_SHA" "$MAIN_SHA" &&
-git -C <MAIN-worktree> merge-base --is-ancestor "$MAIN_SHA" "$CANDIDATE_SHA" &&
-test "$(git -C <MAIN-worktree> rev-parse --verify "main^{commit}")" = "$MAIN_SHA" &&
-git -C <MAIN-worktree> merge --ff-only "$CANDIDATE_SHA"
+MAIN_SHA=$(git rev-parse --verify "main^{commit}") &&
+python3 -I scripts/land.py "$WORK" "$ACTOR" "$HOLDER" "$MAIN_SHA" "$CANDIDATE_SHA"
 ```
-
-- On the presubmit path `PROOF_BASE_SHA` is the `PRESUBMIT_BASE_SHA` the presubmit ran against and
-  `CANDIDATE_SHA` is the exact commit it tested.
-- The guard is the point: if main moved since `MAIN_SHA`, **stop that landing transaction**.
-  Re-read main and prove it is an ancestor of the unchanged certified H before taking a fresh
-  guard. If source composition or the proof base changes, prepare and prove the new B/H first.
-  Never force past a stale guard.
 
 - **Never put retirement in the same command as the guarded merge**: when the guard trips, the
   `&&`-chain correctly skips the merge — but a `;`-separated tail in the same command goes on to
@@ -459,15 +436,6 @@ git -C <MAIN-worktree> merge --ff-only "$CANDIDATE_SHA"
   Preserve uncontained merge candidates: ordinary patch IDs omit merge resolutions, so
   inventory/retirement refuse such equivalence and salvage refuses blind merge cherry-picks.
 
-- **Racing a fast-landing concurrent lane is how the cwd trap recurs**: after repeated guard trips the
-  instinct is to chain rebase-in-worktree + guarded merge into ONE command to "shrink the window" —
-  that chain is exactly what puts the merge inside the worktree. The window does not need
-  shrinking: rebase/verify in the worktree first, then guard+merge as its own command from MAIN.
-  If main moves in between, the guard trips and you loop — the loop is the design.
-  When the loop provably cannot converge — a concurrent lane lands FASTER than your battery cycle —
-  acquire the target landing lease only for the guard+merge window. Scoped proof
-  capacity does not hold main still. A changed candidate/base needs fresh canonical
-  proof; the lease does not replace the SHA guard.
 - **Legacy layout: never acquire the land-lease BEFORE a certifying battery — the poisoned-predecessor trap.**
   Admission renames a pre-held generic lease into its `proof:` reservation holder, then refuses on
   its own predecessor (exit 2), and the dead reservation keeps the lease for its full TTL; every
@@ -529,19 +497,6 @@ git -C <MAIN-worktree> merge --ff-only "$CANDIDATE_SHA"
   needs the full ceremony, and the Edit tool refusing to "write through symlink" is the tell. Resolve
   with `readlink -f`, then `git ls-files --error-unmatch <resolved>` before concluding anything about
   tracking. Testing the link tells you about the link.
-- **Guard SHAs are READ, never reconstructed**:
-  compare against a full SHA captured from actual command output this turn (`git rev-parse main`).
-  Expanding a short SHA from memory fabricates a guard failure — or worse, a false pass.
-- **Parallel tool calls do NOT deterministically share cwd**: a "main is clean" `git status` read
-  can come from the WRONG worktree while a parallel call
-  rebases another branch. Every guard/status/land read goes
-  through explicit `git -C <MAIN-path>`; never pair a git-state mutation with another git read as
-  parallel calls in the same turn.
-- **`pwd` before the guard+merge — shell cwd PERSISTS across commands**:
-  after `cd <executor-worktree>` for a battery run, a later `git merge --ff-only <branch>` runs
-  INSIDE that worktree ON the branch itself and prints "Already up to date" — a silent no-op that
-  reads as landed while main never moved. Land from the MAIN worktree with an explicit
-  `cd <MAIN> && pwd` in the same command, and verify with `git log` + tree-identity afterward.
 
 ## 4 · Post-land
 

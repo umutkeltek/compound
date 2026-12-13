@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 
 	"compound/internal/envelope"
 	"compound/internal/landlease"
@@ -38,6 +39,15 @@ type LandingResourceMutationResult struct {
 	Release landlease.ReleaseResult
 }
 
+func validLandingHolder(holder, workID string) bool {
+	parts := strings.Split(holder, ":")
+	if len(parts) == 4 && envelope.ValidFullGitObjectID(parts[3]) {
+		parts = parts[:3]
+	}
+	return len(parts) == 3 && parts[0] != "" && parts[1] != "" && parts[2] == workID &&
+		strings.IndexFunc(holder, unicode.IsSpace) < 0 && strings.IndexFunc(holder, unicode.IsControl) < 0
+}
+
 // MutateLandingResource binds the advisory mutation to current work authority.
 // Waiting happens outside this method so a waiter never holds work admission.
 func (s *Store) MutateLandingResource(workID string, in LandingResourceMutation, now time.Time) (LandingResourceMutationResult, error) {
@@ -46,8 +56,11 @@ func (s *Store) MutateLandingResource(workID string, in LandingResourceMutation,
 		if in.Operation != "acquire" && in.Operation != "release" && in.Operation != "steal" {
 			return fmt.Errorf("unsupported landing lease operation %q", in.Operation)
 		}
-		if !holderNamesWork(in.Holder, workID) || strings.TrimSpace(in.Holder) == "" || (in.Operation == "steal" && strings.TrimSpace(in.Reason) == "") {
-			return fmt.Errorf("holder must name exact work_id; steal also requires an explicit reason")
+		if !validLandingHolder(in.Holder, workID) && !(in.Operation == "release" && holderNamesWork(in.Holder, workID)) {
+			return fmt.Errorf("holder must be harness:session:work_id with optional :commit_sha")
+		}
+		if in.Operation == "steal" && strings.TrimSpace(in.Reason) == "" {
+			return fmt.Errorf("steal requires an explicit reason")
 		}
 		w, err := s.resourceMutationOwner(workID, in.Actor)
 		if err != nil {

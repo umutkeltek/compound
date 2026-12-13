@@ -21,24 +21,9 @@ wiring, data, cutover, or proof never happens. This skill is the checklist that 
 A change is **alive** only when all four hold. Anything else is **landed-not-live** — say which
 gap, loudly, in the receipt/close notes.
 
-### The vacuous pass — a PROOF gap wearing a green check
+### Check the fixture and the entry point
 
-A gate that cannot fail is not a weaker gate, it is **not a gate**, and it is far harder to notice
-than a missing one because the suite is green.
-
-- **Empty is not failing.** A doctor that only fails on a `"fail"` hop exits 0 on a home with no
-  claims, having asserted nothing. **Ask of any gate: what
-  does it do when its subject is absent rather than broken?**
-- **Isolation can CREATE the vacuum.** Removing a check's dependence on ambient state (a live home,
-  an installed binary, the clock) is usually right, but the same
-  move can turn a slow real check into a fast fake one.
-
-**So when you cut a check off from ambient state, seed a fixture and assert its content, then prove
-the assertion is load-bearing:** neuter the assertion and confirm the unseeded-input control goes
-green. If a control cannot be made to fail, it is documentation, not proof.
-
-Two corollaries worth their own line:
-
+- Seed isolated fixtures and prove the check fails on missing or broken input.
 - **A function's tests do not test its wiring.** Per-gate tests that call the runner directly all
   stay green when the one dispatch line is deleted — and the gate silently reverts to ambient state.
   Assert the dispatch too (`proofCheckHomeOwningGates` + an absent `COMPOUND_HOME`).

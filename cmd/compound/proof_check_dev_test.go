@@ -42,7 +42,7 @@ func TestProofCheckDevelopmentPinsCanonicalFreshnessAndUsesGoCache(t *testing.T)
 		t.Fatalf("development steps: %v", err)
 	}
 	developmentGo := proofCheckDevelopmentFindStep(t, development, "go-test")
-	if want := []string{"go", "test", "-short", "-timeout=10m", "./..."}; !reflect.DeepEqual(developmentGo.Command, want) {
+	if want := []string{"go", "test", "-json", "-short", "-timeout=10m", "./..."}; !reflect.DeepEqual(developmentGo.Command, want) {
 		t.Fatalf("development go-test command = %v, want %v", developmentGo.Command, want)
 	}
 	for _, arg := range developmentGo.Command {

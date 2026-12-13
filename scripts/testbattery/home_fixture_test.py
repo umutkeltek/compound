@@ -217,6 +217,15 @@ class FixtureSafety(unittest.TestCase):
                         fixture.inputs(self.stage)
 
 
+    def test_empty_or_allowed_skip_alone_cannot_certify_home(self):
+        import io
+        for data in [b"PASS\n", b"--- SKIP: TestCapturedRetainedMillionOutcome (0.00s)\nPASS\n"]:
+            with patch.object(fixture, "sandbox_args"), patch.object(fixture, "test_environment"), patch.object(fixture.subprocess, "Popen") as start:
+                start.return_value.stdout = io.BytesIO(data)
+                start.return_value.wait.return_value = 0
+                with self.assertRaisesRegex(fixture.CacheUnavailable, "no tests passed"):
+                    fixture.execute_tests(self.stage)
+
     def test_early_exit_fails_and_unexpected_skip_is_ineligible(self):
         source = self.stage / "source" / "internal" / "home"
         fixture.make_directory(source, parents=True)

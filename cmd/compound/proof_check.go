@@ -1441,6 +1441,7 @@ func runProofCheckStepContext(ctx context.Context, repo string, step proofCheckS
 			return result
 		}
 		output, err = gitrepository.CommandOutput(ctx, cmd, true)
+		output, err = work.CheckLocalGoGate(step, output, err)
 	}
 	result.DurationMS = time.Since(start).Milliseconds()
 	result.OutputTail = work.ProofGateOutputTail(output, 4000)

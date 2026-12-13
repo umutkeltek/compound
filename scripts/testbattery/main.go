@@ -164,6 +164,17 @@ func runGo(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	// Inherit the canonical proof gate's process group and execution barrier.
 	// The proof runner owns cancellation and joining the whole group. Do not
 	// add CommandContext, Setpgid, a child killer or a separate timeout here.
+	if args[0] == "test" {
+		results := &proofscope.GoTestOutput{Out: stdout}
+		cmd := exec.Command("go", append([]string{"test", "-json"}, args[1:]...)...)
+		cmd.Stdout, cmd.Stderr = results, stderr
+		err := cmd.Run()
+		check := results.Finish()
+		if err != nil {
+			return err
+		}
+		return check
+	}
 	cmd := exec.Command("go", args...)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	return cmd.Run()

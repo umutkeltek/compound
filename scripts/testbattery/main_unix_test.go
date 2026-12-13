@@ -32,6 +32,7 @@ test)
   printf 'child stderr\n' >&2
   printf 'shared-pgid='
   ps -o pgid= -p "$$"
+  printf '%s\n' '{"Action":"pass","Package":"compound/internal/work","Test":"TestFixture"}'
   case "$*" in
   *compound/internal/work)
     if [ "$COMPOUND_TEST_BATTERY_MODE" = first-failure ]; then exit 1; fi
@@ -68,12 +69,12 @@ esac
 			}
 			want := []string{"list ./..."}
 			if mode != "list-failure" {
-				want = append(want, "test -count=1 -timeout=40m compound/internal/work")
+				want = append(want, "test -json -count=1 -timeout=40m compound/internal/work")
 			}
 			if mode != "list-failure" && mode != "signal" {
-				want = append(want, "test -count=1 -timeout=40m compound/internal/release")
+				want = append(want, "test -json -count=1 -timeout=40m compound/internal/release")
 				if mode != "release-signal" {
-					want = append(want, "test -count=1 -timeout=40m compound/internal/home")
+					want = append(want, "test -json -count=1 -timeout=40m compound/internal/home")
 				}
 			}
 			if string(data) != strings.Join(want, "\n")+"\n" {

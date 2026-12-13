@@ -343,7 +343,7 @@ func TestProofCheckNonCertifyingFailedOutputSurvivesLaterInterruption(t *testing
 			if err != nil {
 				t.Fatal(err)
 			}
-			fresh := strings.Contains(string(argv), "--invocation--\ntest\n-short\n-count=1\n")
+			fresh := strings.Contains(string(argv), "--invocation--\ntest\n-json\n-short\n-count=1\n")
 			if fresh != (mode == "--presubmit") {
 				t.Fatalf("presubmit must force fresh execution while dev keeps cached iteration:\n%s", argv)
 			}
@@ -389,4 +389,26 @@ func TestProofCheckNonCertifyingOutputHelper(t *testing.T) {
 		"--out", os.Getenv("COMPOUND_TEST_NONCERTIFYING_OUT"),
 	})
 	os.Exit(27)
+}
+
+func TestProofCheckLocalGoGateRequiresExecutedTest(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module compound\n\ngo 1.23\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	source := `package fixture
+import "testing"
+func TestSkip(t *testing.T) { t.SkipNow() }
+func TestRun(t *testing.T) {}
+`
+	if err := os.WriteFile(filepath.Join(repo, "fixture_test.go"), []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"TestAbsent", "TestSkip", "TestRun"} {
+		step := proofCheckStep{Name: "go-test", Command: []string{"go", "test", "-json", "-short", "-count=1", "-run", name, "."}}
+		result := runProofCheckStep(repo, step, "")
+		if name == "TestRun" && result.Status != "ok" || name != "TestRun" && (result.Status != "failed" || !strings.Contains(result.OutputTail, "no tests passed")) {
+			t.Fatalf("%s: %+v", name, result)
+		}
+	}
 }

@@ -288,7 +288,7 @@ func ProofCheckPresubmitGates(base, head, compoundExe string, plan proofscope.Pr
 			name += "-" + phase.Name
 			ref += "-" + phase.Name
 		}
-		command := []string{"go", "test", "-short", "-count=1", ProofCheckPresubmitTestTimeout}
+		command := []string{"go", "test", "-json", "-short", "-count=1", ProofCheckPresubmitTestTimeout}
 		steps = append(steps, ProofCheckStep{Name: name, Command: append(command, phase.Packages...), ProofRef: ref})
 	}
 	for _, run := range plan.Runs {
@@ -305,7 +305,7 @@ func ProofCheckPresubmitGates(base, head, compoundExe string, plan proofscope.Pr
 				name += "-" + phase.Name
 				ref += "-" + phase.Name
 			}
-			command := []string{"go", "test", "-short", "-count=1", ProofCheckPresubmitTestTimeout}
+			command := []string{"go", "test", "-json", "-short", "-count=1", ProofCheckPresubmitTestTimeout}
 			if run.Run != "" {
 				command = append(command, "-run", run.Run)
 			}

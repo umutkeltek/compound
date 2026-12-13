@@ -240,7 +240,7 @@ func proofCheckDevelopmentSteps(repo, baseRef string) ([]proofCheckStep, error) 
 	steps := []proofCheckStep{
 		{
 			Name:     "go-test",
-			Command:  []string{"go", "test", "-short", "-timeout=10m", "./..."},
+			Command:  []string{"go", "test", "-json", "-short", "-timeout=10m", "./..."},
 			ProofRef: "development:go-test-short-cached-all",
 		},
 		{

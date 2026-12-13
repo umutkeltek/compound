@@ -556,6 +556,7 @@ def execute_tests(stage):
                              env=test_environment(stage), close_fds=True, pass_fds=ARGS.fds,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     unexpected = []
+    passed = False
     ownership_skip_reason = False
     size = 0
     try:
@@ -570,6 +571,8 @@ def execute_tests(stage):
             sys.stdout.buffer.flush()
             if b"current test user cannot construct foreign-owned fixture:" in line and b"operation not permitted" in line:
                 ownership_skip_reason = True
+            if line.startswith(b"--- PASS: "):
+                passed = True
             match = re.match(rb"^\s*--- SKIP: (\S+) \(", line)
             if match:
                 name = match.group(1)
@@ -586,6 +589,8 @@ def execute_tests(stage):
         child.stdout.close()
     if result == 0 and unexpected:
         raise CacheUnavailable("restricted test skipped: " + ", ".join(unexpected[:20]))
+    if result == 0 and not passed:
+        raise CacheUnavailable("no tests passed in restricted home fixture")
     return result
 
 def execute_sealed_tests(stage, expected):
