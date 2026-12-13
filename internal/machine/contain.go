@@ -90,30 +90,7 @@ func Plan(ctx context.Context, s Sample, r Reading, st State, l Limits, models M
 		planned[sim.UDID] = true
 		steps = append(steps, shutdownStep(sim, why))
 	}
-	if st.Level == LevelOverloaded && st.Streak >= l.OverloadTicks {
-		var rest []Simulator
-		for _, sim := range s.Simulators {
-			if !planned[sim.UDID] {
-				rest = append(rest, sim)
-			}
-		}
-		sort.SliceStable(rest, func(i, j int) bool { return rest[i].BootedSeconds > rest[j].BootedSeconds })
-		harm := overloadedBeyondCPU(r)
-		for i, sim := range rest {
-			inUse := sim.Held() || sim.Driven()
-			if i == 0 || (inUse && !harm) {
-				continue
-			}
-			owner := "no job held or drove it"
-			switch {
-			case sim.Held():
-				owner = "it was held by " + sim.Holder + ", but " + strings.Join(harmReasons(r), "; ")
-			case sim.Driven():
-				owner = "it was in use by " + strings.Join(sim.Drivers, ", ") + ", but " + strings.Join(harmReasons(r), "; ")
-			}
-			steps = append(steps, shutdownStep(sim, fmt.Sprintf("the machine has been overloaded for %d checks and only the oldest simulator, %s, keeps going; %s", st.Streak, rest[0].Name, owner)))
-		}
-	}
+	steps = append(steps, overloadShutdowns(s, r, st, l, planned)...)
 	if st.Level != LevelOK && (r.Busy("cpu") || st.Level == LevelOverloaded) {
 		var hogs []HogTrack
 		for _, h := range st.Hogs {
@@ -157,6 +134,49 @@ func Plan(ctx context.Context, s Sample, r Reading, st State, l Limits, models M
 		}
 	}
 	return capSteps(steps)
+}
+
+func sustainedOverload(st State, l Limits) bool {
+	return st.Level == LevelOverloaded && st.Streak >= l.OverloadTicks
+}
+
+func overloadShutdowns(s Sample, r Reading, st State, l Limits, planned map[string]bool) []Step {
+	if !sustainedOverload(st, l) {
+		return nil
+	}
+	var rest []Simulator
+	for _, sim := range s.Simulators {
+		if !planned[sim.UDID] {
+			rest = append(rest, sim)
+		}
+	}
+	sort.SliceStable(rest, func(i, j int) bool { return rest[i].BootedSeconds > rest[j].BootedSeconds })
+	harm := overloadedBeyondCPU(r)
+	var steps []Step
+	for i, sim := range rest {
+		if i == 0 || sim.Held() || (sim.Driven() && !harm) {
+			continue
+		}
+		owner := "no job held or drove it"
+		if sim.Driven() {
+			owner = "it was in use by " + strings.Join(sim.Drivers, ", ") + ", but " + strings.Join(harmReasons(r), "; ")
+		}
+		steps = append(steps, shutdownStep(sim, fmt.Sprintf("the machine has been overloaded for %d checks and only the oldest simulator, %s, keeps going; %s", st.Streak, rest[0].Name, owner)))
+	}
+	return steps
+}
+
+func HeldBack(s Sample, st State, l Limits) []string {
+	if !sustainedOverload(st, l) {
+		return nil
+	}
+	var out []string
+	for _, sim := range s.Simulators {
+		if sim.Held() {
+			out = append(out, fmt.Sprintf("simulator %s, held by %s", sim.Name, sim.Holder))
+		}
+	}
+	return out
 }
 
 func serviceRestarts(s Sample, st State, l Limits, now time.Time) []Step {

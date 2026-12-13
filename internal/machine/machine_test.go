@@ -406,7 +406,7 @@ func TestIdleSimulatorIsShutDownOnlyAfterItsIdleWindow(t *testing.T) {
 	}
 }
 
-func TestHeldSimulatorsSurviveUntilOverloadIsSustainedThenOldestKeepsGoing(t *testing.T) {
+func TestHeldSimulatorsSurviveEvenSustainedOverloadAndOldestKeepsGoing(t *testing.T) {
 	l := DefaultLimits()
 	s := Sample{Simulators: []Simulator{
 		{UDID: udidA, Name: "old", BootedSeconds: 7200, Holder: "lane-a"},
@@ -422,11 +422,15 @@ func TestHeldSimulatorsSurviveUntilOverloadIsSustainedThenOldestKeepsGoing(t *te
 	swap := Reading{Signals: []Signal{{Name: "swap_used", Dimension: "memory", Level: LevelOverloaded, Words: "9.6 GB of swap is in use"}}}
 	steps := Plan(context.Background(), s, swap, observed(LevelOverloaded, l.OverloadTicks), l, nil, t0)
 	got := actionsOf(steps)[ActionSimulatorShutdown]
-	if len(got) != 2 || got[0] != udidC || got[1] != udidB {
-		t.Fatalf("sustained memory overload keeps only the oldest device and stops the others newest last: %v", got)
+	if len(got) != 1 || got[0] != udidC {
+		t.Fatalf("sustained memory overload stops the driven device and never the held one: %v", got)
 	}
-	if !strings.Contains(steps[1].Why, "held by lane-b") || !strings.Contains(steps[1].Why, "9.6 GB of swap") {
-		t.Fatalf("a stopped held device names its holder and the harm that outweighed it: %q", steps[1].Why)
+	if !strings.Contains(steps[0].Why, "in use by xcodebuild(5)") || !strings.Contains(steps[0].Why, "9.6 GB of swap") {
+		t.Fatalf("a stopped driven device names its driver and the harm that outweighed it: %q", steps[0].Why)
+	}
+	kept := HeldBack(s, observed(LevelOverloaded, l.OverloadTicks), l)
+	if len(kept) != 2 || !strings.Contains(kept[1], "held by lane-b") {
+		t.Fatalf("containment records every held device it kept: %v", kept)
 	}
 }
 
@@ -451,8 +455,29 @@ func TestLaw_Contain_LoadAloneNeverStopsADeviceInUse(t *testing.T) {
 		{Name: "slow_probe", Dimension: "responsiveness", Level: LevelOverloaded, Words: "the machine did not answer in time"},
 	} {
 		r := Reading{Signals: append([]Signal{harm}, cpu.Signals...)}
-		if got := actionsOf(Plan(context.Background(), s, r, observed(LevelOverloaded, l.OverloadTicks), l, nil, t0))[ActionSimulatorShutdown]; len(got) != 3 {
-			t.Fatalf("%s overload still keeps only the oldest device: %v", harm.Dimension, got)
+		got := actionsOf(Plan(context.Background(), s, r, observed(LevelOverloaded, l.OverloadTicks), l, nil, t0))[ActionSimulatorShutdown]
+		if len(got) != 2 || got[0] != udidX || got[1] != udidC {
+			t.Fatalf("%s overload stops the spare and driven devices, never the held one: %v", harm.Dimension, got)
+		}
+	}
+}
+
+func TestLaw_Contain_NeverStopsADeviceAJobHolds(t *testing.T) {
+	locks := t.TempDir()
+	writeLock(t, locks, "sim-"+udidB, "release-lane", 107, "sim:"+udidB)
+	clock := t0
+	s := testProbe(newRunner(udidA, udidB), locks, &clock).Sample(context.Background())
+	l := DefaultLimits()
+	harm := Reading{Signals: []Signal{
+		{Name: "slow_probe", Dimension: "responsiveness", Level: LevelOverloaded, Words: "the machine did not answer in time: top fseventsd"},
+		{Name: "memory_pressure", Dimension: "memory", Level: LevelOverloaded, Words: "kernel memory pressure is critical"},
+		{Name: "disk_free", Dimension: "disk", Level: LevelOverloaded, Words: "4.0 GB is free on the internal disk"},
+	}}
+	for streak := l.OverloadTicks; streak <= l.OverloadTicks+5; streak++ {
+		for _, step := range Plan(context.Background(), s, harm, observed(LevelOverloaded, streak), l, nil, t0) {
+			if step.Action == ActionSimulatorShutdown && step.Target == udidB {
+				t.Fatalf("streak %d: a device whose sim lock a live job holds must never be stopped: %+v", streak, step)
+			}
 		}
 	}
 }

@@ -206,6 +206,7 @@ type ContainReport struct {
 	Reading    Reading   `json:"reading"`
 	Sample     Sample    `json:"sample"`
 	Steps      []Step    `json:"steps"`
+	HeldBack   []string  `json:"held_back,omitempty"`
 	Applied    bool      `json:"applied"`
 	Outcomes   []Outcome `json:"outcomes,omitempty"`
 	Closed     *Incident `json:"closed_incident,omitempty"`
@@ -218,6 +219,7 @@ func (svc Service) Contain(ctx context.Context, apply bool, workID string) (Cont
 	}
 	report := ContainReport{State: st, Reading: r, Sample: s, Applied: apply}
 	report.Steps = Plan(ctx, s, r, st, svc.Limits, svc.Models, svc.now())
+	report.HeldBack = HeldBack(s, st, svc.Limits)
 	if !apply {
 		return report, nil
 	}
@@ -258,6 +260,9 @@ func (svc Service) Contain(ctx context.Context, apply bool, workID string) (Cont
 			} else if st.ClosedIncident != nil && st.ClosedIncident.ID != st.ReportedIncident {
 				st.ClosedIncident.Actions = append(st.ClosedIncident.Actions, line)
 			}
+		}
+		if st.Incident != nil {
+			st.Incident.Kept = mergeStrings(st.Incident.Kept, report.HeldBack)
 		}
 		if st.ClosedIncident != nil && st.ClosedIncident.ID != st.ReportedIncident {
 			copyIncident := *st.ClosedIncident
@@ -348,6 +353,12 @@ func IncidentStory(inc Incident) string {
 		b.WriteString("\nWhat Compound did (each step has a receipt; rollback in the step):\n")
 		for _, a := range inc.Actions {
 			fmt.Fprintf(&b, "- %s\n", a)
+		}
+	}
+	if len(inc.Kept) > 0 {
+		b.WriteString("\nKept running because a job held them (never stopped by containment):\n")
+		for _, k := range inc.Kept {
+			fmt.Fprintf(&b, "- %s\n", k)
 		}
 	}
 	fmt.Fprintf(&b, "\nNew heavy work asked to start %d time(s) during the overload and was told to wait.\n", inc.Refusals)

@@ -258,6 +258,9 @@ func ContainText(rep ContainReport) string {
 		}
 		fmt.Fprintf(&b, "- %s %s: %s [%s; undo: %s]\n", words(step.Action), step.Label, step.Why, result, step.Rollback)
 	}
+	for _, kept := range rep.HeldBack {
+		fmt.Fprintf(&b, "- kept %s: a job holds it, so containment never stops it\n", kept)
+	}
 	if rep.Closed != nil {
 		b.WriteString("\n" + IncidentStory(*rep.Closed))
 	}

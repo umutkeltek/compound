@@ -36,6 +36,7 @@ type Incident struct {
 	MaxSims    int       `json:"max_simulators"`
 	Reasons    []string  `json:"reasons"`
 	Actions    []string  `json:"actions"`
+	Kept       []string  `json:"kept_held,omitempty"`
 	Refusals   int       `json:"refusals"`
 }
 
