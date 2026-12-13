@@ -790,7 +790,7 @@ func (w *growthWorld) build(opts GrowthOptions) Growth {
 		Areas:         cat.publicAreas(),
 	}
 	if out.KnownBy != "" {
-		out.Boundary += ". Measurements use evidence available by " + out.KnownBy + "; unavailable or undated captures can leave gaps, including missing changes in the log. Product identifiers and report definitions use the current registry."
+		out.Boundary += ". Measurements use evidence available by " + out.KnownBy + "; unavailable or undated captures can leave gaps, including missing changes in the log. Product signals carry only the day they measure, so one imported later for an earlier day still counts. Product identifiers, report definitions and method notes use the current registry."
 	}
 	ctx := growthCtx{opts: opts, cat: cat, storeEnd: growthStoreWindowEnd(w.ascSales, w.salesDays, opts.AsOf), world: w}
 	type ranked struct {
