@@ -83,18 +83,14 @@ compound work verifier-verdict "$WORK" --tip "$LANDED_SHA" --attach --actor "$AC
 compound work land-check "$WORK" --tip "$LANDED_SHA" --json          # landed; proof verifier-verdict:<run_id>:<sha>
 ```
 
-Then `work close ... --proof <land-check evidence ref>`. Land-check statuses on this path:
-`awaiting_verifier_verdict` (wait for the verifier), `verifier_red_culprit` (fix forward or revert the same
-day), `verifier_verdict_mismatch` (attach the current covering verdict). The verifier covers Compound
-only: for another repository land-check names `awaiting_native_proof` (run its exact-candidate
-`proof-check --repo`), `unsupported_proof_profile` (an explicit gap) or `verifier_not_applicable` (a
-verifier verdict was attached to it); none of them closes. Compound reads the evidence from
-`$COMPOUND_HOME/state/verify/` (`verdicts.tsv`, `red.json`); the verify loop mirrors its files there.
-Close re-reads them, so a red named after the land-check still refuses the close.
+Then `work close ... --proof <land-check evidence ref>`. For `awaiting_verifier_verdict` wait,
+for `verifier_red_culprit` fix forward or revert today, for `verifier_verdict_mismatch` attach the
+covering verdict. Close rereads `$COMPOUND_HOME/state/verify/{verdicts.tsv,red.json}` and rejects new red verdicts.
+Only Compound uses this verifier. Other repos get `awaiting_native_proof` (exact-tip `proof-check --repo`),
+`unsupported_proof_profile` or `verifier_not_applicable`. None closes. For app deliveries recorded
+before 2026-12-13 UTC see [`land-check --historical-publication`](../../docs/architecture/runtime.md).
 
-For native noncertifying presubmit, use optional --wait DURATION to retain one
-FIFO ticket while existing proof capacity is occupied. Keep the same invocation;
-do not repeatedly cancel and requeue behind newer work. Omitting --wait retains fail-fast behavior.
+Native presubmit fails fast unless `--wait DURATION` keeps one FIFO ticket. Do not cancel and requeue.
 
 The ceremony has five gates, in force order: **scope-claim** (§0 — land-lease + worklog claim) ·
 **presubmit** (§1 — governed scoped build/vet/doctor/affected tests) ·

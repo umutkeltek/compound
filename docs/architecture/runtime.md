@@ -1308,6 +1308,21 @@ Diffs whose presubmit report carries `presubmit.plan.scope.governance_core`
 battery and the exact-tip equality rule; the presubmit verdict line names them as
 `governance_core=<path>`.
 
+For older app work, `work land-check --historical-publication` records delivery
+from Git history. It requires the current candidate and verification evidence to
+have been attached in verifying state before 2026-12-13 UTC. It refuses root Go
+modules at the base or candidate, including Compound, and cannot replace a stored
+source proof. Run with `--dry-run --json` first. A local-only repository that
+added its first origin can use the same-state origin migration with
+`--previous-origin '(none)'` if the original fingerprint matches the empty origin.
+
+The recorded `git-origin-main:<sha>` proof reference identifies the checked remote-tracking
+commit. Close rechecks containment and protects both refs through the existing
+Git transaction, including for local-only work. The local target must contain the
+commit. For required publication to origin/main only, local main may lag on the
+same history. In that case the report explicitly marks local containment false.
+The check records publication only and makes no claim about test results.
+
 The changed packages' own tests run first, in `go-test-changed*` gates, to completion
 under the 30-minute package deadline; they are never budgeted or deferred, and a
 changed package that did not run green fails the presubmit. The remaining go-test

@@ -254,7 +254,7 @@ var workVerbHelpByName = map[string]workVerbHelp{
 		Example: "compound work observe-run work_abc123 --trace trace_xyz --job-file <codex-job.json> --json",
 	},
 	"land-check": {
-		Usage:   "usage: compound work land-check <work_id> --tip <full-sha> [--repo /bound/repo] [--target-ref refs/heads/main] [--actor A] [--steal --reason R] [--dry-run] [--json]",
+		Usage:   "usage: compound work land-check <work_id> --tip <full-sha> [--repo /bound/repo] [--target-ref refs/heads/main] [--historical-publication] [--actor A] [--steal --reason R] [--dry-run] [--json]",
 		Example: "compound work land-check work_abc123 --tip 0123456789012345678901234567890123456789 --json",
 	},
 	"verifier-verdict": {Usage: work.VerifierVerdictUsage, Example: "compound work verifier-verdict work_abc123 --tip 0123456789012345678901234567890123456789 --json"},
@@ -384,7 +384,7 @@ var workMutationArgSpecs = map[string]workMutationArgSpec{
 		"--opens-branch": true, "--reason": true, "--acknowledge-abandoned": true, "--acknowledge-failed": true, "--verification-rejected": true,
 		"--transcript": true, "--non-use": true, "--non-use-evidence": true,
 	}, boolean: map[string]bool{"--changed": true, "--steal": true}, positional: -1, repeatable: []string{"--proof", "--proof-ref", "--opens-branch", "--reason", "--acknowledge-abandoned", "--acknowledge-failed", "--verification-rejected"}},
-	"land-check": {value: map[string]bool{"--tip": true, "--repo": true, "--target-ref": true, "--actor": true, "--reason": true}, boolean: map[string]bool{"--steal": true, "--dry-run": true, "--json": true}, positional: 1},
+	"land-check": {value: map[string]bool{"--tip": true, "--repo": true, "--target-ref": true, "--actor": true, "--reason": true}, boolean: map[string]bool{"--historical-publication": true, "--steal": true, "--dry-run": true, "--json": true}, positional: 1},
 }
 
 func workMutationArgumentsError(sub string, args []string) error {
@@ -1861,13 +1861,14 @@ func cmdWork(args []string) {
 		}
 		store := openWorkStore()
 		report, err := store.LandCheck(pos(landCheckValueFlags), work.LandCheckOptions{
-			RepoPath:        flag("--repo"),
-			CandidateTipSHA: flag("--tip"),
-			TargetRef:       flag("--target-ref"),
-			Actor:           flag("--actor"),
-			Record:          !has("--dry-run"),
-			Steal:           steal,
-			StealReason:     stealReason,
+			RepoPath:              flag("--repo"),
+			CandidateTipSHA:       flag("--tip"),
+			TargetRef:             flag("--target-ref"),
+			HistoricalPublication: has("--historical-publication"),
+			Actor:                 flag("--actor"),
+			Record:                !has("--dry-run"),
+			Steal:                 steal,
+			StealReason:           stealReason,
 		}, time.Now())
 		die(err)
 		if has("--json") {

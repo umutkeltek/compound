@@ -72,7 +72,11 @@ func (s *Store) preflightOriginRename(w envelope.WorkEnvelope, to string, reques
 	if current.Fingerprint == bound.RepositoryFingerprint {
 		return nil, nil, fmt.Errorf("work %s repository fingerprint is unchanged under origin %q; nothing to migrate", w.ID, current.RemoteIdentity)
 	}
-	previous, err := current.WithOrigin(previousOrigin)
+	priorURL := previousOrigin
+	if previousOrigin == "(none)" && bound.PublicationMode == "local_only" && current.RemoteIdentity != "" {
+		priorURL = ""
+	}
+	previous, err := current.WithOrigin(priorURL)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -82,7 +86,7 @@ func (s *Store) preflightOriginRename(w envelope.WorkEnvelope, to string, reques
 	}
 	return &normalized, &RepositoryOriginRename{
 		PreviousFingerprint: bound.RepositoryFingerprint,
-		PreviousOrigin:      previous.RemoteIdentity,
+		PreviousOrigin:      previousOrigin,
 		Fingerprint:         normalized.RepositoryFingerprint,
 		Origin:              current.RemoteIdentity,
 	}, nil

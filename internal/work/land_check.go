@@ -35,9 +35,10 @@ type LandCheckOptions struct {
 	TargetRef       string
 	// ExpectedMainSHA is retained as a source-compatible tombstone. A caller
 	// snapshot cannot replace the WorkEnvelope contract and is rejected.
-	ExpectedMainSHA string
-	Actor           string
-	Record          bool
+	ExpectedMainSHA       string
+	Actor                 string
+	Record                bool
+	HistoricalPublication bool
 	// Steal and StealReason are forwarded only to the same-state Advance that
 	// attaches a successful recorded proof. They do not transfer the lease or
 	// affect evaluation, non-landed recording, or dry runs.
@@ -416,6 +417,18 @@ func (s *Store) evaluateLandCheckWithFacts(w envelope.WorkEnvelope, opts LandChe
 		return report, nil
 	}
 
+	if opts.HistoricalPublication {
+		if proofFound {
+			return report, fmt.Errorf("historical publication cannot replace an attached source proof")
+		}
+		if err := s.checkHistoricalPublication(w, &report); err != nil {
+			return report, err
+		}
+		if !report.CleanTarget {
+			report.NextAction += fmt.Sprintf("; preserve uncommitted changes in %s (%s)", targetRef, strings.Join(dirtyStatusPaths(statusOutput), ", "))
+		}
+		return report, nil
+	}
 	if !proofFound {
 		report.Status = "missing_source_bound_proof"
 		proofAction := fmt.Sprintf("run fresh canonical certifying proof for attached candidate commit:%s, then rerun land-check", candidate)
@@ -849,6 +862,10 @@ func validateRecordedLandCheck(w envelope.WorkEnvelope, evidenceRef, id, proofPa
 	switch {
 	case report.ProofVerificationRef == "" && report.ProofHeadSHA != "":
 		return fmt.Errorf("recorded land-check %s has proof head without verification identity", id)
+	case strings.HasPrefix(report.ProofVerificationRef, historicalPublicationPrefix):
+		if !report.validHistoricalPublication() {
+			return fmt.Errorf("recorded land-check %s has invalid historical publication evidence", id)
+		}
 	case report.ProofVerificationRef != "" && !validRecordedLandCheckVerificationRef(report.ProofVerificationRef):
 		return fmt.Errorf("recorded land-check %s has invalid proof verification identity", id)
 	case strings.HasPrefix(report.ProofVerificationRef, VerifierVerdictVerificationPrefix):
@@ -860,7 +877,7 @@ func validateRecordedLandCheck(w envelope.WorkEnvelope, evidenceRef, id, proofPa
 	case report.ProofVerificationRef != "" && report.ProofHeadSHA != report.CandidateTipSHA:
 		return fmt.Errorf("recorded land-check %s proof tip differs from candidate tip", id)
 	}
-	if report.Status == "landed" && !report.CandidateContainedInTarget {
+	if report.Status == "landed" && !report.CandidateContainedInTarget && !report.validHistoricalPublication() {
 		return fmt.Errorf("recorded land-check %s does not prove containment in bound target ref %s", id, contract.TargetLocalRef)
 	}
 	if report.Status == "landed" && contract.PublicationMode == "required" && (!report.CandidateContainedInPublication || strings.TrimSpace(report.PublicationSHA) == "") {
@@ -899,6 +916,9 @@ func (s *Store) validateRecordedLandCheckProofResult(w envelope.WorkEnvelope, re
 		return err
 	}
 	if !found {
+		if report.validHistoricalPublication() && stringIn(w.EvidenceRefs, report.EvidenceRef) {
+			return nil
+		}
 		if report.ProofVerificationRef != "" || report.ProofHeadSHA != "" {
 			return fmt.Errorf("recorded land-check %s cites proof verification no longer attached to work %s", report.ID, w.ID)
 		}
@@ -952,7 +972,8 @@ func (s *Store) validateRecordedLandCheckProofResult(w envelope.WorkEnvelope, re
 
 func (s *Store) revalidateLandedProof(w envelope.WorkEnvelope, proof LandCheckReport, now time.Time) (LandCheckReport, error) {
 	current, err := s.evaluateLandCheck(w, LandCheckOptions{
-		CandidateTipSHA: proof.CandidateTipSHA,
+		CandidateTipSHA:       proof.CandidateTipSHA,
+		HistoricalPublication: proof.validHistoricalPublication(),
 	}, now)
 	if err != nil {
 		return LandCheckReport{}, fmt.Errorf("land-check %s live revalidation failed: %w", proof.ID, err)

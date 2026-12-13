@@ -3734,11 +3734,8 @@ func (s *Store) closeLocked(workID string, in CloseInput, now time.Time) (CloseR
 			Ref: currentProof.TargetBranchRef,
 			SHA: currentProof.TargetSHA,
 		}}
-		if currentProof.PublicationMode == "required" {
-			referenceExpectations = append(referenceExpectations, gitReferenceExpectation{
-				Ref: currentProof.PublicationRef,
-				SHA: currentProof.PublicationSHA,
-			})
+		if ref, sha := currentProof.publicationExpectation(); ref != "" {
+			referenceExpectations = append(referenceExpectations, gitReferenceExpectation{Ref: ref, SHA: sha})
 		}
 		// Freeze repository identity before the pending frame. Recovery repeats
 		// this validation and re-prepares the exact ref expectations.

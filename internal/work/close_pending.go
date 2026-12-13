@@ -463,8 +463,8 @@ func (s *Store) validateClosePendingGit(p closePending) error {
 		return fmt.Errorf("frozen Git delivery identity invalid: %w", err)
 	}
 	wantRefs := []string{proof.TargetBranchRef}
-	if proof.PublicationMode == "required" {
-		wantRefs = append(wantRefs, proof.PublicationRef)
+	if ref, _ := proof.publicationExpectation(); ref != "" {
+		wantRefs = append(wantRefs, ref)
 	}
 	if p.Git.RepositoryPath != proof.RepoPath || len(p.Git.Expectations) != len(wantRefs) {
 		return errors.New("Git repository/ref expectations do not derive from the frozen landing proof")
@@ -490,6 +490,12 @@ func (s *Store) validateClosePendingGit(p closePending) error {
 		)
 		if err != nil {
 			return fmt.Errorf("validate frozen Git expectation %s: %w", expectation.Ref, err)
+		}
+		if !containsCandidate && i == 0 && proof.validHistoricalPublication() && proof.allowsLaggingTarget() {
+			containsCandidate, err = landingIsAncestor(p.Git.RepositoryPath, expectation.SHA, proof.CandidateTipSHA)
+			if err != nil {
+				return err
+			}
 		}
 		if !containsCandidate {
 			return fmt.Errorf("Git expectation %s does not contain frozen candidate %s", expectation.Ref, proof.CandidateTipSHA)
