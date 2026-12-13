@@ -169,3 +169,32 @@ func TestSessionStartServesEveryRuleHeadingAndOpeningWhenTheRulesDoNotFit(t *tes
 		t.Fatalf("no rule may be left out while openings fit:\n%s", text)
 	}
 }
+
+func TestClaudeSessionStartKeepsAllRuleOpeningsWithT3AndLongPaths(t *testing.T) {
+	home := fortyDoorHome(t)
+	var model strings.Builder
+	var openings []string
+	for section, count := range []int{25, 10, 24, 28, 11, 6, 2} {
+		fmt.Fprintf(&model, "## Section %d covering one group of standing instructions\n", section+1)
+		for n := 1; n <= count; n++ {
+			opening := fmt.Sprintf("- Rule %d.%d applies to every agent", section+1, n)
+			openings = append(openings, opening)
+			fmt.Fprintln(&model, opening, "working in this repository and describes what to do next.")
+		}
+	}
+	writeHookOperatorModel(t, home, model.String())
+	t3ThreadID = func() string { return "thread-example" }
+	t.Cleanup(func() { t3ThreadID = func() string { return "" } })
+	fx := Fixture{Harness: "claude_code", Live: true, Cwd: strings.Repeat("/checkout", 18)}
+	deps := baseDeps()
+	deps.HomePath = home
+	text := composeSessionStart(fx, deps, fixedNow)
+	if len(text) > SessionStartMaxBytes || strings.Contains(text, "Not served here") {
+		t.Fatalf("session start at %d bytes lost rules or exceeded the limit:\n%s", len(text), text[max(0, len(text)-900):])
+	}
+	for _, want := range append(openings, "Waits: a foreground", "needs no `t3_background_wait`", "compound doors show", "compound rules show") {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q from session start", want)
+		}
+	}
+}

@@ -181,7 +181,7 @@ func backgroundWaitLine() string {
 	if strings.TrimSpace(t3ThreadID()) == "" {
 		return ""
 	}
-	return "Background waits in T3: a task whose notice has arrived needs no `t3_background_wait`; for a task still running, pass a list: `{\"taskIds\": [\"<id>\"]}`."
+	return "In T3 a finished task needs no `t3_background_wait`. For running tasks pass a list: `{\"taskIds\": [\"<id>\"]}`."
 }
 
 const closingProbe = "a closing `ls`/`cat X 2>/dev/null` needs `|| true`."
@@ -318,7 +318,7 @@ func memoryTreeAtStart(homePath string, budget time.Duration, program string) st
 		if b.err != nil || !b.report.Enabled || len(b.report.Roots) == 0 {
 			return ""
 		}
-		return fmt.Sprintf("Memory is one tree: `%s` lists %d branches (%d notes, a page per branch, newest first); `%s memory tree find <words>` says where a note sits.",
+		return fmt.Sprintf("Memory is one tree: `%s` (%d branches, %d notes). Search with `%s memory tree find <words>`.",
 			pointerShellWord(safeMD(b.report.Roots[0])), b.report.Branches, b.report.Notes, program)
 	case <-time.After(budget):
 		return ""

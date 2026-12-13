@@ -263,7 +263,7 @@ func ruleMarker(text string) (marker, rest string) {
 	return "", text
 }
 
-const operatorRuleMinOpening = 60
+const operatorRuleMinOpening = 48
 
 func renderOperatorRulesWithin(content string, unread int64, room int) string {
 	lines, rules := parseOperatorModel(content)
@@ -336,8 +336,8 @@ func renderRuleOpenings(lines []operatorModelLine, rules []OperatorRule, limit, 
 	}
 	b.WriteString("\n(")
 	if firstCut != "" {
-		b.WriteString("Rules are cut to fit the session start: one ending in \"… [" + firstCut + "]\" goes on; `compound rules show " +
-			firstCut + "` prints that rule whole and `compound rules show` all of them. ")
+		b.WriteString("A rule ending in \"… [" + firstCut + "]\" goes on; `compound rules show " +
+			firstCut + "` prints that rule whole and `compound rules show` all rules. ")
 	}
 	if served < len(rules) {
 		b.WriteString("Not served here, for lack of room: rules " + ruleRanges(rules[served:]) + ". ")

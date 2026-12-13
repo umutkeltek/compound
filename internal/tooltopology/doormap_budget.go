@@ -14,7 +14,7 @@ type SessionDoorMap struct {
 	observed time.Time
 }
 
-const DoorMapShortenedLine = "Door map shortened to fit: passing door detail, job options, MCP servers, model routes and recent changes may be left out; `compound doors show` prints them in full, `compound harness map` the wiring."
+const DoorMapShortenedLine = "Door details omitted. `compound doors show` prints them in full. Wiring: `compound harness map`."
 
 const DoorMapMoreLinePrefix = "+%d more failing or human-only doors: compound doors show"
 
