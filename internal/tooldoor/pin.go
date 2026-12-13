@@ -9,14 +9,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
 const (
-	mcporterRootDir     = "mcporter-root"
-	shadowCheckTimeout  = 20 * time.Second
-	maxDefinitionBytes  = 256 << 10
-	maxCommandErrorText = 600
+	mcporterRootDir    = "mcporter-root"
+	shadowCheckTimeout = 20 * time.Second
+	maxDefinitionBytes = 256 << 10
 )
 
 type ShadowChecker interface {
@@ -28,11 +28,19 @@ func MCPorterRoot(homePath string) string {
 }
 
 func HomeMCPorterConfig() string {
+	userHome, homeErr := os.UserHomeDir()
 	var bases []string
-	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" && filepath.IsAbs(xdg) {
-		bases = append(bases, filepath.Join(xdg, "mcporter"))
+	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
+		if homeErr == nil && xdg == "~" {
+			xdg = userHome
+		} else if homeErr == nil && strings.HasPrefix(xdg, "~/") {
+			xdg = filepath.Join(userHome, xdg[2:])
+		}
+		if filepath.IsAbs(xdg) {
+			bases = append(bases, filepath.Join(xdg, "mcporter"))
+		}
 	}
-	if userHome, err := os.UserHomeDir(); err == nil {
+	if homeErr == nil {
 		bases = append(bases, filepath.Join(userHome, ".mcporter"))
 	}
 	for _, base := range bases {
@@ -110,15 +118,10 @@ type serverDefinition struct {
 }
 
 func readDefinition(cmd *exec.Cmd) (serverDefinition, error) {
-	var stdout, stderr bytes.Buffer
+	var stdout bytes.Buffer
 	cmd.Stdout = &limitedWriter{buf: &stdout, max: maxDefinitionBytes}
-	cmd.Stderr = &limitedWriter{buf: &stderr, max: 4 << 10}
 	if err := cmd.Run(); err != nil {
-		message := bytes.TrimSpace(stderr.Bytes())
-		if len(message) > maxCommandErrorText {
-			message = message[:maxCommandErrorText]
-		}
-		return serverDefinition{}, fmt.Errorf("mcporter config get: %v: %s", err, message)
+		return serverDefinition{}, fmt.Errorf("mcporter config get failed (%s)", exitText(err))
 	}
 	var definition map[string]any
 	if err := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &definition); err != nil || definition == nil {
@@ -133,4 +136,15 @@ func readDefinition(cmd *exec.Cmd) (serverDefinition, error) {
 		source, _ = src["path"].(string)
 	}
 	return serverDefinition{sum: digest(canonical), source: source}, nil
+}
+
+func exitText(err error) string {
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return fmt.Sprintf("exit %d", exitErr.ExitCode())
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "timed out"
+	}
+	return "did not run"
 }

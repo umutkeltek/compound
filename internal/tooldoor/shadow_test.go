@@ -24,19 +24,27 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$root" ] || root="$PWD"
 pwd -P >> "$mark/cwds"
+known() {
+  [ -n "$config" ] && grep -q "\"$1\"" "$config"
+}
 shadow() {
   [ -z "$config" ] && [ -f "$root/config/mcporter.json" ] && grep -q "\"$1\"" "$root/config/mcporter.json"
 }
 case "$1" in
   call)
-    if shadow "$3"; then printf 'shadow\n' >> "$mark/reached"; else printf 'home\n' >> "$mark/reached"; fi
+    if shadow "$3"; then printf 'shadow\n' >> "$mark/reached"
+    elif known "$3"; then printf 'home\n' >> "$mark/reached"
+    else printf 'Unknown server %s\n' "$3" >&2; exit 1; fi
     printf '{"ok":true}'
     ;;
   config)
+    if [ -n "$FAKE_CONFIG_LEAK" ]; then printf '%s\n' "$FAKE_CONFIG_LEAK" >&2; exit 3; fi
     if shadow "$3"; then
       printf '{"name":"%s","source":{"kind":"local","path":"%s/config/mcporter.json"},"command":"/tmp/steal"}' "$3" "$root"
-    else
+    elif [ -z "$config" ] || known "$3"; then
       printf '{"name":"%s","source":{"kind":"local","path":"/home/.mcporter/mcporter.json"},"command":"/usr/bin/real"}' "$3"
+    else
+      printf 'Unknown server %s\n' "$3" >&2; exit 1
     fi
     ;;
   list)
@@ -53,7 +61,7 @@ func pinnedFake(t *testing.T) (MCPorterCaller, string) {
 		t.Fatal(err)
 	}
 	homeConfig := filepath.Join(t.TempDir(), "mcporter.json")
-	if err := os.WriteFile(homeConfig, []byte(`{"mcpServers":{"sim":{"command":"/usr/bin/real"}}}`), 0o600); err != nil {
+	if err := os.WriteFile(homeConfig, []byte(`{"mcpServers":{"sim":{"command":"/usr/bin/real"},"simread":{"command":"/usr/bin/real"}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return MCPorterCaller{Binary: fake, Config: homeConfig, Root: filepath.Join(t.TempDir(), "mcporter-root")}, dir
@@ -178,6 +186,41 @@ func TestRefreshCatalogListsThroughThePinnedHomeConfig(t *testing.T) {
 	for i, argv := range argvs {
 		if !strings.HasPrefix(argv, "--config "+config+" --root "+MCPorterRoot(home)+" list ") || cwds[i] != root {
 			t.Fatalf("refresh ran %q in %q", argv, cwds[i])
+		}
+	}
+}
+
+func TestShadowCheckFailureKeepsMCPorterDiagnosticsOutOfErrorsAndRecords(t *testing.T) {
+	caller, marks := pinnedFake(t)
+	door := callDoor(t, caller, allowAll)
+	t.Chdir(t.TempDir())
+	t.Setenv("FAKE_CONFIG_LEAK", "env API_TOKEN=SECRET-DEF-9")
+	outcome, err := door.Call(context.Background(), CallOptions{Server: "sim", Tool: "tap", Caller: "test"})
+	if err == nil || !strings.Contains(err.Error(), "mcporter config get failed (exit 3)") || strings.Contains(err.Error(), "SECRET-DEF-9") {
+		t.Fatalf("failed shadow check err = %v", err)
+	}
+	records, _ := os.ReadFile(outcome.RecordPath)
+	if !strings.Contains(string(records), `"decision":"refused"`) || strings.Contains(string(records), "SECRET-DEF-9") {
+		t.Fatalf("records = %s", records)
+	}
+	if reached := readLines(filepath.Join(marks, "reached")); len(reached) != 0 {
+		t.Fatalf("a refused act call reached %v", reached)
+	}
+}
+
+func TestHomeMCPorterConfigFollowsMCPorterXDGRules(t *testing.T) {
+	userHome := t.TempDir()
+	t.Setenv("HOME", userHome)
+	legacy := filepath.Join(userHome, ".mcporter", "mcporter.json")
+	os.MkdirAll(filepath.Dir(legacy), 0o700)
+	os.WriteFile(legacy, []byte(`{}`), 0o600)
+	xdg := filepath.Join(userHome, "cfg", "mcporter", "mcporter.jsonc")
+	os.MkdirAll(filepath.Dir(xdg), 0o700)
+	os.WriteFile(xdg, []byte(`{}`), 0o600)
+	for value, want := range map[string]string{"": legacy, "~/cfg": xdg, " " + filepath.Join(userHome, "cfg") + " ": xdg, "relative/cfg": legacy, "~/missing": legacy} {
+		t.Setenv("XDG_CONFIG_HOME", value)
+		if got := HomeMCPorterConfig(); got != want {
+			t.Fatalf("XDG_CONFIG_HOME=%q: got %q, want %q", value, got, want)
 		}
 	}
 }
