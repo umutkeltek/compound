@@ -341,3 +341,25 @@ func TestMaterializeInstructionBlockRefusesPreimageRace(t *testing.T) {
 		t.Fatalf("preimage race overwrote concurrent owner: err=%v body=%q", err, got)
 	}
 }
+
+func TestDecisionScopeInProjectInstructions(t *testing.T) {
+	for _, kind := range []string{"product", "library"} {
+		for _, harness := range []string{"codex", "claude_code"} {
+			t.Run(kind+"/"+harness, func(t *testing.T) {
+				root := t.TempDir()
+				in := Input{Harness: harness, RepoKind: kind, RepoKindVia: "flag", Cwd: root, Task: "check scope", Mode: "execute"}
+				ec := Compile(in, DefaultPolicy(), fixedNow)
+				if !contains(ec.MemoryPolicy.Ambient, "decisions") || contains(ec.MemoryPolicy.ExplicitOnly, "decisions") {
+					t.Fatalf("compiled scope: %+v", ec.MemoryPolicy)
+				}
+				block, err := RenderInstructionBlock(ec, root)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(block.Content, "Recall scope: ambient=decisions,project-facts; explicit-only=none; forbidden=personal-corpus,self-model.") {
+					t.Fatal(block.Content)
+				}
+			})
+		}
+	}
+}

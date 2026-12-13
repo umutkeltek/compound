@@ -177,8 +177,8 @@ func DefaultPolicy() OrientationPolicy {
 		},
 		Memory: map[string]MemoryRule{
 			"control-plane": {Ambient: []string{"project-facts", "decisions", "system-state"}, ExplicitOnly: []string{"self-model", "personal-corpus"}},
-			"product":       {Ambient: []string{"project-facts"}, ExplicitOnly: []string{"decisions"}, Forbidden: []string{"self-model", "personal-corpus"}},
-			"library":       {Ambient: []string{"project-facts"}, ExplicitOnly: []string{"decisions"}, Forbidden: []string{"self-model", "personal-corpus"}},
+			"product":       {Ambient: []string{"project-facts", "decisions"}, Forbidden: []string{"self-model", "personal-corpus"}},
+			"library":       {Ambient: []string{"project-facts", "decisions"}, Forbidden: []string{"self-model", "personal-corpus"}},
 		},
 	}
 }
