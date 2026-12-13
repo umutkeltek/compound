@@ -52,12 +52,12 @@ type growthASCFunnelPoint struct {
 // line that does not parse or lacks an app id or date is skipped. Two rows for
 // one app and day are both dropped: the day is not known, so it stays missing
 // rather than guessed.
-func loadGrowthASCFunnelSeries(homePath string) ([]growthASCFunnelPoint, error) {
+func loadGrowthASCFunnelSeries(homePath string, cutoff growthCutoff) ([]growthASCFunnelPoint, error) {
 	var rows []ascFunnelSeriesRow
 	count := map[string]int{}
 	err := readJSONL(filepath.Join(homePath, growthASCFunnelSeriesRel), func(line []byte) error {
 		var r ascFunnelSeriesRow
-		if json.Unmarshal(line, &r) != nil {
+		if json.Unmarshal(line, &r) != nil || !cutoff.includes(r.PulledAt) {
 			return nil
 		}
 		r.ASCAppID, r.Date = strings.TrimSpace(r.ASCAppID), strings.TrimSpace(r.Date)

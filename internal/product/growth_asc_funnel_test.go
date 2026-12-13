@@ -71,7 +71,7 @@ func TestGrowthASCFunnelOnlyObservedCellsCount(t *testing.T) {
 		"not json",
 		ascFunnelLine("900000001", growthDay(-1), map[string]float64{"impressions": 99}, nil), // after as-of
 	)
-	points, err := loadGrowthASCFunnelSeries(home)
+	points, err := loadGrowthASCFunnelSeries(home, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -62,7 +62,7 @@ type growthLensRatingsStorefront struct {
 	Count   *float64 `json:"count"`
 }
 
-func loadGrowthLensRatings(homePath string) (map[string]map[string]growthLensRatingFile, error) {
+func loadGrowthLensRatings(homePath string, cutoff growthCutoff) (map[string]map[string]growthLensRatingFile, error) {
 	out := map[string]map[string]growthLensRatingFile{}
 	root := filepath.Join(homePath, growthLensRatingsRel)
 	dirs, err := os.ReadDir(root)
@@ -73,7 +73,7 @@ func loadGrowthLensRatings(homePath string) (map[string]map[string]growthLensRat
 		return nil, err
 	}
 	for _, dir := range dirs {
-		if !dir.IsDir() {
+		if !dir.IsDir() || !cutoff.includes(dir.Name()) {
 			continue
 		}
 		files, err := os.ReadDir(filepath.Join(root, dir.Name()))

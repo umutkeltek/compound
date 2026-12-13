@@ -2451,19 +2451,23 @@ func loadNoPromoteDecisions(homePath string) []writeback.NoPromoteDecision {
 }
 
 func loadProductSourceIssues(homePath, productID string) ([]ProductSourceIssue, error) {
+	return loadProductSourceIssuesBy(homePath, productID, "")
+}
+
+func loadProductSourceIssuesBy(homePath, productID string, cutoff growthCutoff) ([]ProductSourceIssue, error) {
 	reviews, err := loadSourceIssueReviews(homePath)
 	if err != nil {
 		return nil, err
 	}
 	closed := map[string]SourceIssueReview{}
 	for _, review := range reviews {
-		if review.ProductID == productID && sourceIssueClosed(review.Result) {
+		if cutoff.includes(review.AppliedAt) && review.ProductID == productID && sourceIssueClosed(review.Result) {
 			closed[review.IssueID] = review
 		}
 	}
 	var out []ProductSourceIssue
 	for _, d := range loadNoPromoteDecisions(homePath) {
-		if d.OwnerTarget.Kind != "product_signal_source" && d.OwnerTarget.Kind != ProductChangeStreamOwner {
+		if !cutoff.includes(d.CreatedAt) || (d.OwnerTarget.Kind != "product_signal_source" && d.OwnerTarget.Kind != ProductChangeStreamOwner) {
 			continue
 		}
 		if !containsValue(d.EvidenceRefs, productRef(productID)) {

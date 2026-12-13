@@ -770,7 +770,7 @@ func checkDownloadsAgree(homePath string, s *storeReportScan, w storeWindow, lin
 	if fs == nil || !fs.captured || fd == nil || !fd.captured || sales.Capture.Series == nil {
 		return []StoreReportCheck{{Check: name, Status: StoreCheckNotRun, Period: w.period(), Note: "The Sales series or the analytics downloads are not captured."}}, nil
 	}
-	points, err := loadGrowthASCFunnelSeries(homePath)
+	points, err := loadGrowthASCFunnelSeries(homePath, "")
 	if err != nil {
 		return nil, err
 	}

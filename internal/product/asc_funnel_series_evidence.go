@@ -14,6 +14,7 @@ const ascFunnelRowSchemaV2 = "compound.asc_app_daily.v2"
 
 // Nullable values distinguish a published zero from absent or suppressed data.
 type ascFunnelSeriesRow struct {
+	PulledAt           string                             `json:"pulled_at"`
 	SchemaVersion      string                             `json:"schema_version"`
 	Date               string                             `json:"date"`
 	ASCAppID           string                             `json:"asc_app_id"`

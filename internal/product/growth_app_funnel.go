@@ -49,8 +49,9 @@ type appFunnelApp struct {
 }
 
 type appFunnelCapture struct {
-	State string         `json:"state"`
-	Apps  []appFunnelApp `json:"apps"`
+	CheckedAt string         `json:"checked_at"`
+	State     string         `json:"state"`
+	Apps      []appFunnelApp `json:"apps"`
 }
 
 type appFunnelData struct {

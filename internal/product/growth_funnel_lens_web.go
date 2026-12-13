@@ -41,11 +41,11 @@ type growthLensGA4Line struct {
 	Sessions *float64 `json:"sessions"`
 }
 
-func loadGrowthLensGA4(homePath string) (map[string]*growthLensGA4Property, error) {
+func loadGrowthLensGA4(homePath string, cutoff growthCutoff) (map[string]*growthLensGA4Property, error) {
 	out := map[string]*growthLensGA4Property{}
 	err := readJSONL(filepath.Join(homePath, growthLensGA4Rel), func(line []byte) error {
 		var l growthLensGA4Line
-		if json.Unmarshal(line, &l) != nil || l.Sessions == nil || *l.Sessions < 0 || math.IsNaN(*l.Sessions) || math.IsInf(*l.Sessions, 0) {
+		if json.Unmarshal(line, &l) != nil || !cutoff.includes(l.PulledAt) || l.Sessions == nil || *l.Sessions < 0 || math.IsNaN(*l.Sessions) || math.IsInf(*l.Sessions, 0) {
 			return nil
 		}
 		property, date := strings.TrimSpace(l.Property), strings.TrimSpace(l.Date)
@@ -88,11 +88,11 @@ func growthLensGoodCount(v *float64) bool {
 	return v != nil && *v >= 0 && !math.IsNaN(*v) && !math.IsInf(*v, 0)
 }
 
-func loadGrowthLensGSC(homePath string) (map[string]map[string]growthLensGSCDay, error) {
+func loadGrowthLensGSC(homePath string, cutoff growthCutoff) (map[string]map[string]growthLensGSCDay, error) {
 	out := map[string]map[string]growthLensGSCDay{}
 	err := readJSONL(filepath.Join(homePath, growthLensGSCRel), func(line []byte) error {
 		var l growthLensGSCLine
-		if json.Unmarshal(line, &l) != nil || !growthLensGoodCount(l.Clicks) || !growthLensGoodCount(l.Impressions) {
+		if json.Unmarshal(line, &l) != nil || !cutoff.includes(l.PulledAt) || !growthLensGoodCount(l.Clicks) || !growthLensGoodCount(l.Impressions) {
 			return nil
 		}
 		site, date := growthLensSiteName(l.Site), strings.TrimSpace(l.Date)

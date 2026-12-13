@@ -29,6 +29,7 @@ var growthASCAppRefRE = regexp.MustCompile(`^asc:app:(\d+)$`)
 // pointer, so a field the row does not carry stays unknown instead of
 // becoming zero: an older series has no download kinds, a newer one has them.
 type growthSalesRow struct {
+	FetchedOn            string             `json:"fetched_on"`
 	Date                 string             `json:"date"`
 	AppleIdentifier      string             `json:"apple_identifier"`
 	DeveloperProceedsUSD *float64           `json:"developer_proceeds_usd"`

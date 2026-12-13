@@ -44,6 +44,7 @@ type GrowthBriefArea struct {
 // GrowthAreaBrief is what a skill or agent reads before working one area of
 // one product.
 type GrowthAreaBrief struct {
+	KnownBy        string             `json:"known_by,omitempty"`
 	SchemaVersion  string             `json:"schema_version"`
 	GeneratedAt    string             `json:"generated_at"`
 	AsOf           string             `json:"as_of"`
@@ -120,7 +121,7 @@ func BuildGrowthArea(homePath string, opts GrowthOptions) (GrowthAreaBrief, erro
 	}
 	row := audit[areaID]
 	b := GrowthAreaBrief{
-		SchemaVersion: GrowthAreaSchemaVersion, GeneratedAt: model.GeneratedAt, AsOf: model.AsOf, Boundary: growthBoundary,
+		SchemaVersion: GrowthAreaSchemaVersion, GeneratedAt: model.GeneratedAt, AsOf: model.AsOf, Boundary: model.Boundary, KnownBy: model.KnownBy,
 		ProductID: app.ProductID, Name: app.Name, Profile: app.Profile, Audit: row,
 		Needs: []GrowthAreaRef{}, Unblocks: []GrowthAreaRef{}, Hypotheses: GrowthAreaBriefHyp{Open: app.Hypotheses.Open},
 	}

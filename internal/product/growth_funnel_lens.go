@@ -67,6 +67,7 @@ type GrowthFunnelLens struct {
 	Ratings       *GrowthLensRatings       `json:"ratings"`
 	Web           *GrowthLensWeb           `json:"web"`
 	Subscriptions *GrowthLensSubscriptions `json:"subscriptions"`
+	Readable      *GrowthLensReadable      `json:"readable"`
 }
 
 type GrowthLensSources struct {
@@ -188,11 +189,12 @@ type growthLensFunnelRow struct {
 }
 
 type growthLensLogLine struct {
-	Date   string `json:"date"`
-	App    string `json:"app"`
-	Kind   string `json:"kind"`
-	Label  string `json:"label"`
-	Detail string `json:"detail"`
+	RecordedAt string `json:"recorded_at"`
+	Date       string `json:"date"`
+	App        string `json:"app"`
+	Kind       string `json:"kind"`
+	Label      string `json:"label"`
+	Detail     string `json:"detail"`
 }
 
 type growthLensSeries struct {
@@ -208,28 +210,28 @@ type growthLensRecent struct {
 	recentDays, baseDays int
 }
 
-func loadGrowthLensInputs(homePath string, ids map[string]map[*growthGroup]bool, lookup func(string) *growthGroup) (growthLensInputs, error) {
-	cells, err := loadGrowthLensCells(homePath)
+func loadGrowthLensInputs(homePath string, ids map[string]map[*growthGroup]bool, lookup func(string) *growthGroup, cutoff growthCutoff) (growthLensInputs, error) {
+	cells, err := loadGrowthLensCells(homePath, cutoff)
 	if err != nil {
 		return growthLensInputs{}, err
 	}
-	log, err := loadGrowthLensChangeLog(homePath, ids, lookup)
+	log, err := loadGrowthLensChangeLog(homePath, ids, lookup, cutoff)
 	if err != nil {
 		return growthLensInputs{}, err
 	}
-	ratings, err := loadGrowthLensRatings(homePath)
+	ratings, err := loadGrowthLensRatings(homePath, cutoff)
 	if err != nil {
 		return growthLensInputs{}, err
 	}
-	ga4, err := loadGrowthLensGA4(homePath)
+	ga4, err := loadGrowthLensGA4(homePath, cutoff)
 	if err != nil {
 		return growthLensInputs{}, err
 	}
-	gsc, err := loadGrowthLensGSC(homePath)
+	gsc, err := loadGrowthLensGSC(homePath, cutoff)
 	if err != nil {
 		return growthLensInputs{}, err
 	}
-	subs, err := loadGrowthLensSubs(homePath)
+	subs, err := loadGrowthLensSubs(homePath, cutoff)
 	if err != nil {
 		return growthLensInputs{}, err
 	}
@@ -254,12 +256,12 @@ func growthLensCellContract(cell string, row *growthLensFunnelRow) (ascFunnelMet
 	return contract, err == nil
 }
 
-func loadGrowthLensCells(homePath string) (map[string]map[string]growthLensCells, error) {
+func loadGrowthLensCells(homePath string, cutoff growthCutoff) (map[string]map[string]growthLensCells, error) {
 	var rows []growthLensFunnelRow
 	count := map[string]int{}
 	err := readJSONL(filepath.Join(homePath, growthASCFunnelSeriesRel), func(line []byte) error {
 		var r growthLensFunnelRow
-		if json.Unmarshal(line, &r) != nil {
+		if json.Unmarshal(line, &r) != nil || !cutoff.includes(r.PulledAt) {
 			return nil
 		}
 		r.ASCAppID, r.Date = strings.TrimSpace(r.ASCAppID), strings.TrimSpace(r.Date)
@@ -303,11 +305,13 @@ func loadGrowthLensCells(homePath string) (map[string]map[string]growthLensCells
 	return out, nil
 }
 
-func loadGrowthLensChangeLog(homePath string, ids map[string]map[*growthGroup]bool, lookup func(string) *growthGroup) (map[*growthGroup][]growthLensChangeIn, error) {
+func loadGrowthLensChangeLog(homePath string, ids map[string]map[*growthGroup]bool, lookup func(string) *growthGroup, cutoff growthCutoff) (map[*growthGroup][]growthLensChangeIn, error) {
 	out := map[*growthGroup][]growthLensChangeIn{}
-	err := readJSONL(filepath.Join(homePath, growthLensChangeLogRel), func(line []byte) error {
+	logPath := filepath.Join(homePath, growthLensChangeLogRel)
+	available := cutoff.fileAvailable(logPath)
+	err := readJSONL(logPath, func(line []byte) error {
 		var l growthLensLogLine
-		if json.Unmarshal(line, &l) != nil {
+		if json.Unmarshal(line, &l) != nil || !(cutoff.includes(l.RecordedAt) || l.RecordedAt == "" && available) {
 			return nil
 		}
 		date, app, kind, label := strings.TrimSpace(l.Date), strings.TrimSpace(l.App), strings.TrimSpace(l.Kind), strings.TrimSpace(l.Label)
@@ -381,6 +385,7 @@ func (c growthCtx) funnelLens(g *growthGroup, app GrowthApp) *GrowthFunnelLens {
 	lens.Changes = growthLensChanges(app.ProductID, found, s, c.day(c.opts.SeriesDays-1))
 	lens.Alerts, lens.Checks = growthLensAlerts(app.ProductID, s)
 	lens.Daily = growthLensDaily(s, c.opts.AsOf, c.opts.SeriesDays)
+	lens.Readable = growthLensReadableFrom(lens.Daily)
 	lens.Runs = growthLensRuns(app.ProductID, found, s, c.day(c.opts.SeriesDays-1))
 	lens.Ads = growthLensAdsFrom(app.ProductID, g.lensAds, lens.Countries, from, to)
 	lens.Ratings = growthLensRatingsFor(c.world.lens.ratings, growthSortedKeys(linked), asOf)
@@ -656,12 +661,16 @@ func growthLensChanges(productID string, found []growthLensChangeIn, s growthLen
 	return out
 }
 
+func (ch growthLensChangeIn) metric(sellsNothing bool) string {
+	if ch.kind == "version" && sellsNothing {
+		return "downloads"
+	}
+	return growthLensKindMetric[ch.kind]
+}
+
 func growthLensEvaluate(productID string, ch growthLensChangeIn, all []growthLensChangeIn, self int, s growthLensSeries) GrowthLensChange {
 	settle := growthLensSettle[ch.kind]
-	metric := growthLensKindMetric[ch.kind]
-	if ch.kind == "version" && s.sellsNothing {
-		metric = "downloads"
-	}
+	metric := ch.metric(s.sellsNothing)
 	m := s.paid
 	if metric == "downloads" {
 		m = s.downloads
@@ -682,6 +691,9 @@ func growthLensEvaluate(productID string, ch growthLensChangeIn, all []growthLen
 		overlapEnd = ch.date
 	}
 	for i, o := range all {
+		if metric == "downloads" && (o.metric(s.sellsNothing) != metric || ch.country != "" && o.country != "" && ch.country != o.country) {
+			continue
+		}
 		if i != self && o.date >= out.Before.Start && o.date <= overlapEnd && !containsString(out.Overlaps, o.label) {
 			out.Overlaps = append(out.Overlaps, o.label)
 		}

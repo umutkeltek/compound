@@ -455,8 +455,8 @@ func TestGrowthLensRatingChanges(t *testing.T) {
 	if !lensNear(usChange.PaidPer100Before, 50) || !lensNear(usChange.PaidPer100After, 100.0/6) {
 		t.Fatalf("US paid per 100 %v/%v, want the US paid over US downloads", *usChange.PaidPer100Before, *usChange.PaidPer100After)
 	}
-	if usChange.Verdict != growthLensConfounded || strings.Join(usChange.Overlaps, ",") != "4.5 ★ in GB" {
-		t.Fatalf("US verdict %s overlaps %v, want confounded by the same app's GB change only, not the other app's store page", usChange.Verdict, usChange.Overlaps)
+	if usChange.Verdict != growthLensUp || len(usChange.Overlaps) != 0 {
+		t.Fatalf("US verdict %s overlaps %v, want an independent reading for the US storefront", usChange.Verdict, usChange.Overlaps)
 	}
 	if !strings.HasPrefix(usChange.Sentence, "Rating 4.7 ★ in US, from 4.6 (") || !strings.Contains(usChange.Sentence, "6.0 downloads in US a day in the 14 days after, 2.0 in the 14 days before.") {
 		t.Fatalf("US sentence %q", usChange.Sentence)
@@ -518,7 +518,7 @@ func TestGrowthLensGoogleCountsEachDayOnceFromTheRawFile(t *testing.T) {
 		`not json`,
 	}
 	writeHomeFile(t, home, growthLensGSCRel, strings.Join(lines, "\n")+"\n")
-	gsc, err := loadGrowthLensGSC(home)
+	gsc, err := loadGrowthLensGSC(home, "")
 	if err != nil {
 		t.Fatal(err)
 	}

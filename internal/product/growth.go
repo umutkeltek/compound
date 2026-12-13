@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"math"
 	"path"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -41,6 +43,7 @@ type GrowthOptions struct {
 	ProductID  string
 	Now        time.Time
 	AsOf       time.Time
+	KnownBy    time.Time
 	WindowDays int
 	SeriesDays int
 	StaleDays  int
@@ -270,6 +273,7 @@ type GrowthPortfolio struct {
 }
 
 type Growth struct {
+	KnownBy       string              `json:"known_by,omitempty"`
 	SchemaVersion string              `json:"schema_version"`
 	GeneratedAt   string              `json:"generated_at"`
 	AsOf          string              `json:"as_of"`
@@ -514,13 +518,26 @@ func loadGrowthWorld(homePath string, opts GrowthOptions) (*growthWorld, error) 
 	if err != nil {
 		return nil, err
 	}
-	idx, err := loadWhereIndex(store)
-	if err != nil {
-		return nil, err
-	}
+	cutoff := growthKnownBy(opts.KnownBy)
 	signals, err := loadSignals(homePath)
 	if err != nil {
 		return nil, err
+	}
+	if cutoff != "" {
+		signals = slices.DeleteFunc(signals, func(s Signal) bool { return !cutoff.includes(s.ObservedAt) })
+	}
+	idx, err := loadWhereIndexWithSignalRows(store, signalSpellingRows(signals))
+	if err != nil {
+		return nil, err
+	}
+	if cutoff != "" {
+		for _, claims := range idx.claims {
+			for pred, c := range claims {
+				if !cutoff.includes(c.CreatedAt) {
+					delete(claims, pred)
+				}
+			}
+		}
 	}
 	adRows, err := LoadAdRows(homePath)
 	if err != nil {
@@ -620,6 +637,7 @@ func loadGrowthWorld(homePath string, opts GrowthOptions) (*growthWorld, error) 
 	if err != nil {
 		return nil, err
 	}
+	ascSales, salesDays = cutoff.sales(ascSales, salesDays)
 	identity, err := storeAppIdentity(homePath, signals, groups, resolve, lookup)
 	if err != nil {
 		return nil, err
@@ -627,7 +645,7 @@ func loadGrowthWorld(homePath string, opts GrowthOptions) (*growthWorld, error) 
 	ascAppIDs := storeAppGroups(identity)
 	applyGrowthASCSales(ascSales, ascAppIDs, asOfStr)
 	applyGrowthASCSalesZeroDays(ascSales, salesDays, ascAppIDs, asOfStr)
-	ascFunnel, err := loadGrowthASCFunnelSeries(homePath)
+	ascFunnel, err := loadGrowthASCFunnelSeries(homePath, cutoff)
 	if err != nil {
 		return nil, err
 	}
@@ -636,13 +654,24 @@ func loadGrowthWorld(homePath string, opts GrowthOptions) (*growthWorld, error) 
 	if err != nil {
 		return nil, err
 	}
+	if !cutoff.fileAvailable(filepath.Join(homePath, appFunnelStepsRel)) {
+		funnelData.steps = nil
+	}
+	if !cutoff.fileAvailable(filepath.Join(homePath, appFunnelCohortsRel)) {
+		funnelData.cohorts = nil
+	}
+	if !cutoff.includes(funnelData.capture.CheckedAt) {
+		funnelData.capture = appFunnelCapture{}
+	}
 	applyAppFunnel(funnelData, ascAppIDs, asOfStr)
 	appsMap, err := loadStoreAppsMap(homePath)
 	if err != nil {
 		return nil, err
 	}
-	applyStoreAppsMapEvents(appsMap, ascAppIDs)
-	lens, err := loadGrowthLensInputs(homePath, ascAppIDs, lookup)
+	if cutoff.fileAvailable(filepath.Join(homePath, StoreAppsMapRel)) {
+		applyStoreAppsMapEvents(appsMap, ascAppIDs)
+	}
+	lens, err := loadGrowthLensInputs(homePath, ascAppIDs, lookup, cutoff)
 	if err != nil {
 		return nil, err
 	}
@@ -651,10 +680,14 @@ func loadGrowthWorld(homePath string, opts GrowthOptions) (*growthWorld, error) 
 	if err != nil {
 		return nil, err
 	}
+	if cutoff != "" {
+		adRows = slices.DeleteFunc(adRows, func(r AdRow) bool { return !cutoff.includes(r.ImportedAt) })
+		adImports = slices.DeleteFunc(adImports, func(r AdsImport) bool { return !cutoff.includes(r.ImportedAt) })
+	}
 	applyGrowthAds(adRows, adImports, resolve, asOfStr)
 
 	for _, d := range drafts {
-		if d.Post == nil || len(d.Post.PostedAt) < 10 {
+		if d.Post == nil || !cutoff.includes(d.Post.PostedAt) || len(d.Post.PostedAt) < 10 {
 			continue
 		}
 		if g := resolve(d.ProductID); g != nil && d.Post.PostedAt[:10] <= asOfStr {
@@ -662,11 +695,17 @@ func loadGrowthWorld(homePath string, opts GrowthOptions) (*growthWorld, error) 
 		}
 	}
 	for _, h := range hyps {
+		if !cutoff.includes(h.CreatedAt) {
+			continue
+		}
 		if g := resolve(h.ProductID); g != nil {
 			g.hyps = append(g.hyps, h)
 		}
 	}
 	for _, r := range reviews {
+		if !cutoff.includes(r.AppliedAt) {
+			continue
+		}
 		if g := resolve(r.ProductID); g != nil {
 			g.reviews = append(g.reviews, r)
 		}
@@ -674,7 +713,7 @@ func loadGrowthWorld(homePath string, opts GrowthOptions) (*growthWorld, error) 
 	for _, g := range groups {
 		seen := map[string]bool{}
 		for _, id := range g.ids {
-			if issues, err := loadProductSourceIssues(homePath, id); err == nil {
+			if issues, err := loadProductSourceIssuesBy(homePath, id, cutoff); err == nil {
 				for _, is := range openProductSourceIssues(issues) {
 					if !seen[is.ID] {
 						seen[is.ID] = true
@@ -707,7 +746,7 @@ func loadGrowthWorld(homePath string, opts GrowthOptions) (*growthWorld, error) 
 		}
 		groups = []*growthGroup{picked}
 	}
-	stores, err := scanStoreReports(homePath, opts.AsOf)
+	stores, err := scanStoreReports(homePath, opts.AsOf, cutoff, salesDays)
 	if err != nil {
 		return nil, err
 	}
@@ -739,6 +778,7 @@ func (w *growthWorld) build(opts GrowthOptions) Growth {
 		SchemaVersion: GrowthSchemaVersion,
 		GeneratedAt:   opts.Now.Format(time.RFC3339),
 		AsOf:          asOfStr,
+		KnownBy:       string(growthKnownBy(opts.KnownBy)),
 		WindowDays:    opts.WindowDays,
 		SeriesDays:    opts.SeriesDays,
 		StaleDays:     opts.StaleDays,
@@ -748,6 +788,9 @@ func (w *growthWorld) build(opts GrowthOptions) Growth {
 		ProfileDims:   cat.profileDimensions(),
 		Groups:        append([]GrowthAreaGroup{}, cat.Groups...),
 		Areas:         cat.publicAreas(),
+	}
+	if out.KnownBy != "" {
+		out.Boundary += ". Measurements use evidence available by " + out.KnownBy + "; unavailable or undated captures can leave gaps, including missing changes in the log. Product identifiers and report definitions use the current registry."
 	}
 	ctx := growthCtx{opts: opts, cat: cat, storeEnd: growthStoreWindowEnd(w.ascSales, w.salesDays, opts.AsOf), world: w}
 	type ranked struct {

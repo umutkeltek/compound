@@ -17,7 +17,7 @@ import {
   weekly,
 } from "../src/components/growth/Funnel.tsx";
 import { AppNumbers } from "../src/components/growth/AppNumbers.tsx";
-import { AdsPayback, ChangeList, changeText, CountryBoard, DayTimeline, HealthStrip, RatingsCard, SourceSplit, SubscriptionsCard, WebFunnel } from "../src/components/growth/FunnelLens.tsx";
+import { AdsPayback, AppLens, ChangeList, changeText, CountryBoard, DayTimeline, HealthStrip, RatingsCard, SourceSplit, SubscriptionsCard, WebFunnel } from "../src/components/growth/FunnelLens.tsx";
 import { mapFunnelLens } from "../src/lib/funnel-lens.ts";
 import { FunnelFlow, appFlowColumns } from "../src/components/growth/FunnelFlow.tsx";
 
@@ -301,7 +301,13 @@ console.log("funnel cases ok: a monthly plan's first payments share the Paid col
     checks: [{ id: "downloads", ran: true }, { id: "paid", ran: true }, { id: "refunds", ran: true }, { id: "views", ran: false, why_not: "fewer than 21 days of history" }, { id: "stopped", ran: true }],
     daily: days,
   };
-  const lens = mapFunnelLens(raw);
+  const readable = "A two-week reading can show downloads only if they rise 20% or fall 18%, and sales only if they rise 80% or fall 60%.";
+  const lens = mapFunnelLens({ ...raw, readable: { window_start: "2030-02-10", window_end: "2030-03-09", sentence: readable } });
+  const panel = text(renderToStaticMarkup(createElement(AppLens, { app: withBoard.apps[0], lens })));
+  assert.ok(panel.includes("What changed, and what could be read"));
+  assert.ok(panel.includes(readable));
+  assert.ok(panel.includes("listing, web-page and social lines are not read"));
+  assert.equal(mapFunnelLens(raw).readable, "", "a lens with no readable part shows no sentence");
   assert.equal(mapFunnelLens(null), null, "no lens stays null");
   assert.equal(lens.changes.length, 5);
   assert.equal(lens.changes[3].verdict, "too_few_events", "an unknown verdict never reads as a result");
@@ -421,7 +427,7 @@ console.log("funnel cases ok: a monthly plan's first payments share the Paid col
   assert.ok(ratingChange.includes("Rating") && ratingChange.includes("4.7 ★ in US") && ratingChange.includes("from 4.6") && ratingChange.includes("No clear change"), ratingChange);
 }
 
-console.log("funnel cases ok: alerts, the daily timeline, what each change did, where people come from and countries");
+console.log("funnel cases ok: alerts, the daily timeline, change readings, where people come from and countries");
 
 {
   const all = visible.join(" \n ");

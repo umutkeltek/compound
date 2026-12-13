@@ -86,7 +86,7 @@ type growthLensSubsPick struct {
 	path   string
 }
 
-func loadGrowthLensSubs(homePath string) (growthLensSubsInputs, error) {
+func loadGrowthLensSubs(homePath string, cutoff growthCutoff) (growthLensSubsInputs, error) {
 	out := growthLensSubsInputs{states: map[string]growthLensSubsState{}, events: map[string]growthLensSubsEvents{}}
 	root := filepath.Join(homePath, growthLensSalesRawRel)
 	folders, err := os.ReadDir(root)
@@ -98,7 +98,7 @@ func loadGrowthLensSubs(homePath string) (growthLensSubsInputs, error) {
 	}
 	picks := map[string]growthLensSubsPick{}
 	for _, folder := range folders {
-		if !folder.IsDir() {
+		if !folder.IsDir() || !cutoff.includes(folder.Name()) {
 			continue
 		}
 		files, err := os.ReadDir(filepath.Join(root, folder.Name()))

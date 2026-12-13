@@ -88,6 +88,7 @@ export type LensRatings = {
   daily: { date: string; count: number | null; average: number | null }[];
 };
 export type FunnelLens = {
+  readable: string;
   windowStart: string;
   windowEnd: string;
   sources: LensSources | null;
@@ -319,6 +320,7 @@ export function mapFunnelLens(v: unknown): FunnelLens | null {
   return {
     windowStart: str(o.window_start),
     windowEnd: str(o.window_end),
+    readable: str(rec(o.readable).sentence),
     sources: src
       ? {
           daysReported: num(src.days_reported),

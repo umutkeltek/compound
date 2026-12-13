@@ -1096,7 +1096,7 @@ export function RatingsCard({ ratings, limit = 6 }: { ratings: LensRatings; limi
         </ol>
       ) : null}
       <p className="text-2xs text-faint">
-        Collected every day since {shortDay(ratings.since)}. When a country&apos;s rating changes, that change is judged on that country&apos;s downloads like any other change (see &quot;What each change did&quot;); the first readings come 7 days after a change, and a fair picture from {shortDay(readable)}.
+        Collected every day since {shortDay(ratings.since)}. When a country&apos;s rating changes, that change is judged on that country&apos;s downloads like any other change (see &quot;What changed, and what could be read&quot;); the first readings come 7 days after a change, and a fair picture from {shortDay(readable)}.
       </p>
     </div>
   );
@@ -1240,7 +1240,8 @@ export function AppLens({ app, lens }: { app: GrowthApp; lens: FunnelLens }) {
       <Panel title="Every day, every step" subtitle={`How many saw ${app.name}, downloaded it and paid, day by day, with each change marked where it happened.`}>
         <DayTimeline daily={lens.daily} changes={lens.changes} apps={apps} runs={lens.runs} />
       </Panel>
-      <Panel title="What each change did" subtitle="Newest first. New versions and prices come from Apple's sales report; other changes from the change log.">
+      <Panel title="What changed, and what could be read" subtitle="Newest first. Versions and prices come from Apple's sales report; other changes from the change log agents keep. A downloads reading is only as good as that log: an ads change nobody wrote down (like the Nov 6 Germany pause) is not seen, and listing, web-page and social lines are not read.">
+        {lens.readable && <p className="mb-3 text-sm text-muted" data-readable>{lens.readable}</p>}
         <ChangeList changes={lens.changes} apps={apps} runs={lens.runs} limit={6} />
       </Panel>
       {lens.ads?.rows.length ? (

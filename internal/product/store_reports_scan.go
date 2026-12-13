@@ -50,9 +50,9 @@ type StoreReportCoverage struct {
 
 // storeSeriesRow is one series row reduced to what coverage needs.
 type storeSeriesRow struct {
-	app, day string
-	final    *bool
-	observed map[string]bool
+	app, day, collected string
+	final               *bool
+	observed            map[string]bool
 }
 
 // storeReportFound is what the fast path found for one catalog report.
@@ -77,15 +77,15 @@ type storeReportScan struct {
 
 // scanStoreReports reads the catalog and, for each captured report, its file
 // names and series rows.
-func scanStoreReports(homePath string, asOf time.Time) (*storeReportScan, error) {
+func scanStoreReports(homePath string, asOf time.Time, cutoff growthCutoff, salesDays []ascSalesDayIndexRow) (*storeReportScan, error) {
 	cat, err := loadStoreReportCatalog(homePath)
 	if err != nil {
 		return nil, err
 	}
-	return scanStoreReportsWith(homePath, cat, asOf)
-}
-
-func scanStoreReportsWith(homePath string, cat *storeReportCatalog, asOf time.Time) (*storeReportScan, error) {
+	salesFetched := map[string]string{}
+	for _, d := range salesDays {
+		salesFetched[d.Date] = max(salesFetched[d.Date], d.FetchedOn)
+	}
 	s := &storeReportScan{cat: cat, asOf: asOf, found: map[string]*storeReportFound{}, appsSeen: map[string]map[string]bool{}}
 	asOfStr := growthDayStr(asOf)
 	cache := map[string][]storeSeriesRow{}
@@ -103,7 +103,11 @@ func scanStoreReportsWith(homePath string, cat *storeReportCatalog, asOf time.Ti
 				cache[key] = rows
 			}
 			for _, row := range rows {
-				if row.day > asOfStr {
+				collected := row.collected
+				if se.Path == filepath.ToSlash(growthASCSalesSeriesRel) {
+					collected = salesCollected(collected, salesFetched[row.day])
+				}
+				if row.day > asOfStr || !cutoff.includes(collected) {
 					continue
 				}
 				if len(se.Cells) > 0 && !row.anyObserved(se.Cells) {
@@ -126,22 +130,25 @@ func scanStoreReportsWith(homePath string, cat *storeReportCatalog, asOf time.Ti
 				}
 			}
 			if se.DaysIndex != "" && se.DayScope == "account" {
-				var idx []ascSalesDayIndexRow
-				err := readJSONL(filepath.Join(homePath, filepath.FromSlash(se.DaysIndex)), func(line []byte) error {
-					var d ascSalesDayIndexRow
-					if json.Unmarshal(line, &d) == nil {
-						if _, ok := parseGrowthDay(strings.TrimSpace(d.Date)); ok {
-							d.Date = strings.TrimSpace(d.Date)
-							idx = append(idx, d)
+				idx := salesDays
+				if se.DaysIndex != filepath.ToSlash(growthASCSalesDaysIndexRel) {
+					idx = nil
+					err := readJSONL(filepath.Join(homePath, filepath.FromSlash(se.DaysIndex)), func(line []byte) error {
+						var d ascSalesDayIndexRow
+						if json.Unmarshal(line, &d) == nil {
+							if _, ok := parseGrowthDay(strings.TrimSpace(d.Date)); ok {
+								d.Date = strings.TrimSpace(d.Date)
+								idx = append(idx, d)
+							}
 						}
+						return nil
+					})
+					if err != nil {
+						return nil, err
 					}
-					return nil
-				})
-				if err != nil {
-					return nil, err
 				}
 				for _, d := range idx {
-					if d.Date > asOfStr {
+					if d.Date > asOfStr || !cutoff.includes(d.FetchedOn) {
 						continue
 					}
 					f.index[d.Date] = d
@@ -160,6 +167,9 @@ func scanStoreReportsWith(homePath string, cat *storeReportCatalog, asOf time.Ti
 					return nil, err
 				}
 				for _, m := range matches {
+					if !cutoff.reportFile(m) {
+						continue
+					}
 					base := filepath.Base(m)
 					sub := re.FindStringSubmatch(base)
 					if sub == nil {
@@ -213,7 +223,7 @@ func readStoreSeries(path, appField, dayField string) ([]storeSeriesRow, error) 
 		if json.Unmarshal(line, &m) != nil {
 			return nil
 		}
-		row := storeSeriesRow{app: jsonScalar(m, appField), day: jsonScalar(m, dayField)}
+		row := storeSeriesRow{app: jsonScalar(m, appField), day: jsonScalar(m, dayField), collected: jsonScalar(m, "fetched_on", "pulled_at")}
 		if row.app == "" {
 			return nil
 		}

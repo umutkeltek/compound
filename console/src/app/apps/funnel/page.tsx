@@ -78,7 +78,7 @@ export default async function FunnelPage() {
             <DayTimeline daily={board.lens.daily} changes={board.lens.changes} apps={model.apps} runs={board.lens.runs} showApp />
           </Panel>
 
-          <Panel title="What each change did" subtitle="New versions and prices come from Apple's sales report; store-page, ads and in-app changes come from the change log agents keep. Newest first.">
+          <Panel title="What changed, and what could be read" subtitle="Newest first. Versions and prices come from Apple's sales report; other changes from the change log agents keep. A downloads reading is only as good as that log: an ads change nobody wrote down (like the Nov 6 Germany pause) is not seen, and listing, web-page and social lines are not read.">
             <ChangeList changes={board.lens.changes} apps={model.apps} runs={board.lens.runs} showApp />
           </Panel>
 

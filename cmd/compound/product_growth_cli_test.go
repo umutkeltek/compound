@@ -16,15 +16,15 @@ import (
 
 func TestProductGrowthParseArgs(t *testing.T) {
 	now := time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC)
-	opts, asJSON, err := parseProductGrowthArgs([]string{"--product", "product:alpha", "--json", "--as-of", "2026-11-01", "--window", "7", "--series-days", "60", "--stale-days", "3"}, now)
-	if err != nil || !asJSON || opts.ProductID != "product:alpha" || opts.WindowDays != 7 || opts.SeriesDays != 60 || opts.StaleDays != 3 || opts.AsOf.Format("2006-01-02") != "2026-11-01" {
+	opts, asJSON, err := parseProductGrowthArgs([]string{"--product", "product:alpha", "--json", "--as-of", "2026-11-01", "--known-by", "2026-11-03", "--window", "7", "--series-days", "60", "--stale-days", "3"}, now)
+	if err != nil || opts.KnownBy.Format(time.DateOnly) != "2026-11-03" || !asJSON || opts.ProductID != "product:alpha" || opts.WindowDays != 7 || opts.SeriesDays != 60 || opts.StaleDays != 3 || opts.AsOf.Format("2006-01-02") != "2026-11-01" {
 		t.Fatalf("opts=%+v json=%v err=%v", opts, asJSON, err)
 	}
 	opts, _, err = parseProductGrowthArgs([]string{"--product", "alpha", "--area", "acquisition_search", "--assess-days", "90"}, now)
 	if err != nil || opts.Area != "acquisition_search" || opts.AssessDays != 90 {
 		t.Fatalf("area opts=%+v err=%v", opts, err)
 	}
-	for _, bad := range [][]string{{"--as-of", "soon"}, {"--window", "0"}, {"--product"}, {"--nope"}, {"--area", "acquisition_search"}, {"--product", "alpha", "--area"}} {
+	for _, bad := range [][]string{{"--known-by"}, {"--known-by", "soon"}, {"--as-of", "soon"}, {"--window", "0"}, {"--product"}, {"--nope"}, {"--area", "acquisition_search"}, {"--product", "alpha", "--area"}} {
 		if _, _, err := parseProductGrowthArgs(bad, now); err == nil {
 			t.Fatalf("%v must fail", bad)
 		}
