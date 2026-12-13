@@ -714,7 +714,10 @@ func addPackLookupRows(classDir string, index packIndex) error {
 		}
 		for _, m := range byShard[key] {
 			if prior, ok := merged[m.Path]; ok && prior.Bundle != index.Bundle {
-				return fmt.Errorf("%s already packed in bundle %s", m.Path, prior.Bundle)
+				if prior.SHA256 == m.SHA256 && prior.Size == m.Size {
+					continue
+				}
+				return fmt.Errorf("%s already packed in bundle %s with different bytes", m.Path, prior.Bundle)
 			}
 			merged[m.Path] = packLocation{Bundle: index.Bundle, Offset: m.Offset, Size: m.Size, SHA256: m.SHA256}
 		}

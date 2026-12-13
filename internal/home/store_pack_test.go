@@ -449,3 +449,79 @@ func TestPackArtifactsIgnoreInodeChangeTime(t *testing.T) {
 		t.Fatalf("plan = %+v, want all 3 old artifacts eligible", report)
 	}
 }
+
+func TestPackAbsorbsLooseCopyOfPackedBytes(t *testing.T) {
+	f := newPackFixture(t, 3, 0)
+	f.pack(t, false)
+	class, _ := PackClassByID("artifacts")
+	relOf := func(ref string) string {
+		rel, err := filepath.Rel(f.home, f.path(t, ref))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return filepath.ToSlash(rel)
+	}
+	recreate := func(ref string) packLocation {
+		loc, packed, err := lookupPacked(f.home, class, relOf(ref))
+		if err != nil || !packed {
+			t.Fatalf("lookup %s = %+v, %v, %v", ref, loc, packed, err)
+		}
+		if err := os.WriteFile(f.path(t, ref), f.body[ref], 0o644); err != nil {
+			t.Fatal(err)
+		}
+		old := f.now.Add(-40 * 24 * time.Hour)
+		if err := os.Chtimes(f.path(t, ref), old, old); err != nil {
+			t.Fatal(err)
+		}
+		return loc
+	}
+	settled := func(ref string, prior packLocation) {
+		if _, err := os.Lstat(f.path(t, ref)); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("loose copy of %s kept: %v", ref, err)
+		}
+		loc, packed, err := lookupPacked(f.home, class, relOf(ref))
+		if err != nil || !packed || loc != prior {
+			t.Fatalf("lookup %s = %+v, %v, %v; want %+v", ref, loc, packed, err, prior)
+		}
+	}
+
+	first := f.old[0]
+	prior := recreate(first)
+	if report := f.pack(t, false); report.Packed != 1 {
+		t.Fatalf("pack with a loose copy of packed bytes = %+v", report)
+	}
+	settled(first, prior)
+	f.readAll(t)
+
+	second := f.old[1]
+	prior = recreate(second)
+	crash := errors.New("simulated crash after index")
+	packTestHookAfterIndex = func(string) error { return crash }
+	_, err := PackStore(f.home, PackOptions{ClassID: "artifacts", OlderThan: 30 * 24 * time.Hour, Now: f.now})
+	packTestHookAfterIndex = func(string) error { return nil }
+	if !errors.Is(err, crash) {
+		t.Fatalf("crashed run = %v", err)
+	}
+	report := f.pack(t, false)
+	if len(report.Recovered) != 1 || !strings.HasSuffix(report.Recovered[0], "rollforward") {
+		t.Fatalf("recovery = %v", report.Recovered)
+	}
+	settled(second, prior)
+	f.readAll(t)
+
+	third := f.old[2]
+	recreate(third)
+	if err := os.WriteFile(f.path(t, third), []byte("different bytes\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := f.now.Add(-40 * 24 * time.Hour)
+	if err := os.Chtimes(f.path(t, third), old, old); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PackStore(f.home, PackOptions{ClassID: "artifacts", OlderThan: 30 * 24 * time.Hour, Now: f.now}); err == nil {
+		t.Fatal("pack with different loose bytes succeeded, want refusal")
+	}
+	if _, err := os.Lstat(f.path(t, third)); err != nil {
+		t.Fatalf("refused pack removed the differing loose file: %v", err)
+	}
+}
