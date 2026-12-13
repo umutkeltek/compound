@@ -329,7 +329,7 @@ func TestMCPorterCallerPassesArgvWithoutShellAndNeverStartsOAuth(t *testing.T) {
 	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	caller := MCPorterCaller{Binary: fake}
+	caller := MCPorterCaller{Binary: fake, Config: filepath.Join(dir, "home.json"), Root: filepath.Join(dir, "root")}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	result, err := caller.Call(ctx, "analytics", "get_report", json.RawMessage(`{"site":"a; rm -rf /"}`))
@@ -339,7 +339,7 @@ func TestMCPorterCallerPassesArgvWithoutShellAndNeverStartsOAuth(t *testing.T) {
 	argv, _ := os.ReadFile(filepath.Join(dir, "argv"))
 	lines := strings.Split(strings.TrimSpace(string(argv)), "\n")
 	joined := strings.Join(lines, "|")
-	for _, want := range []string{"call|--server|analytics|--tool|get_report|--args|{\"site\":\"a; rm -rf /\"}|--output|json|--no-oauth|--timeout|"} {
+	for _, want := range []string{"--config|" + caller.Config + "|--root|" + caller.Root + "|call|--server|analytics|--tool|get_report|--args|{\"site\":\"a; rm -rf /\"}|--output|json|--no-oauth|--timeout|"} {
 		if !strings.HasPrefix(joined, want) {
 			t.Fatalf("argv = %s", joined)
 		}

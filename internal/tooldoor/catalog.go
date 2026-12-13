@@ -166,12 +166,10 @@ func SaveCatalog(homePath string, catalog Catalog) error {
 }
 
 func RefreshCatalog(ctx context.Context, homePath string, bins Binaries, now time.Time) (Catalog, error) {
-	if bins.MCPorter == "" {
-		return Catalog{}, errors.New("mcporter not found")
-	}
+	mcporter := PinnedMCPorter(homePath, bins.MCPorter)
 	listCtx, cancel := context.WithTimeout(ctx, catalogListTimeout)
 	defer cancel()
-	out, err := runQuiet(listCtx, bins.MCPorter, "list", "--json")
+	out, err := mcporter.runQuiet(listCtx, "list", "--json")
 	if err != nil && len(out) == 0 {
 		return Catalog{}, fmt.Errorf("mcporter list: %w", err)
 	}
@@ -182,7 +180,7 @@ func RefreshCatalog(ctx context.Context, homePath string, bins Binaries, now tim
 	fillSchemas(listCtx, &catalog, func(ctx context.Context, server string) ([]byte, error) {
 		serverCtx, cancel := context.WithTimeout(ctx, serverListTimeout)
 		defer cancel()
-		return runQuiet(serverCtx, bins.MCPorter, "list", server, "--json", "--schema")
+		return mcporter.runQuiet(serverCtx, "list", server, "--json", "--schema")
 	})
 	if err := SaveCatalog(homePath, catalog); err != nil {
 		return Catalog{}, err

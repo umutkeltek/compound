@@ -13,7 +13,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"strconv"
 	"sync"
 	"time"
@@ -38,6 +37,8 @@ type Caller interface {
 
 type MCPorterCaller struct {
 	Binary string
+	Config string
+	Root   string
 }
 
 func (c MCPorterCaller) Call(ctx context.Context, server, tool string, args json.RawMessage) (json.RawMessage, error) {
@@ -45,9 +46,6 @@ func (c MCPorterCaller) Call(ctx context.Context, server, tool string, args json
 }
 
 func (c MCPorterCaller) CallWithImages(ctx context.Context, server, tool string, args json.RawMessage, imageDir string) (json.RawMessage, error) {
-	if c.Binary == "" {
-		return nil, errors.New("mcporter not found")
-	}
 	if !ValidName(server) || !ValidName(tool) {
 		return nil, errors.New("invalid tool name")
 	}
@@ -65,11 +63,14 @@ func (c MCPorterCaller) CallWithImages(ctx context.Context, server, tool string,
 		}
 		argv = append(argv, "--save-images", imageDir)
 	}
-	cmd := exec.CommandContext(ctx, c.Binary, argv...)
+	cmd, err := c.pinnedCommand(ctx, argv...)
+	if err != nil {
+		return nil, err
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &limitedWriter{buf: &stdout, max: maxResultBytes}
 	cmd.Stderr = &limitedWriter{buf: &stderr, max: 4 << 10}
-	err := cmd.Run()
+	err = cmd.Run()
 	out := bytes.TrimSpace(stdout.Bytes())
 	if err != nil {
 		message := bytes.TrimSpace(stderr.Bytes())

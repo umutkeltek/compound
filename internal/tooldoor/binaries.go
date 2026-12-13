@@ -62,12 +62,15 @@ func executable(path string) bool {
 	return err == nil && !info.IsDir() && info.Mode()&0o111 != 0
 }
 
-func runQuiet(ctx context.Context, bin string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, bin, args...)
+func (c MCPorterCaller) runQuiet(ctx context.Context, args ...string) ([]byte, error) {
+	cmd, err := c.pinnedCommand(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = nil
 	cmd.Stdin = nil
-	err := cmd.Run()
+	err = cmd.Run()
 	return stdout.Bytes(), err
 }

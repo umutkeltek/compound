@@ -171,6 +171,12 @@ func (d *Door) Call(ctx context.Context, opts CallOptions) (CallOutcome, error) 
 			record.Reason = strings.TrimSpace(pd.Outcome + ": " + strings.Join(pd.Reasons, "; "))
 			return finish(fmt.Errorf("held by policy (%s, capability %s): %s", pd.Outcome, act.Capability, strings.Join(pd.Reasons, "; ")))
 		}
+		if checker, ok := d.Caller.(ShadowChecker); ok {
+			if err := checker.CheckNotShadowed(ctx, opts.Server); err != nil {
+				record.Decision = decisionRefused
+				return finish(fmt.Errorf("refused %s.%s: %w", opts.Server, opts.Tool, err))
+			}
+		}
 		if act.TimeoutSeconds > 0 {
 			timeout = time.Duration(act.TimeoutSeconds) * time.Second
 		}

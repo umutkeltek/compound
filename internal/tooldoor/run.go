@@ -78,7 +78,7 @@ func OpenDoor(homePath string) (*Door, error) {
 		HomePath: homePath,
 		Catalog:  catalog,
 		Policy:   policy,
-		Caller:   MCPorterCaller{Binary: bins.MCPorter},
+		Caller:   PinnedMCPorter(homePath, bins.MCPorter),
 		Sandbox:  DenoSandbox{Deno: bins.Deno, Profile: bins.Sandbox},
 		Now:      time.Now,
 	}, nil
