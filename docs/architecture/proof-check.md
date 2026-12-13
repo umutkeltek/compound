@@ -38,7 +38,11 @@ prune error prints one `proof-gocache:` line and never fails the proof.
 For a sealed source snapshot, public redaction receives each changed file's complete
 committed body on stdin and its repo-relative identity through `--source-path`. The path
 is an annotation, not an instruction to read the working file. Edits or deletions after
-capture cannot change either input. A nonzero scanner exit fails the ordinary gate.
+capture cannot change either input. The ordinary gate names each file and keeps scanning
+after a finding or size refusal, including in working-tree checks. Any nonzero
+scanner exit still fails the gate. Cancellation stops the remaining scans.
+Files over the applicable cap fail closed. Splitting the input would lose
+scanner state across chunk boundaries.
 
 ## Exact public-content review
 

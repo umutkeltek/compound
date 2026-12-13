@@ -35,8 +35,8 @@ func proofRedactCatalog(header, middleValue string, size int) []byte {
 	return catalog.Bytes()
 }
 
-func TestProofCheckRedactScansLargeStringCatalogWhole(t *testing.T) {
-	repo := initCompoundCommandGitRepo(t)
+func installProofRedactCatalogScanner(t *testing.T) {
+	t.Helper()
 	binDir := t.TempDir()
 	shim := "#!/bin/sh\nexec \"$COMPOUND_TEST_REDACT_EXEC\" -test.run=^TestProofCheckRedactCatalogScannerFixture$ -- \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(binDir, "redact"), []byte(shim), 0o755); err != nil {
@@ -44,6 +44,11 @@ func TestProofCheckRedactScansLargeStringCatalogWhole(t *testing.T) {
 	}
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("COMPOUND_TEST_REDACT_EXEC", os.Args[0])
+}
+
+func TestProofCheckRedactScansLargeStringCatalogWhole(t *testing.T) {
+	repo := initCompoundCommandGitRepo(t)
+	installProofRedactCatalogScanner(t)
 	catalogHeader := "{\n  \"sourceLanguage\" : \"en\",\n  \"strings\" : {\n"
 	clean := proofRedactCatalog(catalogHeader, "", 12<<20)
 	wrongKeys := proofRedactCatalog("{\n  \"language\" : \"en\",\n  \"strings\" : {\n", "", 12<<20)
@@ -253,6 +258,53 @@ func TestProofCheckRedactRealScannerFindsDeepCatalogFinding(t *testing.T) {
 			}
 			if err == nil || !found {
 				t.Fatalf("real scanner missed the contact at line %s: %v\n%s", line, err, out)
+			}
+		})
+	}
+}
+
+func TestProofCheckRedactContinuesAfterOversize(t *testing.T) {
+	repo := initCompoundCommandGitRepo(t)
+	installProofRedactCatalogScanner(t)
+	base := proofSourceGitOutput(t, repo, "rev-parse", "HEAD")
+	files := []struct {
+		path string
+		body []byte
+	}{
+		{"a-large.txt", bytes.Repeat([]byte("x"), (8<<20)+1)},
+		{"b-secret.txt", []byte(proofRedactCatalogLeak)},
+		{"c-clean.txt", []byte("public")},
+	}
+	for _, f := range files {
+		if err := os.WriteFile(filepath.Join(repo, f.path), f.body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runCommandGit(t, repo, "add", "--", f.path)
+	}
+	runCommandGit(t, repo, "commit", "-m", "oversize then leak then clean")
+	head := proofSourceGitOutput(t, repo, "rev-parse", "HEAD")
+	for _, snapshot := range []string{head, ""} {
+		t.Run("head="+snapshot, func(t *testing.T) {
+			logPath := filepath.Join(t.TempDir(), "calls.log")
+			t.Setenv("COMPOUND_TEST_REDACT_CATALOG_LOG", logPath)
+			out, err := runProofCheckRedactContext(t.Context(), repo, base, snapshot)
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 3 {
+				t.Fatalf("expected blocking scanner exit, got %v", err)
+			}
+			calls, err := os.ReadFile(logPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range files {
+				if !bytes.Contains(out, []byte(f.path)) || bytes.Count(calls, []byte(fmt.Sprintf("%x", sha256.Sum256(f.body)))) != 1 {
+					t.Errorf("missing named whole scan of %s: %s\n%s", f.path, calls, out)
+				}
+			}
+			for _, verdict := range []string{"BLOCKED", "HIGH leak", "(no findings)"} {
+				if !bytes.Contains(out, []byte(verdict)) {
+					t.Errorf("missing verdict %q: %s", verdict, out)
+				}
 			}
 		})
 	}

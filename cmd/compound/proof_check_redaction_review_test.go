@@ -195,3 +195,53 @@ func TestReviewedPublicRedactionCLIRefusesMissingAndNoncanonicalModes(t *testing
 		})
 	}
 }
+
+func TestProofCheckRedactSupportReviewIsExact(t *testing.T) {
+	address := strings.Join([]string{"support", "catalog.invalid"}, "@")
+	digest := func(body string) string {
+		hash := sha256.Sum256([]byte(body))
+		return hex.EncodeToString(hash[:])
+	}
+	contact := work.PublicRedactionScan{
+		Path: "Sources/Contact.swift", SHA256: digest(address), ExitCode: 2,
+		Report: []byte(`{"findings":[{"id":"pii.email","tier":"MEDIUM","severity":"MEDIUM","category":"pii","description":"Email address","line":1,"col":1,"preview":"supp********","autoRedactable":true,"repoVisibility":"public"}],"counts":{"HIGH":0,"MEDIUM":1,"LOW":0,"WARN":0},"repoVisibility":"public","oversize":false}`),
+	}
+	findings, err := work.ParsePublicRedactionReport(contact.Report, contact.ExitCode)
+	if err != nil || len(findings) != 1 {
+		t.Fatalf("support finding: %v %v", findings, err)
+	}
+	review := work.PublicRedactionReview{
+		SchemaVersion: work.PublicRedactionReviewSchema, WorkID: "work_support",
+		Source: gitrepository.Snapshot{RepositoryFingerprint: digest("repo"), BaseSHA: strings.Repeat("b", 40), HeadSHA: strings.Repeat("c", 40), TreeSHA: strings.Repeat("d", 40), Clean: true},
+		Files: []work.PublicRedactionFile{{PublicRedactionScan: contact, Approvals: []work.PublicRedactionApproval{{
+			Finding: findings[0], Classification: "public_support_contact", EvidenceRefs: []string{"published-contact:" + address},
+		}}}},
+	}
+	parse := func() (work.PublicRedactionReview, error) {
+		t.Helper()
+		raw, err := json.Marshal(review)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return work.ParsePublicRedactionReview(raw)
+	}
+	approved, err := parse()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := work.ValidatePublicRedactionScans(approved, []work.PublicRedactionScan{contact}); err != nil {
+		t.Fatal(err)
+	}
+	lookalike := contact
+	lookalike.SHA256 = digest(strings.Replace(address, "support", "support2", 1))
+	if err := work.ValidatePublicRedactionScans(approved, []work.PublicRedactionScan{lookalike}); err == nil {
+		t.Fatal("same masked preview authorized a different address")
+	}
+	review.Files = append(review.Files, work.PublicRedactionFile{PublicRedactionScan: work.PublicRedactionScan{
+		Path: "Sources/Secret.swift", SHA256: digest(proofRedactCatalogLeak), ExitCode: 3,
+		Report: []byte(`{"findings":[{"id":"credential.token","tier":"HIGH","severity":"HIGH","category":"credential","description":"Secret","line":1,"col":1,"preview":"mask****","repoVisibility":"public"}],"counts":{"HIGH":1,"MEDIUM":0,"LOW":0,"WARN":0},"repoVisibility":"public","oversize":false}`),
+	}})
+	if _, err := parse(); err == nil || !strings.Contains(err.Error(), "HIGH") {
+		t.Fatalf("expected a blocking secret after the approved contact, got %v", err)
+	}
+}

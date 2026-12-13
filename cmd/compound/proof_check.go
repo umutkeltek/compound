@@ -1651,62 +1651,61 @@ func proofCheckUsesGo(step proofCheckStep) bool {
 
 var proofCheckRuntimeExecutable = work.ResolveProofRuntimeCommand
 
-func runProofCheckRedact(repo, baseRef string) ([]byte, error) {
-	return runProofCheckRedactContext(context.Background(), repo, baseRef)
-}
-
 // Each committed body is scanned whole in one call, capped at 8 MiB, or 16 MiB for a valid string catalog.
 // Working-tree files keep the 8 MiB cap. Any body above its cap fails closed; input is never truncated or split.
 func runProofCheckRedactContext(ctx context.Context, repo, baseRef string, headRefs ...string) ([]byte, error) {
+	var combined bytes.Buffer
+	var failures []error
+	base := strings.TrimSpace(baseRef)
 	if len(headRefs) > 0 && strings.TrimSpace(headRefs[0]) != "" {
-		source := gitrepository.Snapshot{
-			BaseSHA: strings.TrimSpace(baseRef),
-			HeadSHA: strings.TrimSpace(headRefs[0]),
-		}
+		source := gitrepository.Snapshot{BaseSHA: base, HeadSHA: strings.TrimSpace(headRefs[0])}
 		inputs, err := proofCheckRedactInputsAtSnapshotContext(ctx, repo, source)
 		if err != nil {
 			return nil, err
 		}
-		var combined bytes.Buffer
+		if len(inputs) == 0 {
+			fmt.Fprintf(&combined, "redact scan skipped: no files changed in %s...%s\n", base, source.HeadSHA)
+		}
 		for _, input := range inputs {
-			if err := runProofCheckRedactBody(ctx, repo, input, &combined); err != nil {
+			if err := ctx.Err(); err != nil {
 				return combined.Bytes(), err
 			}
+			if err := runProofCheckRedactBody(ctx, repo, input, &combined); err != nil {
+				fmt.Fprintln(&combined, err)
+				failures = append(failures, fmt.Errorf("%q: %w", input.Path, err))
+			}
 		}
-		if len(inputs) == 0 {
-			combined.WriteString("redact scan skipped: no files changed in " + source.BaseSHA + "..." + source.HeadSHA + "\n")
-		}
-		return combined.Bytes(), nil
+		return combined.Bytes(), errors.Join(failures...)
 	}
 	files, err := proofCheckChangedFilesContext(ctx, repo, baseRef)
 	if err != nil {
 		return nil, err
 	}
-	var combined bytes.Buffer
+	if len(files) == 0 {
+		if base == "" {
+			return []byte("redact scan skipped: no changed files\n"), nil
+		}
+		return fmt.Appendf(nil, "redact scan skipped: no files changed in %s...HEAD and no dirty files\n", base), nil
+	}
 	for _, file := range files {
-		cmd := proofCheckCommandContext(ctx, "redact", "--repo-visibility", "public", "--max-bytes", "8388608", "--from-file", file)
-		cmd.Dir = repo
-		out, err := gitrepository.CommandOutput(ctx, cmd, true)
-		combined.Write(out)
-		if err != nil {
+		if err := ctx.Err(); err != nil {
 			return combined.Bytes(), err
 		}
-	}
-	if len(files) == 0 {
-		if strings.TrimSpace(baseRef) != "" {
-			headRef := "HEAD"
-			if len(headRefs) > 0 && strings.TrimSpace(headRefs[0]) != "" {
-				headRef = strings.TrimSpace(headRefs[0])
-			}
-			combined.WriteString("redact scan skipped: no files changed in " + strings.TrimSpace(baseRef) + "..." + headRef + " and no dirty files\n")
-		} else {
-			combined.WriteString("redact scan skipped: no changed files\n")
+		cmd := proofCheckCommandContext(ctx, "redact", "--repo-visibility", "public", "--max-bytes", strconv.Itoa(work.PublicRedactionDefaultMaxBytes), "--from-file", file)
+		cmd.Dir = repo
+		out, err := gitrepository.CommandOutput(ctx, cmd, true)
+		combined.WriteString(file + ":\n")
+		combined.Write(out)
+		if err != nil {
+			fmt.Fprintln(&combined, err)
+			failures = append(failures, fmt.Errorf("%q: %w", file, err))
 		}
 	}
-	return combined.Bytes(), nil
+	return combined.Bytes(), errors.Join(failures...)
 }
 
 func runProofCheckRedactBody(ctx context.Context, repo string, input proofCheckRedactInput, combined *bytes.Buffer) error {
+	combined.WriteString(input.Path + ":\n")
 	limit, err := work.PublicRedactionInputScanLimit(input)
 	if err != nil {
 		return err
@@ -1715,7 +1714,6 @@ func runProofCheckRedactBody(ctx context.Context, repo string, input proofCheckR
 	cmd.Dir = repo
 	cmd.Stdin = bytes.NewReader(input.Body)
 	out, err := gitrepository.CommandOutput(ctx, cmd, true)
-	combined.WriteString(input.Path + ":\n")
 	combined.Write(out)
 	return err
 }
