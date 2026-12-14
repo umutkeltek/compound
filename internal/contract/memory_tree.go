@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -192,7 +194,8 @@ func ReadMemoryTreeNotes(dir string, cfg MemoryTreeConfig) ([]MemoryTreeNote, []
 	for _, b := range cfg.Branches {
 		known[b.Name] = true
 	}
-	var notes []MemoryTreeNote
+	var picked []fs.DirEntry
+	truncated := false
 	for _, entry := range entries {
 		name := entry.Name()
 		if entry.IsDir() || !strings.HasSuffix(name, ".md") || name == cfg.RootFile || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
@@ -201,12 +204,21 @@ func ReadMemoryTreeNotes(dir string, cfg MemoryTreeConfig) ([]MemoryTreeNote, []
 		if hasAnyPrefix(name, cfg.SkipPrefixes) {
 			continue
 		}
-		if len(notes) >= memoryNotesMaxFiles {
-			problems = append(problems, fmt.Sprintf("more than %d notes; the rest are left out", memoryNotesMaxFiles))
+		if len(picked) >= memoryNotesMaxFiles {
+			truncated = true
 			break
 		}
-		path := filepath.Join(dir, name)
-		h := readNoteHead(path)
+		picked = append(picked, entry)
+	}
+	paths := make([]string, len(picked))
+	for i, entry := range picked {
+		paths[i] = filepath.Join(dir, entry.Name())
+	}
+	heads := readNoteHeads(paths)
+	notes := make([]MemoryTreeNote, 0, len(picked))
+	for i, entry := range picked {
+		name := entry.Name()
+		h := heads[i]
 		slug := strings.TrimSuffix(name, ".md")
 		n := MemoryTreeNote{Dir: dir, File: name, Line: oneLine(h.description), Kind: h.kind, Date: h.modified, body: h.body}
 		if n.Date.IsZero() {
@@ -244,8 +256,39 @@ func ReadMemoryTreeNotes(dir string, cfg MemoryTreeConfig) ([]MemoryTreeNote, []
 		n.PlacedBy = by
 		notes = append(notes, n)
 	}
+	if truncated {
+		problems = append(problems, fmt.Sprintf("more than %d notes; the rest are left out", memoryNotesMaxFiles))
+	}
 	sort.Slice(notes, func(i, j int) bool { return notes[i].File < notes[j].File })
 	return notes, problems
+}
+
+const noteHeadReaders = 8
+
+func readNoteHeads(paths []string) []noteHead {
+	heads := make([]noteHead, len(paths))
+	workers := min(noteHeadReaders, len(paths))
+	if workers <= 1 {
+		for i, path := range paths {
+			heads[i] = readNoteHead(path)
+		}
+		return heads
+	}
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			for {
+				i := int(next.Add(1)) - 1
+				if i >= len(paths) {
+					return
+				}
+				heads[i] = readNoteHead(paths[i])
+			}
+		})
+	}
+	wg.Wait()
+	return heads
 }
 
 func buildMemoryTreeDir(dir string, cfg MemoryTreeConfig, opt MemoryTreeOptions, report *MemoryTreeReport) {

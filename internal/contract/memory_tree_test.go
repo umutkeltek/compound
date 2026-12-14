@@ -296,3 +296,94 @@ func TestMemoryTreeFindSaysWhereANoteSits(t *testing.T) {
 		t.Fatalf("hits = %+v", hits)
 	}
 }
+
+func TestMemoryTreeReadsEachNoteHeadIntoItsOwnNote(t *testing.T) {
+	f := newTreeFixture(t, treeTestConfig)
+	for i := 0; i < 3*noteHeadReaders+5; i++ {
+		f.note(t, fmt.Sprintf("note-%03d.md", i), fmt.Sprintf("description number %03d", i), fmt.Sprintf("modified: 2026-11-%02d\n", 1+i%28))
+	}
+	writeTreeFile(t, filepath.Join(f.notes, "torn-20261105.md"), "---\nname: torn\ndescription: cut")
+	writeTreeFile(t, filepath.Join(f.notes, "no-front-matter.md"), "just text\n")
+	if err := os.Symlink(filepath.Join(f.notes, "missing-target.md"), filepath.Join(f.notes, "dangling-20261106.md")); err != nil {
+		t.Fatal(err)
+	}
+	cfg, ok, err := LoadMemoryTreeConfig(f.home)
+	if err != nil || !ok {
+		t.Fatalf("config: ok=%v err=%v", ok, err)
+	}
+	notes, problems := ReadMemoryTreeNotes(f.notes, cfg)
+	if len(problems) != 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	if len(notes) != 3*noteHeadReaders+8 {
+		t.Fatalf("got %d notes", len(notes))
+	}
+	for i, n := range notes {
+		if i > 0 && notes[i-1].File >= n.File {
+			t.Fatalf("notes out of order at %d: %s then %s", i, notes[i-1].File, n.File)
+		}
+		h := readNoteHead(filepath.Join(f.notes, n.File))
+		if n.Line != oneLine(h.description) || n.body != h.body || n.Kind != h.kind {
+			t.Fatalf("%s got the head of another note: line %q body %q", n.File, n.Line, n.body)
+		}
+		if strings.HasPrefix(n.File, "note-") && n.Line != "description number "+strings.TrimSuffix(strings.TrimPrefix(n.File, "note-"), ".md") {
+			t.Fatalf("%s has line %q", n.File, n.Line)
+		}
+	}
+	byFile := map[string]MemoryTreeNote{}
+	for _, n := range notes {
+		byFile[n.File] = n
+	}
+	if n := byFile["torn-20261105.md"]; n.Line != "cut" || n.Title != "Torn 20261105" || n.Date.Format("2006-01-02") != "2026-11-05" {
+		t.Fatalf("torn note: %+v", n)
+	}
+	if n := byFile["dangling-20261106.md"]; n.Line != "" || n.Date.Format("2006-01-02") != "2026-11-06" {
+		t.Fatalf("dangling note: %+v", n)
+	}
+	if n := byFile["no-front-matter.md"]; n.Line != "" || n.Date.IsZero() {
+		t.Fatalf("note without front matter: %+v", n)
+	}
+}
+
+func TestMemoryTreeCapKeepsTheFirstNotesAndReportsTheCapLast(t *testing.T) {
+	f := newTreeFixture(t, treeTestConfig)
+	for i := 0; i <= memoryNotesMaxFiles; i++ {
+		writeTreeFile(t, filepath.Join(f.notes, fmt.Sprintf("n%05d.md", i)), "")
+	}
+	writeTreeFile(t, filepath.Join(f.notes, "a-lost.md"), "---\nname: a-lost\ndescription: x\nbranch: Nowhere/Lost\n---\n")
+	cfg, _, err := LoadMemoryTreeConfig(f.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notes, problems := ReadMemoryTreeNotes(f.notes, cfg)
+	if len(notes) != memoryNotesMaxFiles {
+		t.Fatalf("got %d notes, want %d", len(notes), memoryNotesMaxFiles)
+	}
+	if notes[0].File != "a-lost.md" || notes[len(notes)-1].File != fmt.Sprintf("n%05d.md", memoryNotesMaxFiles-2) {
+		t.Fatalf("kept %s .. %s", notes[0].File, notes[len(notes)-1].File)
+	}
+	want := []string{
+		`a-lost.md: branch "Nowhere" is not in the config; shown under Unsorted`,
+		fmt.Sprintf("more than %d notes; the rest are left out", memoryNotesMaxFiles),
+	}
+	if strings.Join(problems, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("problems:\n%s", strings.Join(problems, "\n"))
+	}
+}
+
+func BenchmarkReadMemoryTreeNotes(b *testing.B) {
+	root := b.TempDir()
+	for i := 0; i < 1200; i++ {
+		body := fmt.Sprintf("---\nname: note-%04d\ndescription: a note about release %d and disk\nmodified: 2026-11-%02d\n---\n\nBody with [[note-%04d]] link.\n", i, i, 1+i%28, (i+1)%1200)
+		if err := os.WriteFile(filepath.Join(root, fmt.Sprintf("note-%04d.md", i)), []byte(body), 0o644); err != nil {
+			b.Fatal(err)
+		}
+	}
+	cfg := MemoryTreeConfig{RootFile: "MEMORY.md", Dir: "_tree"}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if notes, _ := ReadMemoryTreeNotes(root, cfg); len(notes) != 1200 {
+			b.Fatalf("got %d notes", len(notes))
+		}
+	}
+}
