@@ -3,6 +3,7 @@ package work
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -73,16 +74,9 @@ func (s *Store) ResolveCollaborationRecipient(query CollaborationRecipientQuery)
 	if err != nil {
 		return CollaborationRecipientResolution{}, false, err
 	}
-	works, err := s.List()
+	workByID, err := s.openCollaborationWorks()
 	if err != nil {
 		return CollaborationRecipientResolution{}, false, err
-	}
-	workByID := make(map[string]envelope.WorkEnvelope, len(works))
-	for _, item := range works {
-		if envelope.IsTerminalWorkState(item.State) {
-			continue
-		}
-		workByID[item.ID] = item
 	}
 	// Runs inside every live PreToolUse hook: only live attempts can be a
 	// recipient, so terminal records are skipped before sidecar validation.
@@ -107,7 +101,7 @@ func (s *Store) ResolveCollaborationRecipient(query CollaborationRecipientQuery)
 			normalizeCollaborationHarness(attempt.Harness) != query.Harness {
 			continue
 		}
-		item, ok := workByID[attempt.WorkID]
+		item, ok := workByID.nonTerminalWork(attempt.WorkID)
 		if !ok || !collaborationContains(item.RunAttemptIDs, attempt.ID) {
 			continue
 		}
@@ -160,6 +154,62 @@ func (s *Store) ResolveCollaborationRecipient(query CollaborationRecipientQuery)
 		return declared, ok, err
 	}
 	return s.resolveAbsentCollaborationRecipient(query)
+}
+
+type collaborationWorkSource interface {
+	nonTerminalWork(workID string) (envelope.WorkEnvelope, bool)
+}
+
+type collaborationWorks struct {
+	store  *Store
+	dir    string
+	names  map[string]struct{}
+	loaded map[string]collaborationWork
+}
+
+type collaborationWork struct {
+	item envelope.WorkEnvelope
+	ok   bool
+}
+
+func (s *Store) openCollaborationWorks() (*collaborationWorks, error) {
+	works := &collaborationWorks{
+		store:  s,
+		dir:    filepath.Join(s.home, "work/work"),
+		names:  map[string]struct{}{},
+		loaded: map[string]collaborationWork{},
+	}
+	entries, err := os.ReadDir(works.dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return works, nil
+		}
+		return nil, err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		works.names[entry.Name()] = struct{}{}
+	}
+	return works, nil
+}
+
+func (w *collaborationWorks) nonTerminalWork(workID string) (envelope.WorkEnvelope, bool) {
+	if cached, seen := w.loaded[workID]; seen {
+		return cached.item, cached.ok
+	}
+	var found collaborationWork
+	name := workID + ".json"
+	if _, listed := w.names[name]; listed {
+		var item envelope.WorkEnvelope
+		if err := w.store.readJSON(filepath.Join(w.dir, name), &item); err == nil &&
+			item.ID == workID && !envelope.IsTerminalWorkState(item.State) {
+			found = collaborationWork{item: item, ok: true}
+		}
+	}
+	w.loaded[workID] = found
+	return found.item, found.ok
 }
 
 // resolveAbsentCollaborationRecipient is a Stop compatibility fence, not an
@@ -234,7 +284,7 @@ func (s *Store) resolveAbsentCollaborationRecipient(query CollaborationRecipient
 func (s *Store) resolveDeclaredCollaborationRecipient(
 	query CollaborationRecipientQuery,
 	cwd string,
-	workByID map[string]envelope.WorkEnvelope,
+	workByID collaborationWorkSource,
 	now time.Time,
 ) (CollaborationRecipientResolution, bool, error) {
 	// Key exactly as AnnouncePresenceSession does. It normalizes harness, trims
@@ -266,7 +316,7 @@ func (s *Store) resolveDeclaredCollaborationRecipient(
 		if at, ok := parsePresenceTime(lease.ClaimAt); ok && now.Sub(at) <= DefaultPresenceTTL {
 			corroborated = true
 		}
-		if item, ok := workByID[lease.WorkID]; ok {
+		if item, ok := workByID.nonTerminalWork(lease.WorkID); ok {
 			held = append(held, item)
 		}
 	}

@@ -41,7 +41,7 @@ const collaborationNativePinnedEvidencePrefix = "pinned:"
 func (s *Store) resolveNativeCollaborationRecipient(
 	query CollaborationRecipientQuery,
 	cwd string,
-	workByID map[string]envelope.WorkEnvelope,
+	workByID collaborationWorkSource,
 	live []runattempt.RunAttempt,
 ) (CollaborationRecipientResolution, bool, error) {
 	refuse := func(reason string) (CollaborationRecipientResolution, bool, error) {
@@ -83,7 +83,7 @@ func (s *Store) resolveNativeCollaborationRecipient(
 	if attempt.Status != runattempt.StatusRunning {
 		return refuse("the native session's harness execution is not running")
 	}
-	item, ok := workByID[attempt.WorkID]
+	item, ok := workByID.nonTerminalWork(attempt.WorkID)
 	if !ok {
 		return refuse("the native session's work is no longer live")
 	}

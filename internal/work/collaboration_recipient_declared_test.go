@@ -242,13 +242,13 @@ func TestDeclaredSessionIgnoresTerminalWork(t *testing.T) {
 }
 
 // nonTerminalWorkByID mirrors the map ResolveCollaborationRecipient builds.
-func (s *Store) nonTerminalWorkByID(t *testing.T) map[string]envelope.WorkEnvelope {
+func (s *Store) nonTerminalWorkByID(t *testing.T) nonTerminalWorkMap {
 	t.Helper()
 	works, err := s.List()
 	if err != nil {
 		t.Fatal(err)
 	}
-	byID := make(map[string]envelope.WorkEnvelope, len(works))
+	byID := make(nonTerminalWorkMap, len(works))
 	for _, item := range works {
 		if envelope.IsTerminalWorkState(item.State) {
 			continue
@@ -256,4 +256,11 @@ func (s *Store) nonTerminalWorkByID(t *testing.T) map[string]envelope.WorkEnvelo
 		byID[item.ID] = item
 	}
 	return byID
+}
+
+type nonTerminalWorkMap map[string]envelope.WorkEnvelope
+
+func (m nonTerminalWorkMap) nonTerminalWork(workID string) (envelope.WorkEnvelope, bool) {
+	item, ok := m[workID]
+	return item, ok
 }
