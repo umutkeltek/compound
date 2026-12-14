@@ -8,9 +8,6 @@ import (
 	"compound/internal/eventstore"
 )
 
-// Falsifier: once a home's event migration is complete, the event store reports
-// a genuinely absent record as a %w-wrapped os.ErrNotExist (no *PathError).
-// A first-time dry-run must treat that as "no prior intent", not a hard error.
 func TestExecuteContentPostFirstDryRunSurvivesMigratedHomeAbsentRecord(t *testing.T) {
 	h, d, now, marker := b2Fixture(t)
 	events, err := eventstore.Open(h)

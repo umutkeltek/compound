@@ -5,22 +5,10 @@ import (
 	"testing"
 )
 
-// Audit 2026-09-16, finding 4 (publication-result classification): the
-// parser treated "remote_id present" as proof of publication. A transport
-// response like {"id":"request-123","status":"failed"} had a remote id
-// and so reached the publication branch — MarkContentDraftPosted recorded
-// a posted state that the platform itself rejected.
-//
-// TestParseContentPostImageRefusesNegativeStatus is the red falsifier: any
-// status string the platform sends that names failure, error, or rejection
-// (and the matching type field) MUST refuse the post-image outright,
-// regardless of whether an id-shaped field is present. A refusal must
-// surface the explicit status so the caller can name what the platform said.
 func TestParseContentPostImageRefusesNegativeStatus(t *testing.T) {
 	cases := []struct {
-		name  string
-		image string
-		// substring that must appear in the error so the caller can act on it
+		name          string
+		image         string
 		wantSubstring string
 	}{
 		{"status failed", `{"id":"r-1","status":"failed"}`, "failed"},
@@ -38,9 +26,6 @@ func TestParseContentPostImageRefusesNegativeStatus(t *testing.T) {
 			if !strings.Contains(err.Error(), tc.wantSubstring) {
 				t.Fatalf("refusal must surface the platform's own status: got %q, want substring %q", err.Error(), tc.wantSubstring)
 			}
-			// And the refusal must NOT route to scheduled either — that
-			// would invent a future reservation id where the platform said
-			// no.
 			parsed, _ := parseContentPostImage([]byte(tc.image), postResultNow)
 			if parsed.Kind != "" {
 				t.Fatalf("refusal must not silently classify as %q", parsed.Kind)
@@ -49,11 +34,6 @@ func TestParseContentPostImageRefusesNegativeStatus(t *testing.T) {
 	}
 }
 
-// TestParseContentPostImageAcceptsPositiveStatus pins the symmetric rule:
-// a transport that returns {"id":"r-1","status":"ok"} (or "published",
-// "succeeded") with an id-shaped field IS a publication. The status field
-// narrows the publication branch — it does not invent refusals where the
-// platform answered positively.
 func TestParseContentPostImageAcceptsPositiveStatus(t *testing.T) {
 	cases := []string{
 		`{"id":"r-1","status":"ok"}`,
@@ -76,18 +56,7 @@ func TestParseContentPostImageAcceptsPositiveStatus(t *testing.T) {
 	}
 }
 
-// Audit 2026-09-16, finding 4 (publication-result classification): the
-// single-object contract was not enforced through EOF. A transport that
-// returned two JSON objects back-to-back (the second often a status line
-// from a wrapper or a stray newline from a logging layer) had only the
-// first decoded, and the second silently dropped. A transport protocol
-// that allows trailing JSON is a contract the caller cannot trust.
-//
-// TestParseContentPostImageRefusesTrailingJSON is the red falsifier: two
-// JSON objects in the same stream MUST be refused as a contract violation.
-// The caller learns "this transport is broken", not "the post happened".
 func TestParseContentPostImageRefusesTrailingJSON(t *testing.T) {
-	// Two well-formed objects, the first looks like a publication.
 	image := `{"id":"r-1","status":"ok"}` + "\n" + `{"id":"r-2","status":"ok"}`
 	_, err := parseContentPostImage([]byte(image), postResultNow)
 	if err == nil {
@@ -97,7 +66,6 @@ func TestParseContentPostImageRefusesTrailingJSON(t *testing.T) {
 		t.Fatalf("refusal must name the contract violation: %v", err)
 	}
 
-	// And the refusal must leave the draft untouched.
 	homePath := t.TempDir()
 	draft := operationalizedDraft(t, homePath)
 	_, err = RecordContentPostResult(homePath, draft.ID, []byte(image), "rec_x", postResultNow)

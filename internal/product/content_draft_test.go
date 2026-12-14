@@ -29,10 +29,6 @@ func recordTestDraft(t *testing.T, homePath, body string, expiresAt, now time.Ti
 	return draft
 }
 
-// RED capable: if OperationalizeContentDraft ever skips the expiry gate, the state
-// becomes "operationalized" and this fails; if a refused operationalize rewrites or
-// removes the record, the re-read / list assertions fail. Stale marketing posting is
-// exactly the failure this guards.
 func TestContentDraftExpiredRefusesOperationalizeButRemainsListable(t *testing.T) {
 	homePath := t.TempDir()
 	draft := recordTestDraft(t, homePath, "ship-day post for prod_synth_a", contentDraftNow, contentDraftNow)
@@ -62,8 +58,6 @@ func TestContentDraftExpiredRefusesOperationalizeButRemainsListable(t *testing.T
 	}
 }
 
-// RED capable: if RejectContentDraft ever deletes the file (violating keep-all-data)
-// or fails to persist state=rejected, one of these assertions fails.
 func TestContentDraftRejectRetainsFileWithRejectedState(t *testing.T) {
 	homePath := t.TempDir()
 	draft := recordTestDraft(t, homePath, "rejected voice sample for prod_synth_a", contentDraftNow.Add(24*time.Hour), contentDraftNow)
@@ -89,8 +83,6 @@ func TestContentDraftRejectRetainsFileWithRejectedState(t *testing.T) {
 	}
 }
 
-// RED capable: if RecordContentDraft ever sets a promoted/operationalized state or
-// writes an adjudication with no verb call, the re-read from disk fails here.
 func TestContentDraftRecordDoesNotAutoPromote(t *testing.T) {
 	homePath := t.TempDir()
 	draft := recordTestDraft(t, homePath, "no self-promotion body", contentDraftNow.Add(24*time.Hour), contentDraftNow)
@@ -109,9 +101,6 @@ func TestContentDraftRecordDoesNotAutoPromote(t *testing.T) {
 	}
 }
 
-// RED capable: if the body stops being content-addressed (two identical bodies get
-// different refs) or the two records collapse into one draft, this fails. Also proves
-// the ref round-trips to the exact post text.
 func TestContentDraftSameBodyDedupsRefDistinctDrafts(t *testing.T) {
 	homePath := t.TempDir()
 	body := "identical marketing body for prod_synth_a"
@@ -144,8 +133,6 @@ func TestContentDraftSameBodyDedupsRefDistinctDrafts(t *testing.T) {
 	}
 }
 
-// A fresh draft must actually operationalize — proves the expiry gate is a real
-// window, not a blanket refusal.
 func TestContentDraftFreshOperationalizeSucceeds(t *testing.T) {
 	homePath := t.TempDir()
 	draft := recordTestDraft(t, homePath, "fresh operationalizable post", contentDraftNow.Add(24*time.Hour), contentDraftNow)
@@ -158,8 +145,6 @@ func TestContentDraftFreshOperationalizeSucceeds(t *testing.T) {
 	}
 }
 
-// RED capable: if a junk platform is accepted, an unroutable draft reaches the
-// distribution loop.
 func TestContentDraftRejectsUnknownPlatform(t *testing.T) {
 	homePath := t.TempDir()
 	_, err := RecordContentDraft(homePath, ContentDraftInput{
@@ -173,7 +158,6 @@ func TestContentDraftRejectsUnknownPlatform(t *testing.T) {
 	}
 }
 
-// RED capable: expiry is mandatory — a draft with no expiry could post forever.
 func TestContentDraftRequiresExpiry(t *testing.T) {
 	homePath := t.TempDir()
 	_, err := RecordContentDraft(homePath, ContentDraftInput{

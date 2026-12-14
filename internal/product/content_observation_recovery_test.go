@@ -16,8 +16,6 @@ import (
 	"compound/internal/home"
 )
 
-// The provider keeps one object ID when its scheduled object becomes published.
-// Publication responses omit schedule_id, unlike the older combined fixture.
 func TestContentRecoveryTransportProcess(t *testing.T) {
 	args := os.Args
 	if len(args) < 2 || args[len(args)-2] != "--content-recovery-transport" {

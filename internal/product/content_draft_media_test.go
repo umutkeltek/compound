@@ -25,18 +25,6 @@ func recordMediaDraft(t *testing.T, homePath string, media []ContentDraftMediaIn
 	return draft
 }
 
-// TestContentDraftCarriesContentAddressedMedia is the red-first falsifier for the
-// seam that makes a distribution machine possible at all.
-//
-// Before this, a ContentDraft was text-only: product, platform, body, voice pack,
-// evidence. Every image and video generator in the capability graph — chatgpt-image,
-// hermes image_generate, the imagegen skills, OpenMontage — produced assets with
-// nowhere to attach, so the pipeline ended at text by construction. It also made the
-// image-first platforms unreachable regardless of any transport work.
-//
-// Media rides the SAME content-addressed artifact store the body already uses, so an
-// identical asset generated twice dedups to one ref, and provenance (which adapter,
-// which model/LoRA, which prompt) travels with the asset rather than being lost.
 func TestContentDraftCarriesContentAddressedMedia(t *testing.T) {
 	homePath := t.TempDir()
 	pixels := []byte("\x89PNG\r\n\x1a\nsynthetic-image-bytes")
@@ -70,7 +58,6 @@ func TestContentDraftCarriesContentAddressedMedia(t *testing.T) {
 		t.Fatalf("alt text = %q, want it preserved", got.AltText)
 	}
 
-	// The asset must survive the round trip through the stored record.
 	listed, err := ListContentDrafts(homePath, "product:prod_synth_a")
 	if err != nil {
 		t.Fatalf("list: %v", err)
@@ -79,7 +66,6 @@ func TestContentDraftCarriesContentAddressedMedia(t *testing.T) {
 		t.Fatalf("media did not survive the round trip: %+v", listed)
 	}
 
-	// Identical bytes dedup to one artifact, exactly as identical bodies already do.
 	second := recordMediaDraft(t, homePath, []ContentDraftMediaInput{{
 		Kind:     "image",
 		Bytes:    pixels,
@@ -95,9 +81,6 @@ func TestContentDraftCarriesContentAddressedMedia(t *testing.T) {
 	}
 }
 
-// TestContentDraftRefusesUnknownMediaKind pins the closed allowlist. The platform
-// allowlist already exists for the same reason: an unroutable junk value must be
-// refused at the door, not discovered by a transport at post time.
 func TestContentDraftRefusesUnknownMediaKind(t *testing.T) {
 	homePath := t.TempDir()
 	_, err := RecordContentDraft(homePath, ContentDraftInput{
@@ -115,9 +98,6 @@ func TestContentDraftRefusesUnknownMediaKind(t *testing.T) {
 	}
 }
 
-// TestContentDraftMediaRequiresBytes pins that a media entry cannot be a promise.
-// An entry with no bytes would mint a draft claiming an asset that does not exist —
-// the same false-green shape as a "posted" flag with no remote id.
 func TestContentDraftMediaRequiresBytes(t *testing.T) {
 	homePath := t.TempDir()
 	_, err := RecordContentDraft(homePath, ContentDraftInput{
@@ -132,10 +112,6 @@ func TestContentDraftMediaRequiresBytes(t *testing.T) {
 	}
 }
 
-// TestContentDraftCannotPostBeforeOperationalized is the expensive-failure guard.
-// Posting is an irreversible outward act. The lifecycle already requires an explicit
-// operator verdict (operationalize) before a draft is usable; reaching "posted" from
-// "proposed" would let unreviewed generated content reach the public.
 func TestContentDraftCannotPostBeforeOperationalized(t *testing.T) {
 	homePath := t.TempDir()
 	draft := recordMediaDraft(t, homePath, nil, draftMediaNow)
@@ -158,14 +134,6 @@ func TestContentDraftCannotPostBeforeOperationalized(t *testing.T) {
 	}
 }
 
-// TestContentDraftPostedRequiresRemoteID is the anti-false-green falsifier, and the
-// whole reason this state exists.
-//
-// The weekly distribution driver reported `weekly_floor_met` every day while zero
-// posts had ever been published, because the only question the data could answer was
-// "was a draft written". A "posted" state that could be set without evidence from the
-// platform would recreate exactly that lie one layer up. Posted means: a remote
-// system accepted this and gave us an id.
 func TestContentDraftPostedRequiresRemoteID(t *testing.T) {
 	homePath := t.TempDir()
 	draft := recordMediaDraft(t, homePath, nil, draftMediaNow)
@@ -204,9 +172,6 @@ func TestContentDraftPostedRequiresRemoteID(t *testing.T) {
 	}
 }
 
-// TestOperationalizedIsNotPosted pins the distinction the whole slice exists to make.
-// "Approved for use" and "a human saw it" are different facts, and a measure built on
-// the first one can report success forever while nothing ships.
 func TestOperationalizedIsNotPosted(t *testing.T) {
 	homePath := t.TempDir()
 	approved := recordMediaDraft(t, homePath, nil, draftMediaNow)
@@ -239,9 +204,6 @@ func TestOperationalizedIsNotPosted(t *testing.T) {
 	}
 }
 
-// TestContentDraftPostedIsTerminal pins that a published post cannot be quietly
-// re-adjudicated. Once it is public, rejecting or re-approving the record would make
-// the ledger disagree with the world.
 func TestContentDraftPostedIsTerminal(t *testing.T) {
 	homePath := t.TempDir()
 	draft := recordMediaDraft(t, homePath, nil, draftMediaNow)

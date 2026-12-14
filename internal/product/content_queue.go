@@ -17,30 +17,6 @@ import (
 	"compound/internal/verdictflow"
 )
 
-// content_queue.go is the distribution-loop batch adjudication surface for
-// ContentDrafts: ONE review artifact that renders EVERY reviewable draft
-// (proposed + parked, across products) so a weekly review is a single edit-and-
-// apply, not one ceremony per post. It mirrors the verdictflow bridge grammar
-// (plan -> record -> load -> apply -> annotate) the panel-verdict and outbound
-// bridges use, so the operator sees the SAME review shape everywhere.
-//
-// The apply verdicts are approve | reject | hold, one per draft:
-//   - approve mints a governed post ActionIntent + PolicyDecision BOUND to the
-//     draft (the S4 `act post` adapter consumes them) and moves the draft to
-//     operationalized THROUGH the S1 door (OperationalizeContentDraft), which
-//     itself refuses an expired draft. Approve on an expired draft fails closed
-//     BEFORE any mint — no ActionIntent/PolicyDecision ever appears.
-//   - reject retains the draft with state=rejected (keep-all-data; rejection
-//     exhaust trains voice later).
-//   - hold leaves the draft byte-identical.
-//
-// The mints are recorded to the canonical event store (resolvable by id) AND a
-// ContentPostAuthorization is written under COMPOUND_HOME/content-post-
-// authorizations/<draft_id>.json, so S4 can go draft_id -> authorization ->
-// {action_intent, policy_decision, body_ref} and post through internal/act. This
-// bridge NEVER posts publicly, authenticates an account, or mutates a product
-// signal ledger.
-
 const (
 	ContentQueueReviewArea                = "product-content-queue"
 	ContentQueuePlanSchemaVersion         = "compound.product_content_queue_plan.v0.2"
@@ -48,9 +24,6 @@ const (
 	ContentQueueReviewReportSchemaVersion = "compound.product_content_queue_review_report.v0.1"
 	ContentPostAuthorizationSchemaVersion = "compound.content_post_authorization.v0.2"
 
-	// ContentPostCapability scopes the minted post ActionIntent. A standing grant
-	// for this capability + external_side_effect class is what a later S4 post
-	// step needs to actually publish; the S3 approval only mints the governed pair.
 	ContentPostCapability = "outbound.content_post.publish"
 
 	contentQueueVerdictApprove = "approve"
@@ -58,12 +31,8 @@ const (
 	contentQueueVerdictHold    = "hold"
 )
 
-// contentQueueVerdicts is the closed set of per-draft decisions.
 var contentQueueVerdicts = []string{contentQueueVerdictApprove, contentQueueVerdictReject, contentQueueVerdictHold}
 
-// ContentQueuePlan is the recorded batch surface: one row per reviewable draft,
-// each carrying the RESOLVED body text (the operator reads the actual post, not
-// a ref) and the prescribed per-draft apply guidance.
 type ContentQueuePlan struct {
 	SchemaVersion   string                `json:"schema_version"`
 	ID              string                `json:"id"`
@@ -77,7 +46,6 @@ type ContentQueuePlan struct {
 	Warnings        []string              `json:"warnings,omitempty"`
 }
 
-// ContentQueueRow is one draft as the operator sees it in the batch.
 type ContentQueueRow struct {
 	PackageDigest string              `json:"package_digest"`
 	Media         []ContentDraftMedia `json:"media,omitempty"`
@@ -93,17 +61,9 @@ type ContentQueueRow struct {
 	ExpiresAt     string              `json:"expires_at"`
 	Expired       bool                `json:"expired"`
 	ApplyCommands []string            `json:"apply_commands"`
-	// Warnings is the additive content-staleness flag set. Slice 2 of
-	// the model-catalog envelope adds a check: a draft body naming a
-	// model the installed catalog marks superseded surfaces a visible
-	// flag here so the operator adjudicating the weekly review sees
-	// the staleness signal next to the post text, not behind a
-	// separate verb. The flag is INFORMATIONAL — the operator still
-	// owns the post; the gate never refuses a draft.
-	Warnings []string `json:"warnings,omitempty"`
+	Warnings      []string            `json:"warnings,omitempty"`
 }
 
-// ContentQueuePlanDraft is the review-skeleton header the annotator surfaces.
 type ContentQueuePlanDraft struct {
 	ReviewID        string   `json:"review_id"`
 	Title           string   `json:"title"`
@@ -112,14 +72,12 @@ type ContentQueuePlanDraft struct {
 	ReviewNote      string   `json:"review_note"`
 }
 
-// ContentQueuePlanPaths mirrors the shared plan/review/review-yaml path triple.
 type ContentQueuePlanPaths struct {
 	PlanPath       string
 	ReviewPath     string
 	ReviewYAMLPath string
 }
 
-// ContentQueueReview is the edited review artifact: per-draft verdicts.
 type ContentQueueReview struct {
 	SchemaVersion string                  `json:"schema_version" yaml:"schema_version"`
 	ID            string                  `json:"id" yaml:"id"`
@@ -127,7 +85,6 @@ type ContentQueueReview struct {
 	Drafts        []ContentQueueReviewRow `json:"drafts" yaml:"drafts"`
 }
 
-// ContentQueueReviewRow is one draft's operator decision.
 type ContentQueueReviewRow struct {
 	PackageDigest string `json:"package_digest" yaml:"package_digest"`
 	DraftID       string `json:"draft_id" yaml:"draft_id"`
@@ -137,7 +94,6 @@ type ContentQueueReviewRow struct {
 	Verdict       string `json:"verdict" yaml:"verdict"`
 }
 
-// ContentQueueReviewReport is the apply result: per-row outcomes + counts.
 type ContentQueueReviewReport struct {
 	SchemaVersion string                   `json:"schema_version"`
 	ID            string                   `json:"id"`
@@ -149,7 +105,6 @@ type ContentQueueReviewReport struct {
 	Warnings      []string                 `json:"warnings,omitempty"`
 }
 
-// ContentQueueReviewCounts summarizes the batch outcome for legibility.
 type ContentQueueReviewCounts struct {
 	Approved int `json:"approved"`
 	Rejected int `json:"rejected"`
@@ -158,7 +113,6 @@ type ContentQueueReviewCounts struct {
 	Errors   int `json:"errors"`
 }
 
-// ContentQueueRowResult is one draft's applied outcome.
 type ContentQueueRowResult struct {
 	DraftID           string `json:"draft_id"`
 	ProductID         string `json:"product_id,omitempty"`
@@ -173,9 +127,6 @@ type ContentQueueRowResult struct {
 	Error             string `json:"error,omitempty"`
 }
 
-// ContentPostAuthorization is the S4-facing record keyed by draft id: it embeds
-// the full minted ActionIntent + PolicyDecision plus the body ref, so `act post`
-// can reconstruct and govern the actual publish without re-deriving anything.
 type ContentPostAuthorization struct {
 	PackageDigest    string                  `json:"package_digest"`
 	SchemaVersion    string                  `json:"schema_version"`
@@ -192,9 +143,6 @@ type ContentPostAuthorization struct {
 	PolicyDecision   envelope.PolicyDecision `json:"policy_decision"`
 }
 
-// BuildContentQueuePlan scans every content draft, keeps the reviewable ones
-// (proposed + parked), resolves each body's TEXT from the artifact store, marks
-// the expired ones, and returns the batch plan. It performs no terminal effect.
 func BuildContentQueuePlan(homePath string, now time.Time) (ContentQueuePlan, error) {
 	homePath = strings.TrimSpace(homePath)
 	if homePath == "" {
@@ -228,7 +176,7 @@ func BuildContentQueuePlan(homePath string, now time.Time) (ContentQueuePlan, er
 			}
 		}
 		if draft.State != ContentDraftStateProposed && draft.State != ContentDraftStateParked && draft.Outbound == nil && draft.Approval == nil {
-			continue // operationalized / rejected drafts are no longer reviewable
+			continue
 		}
 		if draft.State == ContentDraftStateProposed || draft.State == ContentDraftStateParked {
 			reviewable++
@@ -255,12 +203,7 @@ func BuildContentQueuePlan(homePath string, now time.Time) (ContentQueuePlan, er
 			ExpiresAt:     draft.ExpiresAt,
 			Expired:       isExpired,
 			ApplyCommands: contentQueueRowApplyCommands(isExpired),
-			// Content-staleness gate: surface the per-draft warnings
-			// computed at record time, so the operator adjudicating the
-			// weekly review sees the staleness signal next to the post
-			// text. Slice 2 of the model-catalog envelope — read-only,
-			// no refusal, the operator still owns the post.
-			Warnings: draft.Warnings,
+			Warnings:      draft.Warnings,
 		}
 		row.PackageDigest, err = ContentPackageDigest(homePath, draft)
 		if err != nil {
@@ -316,18 +259,12 @@ func BuildContentQueuePlan(homePath string, now time.Time) (ContentQueuePlan, er
 		},
 		Warnings: warnings,
 	}
-	// Surface a plan-level staleness summary so the operator sees the
-	// count at a glance (each per-row warning remains the per-draft
-	// detail). The slice-2 gate is INFORMATIONAL — never refuses, never
-	// overrides the queue's own status; the operator still owns the post.
 	if stalenessN > 0 {
 		plan.Warnings = append(plan.Warnings, fmt.Sprintf("%d draft(s) name models the installed catalog marks superseded — see per-row warnings for which model", stalenessN))
 	}
 	return plan, nil
 }
 
-// RecordContentQueuePlan writes the json+markdown core pair and the review-yaml
-// skeleton through the shared verdictflow scaffolding.
 func RecordContentQueuePlan(homePath string, plan ContentQueuePlan) (ContentQueuePlanPaths, error) {
 	if strings.TrimSpace(homePath) == "" {
 		return ContentQueuePlanPaths{}, fmt.Errorf("COMPOUND_HOME required")
@@ -347,9 +284,6 @@ func RecordContentQueuePlan(homePath string, plan ContentQueuePlan) (ContentQueu
 	}, nil
 }
 
-// RenderContentQueueReviewYAML renders the editable per-draft verdict skeleton.
-// A fresh draft carries a TODO verdict; an expired draft is pre-set to hold and
-// marked expired (it is not approvable).
 func RenderContentQueueReviewYAML(plan ContentQueuePlan) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "schema_version: %s\n", ContentQueueReviewSchemaVersion)
@@ -376,14 +310,10 @@ func RenderContentQueueReviewYAML(plan ContentQueuePlan) string {
 	return b.String()
 }
 
-// LoadContentQueueReview reads the edited review YAML.
 func LoadContentQueueReview(path string) (ContentQueueReview, error) {
 	return verdictflow.LoadReview[ContentQueueReview](path)
 }
 
-// ValidateContentQueueReview checks the schema and that no row carries a junk
-// verdict (a still-TODO or empty verdict is treated as an undecided hold, not a
-// hard error, so a partly-reviewed batch does not block the decided rows).
 func ValidateContentQueueReview(review ContentQueueReview) error {
 	if review.SchemaVersion != ContentQueueReviewSchemaVersion {
 		return fmt.Errorf("schema_version must be %s, got %q", ContentQueueReviewSchemaVersion, review.SchemaVersion)
@@ -402,9 +332,6 @@ func ValidateContentQueueReview(review ContentQueueReview) error {
 	return nil
 }
 
-// ApplyContentQueueReview executes the per-draft verdicts. Each row is applied
-// independently so an expired-approve refusal never blocks the decided rows; the
-// refused draft stays byte-identical and no ActionIntent/PolicyDecision is minted.
 func ApplyContentQueueReview(homePath string, review ContentQueueReview, sourcePath string, now time.Time) (ContentQueueReviewReport, error) {
 	homePath = strings.TrimSpace(homePath)
 	if homePath == "" {
@@ -445,8 +372,6 @@ func ApplyContentQueueReview(homePath string, review ContentQueueReview, sourceP
 		report.Status = "recorded_with_errors"
 	}
 
-	// Best-effort reviewed marker + plan status flip, so a reviewed batch drops
-	// off the workbench needs-review surface. Never fails the apply.
 	if stem := reviewArtifactStem(sourcePath); stem != "" {
 		if plan, err := loadContentQueuePlan(homePath, stem); err == nil {
 			_ = recordContentQueueReviewResult(homePath, stem, plan, report)
@@ -455,9 +380,6 @@ func ApplyContentQueueReview(homePath string, review ContentQueueReview, sourceP
 	return report, nil
 }
 
-// applyContentQueueRow applies one verdict. On approve it fails closed on expiry
-// BEFORE any mint, operationalizes through the S1 door, then mints + records the
-// governed post pair.
 func applyContentQueueRow(homePath string, review ContentQueueReview, row ContentQueueReviewRow, now time.Time) ContentQueueRowResult {
 	draftID := strings.TrimSpace(row.DraftID)
 	verdict := normalizeContentQueueVerdict(row.Verdict)
@@ -486,7 +408,7 @@ func applyContentQueueRow(homePath string, review ContentQueueReview, row Conten
 		return res
 
 	case contentQueueVerdictHold:
-		res.Outcome = "held" // draft left byte-identical
+		res.Outcome = "held"
 		return res
 
 	case contentQueueVerdictApprove:
@@ -495,13 +417,11 @@ func applyContentQueueRow(homePath string, review ContentQueueReview, row Conten
 			res.Error = fmt.Sprintf("draft state %q is not reviewable; no re-mint", draft.State)
 			return res
 		}
-		// Fail closed on expiry BEFORE any mint or state move.
 		if draft.Approval == nil && contentDraftExpired(draft, now) {
 			res.Outcome = "refused_expired"
 			res.Error = fmt.Sprintf("draft %s expired at %s: stale marketing must never post", draft.ID, draft.ExpiresAt)
 			return res
 		}
-		// Move state THROUGH the S1 door (never bypassed); it re-checks expiry.
 		op, err := approveContentPackage(homePath, review, row, now)
 		if err != nil {
 			res.Outcome = "refused"
@@ -523,15 +443,11 @@ func applyContentQueueRow(homePath string, review ContentQueueReview, row Conten
 		return res
 
 	default:
-		res.Outcome = "held_undecided" // TODO/empty verdict: no change
+		res.Outcome = "held_undecided"
 		return res
 	}
 }
 
-// mintAndRecordContentPost mints the governed post ActionIntent + PolicyDecision
-// for an approved (already-operationalized) draft, records both to the canonical
-// event store, writes the S4-facing authorization record, and records the loop
-// transition. Returns the authorization (with the two minted ids).
 func mintAndRecordContentPost(homePath string, review ContentQueueReview, draft ContentDraft, now time.Time) (ContentPostAuthorization, error) {
 	if draft.Approval == nil {
 		return ContentPostAuthorization{}, fmt.Errorf("missing frozen package approval")
@@ -579,10 +495,6 @@ func mintAndRecordContentPost(homePath string, review ContentQueueReview, draft 
 	return auth, nil
 }
 
-// contentPostIntent builds the external_side_effect / easy / local ActionIntent
-// for one approved draft, mirroring the governed act-repoint intent shape. It
-// carries the body ref in evidence so the S4 post adapter resolves the exact
-// bytes, and a rollback_plan (required by the act gate for outbound writes).
 func contentPostIntent(draft ContentDraft, now time.Time) envelope.ActionIntent {
 	workID := stableID("work_content_", draft.ProductID, draft.ID)
 	return envelope.ActionIntent{
@@ -611,8 +523,6 @@ func contentPostIntent(draft ContentDraft, now time.Time) envelope.ActionIntent 
 	}
 }
 
-// LoadContentPostAuthorization is the S4 entry point: draft_id -> the minted
-// ActionIntent + PolicyDecision + body ref bound to that draft.
 func LoadContentPostAuthorization(homePath, draftID string) (ContentPostAuthorization, error) {
 	data, err := os.ReadFile(contentPostAuthorizationPath(homePath, draftID))
 	if err != nil {
@@ -673,8 +583,6 @@ func recordContentQueueReviewResult(homePath, stem string, plan ContentQueuePlan
 	return os.WriteFile(path, append(data, '\n'), 0o644)
 }
 
-// AnnotateContentQueue plugs the content-queue area into the canonical review
-// queue builder so `compound workbench`/reviews surface content-queue pressure.
 func AnnotateContentQueue(report *reviewartifact.QueueReport) {
 	verdictflow.AnnotateQueue(report, ContentQueueReviewArea, annotateContentQueueItem)
 }
@@ -849,11 +757,6 @@ func contentQueueReviewYAMLPath(item reviewartifact.QueueItem) string {
 	return ""
 }
 
-// --- small helpers ---
-
-// resolveContentDraftBody reads the draft's body TEXT from the artifact store so
-// the operator reviews the actual post, not just a ref. A missing/corrupt body
-// yields an empty text and a warning rather than failing the whole batch.
 func resolveContentDraftBody(store *home.ArtifactStore, draft ContentDraft) (string, string) {
 	if strings.TrimSpace(draft.BodyRef) == "" {
 		return "", fmt.Sprintf("draft %s has no body ref", draft.ID)
@@ -865,9 +768,6 @@ func resolveContentDraftBody(store *home.ArtifactStore, draft ContentDraft) (str
 	return string(body), ""
 }
 
-// contentDraftExpired reports whether the draft's expiry is at or before now. An
-// unparseable expiry is treated as expired (fail closed): stale marketing must
-// never post.
 func contentDraftExpired(draft ContentDraft, now time.Time) bool {
 	expiresAt, err := time.Parse(time.RFC3339, draft.ExpiresAt)
 	if err != nil {
@@ -946,8 +846,6 @@ func normalizeContentQueueVerdict(v string) string {
 	return ""
 }
 
-// isUndecidedVerdict reports whether a verdict is an unset/TODO placeholder (an
-// operator has not decided this row yet), distinct from a junk value.
 func isUndecidedVerdict(v string) bool {
 	v = strings.TrimSpace(v)
 	return v == "" || strings.HasPrefix(strings.ToUpper(v), "TODO")

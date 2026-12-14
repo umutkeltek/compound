@@ -12,9 +12,6 @@ import (
 	"compound/internal/policy"
 )
 
-// ContentApproval is an owner-written witness, not a generic evidence citation.
-// Freezing the authorization inside the winning candidate lets a fresh process
-// finish publication of that same approval after an interrupted local write.
 type ContentApproval struct {
 	ReviewID      string                   `json:"review_id"`
 	PackageDigest string                   `json:"package_digest"`

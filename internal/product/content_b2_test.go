@@ -340,8 +340,6 @@ func TestB2PreReservationWriteFailureRetriesOriginalIntent(t *testing.T) {
 		t.Fatal("failed reservation became owner")
 	}
 	replaceContentOutbound = old
-	// Same request at a later wall clock must pass immutable intent recording,
-	// reserve once and reach the transport. Its untyped result remains unknown.
 	if _, err := ExecuteContentPost(h, d.ID, "fixture", "", at, true, false, now.Add(2*time.Second)); err == nil {
 		t.Fatal("untyped response accepted")
 	}

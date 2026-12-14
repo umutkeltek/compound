@@ -18,8 +18,6 @@ const (
 	ContentPostTransportRequestSchemaVersion = act.ContentTransportContract
 )
 
-// SocialAccount is the distribution-facing subset of the private social-account registry.
-// Authentication material is deliberately absent; the transport owns its credential handle.
 type SocialAccount struct {
 	ID                  string `json:"id"`
 	ProductID           string `json:"product_id"`
@@ -34,13 +32,8 @@ type socialAccountRegistry struct {
 	Accounts      []SocialAccount `json:"accounts"`
 }
 
-// ContentPostTransportRequest is the complete body a transport receives. The request is
-// vendor-neutral: IntegrationID is the selected transport's enrolled channel identity.
 type ContentPostTransportRequest = act.ContentTransportRequest
 
-// BuildContentPostTransportRequest joins the operator-reviewed draft authorization to the
-// currently enrolled account and exact body bytes. It is read-only and refuses before an
-// ActionIntent is minted when any join is missing, stale, duplicated, or inconsistent.
 func BuildContentPostTransportRequest(homePath, draftID, transport string, scheduleAt, now time.Time) (ContentPostTransportRequest, ContentPostAuthorization, error) {
 	draft, err := ReadContentDraft(homePath, draftID)
 	if err != nil {

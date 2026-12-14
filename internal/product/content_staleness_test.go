@@ -12,15 +12,8 @@ import (
 	"compound/internal/home"
 )
 
-// contentStalenessTestNow is the deterministic clock the F3 falsifier uses
-// so timestamp-derived ids don't drift across runs.
 var contentStalenessTestNow = time.Date(2026, 7, 24, 12, 30, 0, 0, time.UTC)
 
-// writeContentStalenessModelCatalog installs a small synthetic provider
-// catalog into a fresh test home, with a deprecated model
-// ("legacy-model", superseded by "alpha-flash") the F3 draft body will name.
-// The fixture mirrors the slice-1/2 query test so the staleness gate
-// speaks the SAME source authority the doctor speaks.
 func writeContentStalenessModelCatalog(t *testing.T, homePath string) {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "source")
@@ -74,15 +67,6 @@ func writeContentStalenessModelCatalog(t *testing.T, homePath string) {
 	}
 }
 
-// TestContentStalenessGateFlagsSupersededModelName is F3's red side: a
-// content draft body that NAMES a model the installed catalog marks
-// deprecated must surface a visible warning. The packet calls this out
-// as a flag (NOT a hard refusal) so the operator still owns the post.
-//
-// RED at base: ContentDraftWarning and ContentQueueRow.Warnings do not
-// exist; the staleness check is absent; the draft body is happily
-// accepted without a flag. Green requires a visible warning on the
-// draft AND on the corresponding queue plan row.
 func TestContentStalenessGateFlagsSupersededModelName(t *testing.T) {
 	homePath := t.TempDir()
 	if err := home.Init(homePath, "test", contentStalenessTestNow); err != nil {
@@ -90,9 +74,6 @@ func TestContentStalenessGateFlagsSupersededModelName(t *testing.T) {
 	}
 	writeContentStalenessModelCatalog(t, homePath)
 
-	// The body names the deprecated model by model_id; the staleness gate
-	// must look at the BODY (not the evidence_refs or voice pack) because
-	// the operator's post text is what we want to flag.
 	supersededBody := "ship-day post for prod_synth_a — use legacy-model for the cheap draft"
 	draft, err := RecordContentDraft(homePath, ContentDraftInput{
 		ProductID:    "product:prod_synth_a",
@@ -105,16 +86,12 @@ func TestContentStalenessGateFlagsSupersededModelName(t *testing.T) {
 	if err != nil {
 		t.Fatalf("record draft: %v", err)
 	}
-	// The draft record itself must carry the flag.
 	if len(draft.Warnings) == 0 {
 		t.Fatal("expected the draft to carry a staleness warning naming legacy-model")
 	}
 	if !warningMentionsModel(draft.Warnings, "legacy-model") {
 		t.Fatalf("draft warnings must name the superseded model, got %+v", draft.Warnings)
 	}
-	// Re-read from disk to prove the flag was persisted, not just returned
-	// in memory (the falsifier guards against an in-memory-only check that
-	// the persisted record fails to carry).
 	persisted, err := ReadContentDraft(homePath, draft.ID)
 	if err != nil {
 		t.Fatalf("re-read draft: %v", err)
@@ -126,9 +103,6 @@ func TestContentStalenessGateFlagsSupersededModelName(t *testing.T) {
 		t.Fatalf("persisted warnings must name the superseded model, got %+v", persisted.Warnings)
 	}
 
-	// The content-queue plan row must ALSO carry the flag, because the
-	// operator reads the plan, not the underlying draft, when adjudicating
-	// weekly posts.
 	plan, err := BuildContentQueuePlan(homePath, contentStalenessTestNow)
 	if err != nil {
 		t.Fatalf("build queue plan: %v", err)
@@ -142,19 +116,11 @@ func TestContentStalenessGateFlagsSupersededModelName(t *testing.T) {
 	if !warningMentionsModel(plan.Rows[0].Warnings, "legacy-model") {
 		t.Fatalf("queue plan row warnings must name the superseded model, got %+v", plan.Rows[0].Warnings)
 	}
-	// The plan must NOT refuse the draft — staleness is a flag, not a
-	// hard refusal. The status remains "review_required" so the operator
-	// can still approve/reject/hold.
 	if plan.Status != "review_required" {
 		t.Fatalf("staleness gate must not refuse the plan; status = %q, want review_required", plan.Status)
 	}
 }
 
-// TestContentStalenessGateIsSilentOnCurrentModelName is F3's green side:
-// a content draft body that NAMES a current model must NOT carry a
-// staleness warning. A red result here means the gate is misfiring on
-// legitimate posts and would flood the operator's review queue with
-// false positives.
 func TestContentStalenessGateIsSilentOnCurrentModelName(t *testing.T) {
 	homePath := t.TempDir()
 	if err := home.Init(homePath, "test", contentStalenessTestNow); err != nil {
@@ -162,7 +128,6 @@ func TestContentStalenessGateIsSilentOnCurrentModelName(t *testing.T) {
 	}
 	writeContentStalenessModelCatalog(t, homePath)
 
-	// The body names a current model — the staleness gate MUST be silent.
 	currentBody := "ship-day post for prod_synth_a — use alpha-flash for the standard tier"
 	draft, err := RecordContentDraft(homePath, ContentDraftInput{
 		ProductID:    "product:prod_synth_a",
@@ -191,12 +156,6 @@ func TestContentStalenessGateIsSilentOnCurrentModelName(t *testing.T) {
 	}
 }
 
-// TestContentStalenessGateFlagsProviderPrefixMatch is a stronger version
-// of F3: the body names a model with its provider prefix
-// ("examplecorp/legacy-model"), the gate must still catch it. A red
-// result here means the gate's name-matching regex/token logic is too
-// narrow and operators who follow the "provider/model" convention slip
-// through the flag.
 func TestContentStalenessGateFlagsProviderPrefixMatch(t *testing.T) {
 	homePath := t.TempDir()
 	if err := home.Init(homePath, "test", contentStalenessTestNow); err != nil {
@@ -221,19 +180,11 @@ func TestContentStalenessGateFlagsProviderPrefixMatch(t *testing.T) {
 	}
 }
 
-// TestContentStalenessGateIsSilentWhenNoCatalogInstalled is the
-// no-installed-catalog edge: a draft recorded before any
-// import-model-catalog run must NOT crash and must NOT spuriously flag.
-// A red result here means the gate hard-requires the catalog, breaking
-// the cold-start path.
 func TestContentStalenessGateIsSilentWhenNoCatalogInstalled(t *testing.T) {
 	homePath := t.TempDir()
 	if err := home.Init(homePath, "test", contentStalenessTestNow); err != nil {
 		t.Fatalf("home init: %v", err)
 	}
-	// No install. The body STILL names a model the operator wants to talk
-	// about; the gate must be silent because it has no installed truth
-	// to consult.
 	body := "post about legacy-model and alpha-flash"
 	draft, err := RecordContentDraft(homePath, ContentDraftInput{
 		ProductID:    "product:prod_synth_a",
@@ -251,8 +202,6 @@ func TestContentStalenessGateIsSilentWhenNoCatalogInstalled(t *testing.T) {
 	}
 }
 
-// warningMentionsModel is a small helper so each test asserts the warning
-// text actually names the model id (not just any warning).
 func warningMentionsModel(warnings []string, modelID string) bool {
 	for _, w := range warnings {
 		if strings.Contains(w, modelID) {
@@ -262,6 +211,4 @@ func warningMentionsModel(warnings []string, modelID string) bool {
 	return false
 }
 
-// guard against unused imports if a future edit removes one of the test
-// helpers above.
 var _ = context.Background

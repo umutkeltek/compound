@@ -18,15 +18,6 @@ func recordOnPlatform(t *testing.T, homePath, platform string) (ContentDraft, er
 	}, platformNow)
 }
 
-// TestContentDraftAcceptsEveryOperatorApprovedPlatform pins the set the operator
-// actually distributes on. The draft door was born with x/bluesky/threads, which
-// made the image-first platforms unreachable no matter what the media seam or any
-// transport could do.
-//
-// TikTok is in the set even though its developer terms refuse a third-party upload
-// tool for accounts you manage: a draft is written, approved, posted BY HAND, and
-// then marked posted with the real post id. The lifecycle is the same; only the
-// transport differs. Excluding it would lose the record of a post that happened.
 func TestContentDraftAcceptsEveryOperatorApprovedPlatform(t *testing.T) {
 	for _, platform := range []string{"x", "bluesky", "threads", "instagram", "tiktok", "facebook", "reddit"} {
 		t.Run(platform, func(t *testing.T) {
@@ -42,13 +33,6 @@ func TestContentDraftAcceptsEveryOperatorApprovedPlatform(t *testing.T) {
 	}
 }
 
-// TestContentDraftNormalizesTwitterToX is the one-meaning-one-name falsifier.
-//
-// The operator asked for "twitter" alongside "x". They are the same platform, and
-// admitting both as distinct values would let two drafts for one destination be
-// stored under two names — splitting any per-platform count, any account lookup,
-// and any transport route in half. The alias is accepted at the door (nobody should
-// have to remember which name this system prefers) and stored canonically.
 func TestContentDraftNormalizesTwitterToX(t *testing.T) {
 	homePath := t.TempDir()
 	draft, err := recordOnPlatform(t, homePath, "Twitter")
@@ -63,8 +47,6 @@ func TestContentDraftNormalizesTwitterToX(t *testing.T) {
 	}
 }
 
-// TestContentDraftStillRefusesUnknownPlatform keeps the allowlist closed. Widening
-// the set must not turn it into a free-form string field a transport cannot route.
 func TestContentDraftStillRefusesUnknownPlatform(t *testing.T) {
 	homePath := t.TempDir()
 	_, err := recordOnPlatform(t, homePath, "myspace")
@@ -76,13 +58,6 @@ func TestContentDraftStillRefusesUnknownPlatform(t *testing.T) {
 	}
 }
 
-// TestPlatformRefusalListsTheLiveAllowlist is the anti-drift falsifier.
-//
-// Before this change the platform names existed in THREE places: the map, the
-// refusal message ("(x|bluesky|threads)"), and the CLI usage string. Two of them
-// were literals, so this very edit would have shipped a set of six platforms while
-// still telling the operator there were three. The message must be derived from the
-// map, so a future platform edit cannot leave a stale list behind.
 func TestPlatformRefusalListsTheLiveAllowlist(t *testing.T) {
 	homePath := t.TempDir()
 	_, err := recordOnPlatform(t, homePath, "myspace")
@@ -97,7 +72,6 @@ func TestPlatformRefusalListsTheLiveAllowlist(t *testing.T) {
 	if got := ContentDraftPlatforms(); len(got) != len(contentDraftPlatforms) {
 		t.Fatalf("ContentDraftPlatforms() returned %d names for %d platforms", len(got), len(contentDraftPlatforms))
 	}
-	// Sorted, so the usage string and refusal never reorder between builds.
 	for i := 1; i < len(ContentDraftPlatforms()); i++ {
 		if ContentDraftPlatforms()[i-1] >= ContentDraftPlatforms()[i] {
 			t.Fatalf("ContentDraftPlatforms() must be sorted for stable output: %v", ContentDraftPlatforms())

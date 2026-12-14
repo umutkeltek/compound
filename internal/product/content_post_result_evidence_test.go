@@ -5,22 +5,10 @@ import (
 	"testing"
 )
 
-// Review 2026-09-19 (publication evidence): the classifier still DEFAULTED to
-// published. An id-shaped field that carried neither a scheduling marker nor a
-// recognized negative status reached the publication branch, so a transport
-// answer like {"id":"r-1","status":"processing"} — an intermediate state the
-// platform has not finished — was recorded as a terminal post. "Nothing said
-// no" is not evidence that a post exists; only the platform's own positive
-// answer is.
-//
-// TestParseContentPostImageRefusesUnreadableOutcomeClaim is the red falsifier:
-// an id-bearing image whose outcome claim the parser cannot read is AMBIGUOUS
-// and must be refused by name, never routed to the posted door.
 func TestParseContentPostImageRefusesUnreadableOutcomeClaim(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		image string
-		// the platform's own word, which the refusal must quote back
+		name          string
+		image         string
 		wantSubstring string
 	}{
 		{"status processing", `{"id":"r-1","status":"processing"}`, "processing"},
@@ -47,14 +35,6 @@ func TestParseContentPostImageRefusesUnreadableOutcomeClaim(t *testing.T) {
 	}
 }
 
-// TestParseContentPostImageRefusesUnprovenSuccessVocabulary keeps the positive
-// set honest. Every value in it must be a word a real transport answer or a
-// documented transport contract actually uses for "this is out"; a word that
-// merely sounds successful recreates the very failure the positive gate closes,
-// because "sent" can mean sent-to-the-queue and "complete" can mean the request
-// completed. None of the words below are proven by any fixture or contract in
-// this repo, so each must refuse. Earning one back means citing where a
-// transport documents it AND editing this table — a decision, not an accident.
 func TestParseContentPostImageRefusesUnprovenSuccessVocabulary(t *testing.T) {
 	for _, status := range []string{"sent", "complete", "completed", "live", "posted", "success"} {
 		t.Run(status, func(t *testing.T) {
@@ -73,11 +53,6 @@ func TestParseContentPostImageRefusesUnprovenSuccessVocabulary(t *testing.T) {
 	}
 }
 
-// TestRecordContentPostResultLeavesAmbiguousImageForReconciliation pins where an
-// ambiguous outcome lands. The post may well have gone out, so the draft must
-// NOT move to posted and must NOT be invented into a scheduler reservation: it
-// stays at the non-terminal operationalized state the reconciliation path
-// already understands, and the refusal is loud.
 func TestRecordContentPostResultLeavesAmbiguousImageForReconciliation(t *testing.T) {
 	homePath := t.TempDir()
 	draft := operationalizedDraft(t, homePath)
@@ -98,11 +73,6 @@ func TestRecordContentPostResultLeavesAmbiguousImageForReconciliation(t *testing
 	}
 }
 
-// TestParseContentPostImageKeepsProvenAnswersGreen is the other half of the
-// invariant: tightening the publication gate must not refuse the shapes the
-// legacy explicit-positive reader accepts. Identity-only legacy answers are
-// refused; the production outbound path additionally requires the request-bound
-// v0.2 observation contract.
 func TestParseContentPostImageKeepsProvenAnswersGreen(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -131,11 +101,6 @@ func TestParseContentPostImageKeepsProvenAnswersGreen(t *testing.T) {
 	}
 }
 
-// TestParseContentPostImageKeepsSchedulingAcceptancesGreen guards the other
-// live door. The outbound request asks for `type: schedule` with a future
-// date, so the scheduler's acceptance must keep routing to the distinct
-// non-terminal scheduled state rather than being caught by the tightened
-// publication gate.
 func TestParseContentPostImageKeepsSchedulingAcceptancesGreen(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
@@ -161,14 +126,6 @@ func TestParseContentPostImageKeepsSchedulingAcceptancesGreen(t *testing.T) {
 	}
 }
 
-// Review 2026-09-19 (end of input): the single-object contract was checked with
-// `decoder.More()`, which answers "is there another element in the array or
-// object I am parsing" — so a stray `}` or `]` after the object read as the end
-// of a container and the trailing bytes were silently dropped. The only
-// question worth asking is whether the STREAM ended.
-//
-// TestParseContentPostImageRefusesAnyTrailingInput is the red falsifier: the
-// closing-bracket cases below are accepted on the pre-fix parser.
 func TestParseContentPostImageRefusesAnyTrailingInput(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

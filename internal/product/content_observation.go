@@ -91,9 +91,6 @@ func recordBoundContentObservation(homePath, id string, req ContentPostTransport
 		return d, fmt.Errorf("observation conflicts with terminal failed attempt")
 	}
 	if d.Schedule != nil {
-		// A same-object positive publication may omit its schedule ID. A fully
-		// bound attempt-only UNKNOWN may carry no remote identity assertion.
-		// Both retain the saved schedule; different IDs still need an explicit link.
 		sameObjectPublication := obs.Status == "published" && obs.ScheduleID == "" && obs.RemoteID == d.Schedule.ScheduleID
 		pureUnknown := obs.ObjectType == "attempt" && obs.Status == "unknown" &&
 			obs.ScheduleID == "" && obs.ScheduledAt == "" && obs.RemoteID == "" &&

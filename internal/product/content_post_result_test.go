@@ -25,13 +25,6 @@ func operationalizedDraft(t *testing.T, homePath string) ContentDraft {
 	return draft
 }
 
-// TestRecordContentPostResultClosesTheLoop is the falsifier for the seam between a
-// governed outbound post and the draft it came from.
-//
-// `act post --draft` used to execute the transport, print a receipt, and leave the
-// draft at "operationalized" forever — so no measure could ever distinguish a post
-// that shipped from one that did not. The transport's stdout is the platform's own
-// answer, and the id inside it is the only proof a post exists.
 func TestRecordContentPostResultClosesTheLoop(t *testing.T) {
 	homePath := t.TempDir()
 	draft := operationalizedDraft(t, homePath)
@@ -56,10 +49,6 @@ func TestRecordContentPostResultClosesTheLoop(t *testing.T) {
 	}
 }
 
-// TestRecordContentPostResultRefusesUnprovablePostImage pins the loud-failure rule.
-// A transport answer with no id may still mean the post went out — so this must
-// FAIL, visibly, rather than record a posted state nothing supports or silently
-// leave the draft looking unpublished.
 func TestRecordContentPostResultRefusesUnprovablePostImage(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -88,9 +77,6 @@ func TestRecordContentPostResultRefusesUnprovablePostImage(t *testing.T) {
 	}
 }
 
-// TestRecordContentPostResultAcceptsNumericRemoteID pins that a platform returning
-// a large integer id keeps every digit. Rendering through a float would silently
-// corrupt real snowflake-style ids.
 func TestRecordContentPostResultAcceptsNumericRemoteID(t *testing.T) {
 	homePath := t.TempDir()
 	draft := operationalizedDraft(t, homePath)
@@ -103,8 +89,6 @@ func TestRecordContentPostResultAcceptsNumericRemoteID(t *testing.T) {
 	}
 }
 
-// TestParseContentPostImageNamesWhatItLookedFor keeps the refusal actionable: an
-// operator reading it must learn which field a transport is expected to return.
 func TestParseContentPostImageNamesWhatItLookedFor(t *testing.T) {
 	_, err := parseContentPostImage([]byte(`{"status":"ok"}`), postResultNow)
 	if err == nil {

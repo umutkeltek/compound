@@ -16,9 +16,6 @@ import (
 	"compound/internal/policy"
 )
 
-// ContentOutboundAttempt is the exclusive outbound owner on one draft. It is
-// published with candidate CAS BEFORE invoking the adapter. Even a crash in
-// the next instruction leaves a durable barrier against another create.
 type ContentOutboundAttempt struct {
 	ID               string `json:"id"`
 	Transport        string `json:"transport"`
@@ -35,21 +32,17 @@ type ContentOutboundAttempt struct {
 }
 
 type ContentPostRun struct {
-	Mode          string                       `json:"mode"`
-	Request       *ContentPostTransportRequest `json:"request,omitempty"`
-	PolicyOutcome string                       `json:"policy_outcome,omitempty"`
-	AttemptID     string                       `json:"attempt_id,omitempty"`
-	NextCommand   string                       `json:"next_command,omitempty"`
-	ReceiptID     string                       `json:"receipt_id,omitempty"`
-	PostImageRef  string                       `json:"post_image_ref,omitempty"`
-	// DiagnosticObservationRef custodies complete observe bytes as evidence, including rejected responses.
-	// It does not certify publication or replace the draft's accepted response.
-	DiagnosticObservationRef string        `json:"diagnostic_observation_ref,omitempty"`
-	Draft                    *ContentDraft `json:"draft,omitempty"`
+	Mode                     string                       `json:"mode"`
+	Request                  *ContentPostTransportRequest `json:"request,omitempty"`
+	PolicyOutcome            string                       `json:"policy_outcome,omitempty"`
+	AttemptID                string                       `json:"attempt_id,omitempty"`
+	NextCommand              string                       `json:"next_command,omitempty"`
+	ReceiptID                string                       `json:"receipt_id,omitempty"`
+	PostImageRef             string                       `json:"post_image_ref,omitempty"`
+	DiagnosticObservationRef string                       `json:"diagnostic_observation_ref,omitempty"`
+	Draft                    *ContentDraft                `json:"draft,omitempty"`
 }
 
-// contentPostExecute permits failure injection after reservation; production
-// always reaches act.Execute, the sole outbound mutation owner.
 var contentPostExecute = act.Execute
 var contentObservationNow = time.Now
 var replaceContentOutbound = candidates.ReplaceCandidateIfCurrent
@@ -77,10 +70,6 @@ func ExecuteContentPost(homePath, draftID, transport, workID string, at time.Tim
 	if err != nil {
 		return ContentPostRun{}, err
 	}
-	// A crash after recording the intent but before reserving the candidate
-	// must not collide with a timestamp-derived retry of the same identity.
-	// Reuse only an otherwise byte-equivalent owner record, then evaluate
-	// policy afresh below; the old PolicyDecision is never reused as a grant.
 	if recorded, readErr := events.Read(ai.ID); readErr == nil {
 		var original envelope.ActionIntent
 		if err := json.Unmarshal(recorded.Bytes, &original); err != nil {
@@ -187,8 +176,6 @@ func ExecuteContentPost(homePath, draftID, transport, workID string, at time.Tim
 		_, saveErr := recordContentUncertainty(homePath, draftID, request.AttemptID, responseRef, "", executeErr.Error())
 		return out, errors.Join(executeErr, saveErr)
 	}
-	// A receipted invocation still needs a positive domain observation. The
-	// persisted reservation survives a parser, artifact, or candidate failure.
 	draft, err = recordBoundContentObservation(homePath, draftID, request, "schedule", result.PostImage, result.Receipt.ID, contentObservationNow())
 	if err != nil {
 		_, saveErr := recordContentUncertainty(homePath, draftID, request.AttemptID, result.PostImageRef, result.Receipt.ID, err.Error())

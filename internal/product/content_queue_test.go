@@ -51,8 +51,6 @@ func draftJSONPath(homePath, id string) string {
 	return filepath.Join(homePath, candidates.InboxDir(candidates.ContentDraft), id+".json")
 }
 
-// RED if the plan carries only the body ref: the operator would review a hash,
-// not the post. Proves the batch resolves the actual body TEXT from the store.
 func TestContentQueueBuildResolvesBodyTextFromArtifactStore(t *testing.T) {
 	homePath := t.TempDir()
 	body := "launch-day thread for prod_synth_a — line 1\nline 2"
@@ -80,9 +78,6 @@ func TestContentQueueBuildResolvesBodyTextFromArtifactStore(t *testing.T) {
 	}
 }
 
-// RED if approve fails to mint the governed pair, or does not operationalize the
-// draft, or S4 cannot find the mints from the draft id. This is the core S3->S4
-// contract: one ActionIntent + one PolicyDecision, bound to and findable by the draft.
 func TestContentQueueApproveMintsGovernedPostPairAndOperationalizes(t *testing.T) {
 	homePath := t.TempDir()
 	if err := home.Init(homePath, "test", contentQueueNow); err != nil {
@@ -98,7 +93,6 @@ func TestContentQueueApproveMintsGovernedPostPairAndOperationalizes(t *testing.T
 		t.Fatalf("expected one approved row, got %+v", report)
 	}
 
-	// Draft ended operationalized (through the S1 door).
 	after, err := ReadContentDraft(homePath, draft.ID)
 	if err != nil {
 		t.Fatalf("re-read draft: %v", err)
@@ -107,13 +101,11 @@ func TestContentQueueApproveMintsGovernedPostPairAndOperationalizes(t *testing.T
 		t.Fatalf("draft state = %q, want operationalized", after.State)
 	}
 
-	// Exactly one authorization file, embedding exactly one AI + one PD.
 	authFiles, err := filepath.Glob(filepath.Join(homePath, "content-post-authorizations", "*.json"))
 	if err != nil || len(authFiles) != 1 {
 		t.Fatalf("want exactly one content-post authorization, got %v (err %v)", authFiles, err)
 	}
 
-	// S4 finds the mints from the draft id.
 	auth, err := LoadContentPostAuthorization(homePath, draft.ID)
 	if err != nil {
 		t.Fatalf("S4 load authorization by draft id: %v", err)
@@ -140,7 +132,6 @@ func TestContentQueueApproveMintsGovernedPostPairAndOperationalizes(t *testing.T
 		t.Fatalf("report row ids %+v do not match authorization %s/%s", report.Rows[0], auth.ActionIntentID, auth.PolicyDecisionID)
 	}
 
-	// Mints are resolvable through the canonical event store.
 	store, err := eventstore.Open(homePath)
 	if err != nil {
 		t.Fatalf("open event store: %v", err)
@@ -153,15 +144,11 @@ func TestContentQueueApproveMintsGovernedPostPairAndOperationalizes(t *testing.T
 	}
 }
 
-// RED if approve on an expired draft mints anything or moves the draft. The mint
-// must be strictly downstream of the expiry gate: no ActionIntent/PolicyDecision
-// file may appear, and the draft must stay byte-identical.
 func TestContentQueueApproveOnExpiredRefusesBeforeAnyMint(t *testing.T) {
 	homePath := t.TempDir()
 	if err := home.Init(homePath, "test", contentQueueNow); err != nil {
 		t.Fatalf("init home: %v", err)
 	}
-	// Expiry AT contentQueueNow => expired one hour later.
 	draft := recordQueueDraft(t, homePath, "stale ship-day post", contentQueueNow, contentQueueNow)
 	before, err := os.ReadFile(draftJSONPath(homePath, draft.ID))
 	if err != nil {
@@ -176,7 +163,6 @@ func TestContentQueueApproveOnExpiredRefusesBeforeAnyMint(t *testing.T) {
 		t.Fatalf("expected refused_expired, got %+v", report)
 	}
 
-	// No mint file of any kind appeared.
 	if authFiles, _ := filepath.Glob(filepath.Join(homePath, "content-post-authorizations", "*.json")); len(authFiles) != 0 {
 		t.Fatalf("expired approve leaked authorization/mint files: %v", authFiles)
 	}
@@ -184,7 +170,6 @@ func TestContentQueueApproveOnExpiredRefusesBeforeAnyMint(t *testing.T) {
 		t.Fatalf("expired approve must not write an authorization; got err %v", err)
 	}
 
-	// Draft byte-identical (still proposed, untouched).
 	after, err := os.ReadFile(draftJSONPath(homePath, draft.ID))
 	if err != nil {
 		t.Fatalf("re-read draft file: %v", err)
@@ -194,7 +179,6 @@ func TestContentQueueApproveOnExpiredRefusesBeforeAnyMint(t *testing.T) {
 	}
 }
 
-// RED if reject drops the record: rejection is retained exhaust (keep-all-data).
 func TestContentQueueRejectRetainsRejectedDraft(t *testing.T) {
 	homePath := t.TempDir()
 	draft := recordQueueDraft(t, homePath, "off-voice draft", contentQueueNow.Add(72*time.Hour), contentQueueNow)
@@ -220,7 +204,6 @@ func TestContentQueueRejectRetainsRejectedDraft(t *testing.T) {
 	}
 }
 
-// RED if hold has any side effect on the draft record.
 func TestContentQueueHoldLeavesDraftByteIdentical(t *testing.T) {
 	homePath := t.TempDir()
 	draft := recordQueueDraft(t, homePath, "undecided draft", contentQueueNow.Add(72*time.Hour), contentQueueNow)
