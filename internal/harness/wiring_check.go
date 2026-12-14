@@ -114,7 +114,7 @@ type WiringCheck struct {
 	// PreToolState is the hook plan's reader of a home's Compound pre-tool
 	// hook (HookPlan.PreToolState); nil leaves it "not read".
 	PreToolState    func(settingsPath string) string
-	NativeHookDrift func(userHome, harnessName, settingsPath string) string
+	NativeHookDrift func(userHome, harnessName, settingsPath string) (failure, info string)
 	// Executable reports whether a hook command's first word is a program that
 	// can run; nil looks it up the way a shell would (exec.LookPath).
 	Executable func(word string) bool
@@ -223,6 +223,12 @@ func CheckWiring(c WiringCheck) ([]WiringRow, error) {
 	if c.Only == "" {
 		rows = append(rows, parityRows(families, c.UserHome)...)
 	}
+	for i := range rows {
+		row := &rows[i]
+		if row.Status == WiringFail && row.Fix == "" && row.Path != "" {
+			row.Fix = "vi '" + strings.ReplaceAll(row.Path, "'", "'\\''") + "'"
+		}
+	}
 	return rows, nil
 }
 
@@ -298,7 +304,12 @@ func (c WiringCheck) claudeContextRow(w *Wiring, home ClaudeHome) WiringRow {
 		if home.Kind == ClaudeHomeLane {
 			hookHarness = home.HookHarness
 		}
-		drift = c.NativeHookDrift(c.UserHome, hookHarness, path)
+		var info string
+		drift, info = c.NativeHookDrift(c.UserHome, hookHarness, path)
+		if drift == "" && info != "" {
+			row.Status, row.Found = WiringInfo, info
+			return row
+		}
 	}
 	switch {
 	case drift != "":
@@ -322,7 +333,7 @@ func (c WiringCheck) claudeContextRow(w *Wiring, home ClaudeHome) WiringRow {
 	case home.Kind == ClaudeHomeDefault:
 		row.Status, row.Fix = WiringFail, "compound init --harness claude-code"
 	case home.Kind == ClaudeHomeNative:
-		row.Status, row.Fix = WiringFail, "the seat's settings converge at its next mirrored launch; if they do not, check the default home first"
+		row.Status, row.Fix = WiringFail, "compound init --harness claude-code # the seat copies the default settings at its next mirrored launch"
 	case home.HookHarness != "":
 		install := firstNonEmptyString(home.HookInstall, strings.ReplaceAll(home.HookHarness, "_", "-"))
 		row.Status, row.Fix = WiringFail, "compound hook install --harness "+install
@@ -456,7 +467,7 @@ func (c WiringCheck) hookFileContextRow(name string, w *Wiring) WiringRow {
 		return row
 	}
 	if c.NativeHookDrift != nil {
-		if drift := c.NativeHookDrift(c.UserHome, name, path); drift != "" {
+		if drift, _ := c.NativeHookDrift(c.UserHome, name, path); drift != "" {
 			row.Status, row.Found, row.Fix = WiringFail, drift, "compound init --harness "+name
 			return row
 		}

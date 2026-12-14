@@ -32,7 +32,7 @@ type HookPlan struct {
 	RecordOnlyInstall string
 	// PreToolState names a settings file's Compound pre-tool hook.
 	PreToolState    func(settingsPath string) string
-	NativeHookDrift func(userHome, harnessName, settingsPath string) string
+	NativeHookDrift func(userHome, harnessName, settingsPath string) (failure, info string)
 }
 
 // ClaudeHomes finds the Claude homes, the hook plan's lane homes included.

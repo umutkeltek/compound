@@ -103,7 +103,7 @@ func newDriftFixture(t *testing.T) driftFixture {
 	return f
 }
 
-func (f driftFixture) check(harnessName, who string, fail bool, want ...string) {
+func (f driftFixture) context(harnessName, who string) (harness.WiringRow, int) {
 	t := f.t
 	t.Helper()
 	var out, stderr bytes.Buffer
@@ -113,23 +113,37 @@ func (f driftFixture) check(harnessName, who string, fail bool, want ...string) 
 		t.Fatalf("exit %d: %s %v", exit, stderr.String(), err)
 	}
 	for _, row := range result.Rows {
-		if row.Home != who || row.Fact != harness.FactContext {
-			continue
+		if row.Home == who && row.Fact == harness.FactContext {
+			return row, exit
 		}
-		if fail && (exit != 1 || row.Status != harness.WiringFail) || !fail && row.Status == harness.WiringFail {
-			t.Fatalf("%s %s exit %d: %+v", harnessName, who, exit, row)
-		}
-		if !fail && harnessName == "claude-code" && (row.Status != harness.WiringPass || exit != 0) {
-			t.Fatalf("%s %s exit %d: %+v", harnessName, who, exit, row)
-		}
-		for _, s := range want {
-			if !strings.Contains(row.Found, s) {
-				t.Fatalf("missing %q in %+v", s, row)
-			}
-		}
-		return
 	}
 	t.Fatalf("no context row for %s %s", harnessName, who)
+	return harness.WiringRow{}, exit
+}
+
+func (f driftFixture) check(harnessName, who string, fail bool, want ...string) {
+	t := f.t
+	t.Helper()
+	row, exit := f.context(harnessName, who)
+	if fail && (exit != 1 || row.Status != harness.WiringFail || row.Fix == "") || !fail && row.Status == harness.WiringFail {
+		t.Fatalf("%s %s exit %d: %+v", harnessName, who, exit, row)
+	}
+	if !fail && harnessName == "claude-code" && (row.Status != harness.WiringPass || exit != 0) {
+		t.Fatalf("%s %s exit %d: %+v", harnessName, who, exit, row)
+	}
+	for _, s := range want {
+		if !strings.Contains(row.Found, s) {
+			t.Fatalf("missing %q in %+v", s, row)
+		}
+	}
+}
+
+func (f driftFixture) info(who, want string) {
+	f.t.Helper()
+	row, exit := f.context("claude-code", who)
+	if exit != 0 || row.Status != harness.WiringInfo || !strings.Contains(row.Found, want) || row.Fix != "" {
+		f.t.Errorf("%s exit %d: %+v, want INFO %q", who, exit, row, want)
+	}
 }
 
 func editHooks(t *testing.T, path string, edit func(map[string]any)) {
@@ -248,7 +262,11 @@ func TestHarnessCheckClaudeProviderHooks(t *testing.T) {
 			})
 			f.check("claude-code", name, true, "duplicate Compound SessionEnd (2)")
 			editHooks(t, path, func(hooks map[string]any) { delete(hooks, "SessionEnd") })
-			f.check("claude-code", name, true, "missing Compound SessionEnd")
+			if path == mixed {
+				f.info(name, "partial: missing SessionEnd")
+			} else {
+				f.check("claude-code", name, true, "missing Compound SessionEnd")
+			}
 			writeJSONFile(t, path, clean)
 			editHooks(t, path, func(hooks map[string]any) {
 				group := hooks["SessionEnd"].([]any)[0].(map[string]any)
@@ -260,6 +278,61 @@ func TestHarnessCheckClaudeProviderHooks(t *testing.T) {
 			f.check("claude-code", name, false, "all required Compound hooks are present once")
 		})
 	}
+}
+
+func TestHarnessCheckUnenrolledClaudeProfiles(t *testing.T) {
+	f := newDriftFixture(t)
+	root := filepath.Join(f.base, launcherProviderProfileRel(""))
+	writeJSONFile(t, filepath.Join(f.base, ".claude.json"), map[string]any{"mcpServers": map[string]any{"compound": map[string]string{"command": "compound"}}})
+	writeJSONFile(t, filepath.Join(root, "deepseek-flash-nvidia", "settings.json"), map[string]any{})
+	if _, err := InstallHooks(f.base, f.binary, "global", []string{"claude-code", ProviderLanesHarness}, false); err != nil {
+		t.Fatal(err)
+	}
+	gateways := []string{"gateway-lmstudio", "gateway-openrouter-free", "gateway-deepseek-flash-nvidia"}
+	empty := []string{"kimi-lane", "gpt56-sol-wpcom-lane", "zai-direct"}
+	for _, name := range gateways {
+		writeJSONFile(t, filepath.Join(root, name, "settings.json"), map[string]any{"hooks": map[string]any{
+			"SessionStart": []any{hookGroup(f.binary + " doors serve")},
+		}})
+	}
+	for _, name := range empty {
+		writeJSONFile(t, filepath.Join(root, name, "settings.json"), map[string]any{})
+	}
+	taps := []string{"codex-tap", "qwen-tap"}
+	tap := readJSON(t, filepath.Join(f.base, ConfigRel("claude-code", "global")))
+	delete(tap["hooks"].(map[string]any), "SessionEnd")
+	for _, name := range taps {
+		writeJSONFile(t, filepath.Join(filepath.Dir(root), name, "settings.json"), tap)
+	}
+	for _, name := range append(gateways, empty...) {
+		f.info(name, "lane not enrolled in the hook plan")
+	}
+	for _, name := range taps {
+		f.info(name, "partial: missing SessionEnd")
+	}
+	other := filepath.Join(root, empty[0], "settings.json")
+	cmd := hookGroup("/opt/other hook session-start --live --harness claude_code")
+	writeJSONFile(t, other, map[string]any{"hooks": map[string]any{"SessionStart": []any{cmd, cmd}}})
+	f.info(empty[0], "lane not enrolled in the hook plan")
+	alias := filepath.Join(f.base, "renamed")
+	if err := os.Symlink(f.binary, alias); err != nil {
+		t.Fatal(err)
+	}
+	writeJSONFile(t, other, map[string]any{"hooks": map[string]any{
+		"SessionEnd": []any{hookGroup(alias + " hook session-end --live --harness claude_code")},
+	}})
+	f.info(empty[0], "partial: missing SessionStart")
+	path := filepath.Join(filepath.Dir(root), taps[0], "settings.json")
+	editHooks(t, path, func(hooks map[string]any) {
+		groups := hooks["PreToolUse"].([]any)
+		hooks["PreToolUse"] = append(groups, groups[0])
+	})
+	f.check("claude-code", taps[0], true, "duplicate Compound PreToolUse (2)")
+	writeJSONFile(t, path, tap)
+	editHooks(t, path, func(hooks map[string]any) {
+		hooks["SessionStart"] = []any{hookGroup("/scratch/compound-r4 hook session-start --live --harness claude_code")}
+	})
+	f.check("claude-code", taps[0], true, "runs /scratch/compound-r4")
 }
 
 func TestHarnessCheckCodexHooks(t *testing.T) {

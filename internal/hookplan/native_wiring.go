@@ -87,15 +87,15 @@ func requiredNativeHookEvents(userHome, runtime string) ([]string, error) {
 	return events, nil
 }
 
-func NativeHookDrift(userHome, harnessName, settingsPath string) string {
+func NativeHookDrift(userHome, harnessName, settingsPath string) (failure, info string) {
 	runtime := strings.ReplaceAll(strings.TrimSpace(harnessName), "-", "_")
 	events, err := requiredNativeHookEvents(userHome, runtime)
 	if err != nil {
-		return "cannot determine the required Compound hooks: " + err.Error()
+		return "cannot determine the required Compound hooks: " + err.Error(), ""
 	}
 	data, err := readClaudeJSON(settingsPath)
 	if err != nil {
-		return err.Error()
+		return err.Error(), ""
 	}
 	var settings struct {
 		Hooks map[string][]struct {
@@ -106,7 +106,7 @@ func NativeHookDrift(userHome, harnessName, settingsPath string) string {
 		} `json:"hooks"`
 	}
 	if err := json.Unmarshal(data, &settings); err != nil {
-		return filepath.Base(settingsPath) + " unreadable: " + err.Error()
+		return filepath.Base(settingsPath) + " unreadable: " + err.Error(), ""
 	}
 	counts := map[string]int{}
 	present := map[string]bool{}
@@ -118,20 +118,34 @@ func NativeHookDrift(userHome, harnessName, settingsPath string) string {
 				if hook.Type != "command" || event == "" || event != key {
 					continue
 				}
+				resolved := program
+				if filepath.Base(program) == program {
+					if path, err := exec.LookPath(program); err == nil {
+						resolved = path
+					}
+				}
+				installed, known := IsInstalledCompound(resolved, userHome)
+				if base := filepath.Base(program); !installed && base != "compound" && !strings.HasPrefix(base, "compound-") {
+					continue
+				}
 				counts[key]++
 				if runtime == "" || target == runtime {
 					present[key] = true
 				}
-				if installed, known := IsInstalledCompound(program, userHome); known && !installed && !slices.Contains(foreign, program) {
+				if known && !installed && !slices.Contains(foreign, program) {
 					foreign = append(foreign, program)
 				}
 			}
 		}
 	}
-	var problems []string
+	var problems, missing []string
 	for _, event := range events {
 		if !present[event] {
-			problems = append(problems, "missing Compound "+event)
+			if runtime == "" {
+				missing = append(missing, event)
+			} else {
+				problems = append(problems, "missing Compound "+event)
+			}
 		}
 	}
 	for _, event := range slices.Sorted(maps.Keys(counts)) {
@@ -143,5 +157,14 @@ func NativeHookDrift(userHome, harnessName, settingsPath string) string {
 	for _, program := range foreign {
 		problems = append(problems, "Compound hook runs "+program+", not the installed compound")
 	}
-	return strings.Join(problems, ", ")
+	if len(problems) > 0 {
+		return strings.Join(problems, ", "), ""
+	}
+	if runtime == "" && len(counts) == 0 {
+		return "", "lane not enrolled in the hook plan"
+	}
+	if len(missing) > 0 {
+		return "", "partial: missing " + strings.Join(missing, ", ") + " (lane not enrolled in the hook plan)"
+	}
+	return "", ""
 }
