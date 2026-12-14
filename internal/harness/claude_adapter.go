@@ -162,7 +162,7 @@ func (a *ClaudeAdapter) Preflight(_ context.Context, in RunInput) (RunInput, err
 
 func (a *ClaudeAdapter) resolveRunInput(in RunInput, suppressRefusalEvidence bool) (RunInput, error) {
 	if !a.tupleBacked {
-		in.Command = claudeCodeCommand(a.command)
+		in.Command = routeevidence.ClaudeCodeLaunchCommand(a.command)
 		return in, nil
 	}
 	manifest, _, err := routeevidence.LoadModelCapabilitiesFromHome(a.store.Home())
@@ -181,7 +181,7 @@ func (a *ClaudeAdapter) resolveRunInput(in RunInput, suppressRefusalEvidence boo
 	if normalize(tuple.Harness) != normalize(a.Name()) {
 		return RunInput{}, fmt.Errorf("%s adapter: launch profile %q belongs to harness %q", a.Name(), selector, tuple.Harness)
 	}
-	command, err := routeevidence.ResolveModelCapabilityExecutable(tuple.Aliases)
+	command, err := routeevidence.ResolveLaneExecutable(a.Name(), tuple.Aliases)
 	if err != nil {
 		return RunInput{}, fmt.Errorf("%s adapter: %w", a.Name(), err)
 	}
@@ -213,9 +213,6 @@ func (a *ClaudeAdapter) resolveRunInput(in RunInput, suppressRefusalEvidence boo
 			}
 			return RunInput{}, fmt.Errorf("%s adapter: capacity %s: %s", a.Name(), decision.Capacity.State, message)
 		}
-	}
-	if a.Name() == "claude_code" {
-		command = claudeCodeCommand(command)
 	}
 	in.Command = command
 	in.RequestedModelID = modelID
@@ -316,27 +313,8 @@ func (a *ClaudeAdapter) buildCmd(ctx context.Context, in RunInput) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, in.Command, args...)
 	cmd.Dir = in.Workspace
 	cmd.Env = append(os.Environ(), in.Env...)
+	if filepath.Base(in.Command) == routeevidence.ClaudeUnattendedLauncher {
+		cmd.Env = append(cmd.Env, "CLAUDE_SEAT_PROFILE=")
+	}
 	return cmd
-}
-
-const claudeUnattendedLauncher = "claude-unattended"
-
-func claudeCodeCommand(command string) string {
-	direct := command
-	if !filepath.IsAbs(direct) {
-		resolved, err := exec.LookPath(command)
-		if err != nil {
-			return command
-		}
-		direct = resolved
-	}
-	if filepath.Base(direct) != "claude" {
-		return command
-	}
-	launcher := filepath.Join(filepath.Dir(direct), claudeUnattendedLauncher)
-	info, err := os.Stat(launcher)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
-		return command
-	}
-	return launcher
 }

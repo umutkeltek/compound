@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"compound/internal/routeevidence"
 	"compound/internal/runattempt"
 )
 
@@ -15,7 +16,7 @@ func TestClaudeAdapterStartsThroughUnattendedLauncherBesideClaude(t *testing.T) 
 	directLog := filepath.Join(t.TempDir(), "direct.log")
 	launcherLog := filepath.Join(t.TempDir(), "launcher.log")
 	binDir := fakeBinaryPath(t, "claude", directLog, 0)
-	launcher := filepath.Join(binDir, claudeUnattendedLauncher)
+	launcher := filepath.Join(binDir, routeevidence.ClaudeUnattendedLauncher)
 	script := "#!/bin/sh\necho \"$@\" >> " + launcherLog + "\nexit 0\n"
 	if err := os.WriteFile(launcher, []byte(script), 0o755); err != nil {
 		t.Fatalf("write fake launcher: %v", err)
@@ -55,11 +56,11 @@ func TestClaudeAdapterStartsThroughUnattendedLauncherBesideClaude(t *testing.T) 
 
 func TestClaudeCodeCommandIgnoresNonExecutableLauncher(t *testing.T) {
 	binDir := fakeBinaryPath(t, "claude", filepath.Join(t.TempDir(), "argv.log"), 0)
-	if err := os.WriteFile(filepath.Join(binDir, claudeUnattendedLauncher), []byte("#!/bin/sh\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(binDir, routeevidence.ClaudeUnattendedLauncher), []byte("#!/bin/sh\n"), 0o644); err != nil {
 		t.Fatalf("write launcher: %v", err)
 	}
 	withPATH(t, binDir)
-	if got := claudeCodeCommand("claude"); got != "claude" {
+	if got := routeevidence.ClaudeCodeLaunchCommand("claude"); got != "claude" {
 		t.Fatalf("claudeCodeCommand = %q, want claude", got)
 	}
 }
@@ -67,21 +68,20 @@ func TestClaudeCodeCommandIgnoresNonExecutableLauncher(t *testing.T) {
 func TestClaudeCodeCommandKeepsClaudeWithoutLauncher(t *testing.T) {
 	binDir := fakeBinaryPath(t, "claude", filepath.Join(t.TempDir(), "argv.log"), 0)
 	t.Setenv("PATH", binDir)
-	if got := claudeCodeCommand("claude"); got != "claude" {
+	if got := routeevidence.ClaudeCodeLaunchCommand("claude"); got != "claude" {
 		t.Fatalf("claudeCodeCommand = %q, want claude", got)
 	}
-	if got := claudeCodeCommand("other"); got != "other" {
-		t.Fatalf("claudeCodeCommand(other) = %q, want other", got)
+	if got := routeevidence.ClaudeCodeLaunchCommand("other"); got != "other" {
+		t.Fatalf("routeevidence.ClaudeCodeLaunchCommand(other) = %q, want other", got)
 	}
 }
 
-func claudeTupleLaneRun(t *testing.T, lane string) (string, string, string) {
+func claudeTupleLaneHome(t *testing.T, lane, launcherScript string) (string, string) {
 	t.Helper()
 	directLog := filepath.Join(t.TempDir(), "direct.log")
-	launcherLog := filepath.Join(t.TempDir(), "launcher.log")
 	binDir := fakeBinaryPath(t, "claude", directLog, 0)
-	launcher := filepath.Join(binDir, claudeUnattendedLauncher)
-	if err := os.WriteFile(launcher, []byte("#!/bin/sh\necho \"$@\" >> "+launcherLog+"\nexit 0\n"), 0o755); err != nil {
+	launcher := filepath.Join(binDir, routeevidence.ClaudeUnattendedLauncher)
+	if err := os.WriteFile(launcher, []byte(launcherScript), 0o755); err != nil {
 		t.Fatalf("write fake launcher: %v", err)
 	}
 	withPATH(t, binDir)
@@ -108,6 +108,13 @@ routing_defaults:
 	if err := os.WriteFile(filepath.Join(home, "registries", "model-capabilities.yaml"), []byte(manifest), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	return home, directLog
+}
+
+func claudeTupleLaneRun(t *testing.T, lane string) (string, string, string) {
+	t.Helper()
+	launcherLog := filepath.Join(t.TempDir(), "launcher.log")
+	home, directLog := claudeTupleLaneHome(t, lane, "#!/bin/sh\necho \"$@\" >> "+launcherLog+"\nexit 0\n")
 	adapter, ok := NewAdapterRegistry(runattempt.Open(home)).AdapterByName(lane)
 	if !ok {
 		t.Fatalf("%s adapter is not enrolled", lane)
@@ -129,8 +136,8 @@ routing_defaults:
 
 func TestClaudeCodeTupleLaneStartsThroughUnattendedLauncher(t *testing.T) {
 	command, directLog, launcherLog := claudeTupleLaneRun(t, "claude_code")
-	if filepath.Base(command) != claudeUnattendedLauncher {
-		t.Fatalf("command = %q, want the %s launcher", command, claudeUnattendedLauncher)
+	if filepath.Base(command) != routeevidence.ClaudeUnattendedLauncher {
+		t.Fatalf("command = %q, want the %s launcher", command, routeevidence.ClaudeUnattendedLauncher)
 	}
 	if _, err := os.Stat(directLog); !os.IsNotExist(err) {
 		t.Fatalf("direct claude ran; want only the unattended launcher (stat err %v)", err)
@@ -150,5 +157,51 @@ func TestOtherClaudeTupleLaneKeepsItsAlias(t *testing.T) {
 	}
 	if _, err := os.Stat(directLog); err != nil {
 		t.Fatalf("tuple alias did not run: %v", err)
+	}
+}
+
+func TestClaudeCodeReadinessAcceptsSharedLauncherResolution(t *testing.T) {
+	home, _ := claudeTupleLaneHome(t, "claude_code", "#!/bin/sh\nexit 0\n")
+	command, err := routeevidence.ResolveLaneExecutable("claude-code", []string{"claude"})
+	if err != nil {
+		t.Fatalf("ResolveLaneExecutable: %v", err)
+	}
+	if filepath.Base(command) != routeevidence.ClaudeUnattendedLauncher {
+		t.Fatalf("shared resolver command = %q, want the launcher", command)
+	}
+	problems := ReadOnlyLaunchReadiness(home, RunInput{
+		WorkID:                 "work_readiness",
+		Harness:                "claude_code",
+		Workspace:              home,
+		Command:                command,
+		LaneID:                 "claude_code",
+		RequestedModelID:       "fixture-claude",
+		RequestedProviderRoute: "claude",
+		Now:                    time.Date(2026, 12, 14, 21, 0, 0, 0, time.UTC),
+	})
+	if len(problems) != 0 {
+		t.Fatalf("readiness refused the shared launcher resolution: %v", problems)
+	}
+}
+
+func TestClaudeCodeLauncherRunClearsInheritedSeatProfile(t *testing.T) {
+	envLog := filepath.Join(t.TempDir(), "env.log")
+	t.Setenv("CLAUDE_SEAT_PROFILE", "/tmp/inherited-profile")
+	home, _ := claudeTupleLaneHome(t, "claude_code", "#!/bin/sh\nprintf 'profile=[%s]' \"$CLAUDE_SEAT_PROFILE\" > "+envLog+"\nexit 0\n")
+	adapter, _ := NewAdapterRegistry(runattempt.Open(home)).AdapterByName("claude_code")
+	if _, err := adapter.Run(context.Background(), RunInput{
+		WorkID:    "work_seat_profile",
+		Workspace: home,
+		Prompt:    "execute the packet",
+		Now:       time.Date(2026, 12, 14, 21, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	got, err := os.ReadFile(envLog)
+	if err != nil {
+		t.Fatalf("read env log: %v", err)
+	}
+	if string(got) != "profile=[]" {
+		t.Fatalf("launcher saw %s, want an empty CLAUDE_SEAT_PROFILE", got)
 	}
 }
