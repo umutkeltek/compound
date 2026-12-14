@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path"
 	"path/filepath"
 	"strings"
 	"unicode"
@@ -201,18 +202,15 @@ func ProviderIsLocal(provider, baseURL string) bool {
 	if baseURL == "" {
 		return provider == "ollama" || provider == "local"
 	}
-	if strings.HasPrefix(baseURL, "//") {
-		return false
-	}
 	if strings.HasPrefix(baseURL, "/") {
-		return len(baseURL) > 1
+		return isLocalSocketPath(baseURL)
 	}
 	if strings.HasPrefix(strings.ToLower(baseURL), "unix:") {
 		u, err := url.Parse(baseURL)
 		if err != nil || u.Host != "" || u.User != nil || u.Opaque != "" {
 			return false
 		}
-		return strings.HasPrefix(u.Path, "/") && len(u.Path) > 1
+		return isLocalSocketPath(u.Path)
 	}
 	parsed := baseURL
 	if !strings.Contains(parsed, "://") {
@@ -227,6 +225,13 @@ func ProviderIsLocal(provider, baseURL string) bool {
 		return true
 	}
 	return false
+}
+
+func isLocalSocketPath(p string) bool {
+	if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") {
+		return false
+	}
+	return path.Clean(p) != "/"
 }
 
 func IndexDir(homePath string, lane LaneConfig) string {
