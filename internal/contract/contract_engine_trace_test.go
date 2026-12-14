@@ -280,3 +280,24 @@ func TestPackWithCapabilitiesTracedRefusesUnreportableEngineIdentity(t *testing.
 		t.Fatalf("invalid-name posture = %+v, want bounded protocol refusal", pack.Retrieval)
 	}
 }
+
+func TestOrdinaryRetrievalUsesCapturedLedgerGeneration(t *testing.T) {
+	home := t.TempDir()
+	engine := &scriptedTraceEngine{capabilities: mem.EngineCapabilities{Name: "semantic-index", Breadth: true}}
+	prior := runtimeMemoryDependenciesCaptured
+	t.Cleanup(func() { runtimeMemoryDependenciesCaptured = prior })
+	var ref string
+	runtimeMemoryDependenciesCaptured = func() {
+		ref = seedTraceLedgerMemory(t, home)
+		engine.hits = []mem.Hit{{ClaimID: strings.TrimPrefix(ref, "claim://"), Score: 1}}
+	}
+	pack, trace := packWithTraceEngine(t, home, engine)
+	if trace.ErrorClass != EngineErrorUnownedClaim || contains(pack.ActiveMemory, ref) {
+		t.Fatalf("accepted a hit promoted after the snapshot: %+v %v", trace, pack.ActiveMemory)
+	}
+	runtimeMemoryDependenciesCaptured = nil
+	pack, trace = packWithTraceEngine(t, home, engine)
+	if trace.Outcome != EngineOutcomeUsed || !contains(pack.ActiveMemory, ref) {
+		t.Fatalf("next invocation missed the promoted claim: %+v %v", trace, pack.ActiveMemory)
+	}
+}

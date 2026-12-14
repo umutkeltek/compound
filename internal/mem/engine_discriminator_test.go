@@ -178,3 +178,21 @@ func countObservedCandidates(t *testing.T, s *Store, entity, pred, obj string) i
 	}
 	return n
 }
+
+func TestQueryBreadthFromViewKeepsObservedFactCapture(t *testing.T) {
+	store := newStore(t)
+	view, err := store.CurrentView()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fact := ObservedFact{Entity: "sample", Predicate: "supports", Object: "search"}
+	engine := &cannedHitEngine{name: "test-engine", hits: []Hit{{Kind: KindObservedFact, Observed: &fact}}}
+	if _, err := newStore(t).QueryBreadthFromViewResult("search", 10, engine, view); err == nil {
+		t.Fatal("accepted a snapshot from a different store")
+	}
+	got, err := store.QueryBreadthFromViewResult("search", 10, engine, view)
+	if err != nil || len(got.Claims) != 0 {
+		t.Fatalf("observed fact should only become a candidate: %+v %v", got, err)
+	}
+	findObservedCandidate(t, store, fact.Entity, fact.Predicate, fact.Object)
+}

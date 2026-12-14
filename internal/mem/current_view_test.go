@@ -669,3 +669,39 @@ func TestCurrentViewCapturesTopicResolutionAgainstConcurrentRegistryWriter(t *te
 		t.Fatalf("fresh view did not observe registry collision: resolved=%+v ok=%v", resolved, ok)
 	}
 }
+
+func BenchmarkBreadthWithCapturedView(b *testing.B) {
+	store, err := Open(b.TempDir())
+	if err != nil {
+		b.Fatal(err)
+	}
+	edges := strings.Repeat(`{"seq":1,"kind":"related","from":"a","to":"b"}`+"\n", 10000)
+	if err := os.WriteFile(store.edgesLog(), []byte(edges), 0600); err != nil {
+		b.Fatal(err)
+	}
+	view, err := store.CurrentView()
+	if err != nil {
+		b.Fatal(err)
+	}
+	engine := &cannedHitEngine{name: "benchmark"}
+	for _, reuse := range []bool{false, true} {
+		name := "reread"
+		if reuse {
+			name = "reuse"
+		}
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				var err error
+				if reuse {
+					_, err = store.QueryBreadthFromViewResult("query", 10, engine, view)
+				} else {
+					_, err = store.QueryBreadthResult("query", 10, engine)
+				}
+				if err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

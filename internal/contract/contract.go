@@ -2517,6 +2517,8 @@ func semanticTaskRankResultWithEmbedderFromView(homePath string, in Input, trace
 		} else {
 			queryResult, err = store.QueryBreadthReadOnlyResult(in.Task, semanticTaskRankK, eng)
 		}
+	} else if view != nil {
+		queryResult, err = store.QueryBreadthFromViewResult(in.Task, semanticTaskRankK, eng, view)
 	} else {
 		queryResult, err = store.QueryBreadthResult(in.Task, semanticTaskRankK, eng)
 	}

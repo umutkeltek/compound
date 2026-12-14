@@ -182,6 +182,10 @@ func (s *Store) QueryBreadthResult(text string, k int, eng Engine) (ReadOnlyBrea
 	if err != nil {
 		return ReadOnlyBreadthQueryResult{}, err
 	}
+	return s.QueryBreadthFromViewResult(text, k, eng, view)
+}
+
+func (s *Store) QueryBreadthFromViewResult(text string, k int, eng Engine, view *CurrentView) (ReadOnlyBreadthQueryResult, error) {
 	return s.queryBreadthFromView(text, k, eng, true, view, nil, "")
 }
 
