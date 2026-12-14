@@ -10,23 +10,18 @@ import (
 	"compound/internal/finding"
 )
 
-// GrowthAreaSchemaVersion is the contract version of the one-area brief.
 const GrowthAreaSchemaVersion = "compound.product_growth_area.v0.1"
 
-// GrowthUsageError is a caller mistake (a missing flag or an unknown area id),
-// not a failure of the projection.
 type GrowthUsageError struct{ Msg string }
 
 func (e *GrowthUsageError) Error() string { return e.Msg }
 
-// GrowthAreaRef names a related area and its status for this product.
 type GrowthAreaRef struct {
 	AreaID string `json:"area_id"`
 	Title  string `json:"title"`
 	Status string `json:"status"`
 }
 
-// GrowthBriefArea is the catalog row resolved for one product.
 type GrowthBriefArea struct {
 	ID       string              `json:"id"`
 	Number   int                 `json:"number"`
@@ -41,8 +36,6 @@ type GrowthBriefArea struct {
 	Skills   []string            `json:"skills"`
 }
 
-// GrowthAreaBrief is what a skill or agent reads before working one area of
-// one product.
 type GrowthAreaBrief struct {
 	KnownBy        string             `json:"known_by,omitempty"`
 	SchemaVersion  string             `json:"schema_version"`
@@ -75,13 +68,10 @@ type GrowthAreaMethod struct {
 	DisputedMore int32    `json:"disputed_more,omitempty"`
 }
 
-// GrowthAreaBriefHyp counts the product's open hypotheses.
 type GrowthAreaBriefHyp struct {
 	Open int `json:"open"`
 }
 
-// BuildGrowthArea builds the brief for opts.Area of opts.ProductID. A missing
-// product or an unknown area id is a *GrowthUsageError.
 func BuildGrowthArea(homePath string, opts GrowthOptions) (GrowthAreaBrief, error) {
 	areaID := strings.TrimSpace(opts.Area)
 	if strings.TrimSpace(opts.ProductID) == "" {
@@ -200,8 +190,6 @@ func growthMethodGrade(source string) string {
 	return "ungraded"
 }
 
-// dependents lists, in catalog order, the areas that need any of ids directly
-// or through other areas. An area in ids that needs another one is listed.
 func (c *growthAreaCatalog) dependents(ids ...string) []string {
 	seen := map[string]bool{}
 	changed := true
@@ -229,18 +217,14 @@ func (c *growthAreaCatalog) dependents(ids ...string) []string {
 	return out
 }
 
-// nearAreas suggests up to three area ids close to a mistyped one.
 func (c *growthAreaCatalog) nearAreas(q string) []string { return c.nearIDs(q, false) }
 
-// hasAreaOrGroup reports whether id names a catalog area or group.
 func (c *growthAreaCatalog) hasAreaOrGroup(id string) bool {
 	_, area := c.byID[id]
 	_, group := c.groupIdx[id]
 	return area || group
 }
 
-// nearIDs suggests up to three area ids close to a mistyped one, and group
-// ids too when groups is set.
 func (c *growthAreaCatalog) nearIDs(q string, groups bool) []string {
 	q = strings.ToLower(strings.TrimSpace(q))
 	type cand struct {
@@ -293,7 +277,6 @@ func growthEditDistance(a, b string) int {
 	return prev[len(b)]
 }
 
-// RenderGrowthAreaText prints the brief in about ten lines.
 func RenderGrowthAreaText(w io.Writer, b GrowthAreaBrief) {
 	a := b.Audit
 	fmt.Fprintf(w, "# %s: %s [%s] (as of %s)\n", b.Area.Title, b.Name, b.ProductID, b.AsOf)
@@ -344,11 +327,8 @@ func RenderGrowthAreaText(w io.Writer, b GrowthAreaBrief) {
 	fmt.Fprintf(w, "record: %s\n", b.Record)
 }
 
-// growthBriefMaxRefs caps the areas the text brief names on its unblocks line.
 const growthBriefMaxRefs = 4
 
-// growthRefs lists refs as "title (status)". Past limit, when limit is above
-// zero, it counts the rest instead of naming them.
 func growthRefs(refs []GrowthAreaRef, limit int) string {
 	shown := refs
 	if limit > 0 && len(refs) > limit {
@@ -365,9 +345,6 @@ func growthRefs(refs []GrowthAreaRef, limit int) string {
 	return s
 }
 
-// RenderGrowthText prints the whole projection: one line per app with its
-// status counts and focus, one line with measured/judged per group, and the
-// first next move.
 func RenderGrowthText(w io.Writer, model Growth) {
 	fmt.Fprintf(w, "# product growth (as of %s, %d-day window)\n", model.AsOf, model.WindowDays)
 	fmt.Fprintf(w, "catalog: %d groups, %d areas", model.Catalog.Groups, model.Catalog.Areas)

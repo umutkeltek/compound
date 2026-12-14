@@ -64,9 +64,6 @@ func growthPoint(t *testing.T, series []GrowthPoint, date string) *float64 {
 	return nil
 }
 
-// The ledger holds a one-time copy that ends 25 days ago; the daily series
-// keeps going. The projection must follow the series, let it win on a shared
-// day, and leave unreported days missing.
 func TestGrowthReadsASCSalesSeriesPastTheLedger(t *testing.T) {
 	home := t.TempDir()
 	store, err := mem.Open(home)
@@ -85,7 +82,7 @@ func TestGrowthReadsASCSalesSeriesPastTheLedger(t *testing.T) {
 		ascSeriesLine("111", growthDay(3), 5, 3, 2, 1),
 		"not json",
 		ascSeriesLine("111", growthDay(2), 7, 4, 3, 1),
-		ascSeriesLine("111", growthDay(-1), 100, 100, 100, 100), // after as-of: ignored
+		ascSeriesLine("111", growthDay(-1), 100, 100, 100, 100),
 	)
 
 	g := buildGrowthT(t, home, growthOpts())
@@ -115,12 +112,9 @@ func TestGrowthReadsASCSalesSeriesPastTheLedger(t *testing.T) {
 	}
 
 	kpi := app.Kpis["proceeds_usd"]
-	// 30-day window: ledger-only day 26 (4) + shared day 25 (series 2) + days 3 and 2 (5, 7).
 	if kpi.Value == nil || *kpi.Value != 18 || kpi.DaysReported != 4 || kpi.LatestDate != growthDay(2) {
 		t.Fatalf("proceeds KPI = %+v, want 4+2+5+7=18 over 4 reported days, latest %s", kpi, growthDay(2))
 	}
-	// This series predates download kinds: its "units" add downloads,
-	// updates and purchases together, so new downloads are not known.
 	if u := app.Kpis["units"]; u.HasData || u.Value != nil {
 		t.Fatalf("units KPI = %+v, want not known from a series without first_downloads", u)
 	}
@@ -139,8 +133,6 @@ func TestGrowthReadsASCSalesSeriesPastTheLedger(t *testing.T) {
 	}
 }
 
-// An app id nobody cites must not invent an app, and an id two apps cite must
-// not be guessed.
 func TestGrowthASCSalesSkipsUnknownAndAmbiguousIDs(t *testing.T) {
 	home := t.TempDir()
 	store, err := mem.Open(home)

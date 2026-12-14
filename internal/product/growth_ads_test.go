@@ -14,7 +14,6 @@ func TestGrowthAdsUsesLedgerIdentityAndAppendOrder(t *testing.T) {
 	b.Account, b.Spend, b.Conversions = "account-b", 7, 3
 	latest := a
 	latest.Spend, latest.Conversions, latest.ImportedAt = 5, 1, "2026-11-01T00:00:00Z"
-	// A newer ledger generation may have an older source timestamp and a new ID.
 	writeGrowthAds(t, home, a, b, latest, latest)
 	model := buildGrowthT(t, home, growthOpts())
 	app := growthApp(t, model, "product:alpha")

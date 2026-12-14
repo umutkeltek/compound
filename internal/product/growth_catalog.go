@@ -15,32 +15,22 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// GrowthCatalogSchemaVersion is the version of the growth area catalog files.
 const GrowthCatalogSchemaVersion = "compound.product_growth_catalog.v0.1"
 
-// The growth catalog is data, not code: one core file with the groups and the
-// profile values, then one file per group with its areas. Files load in name
-// order, so the core file sorts first.
-//
 //go:embed growth_catalog/*.yaml
 var growthCatalogFS embed.FS
 
-// growthBranches are the product-pipeline branches an area may route to. A
-// test checks this list against the branch files of the pipeline bundle.
 var growthBranches = map[string]bool{
 	"research": true, "strategy": true, "experiment": true, "ux": true, "ui": true,
 	"visuals": true, "spec": true, "delivery": true, "qa": true, "release": true,
 	"distribution": true, "activation": true, "retention": true, "measurement": true, "learning": true,
 }
 
-// growthCustomEvaluators are the evidence evaluators the engine knows by key.
 var growthCustomEvaluators = map[string]bool{
 	"feedback": true, "funnel": true, "experiments": true, "organic": true,
 	"search_ads": true, "web_traffic": true, "pricing": true, "unit_economics": true,
 }
 
-// growthProfileDimensions are the profile dimensions an area may restrict on,
-// in contract order. Stage is free text and never restricts an area.
 var growthProfileDimensions = []string{"kinds", "audiences", "revenue_models", "objectives"}
 
 var (
@@ -48,9 +38,6 @@ var (
 	growthSkillRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 )
 
-// GrowthAreaGroup is one catalog group: a broad question and the pipeline
-// branch its areas route to by default. It is unrelated to the product group
-// that merges spelling variants of one product.
 type GrowthAreaGroup struct {
 	ID       string `json:"id" yaml:"id"`
 	Title    string `json:"title" yaml:"title"`
@@ -58,7 +45,6 @@ type GrowthAreaGroup struct {
 	Branch   string `json:"branch" yaml:"branch"`
 }
 
-// growthEvidenceDef says what counts as evidence for an area or a form.
 type growthEvidenceDef struct {
 	Metrics    []string `yaml:"metrics"`
 	Capped     []string `yaml:"capped"`
@@ -75,8 +61,6 @@ func (e growthEvidenceDef) empty() bool {
 		len(e.Record) == 0 && e.Custom == "" && !e.Paywall && !e.CapPartial
 }
 
-// growthFormDef is the form an area takes for one product kind. Unset fields
-// inherit from the area's base row.
 type growthFormDef struct {
 	Title    string             `yaml:"title"`
 	Question string             `yaml:"question"`
@@ -85,7 +69,6 @@ type growthFormDef struct {
 	Skills   []string           `yaml:"skills"`
 }
 
-// growthAreaDef is one catalog row.
 type growthAreaDef struct {
 	ID       string                   `yaml:"id"`
 	Group    string                   `yaml:"group"`
@@ -107,7 +90,6 @@ type growthCatalogFile struct {
 	Areas         []growthAreaDef     `yaml:"areas"`
 }
 
-// growthAreaCatalog is the loaded, validated catalog.
 type growthAreaCatalog struct {
 	SchemaVersion string
 	Groups        []GrowthAreaGroup
@@ -119,7 +101,6 @@ type growthAreaCatalog struct {
 	OverlayError  string
 }
 
-// area returns the catalog row for id.
 func (c *growthAreaCatalog) area(id string) (growthAreaDef, bool) {
 	i, ok := c.byID[id]
 	if !ok {
@@ -128,7 +109,6 @@ func (c *growthAreaCatalog) area(id string) (growthAreaDef, bool) {
 	return c.Areas[i], true
 }
 
-// branch is the area's branch, falling back to its group's.
 func (c *growthAreaCatalog) branch(a growthAreaDef) string {
 	if a.Branch != "" {
 		return a.Branch
@@ -145,7 +125,6 @@ var (
 	embeddedGrowthCatalogErr  error
 )
 
-// loadEmbeddedGrowthCatalog parses and validates the shipped catalog once.
 func loadEmbeddedGrowthCatalog() (*growthAreaCatalog, error) {
 	embeddedGrowthCatalogOnce.Do(func() {
 		files, err := readGrowthCatalogFS(growthCatalogFS)
@@ -161,13 +140,8 @@ func loadEmbeddedGrowthCatalog() (*growthAreaCatalog, error) {
 	return embeddedGrowthCatalog.clone(), nil
 }
 
-// GrowthCatalogOverlayPath is the operator's optional catalog overlay,
-// relative to the Compound home.
 const GrowthCatalogOverlayPath = "config/product-growth-catalog.yaml"
 
-// loadGrowthCatalog is the embedded catalog with the home's overlay merged in.
-// A missing overlay is normal. A broken overlay never breaks the projection:
-// the embedded catalog is served and the error is reported on the catalog.
 func loadGrowthCatalog(homePath string) (*growthAreaCatalog, error) {
 	base, err := loadEmbeddedGrowthCatalog()
 	if err != nil {
@@ -194,10 +168,6 @@ func loadGrowthCatalog(homePath string) (*growthAreaCatalog, error) {
 	return base, nil
 }
 
-// withOverlay merges an overlay file by id and validates the result. An
-// overlay area with an existing id overrides the fields it sets and appends
-// its skills; a new id adds an area. Groups and profile values merge the same
-// way.
 func (c *growthAreaCatalog) withOverlay(o growthCatalogFile) (*growthAreaCatalog, error) {
 	if o.SchemaVersion != "" && o.SchemaVersion != c.SchemaVersion {
 		return nil, fmt.Errorf("schema_version = %q, want %q", o.SchemaVersion, c.SchemaVersion)
@@ -239,7 +209,6 @@ func (c *growthAreaCatalog) withOverlay(o growthCatalogFile) (*growthAreaCatalog
 	return out, nil
 }
 
-// overlaid applies one overlay row to an existing row.
 func (a growthAreaDef) overlaid(o growthAreaDef) growthAreaDef {
 	out := a.clone()
 	for _, f := range []struct {
@@ -329,9 +298,6 @@ func parseGrowthCatalogFile(raw []byte) (growthCatalogFile, error) {
 	return f, nil
 }
 
-// buildGrowthCatalog folds catalog files in order and validates the result.
-// Exactly one file declares the schema version and the profile; any file may
-// add groups and areas.
 func buildGrowthCatalog(files []growthCatalogFile) (*growthAreaCatalog, error) {
 	c := &growthAreaCatalog{Profile: map[string][]string{}}
 	for _, f := range files {
@@ -353,7 +319,6 @@ func buildGrowthCatalog(files []growthCatalogFile) (*growthAreaCatalog, error) {
 	return c, nil
 }
 
-// finish orders areas by group, numbers them and validates the catalog.
 func (c *growthAreaCatalog) finish() error {
 	if c.SchemaVersion != GrowthCatalogSchemaVersion {
 		return fmt.Errorf("catalog schema_version = %q, want %q", c.SchemaVersion, GrowthCatalogSchemaVersion)
@@ -498,7 +463,6 @@ func validateGrowthSkills(where string, skills []string) error {
 	return nil
 }
 
-// checkAcyclic rejects a needs cycle; it names one area on the cycle.
 func (c *growthAreaCatalog) checkAcyclic() error {
 	const (
 		white = iota
@@ -592,7 +556,6 @@ func (e growthEvidenceDef) clone() growthEvidenceDef {
 	return out
 }
 
-// growthCustomInputs names what a custom evaluator reads, for the inputs list.
 var growthCustomInputs = map[string][]string{
 	"feedback":    {"open source issues", "store reviews"},
 	"funnel":      {"funnel stages"},
@@ -601,7 +564,6 @@ var growthCustomInputs = map[string][]string{
 	"search_ads":  {"ads rows"},
 }
 
-// inputs lists what an evidence spec reads, in a stable order.
 func (e growthEvidenceDef) inputs() []string {
 	out := []string{}
 	out = appendUnique(out, e.Metrics...)
@@ -612,29 +574,25 @@ func (e growthEvidenceDef) inputs() []string {
 	return out
 }
 
-// growthAreaSpec is one area resolved to one form: the base row, or the form
-// for one product kind. The evaluators read only this.
 type growthAreaSpec struct {
 	ID         string
-	Kind       string // "" for the base row
+	Kind       string
 	Title      string
 	Question   string
 	Inputs     []string
 	Skills     []string
-	patterns   []string // metric globs that count as full evidence
-	capped     []string // metric globs that only ever justify "partial"
-	companion  []string // all of these globs must match something, else partial
-	source     string   // human name of the source to connect
-	measure    string   // noun phrase for "Nothing measures X today"
-	record     []string // product-contract fact predicates that answer the question
-	paywall    bool     // hypothesis/review text mentioning paywall counts as partial
-	capPartial bool     // never better than partial
-	custom     string   // custom evaluator key
-	hasSpec    bool     // any evidence is declared at all
+	patterns   []string
+	capped     []string
+	companion  []string
+	source     string
+	measure    string
+	record     []string
+	paywall    bool
+	capPartial bool
+	custom     string
+	hasSpec    bool
 }
 
-// spec resolves the area for one kind; an empty kind or a kind without a form
-// is the base row.
 func (a growthAreaDef) spec(kind string) growthAreaSpec {
 	s := growthAreaSpec{ID: a.ID, Title: a.Title, Question: a.Question, measure: a.Measure, Skills: append([]string{}, a.Skills...)}
 	ev := a.Evidence
@@ -664,7 +622,6 @@ func (a growthAreaDef) spec(kind string) growthAreaSpec {
 	return s
 }
 
-// kindsSorted lists the kinds an area has forms for, in profile order.
 func (c *growthAreaCatalog) kindsSorted(a growthAreaDef) []string {
 	var out []string
 	for _, k := range c.Profile["kinds"] {
@@ -675,7 +632,6 @@ func (c *growthAreaCatalog) kindsSorted(a growthAreaDef) []string {
 	return out
 }
 
-// publicAreas renders the catalog rows for the projection.
 func (c *growthAreaCatalog) publicAreas() []GrowthArea {
 	out := make([]GrowthArea, 0, len(c.Areas))
 	for i, a := range c.Areas {
@@ -706,7 +662,6 @@ func appendUnique(list []string, values ...string) []string {
 	return list
 }
 
-// GrowthCatalogInfo says which catalog judged the products.
 type GrowthCatalogInfo struct {
 	SchemaVersion string `json:"schema_version"`
 	Source        string `json:"source"`

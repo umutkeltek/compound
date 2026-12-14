@@ -10,8 +10,6 @@ import (
 	"compound/internal/mem"
 )
 
-// salesKindsLine is a sales series row from a collector that separates
-// download kinds. final may be nil for a row that does not say.
 func salesKindsLine(appID, date string, firstDownloads, redownloads, updates, iapUnits, proceeds float64, final *bool) string {
 	row := map[string]any{
 		"date": date, "apple_identifier": appID, "title": "Example App",
@@ -26,8 +24,6 @@ func salesKindsLine(appID, date string, firstDownloads, redownloads, updates, ia
 	return string(line)
 }
 
-// registerExampleApps registers products and writes a ledger whose rows cite
-// each product's app id, plus any extra rows.
 func registerExampleApps(t *testing.T, home string, ids map[string]string, extra ...Signal) {
 	t.Helper()
 	store, err := mem.Open(home)
@@ -45,15 +41,12 @@ func registerExampleApps(t *testing.T, home string, ids map[string]string, extra
 	writeASCLedger(t, home, ledger...)
 }
 
-// "units" is new downloads only. Updates, redownloads and in-app purchases
-// have their own keys and never add to it; a series without download kinds
-// gives "not known", never a sum of the other kinds.
 func TestGrowthUnitsCountNewDownloadsOnly(t *testing.T) {
 	home := t.TempDir()
 	registerExampleApps(t, home, map[string]string{"product:example-app": "900000001", "product:older-app": "900000002"})
 	writeASCSeries(t, home,
 		salesKindsLine("900000001", growthDay(2), 5, 2, 40, 3, 9.5, nil),
-		ascSeriesLine("900000002", growthDay(2), 4, 50, 47, 3), // older series row: no download kinds
+		ascSeriesLine("900000002", growthDay(2), 4, 50, 47, 3),
 	)
 	g := buildGrowthT(t, home, growthOpts())
 	app := growthApp(t, g, "product:example-app")
@@ -88,9 +81,6 @@ func TestGrowthUnitsCountNewDownloadsOnly(t *testing.T) {
 	}
 }
 
-// Store KPIs end their window on the Sales report's newest final day, so days
-// Apple has not published or may still correct are neither summed nor read as
-// missing, and the previous window shifts the same way.
 func TestGrowthStoreKpisEndOnNewestFinalDay(t *testing.T) {
 	home := t.TempDir()
 	var clicks []Signal
@@ -104,7 +94,7 @@ func TestGrowthStoreKpisEndOnNewestFinalDay(t *testing.T) {
 		v, final := 1.0, &yes
 		switch {
 		case off <= 2:
-			v, final = 100, &no // not final yet
+			v, final = 100, &no
 		case off >= 60 && off <= 62:
 			v = 10
 		}
@@ -114,7 +104,6 @@ func TestGrowthStoreKpisEndOnNewestFinalDay(t *testing.T) {
 
 	g := buildGrowthT(t, home, growthOpts())
 	u := growthApp(t, g, "product:example-app").Kpis["units"]
-	// Window days 3..32 (30 x 1); previous days 33..62 (27 x 1 + 3 x 10).
 	if u.Value == nil || *u.Value != 30 || u.Previous == nil || *u.Previous != 57 || u.LatestDate != growthDay(3) || u.DaysReported != 30 || u.DaysInWindow != 30 {
 		t.Fatalf("units = %+v, want 30 (prev 57) ending on %s with every day reported", u, growthDay(3))
 	}
@@ -125,8 +114,6 @@ func TestGrowthStoreKpisEndOnNewestFinalDay(t *testing.T) {
 		t.Fatalf("a non-store KPI keeps the as-of window: %+v", c)
 	}
 
-	// A source whose newest final day is more than 4 days old keeps today's
-	// behaviour: the window ends on as-of.
 	lines = lines[:0]
 	for off := 40; off >= 0; off-- {
 		final := &no
@@ -141,12 +128,10 @@ func TestGrowthStoreKpisEndOnNewestFinalDay(t *testing.T) {
 		t.Fatalf("stale final day: units = %+v, want the window to end on as-of", u)
 	}
 
-	// A no-sales day in the days index is final too, even with no series row.
 	writeASCSeries(t, home, salesKindsLine("900000001", growthDay(6), 1, 0, 0, 0, 1, &yes))
 	writeASCDaysIndex(t, home, `{"date":"`+growthDay(4)+`","status":"no_sales","final":true}`, `{"date":"`+growthDay(1)+`","status":"reported","final":false}`)
 	app := growthApp(t, buildGrowthT(t, home, growthOpts()), "product:example-app")
 	u = app.Kpis["units"]
-	// The no-sales day is a known zero, so it counts as reported: day 6 (1) and day 4 (0).
 	if u.LatestDate != growthDay(4) || *u.Value != 1 || u.DaysReported != 2 {
 		t.Fatalf("index final day: units = %+v, want the window to end on %s with 2 days reported", u, growthDay(4))
 	}
@@ -160,7 +145,6 @@ func writeASCDaysIndex(t *testing.T, home string, lines ...string) {
 	writeHomeFile(t, home, growthASCSalesDaysIndexRel, strings.Join(lines, "\n")+"\n")
 }
 
-// writeHomeFile writes body to rel under home, making its folders.
 func writeHomeFile(t *testing.T, home, rel, body string) {
 	t.Helper()
 	p := filepath.Join(home, rel)

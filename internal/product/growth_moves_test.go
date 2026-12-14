@@ -5,8 +5,6 @@ import (
 	"testing"
 )
 
-// growthUnblocksCore uses two embedded group ids so a product contract may
-// set one aside: deferrals are checked against the embedded catalog.
 const growthUnblocksCore = `schema_version: compound.product_growth_catalog.v0.1
 groups:
   - {id: opportunity, title: Opportunity, question: "Opportunity question?", branch: research}
@@ -18,8 +16,6 @@ profile:
   objectives: [revenue, adoption]
 `
 
-// Root has four dependents: one that applies, one the profile cannot judge
-// (audiences are never inferred), one that does not apply and one set aside.
 const growthUnblocksAreas = `areas:
   - {id: opportunity_root, group: opportunity, title: Root, question: "Root?", measure: root}
   - {id: opportunity_open, group: opportunity, title: Open, question: "Open?", measure: open, needs: [opportunity_root]}
@@ -28,9 +24,6 @@ const growthUnblocksAreas = `areas:
   - {id: strategy_later, group: strategy, title: Later, question: "Later?", measure: later, needs: [opportunity_open]}
 `
 
-// A move unblocks only the areas that apply to this product: measured,
-// partial, stale or blind. Unknown, not-applicable and set-aside dependents
-// do not count, in the move or in the brief.
 func TestGrowthUnblocksCountsOnlyApplicableAreas(t *testing.T) {
 	cat, err := buildTestGrowthCatalog(t, growthUnblocksCore, growthUnblocksAreas)
 	if err != nil {
@@ -72,8 +65,6 @@ func TestGrowthUnblocksCountsOnlyApplicableAreas(t *testing.T) {
 	}
 }
 
-// Three areas read App Store Connect sales and one reads Search Console. Sales
-// three waits on an open gap; Beta one and Beta two wait on stale areas.
 const growthRefreshAreas = `areas:
   - {id: alpha_sales_one, group: alpha, title: Sales one, question: "Sales one?", measure: sales one, evidence: {metrics: [app_store_connect_units], source: App Store Connect sales}}
   - {id: alpha_sales_two, group: alpha, title: Sales two, question: "Sales two?", measure: sales two, evidence: {metrics: [app_store_connect_units], source: App Store Connect sales}}
@@ -85,8 +76,6 @@ const growthRefreshAreas = `areas:
   - {id: beta_four, group: beta, title: Beta four, question: "Beta four?", measure: beta four}
 `
 
-// One stopped source is one action: stale areas that name the same source
-// fold into one refresh move, and the freed slots go to the next moves.
 func TestGrowthRefreshMovesFoldBySource(t *testing.T) {
 	cat, err := buildTestGrowthCatalog(t, growthTestCore, growthRefreshAreas)
 	if err != nil {
@@ -110,13 +99,10 @@ func TestGrowthRefreshMovesFoldBySource(t *testing.T) {
 		t.Fatalf("moves = %+v", moves)
 	}
 	sales, search := moves[0], moves[1]
-	// Sales three stopped on day 40, Sales one and two on day 30: say both ends.
 	wantWhy := "The data stopped between " + growthDay(40) + " and " + growthDay(30) + ". 3 areas use it: Sales one, Sales two, Sales three."
 	if sales.Kind != "refresh_data" || sales.Title != "Refresh App Store Connect sales" || sales.Why != wantWhy {
 		t.Fatalf("sales move = %+v\nwant why %q", sales, wantWhy)
 	}
-	// The folded move names every area it covers, in catalog order, so a page
-	// can mark each one; area_id stays the first.
 	if got := strings.Join(sales.AreaIDs, ","); got != "alpha_sales_one,alpha_sales_two,alpha_sales_three" {
 		t.Fatalf("folded move area_ids = %q, want all three sales areas", got)
 	}
@@ -143,8 +129,6 @@ func TestGrowthRefreshMovesFoldBySource(t *testing.T) {
 	}
 }
 
-// When every folded area stopped on the same day, the why line keeps the one
-// date ("The last data is from ...").
 func TestGrowthRefreshWhySameDay(t *testing.T) {
 	cat, err := buildTestGrowthCatalog(t, growthTestCore, growthRefreshAreas)
 	if err != nil {
@@ -163,8 +147,6 @@ func TestGrowthRefreshWhySameDay(t *testing.T) {
 	}
 }
 
-// One-area moves read "<what to do>: <area title>"; only a folded refresh
-// names its source. Every kind's verb is pinned here.
 func TestGrowthMoveTitlesUseColonForm(t *testing.T) {
 	for verb, want := range map[string]string{
 		"Refresh data":          "Refresh data: Main tasks",

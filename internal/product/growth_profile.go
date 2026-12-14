@@ -2,28 +2,23 @@ package product
 
 import "strings"
 
-// Profile sources.
 const (
 	GrowthProfileDeclared = "declared"
 	GrowthProfileInferred = "inferred"
 	GrowthProfileUnknown  = "unknown"
 )
 
-// GrowthProfileValue is one profile dimension of one product and where its
-// values came from.
 type GrowthProfileValue struct {
 	Values []string `json:"values"`
 	Source string   `json:"source"`
 }
 
-// GrowthDeferral is an owner's "not now" for an area or a group.
 type GrowthDeferral struct {
 	Area   string `json:"area"`
 	Reason string `json:"reason"`
 	Until  string `json:"until"`
 }
 
-// GrowthProfile is the product profile the projection judges areas against.
 type GrowthProfile struct {
 	Kinds         GrowthProfileValue `json:"kinds"`
 	Audiences     GrowthProfileValue `json:"audiences"`
@@ -34,7 +29,6 @@ type GrowthProfile struct {
 	Unknown       []string           `json:"unknown"`
 }
 
-// dim returns the profile dimension by its catalog name.
 func (p GrowthProfile) dim(name string) GrowthProfileValue {
 	switch name {
 	case "kinds":
@@ -51,12 +45,8 @@ func (p GrowthProfile) dim(name string) GrowthProfileValue {
 	return GrowthProfileValue{Values: []string{}, Source: GrowthProfileUnknown}
 }
 
-// growthProfileDimensionsOut is the dimension order of the profile output,
-// including the free-text stage.
 var growthProfileDimensionsOut = []string{"kinds", "audiences", "revenue_models", "objectives", "stage"}
 
-// profile builds the product's profile: declared dimensions first, then a
-// conservative inference from the data on file, else unknown.
 func (c growthCtx) profile(g *growthGroup) GrowthProfile {
 	declared := func(values []string) GrowthProfileValue {
 		return GrowthProfileValue{Values: append([]string{}, compact(values)...), Source: GrowthProfileDeclared}
@@ -76,7 +66,7 @@ func (c growthCtx) profile(g *growthGroup) GrowthProfile {
 	if g.profileDeclared["audiences"] {
 		p.Audiences = declared(g.profile.Audiences)
 	} else {
-		p.Audiences = inferred(nil) // audiences are never inferred
+		p.Audiences = inferred(nil)
 	}
 	if g.profileDeclared["revenue_models"] {
 		p.RevenueModels = declared(g.profile.RevenueModels)
@@ -112,8 +102,6 @@ func (c growthCtx) profile(g *growthGroup) GrowthProfile {
 	return p
 }
 
-// inferKinds reads the product kind from the data on file. Several kinds may
-// be true at once.
 func (c growthCtx) inferKinds(g *growthGroup) []string {
 	var kinds []string
 	if g.hasMetric("app_store_*", "app.*", growthAppleAds) || strings.Contains(g.surfaces, "app") {
@@ -125,7 +113,6 @@ func (c growthCtx) inferKinds(g *growthGroup) []string {
 	return kinds
 }
 
-// hasMetric reports whether any periodic or range metric matches a glob.
 func (g *growthGroup) hasMetric(globs ...string) bool {
 	for metric := range g.daily {
 		if growthMatchAny(globs, metric) {
@@ -140,7 +127,6 @@ func (g *growthGroup) hasMetric(globs ...string) bool {
 	return false
 }
 
-// hasProceeds reports proceeds above zero on any date.
 func (g *growthGroup) hasProceeds() bool {
 	metric := growthKpiMetric["proceeds_usd"]
 	for _, v := range g.daily[metric] {
@@ -156,7 +142,6 @@ func (g *growthGroup) hasProceeds() bool {
 	return false
 }
 
-// profileDimensions lists the catalog's allowed profile values.
 func (c *growthAreaCatalog) profileDimensions() map[string][]string {
 	out := map[string][]string{}
 	for _, dim := range growthProfileDimensions {
@@ -165,7 +150,6 @@ func (c *growthAreaCatalog) profileDimensions() map[string][]string {
 	return out
 }
 
-// firstKind is the app's single kind field: its first kind, or unknown.
 func (p GrowthProfile) firstKind() string {
 	if len(p.Kinds.Values) > 0 {
 		return p.Kinds.Values[0]
@@ -173,8 +157,6 @@ func (p GrowthProfile) firstKind() string {
 	return "unknown"
 }
 
-// isStoreApp reports whether store-only funnel stages can apply: the kind is
-// unknown or includes an iPhone app.
 func (p GrowthProfile) isStoreApp() bool {
 	return len(p.Kinds.Values) == 0 || containsString(p.Kinds.Values, "ios_app")
 }

@@ -9,9 +9,6 @@ import (
 	"testing"
 )
 
-// growthCatalogPublicSkills is the closed list of complement names a tracked
-// catalog file may name. Private names arrive only through the operator's
-// overlay file.
 var growthCatalogPublicSkills = map[string]bool{
 	"aso": true, "seo-audit": true, "ai-seo": true, "programmatic-seo": true, "schema": true, "site-architecture": true,
 	"directory-submissions": true, "launch": true, "competitor-profiling": true, "competitors": true, "customer-research": true,
@@ -21,8 +18,6 @@ var growthCatalogPublicSkills = map[string]bool{
 	"tdd": true, "diagnosing-bugs": true, "web-design-guidelines": true, "codebase-design": true, "code-review": true,
 }
 
-// growthMigratedAreas are the 25 areas the hardcoded catalog held, under their
-// new ids.
 var growthMigratedAreas = []string{
 	"acquisition_search", "acquisition_listing", "acquisition_paid", "acquisition_organic", "acquisition_landing",
 	"opportunity_competitors", "activation_onboarding", "activation_time_to_value", "experience_journeys",
@@ -76,8 +71,6 @@ func TestGrowthCatalogEmbeddedLoadsClean(t *testing.T) {
 	}
 }
 
-// growthPlainTitle checks a title is a short plain label: two to four words,
-// no list (no "and", no commas) and no jargon word.
 func growthPlainTitle(title string) error {
 	words := strings.Fields(title)
 	if len(words) < 2 || len(words) > 4 {
@@ -94,8 +87,6 @@ func growthPlainTitle(title string) error {
 	return nil
 }
 
-// growthYesNoQuestion checks a question is a plain yes-or-no question under
-// 90 characters.
 func growthYesNoQuestion(q string) error {
 	first, _, _ := strings.Cut(q, " ")
 	switch first {
@@ -109,8 +100,6 @@ func growthYesNoQuestion(q string) error {
 	return nil
 }
 
-// The 25 areas migrated from the hardcoded catalog use the same short plain
-// titles as the seed areas and ask plain yes-or-no questions.
 func TestGrowthCatalogMigratedTitlesArePlain(t *testing.T) {
 	for _, old := range []string{"Paywalls, pricing pages and purchase prompts", "Retention and repeat use", "Funnel and journey analytics", "Core user journeys and task flows"} {
 		if growthPlainTitle(old) == nil {
@@ -147,8 +136,6 @@ func TestGrowthCatalogMigratedTitlesArePlain(t *testing.T) {
 	}
 }
 
-// The branch list in code and the branch files of the pipeline bundle must not
-// drift apart.
 func TestGrowthCatalogBranchesMatchPipeline(t *testing.T) {
 	entries, err := os.ReadDir(filepath.Join("..", "..", "skills", "product-pipeline", "branches"))
 	if err != nil {
@@ -263,7 +250,6 @@ func TestGrowthCatalogValidationRejectsBrokenRows(t *testing.T) {
 	}
 }
 
-// A kind form overrides only what it sets and inherits the rest.
 func TestGrowthCatalogFormInheritsBaseRow(t *testing.T) {
 	cat, err := buildTestGrowthCatalog(t, growthTestCore, `areas:
   - id: alpha_one
@@ -344,7 +330,6 @@ func TestGrowthCatalogOverlayAddsSkillsAndAreas(t *testing.T) {
 	if a := growthAudit(t, g.Apps[0], "retention_widget_use"); a.Status != GrowthBlind || a.AreaID != "retention_widget_use" {
 		t.Fatalf("new area audit = %+v", a)
 	}
-	// The embedded catalog is untouched for the next caller.
 	if again, _ := loadEmbeddedGrowthCatalog(); len(again.Areas) != len(embedded.Areas) {
 		t.Fatal("an overlay leaked into the embedded catalog")
 	}
@@ -372,12 +357,8 @@ func TestGrowthCatalogBrokenOverlayServesEmbedded(t *testing.T) {
 	}
 }
 
-// growthSeedFormKinds are the kinds a catalog area may give its own form: the
-// kinds where one question can mean a different thing.
 var growthSeedFormKinds = map[string]bool{"ios_app": true, "website": true, "web_app": true, "api": true, "dev_tool": true}
 
-// growthJargon are words an owner who does not program should never meet in
-// an area question.
 var growthJargon = map[string]bool{
 	"instrument": true, "instrumented": true, "instrumentation": true, "taxonomy": true, "cohort": true, "cohorts": true,
 	"kpi": true, "kpis": true, "metric": true, "metrics": true, "funnel": true, "conversion": true, "churn": true,
@@ -385,8 +366,6 @@ var growthJargon = map[string]bool{
 	"attribution": true, "ux": true, "ui": true, "sdk": true,
 }
 
-// growthStoredPredicates lists every fact predicate a fully filled product
-// contract stores, so a record rule can only name a fact that exists.
 func growthStoredPredicates(t *testing.T) map[string]bool {
 	t.Helper()
 	p := Product{
@@ -411,7 +390,6 @@ func growthStoredPredicates(t *testing.T) map[string]bool {
 	return out
 }
 
-// growthNeedsDepth is the longest chain of needs below an area, in steps.
 func growthNeedsDepth(cat *growthAreaCatalog, id string, memo map[string]int) int {
 	if d, ok := memo[id]; ok {
 		return d
@@ -442,9 +420,6 @@ func growthCheckWording(t *testing.T, where, title, question string) {
 	}
 }
 
-// Every catalog row follows the writing rule, names only facts a product
-// contract stores, keeps the needs graph shallow and gives forms only to kinds
-// where the question changes.
 func TestGrowthCatalogSeedRows(t *testing.T) {
 	cat, err := loadEmbeddedGrowthCatalog()
 	if err != nil {
@@ -482,7 +457,6 @@ func TestGrowthCatalogSeedRows(t *testing.T) {
 	}
 }
 
-// growthSeedAreas is the full seed catalog: ten areas per group.
 var growthSeedAreas = map[string][]string{
 	"opportunity": {"opportunity_problem", "opportunity_audience_segments", "opportunity_jobs", "opportunity_market_size",
 		"opportunity_willingness_to_pay", "opportunity_alternatives", "opportunity_competitors", "opportunity_competitor_pricing",
@@ -520,8 +494,6 @@ var growthSeedAreas = map[string][]string{
 		"operations_decision_rights", "operations_lifecycle"},
 }
 
-// The embedded catalog holds exactly the 120 seed areas, ten per group, and
-// every monetization area waits on the core promise and the audience.
 func TestGrowthCatalogSeedIDs(t *testing.T) {
 	cat, err := loadEmbeddedGrowthCatalog()
 	if err != nil {
@@ -552,7 +524,6 @@ func TestGrowthCatalogSeedIDs(t *testing.T) {
 			t.Errorf("monetization area %s = applies %v needs %v", id, a.Applies, a.Needs)
 		}
 	}
-	// A phone app has no server health checks to put on file.
 	rel, _ := cat.area("engineering_reliability")
 	if s := rel.spec("ios_app"); s.Kind != "ios_app" || len(s.record) != 0 || s.hasSpec {
 		t.Fatalf("the phone form of engineering_reliability = %+v", s)

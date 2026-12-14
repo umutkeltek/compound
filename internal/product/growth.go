@@ -15,12 +15,10 @@ import (
 	"compound/internal/mem"
 )
 
-// GrowthSchemaVersion is the contract version of the app growth projection.
 const GrowthSchemaVersion = "compound.product_growth.v0.2"
 
 const growthBoundary = "read-only projection over product signals, ads rows, hypotheses and reviews; evidence, not truth; writes nothing"
 
-// Area and funnel statuses.
 const (
 	GrowthMeasured      = "measured"
 	GrowthPartial       = "partial"
@@ -29,7 +27,6 @@ const (
 	GrowthNotApplicable = "not_applicable"
 )
 
-// Allocation focus classes.
 const (
 	GrowthFocusGrow    = "grow"
 	GrowthFocusFixData = "fix_data"
@@ -37,8 +34,6 @@ const (
 	GrowthFocusHold    = "hold"
 )
 
-// GrowthOptions tunes the projection. Now and AsOf are injected so tests never
-// depend on the wall clock.
 type GrowthOptions struct {
 	ProductID  string
 	Now        time.Time
@@ -47,16 +42,12 @@ type GrowthOptions struct {
 	WindowDays int
 	SeriesDays int
 	StaleDays  int
-	// AssessDays is how old an assessment may get before it reads as stale.
 	AssessDays int
-	// Area selects one area for BuildGrowthArea; BuildGrowth ignores it.
-	Area string
+	Area       string
 
-	// catalog replaces the loaded catalog; tests only.
 	catalog *growthAreaCatalog
 }
 
-// GrowthArea is one catalog area as the projection publishes it.
 type GrowthArea struct {
 	ID       string                    `json:"id"`
 	Number   int                       `json:"number"`
@@ -71,7 +62,6 @@ type GrowthArea struct {
 	Kinds    map[string]GrowthAreaForm `json:"kinds"`
 }
 
-// GrowthAreaForm is what an area means for one product kind.
 type GrowthAreaForm struct {
 	Title    string   `json:"title"`
 	Question string   `json:"question"`
@@ -87,15 +77,10 @@ type GrowthKpi struct {
 	DaysReported int      `json:"days_reported"`
 	DaysInWindow int      `json:"days_in_window"`
 	Unit         string   `json:"unit"`
-	// Estimate marks a number that is not the source's own figure (proceeds
-	// in US dollars are converted by the collector); Note says how.
-	Estimate bool   `json:"estimate,omitempty"`
-	Note     string `json:"note,omitempty"`
-	// WindowStart and WindowEnd are the first and last day Value sums (a
-	// store KPI's window ends on the Sales report's newest final day), so a
-	// reader can print the dates instead of only "N days".
-	WindowStart string `json:"window_start"`
-	WindowEnd   string `json:"window_end"`
+	Estimate     bool     `json:"estimate,omitempty"`
+	Note         string   `json:"note,omitempty"`
+	WindowStart  string   `json:"window_start"`
+	WindowEnd    string   `json:"window_end"`
 }
 
 type GrowthPoint struct {
@@ -148,21 +133,12 @@ type GrowthFreshness struct {
 }
 
 type GrowthFunnelStage struct {
-	ID string `json:"id"`
-	// Label names what Value counts; for the downloads stage it follows the
-	// source ("New downloads" from the Sales report, else "First-time
-	// downloads" from analytics) while ID stays first_time_downloads.
-	Label string   `json:"label"`
-	Value *float64 `json:"value"`
-	// AsOf is the newest day behind Value.
-	AsOf   string `json:"as_of"`
-	Status string `json:"status"`
-	Note   string `json:"note"`
-	// WindowStart and WindowEnd are the days Value sums when it is a window
-	// total. Every such stage uses the same window, the store KPIs' window,
-	// so stages compare with each other and with the tiles. Both are empty
-	// when Value is one reading on AsOf; DaysReported counts the window's
-	// days that had a value.
+	ID           string   `json:"id"`
+	Label        string   `json:"label"`
+	Value        *float64 `json:"value"`
+	AsOf         string   `json:"as_of"`
+	Status       string   `json:"status"`
+	Note         string   `json:"note"`
 	WindowStart  string   `json:"window_start,omitempty"`
 	WindowEnd    string   `json:"window_end,omitempty"`
 	DaysReported int      `json:"days_reported,omitempty"`
@@ -191,9 +167,9 @@ type GrowthAudit struct {
 	Branch    string           `json:"branch"`
 	Skills    []string         `json:"skills"`
 
-	gap        string              // next-move kind for a gap: connect_data, record_answer or assess
-	assessment bool                // the status rests on a learned-fact assessment
-	stale      []growthStaleSource // the sources that stopped, when the status is stale on data
+	gap        string
+	assessment bool
+	stale      []growthStaleSource
 }
 
 type GrowthCoverage struct {
@@ -213,9 +189,7 @@ type GrowthHypotheses struct {
 }
 
 type GrowthNextMove struct {
-	AreaID string `json:"area_id"`
-	// AreaIDs lists every area the move covers, in catalog order: [area_id]
-	// for one area, all of them for a folded refresh, empty for set_profile.
+	AreaID    string   `json:"area_id"`
 	AreaIDs   []string `json:"area_ids"`
 	Kind      string   `json:"kind"`
 	Title     string   `json:"title"`
@@ -244,22 +218,17 @@ type GrowthApp struct {
 	Coverage    GrowthCoverage           `json:"coverage"`
 	Hypotheses  GrowthHypotheses         `json:"hypotheses"`
 	NextMoves   []GrowthNextMove         `json:"next_moves"`
-	// Reports is the store report coverage for the app's linked store app
-	// ids, from the fast path only (file names and the two series).
-	Reports    GrowthAppReports  `json:"reports"`
-	FunnelLens *GrowthFunnelLens `json:"funnel_lens"`
+	Reports     GrowthAppReports         `json:"reports"`
+	FunnelLens  *GrowthFunnelLens        `json:"funnel_lens"`
 }
 
 type GrowthAllocation struct {
-	ProductID string `json:"product_id"`
-	Name      string `json:"name"`
-	Rank      int    `json:"rank"`
-	Focus     string `json:"focus"`
-	Reason    string `json:"reason"`
-	Rule      string `json:"rule"`
-	// WindowStart and WindowEnd are the days the window_days proceeds in
-	// Reason cover: the same window as the proceeds_usd KPI, so the sentence
-	// and the tile give one amount. Reason's 90-day proceeds end on the same day.
+	ProductID   string `json:"product_id"`
+	Name        string `json:"name"`
+	Rank        int    `json:"rank"`
+	Focus       string `json:"focus"`
+	Reason      string `json:"reason"`
+	Rule        string `json:"rule"`
 	WindowStart string `json:"window_start"`
 	WindowEnd   string `json:"window_end"`
 }
@@ -291,13 +260,8 @@ type Growth struct {
 	FunnelBoard   *GrowthFunnelBoard  `json:"funnel_board"`
 }
 
-// GrowthKpiKeys lists the KPI keys in contract order. "units" is new
-// downloads from the Sales report (first-time downloads and paid first
-// purchases); redownloads, updates and in-app purchases have their own keys
-// and never count toward it. "first_time_downloads" is the analytics number.
 var GrowthKpiKeys = []string{"proceeds_usd", "units", "first_time_downloads", "web_clicks", "web_impressions", "ad_spend_usd", "ad_conversions", "ad_cpa_usd", "iap_units", "updates", "redownloads"}
 
-// GrowthSeriesKeys lists the series keys in contract order.
 var GrowthSeriesKeys = []string{"buyers_net", "proceeds_usd", "units", "web_clicks", "ad_spend_usd", "ad_conversions", "impressions", "product_page_views"}
 
 var growthSeriesOnlyMetric = map[string]string{
@@ -312,7 +276,6 @@ var growthKpiUnit = map[string]string{
 	"iap_units": "count", "updates": "count", "redownloads": "count",
 }
 
-// growthKpiMetric maps a KPI key to the daily metric that feeds it.
 var growthKpiMetric = map[string]string{
 	"proceeds_usd":         "app_store_connect_developer_proceeds_usd",
 	"units":                growthSalesFirstDownloads,
@@ -326,14 +289,10 @@ var growthKpiMetric = map[string]string{
 	"redownloads":          "app_store_connect_redownloads",
 }
 
-// growthStoreKpis are the KPIs the Sales report feeds. Their window ends on
-// the report's newest final day (see growthStoreWindowEnd).
 var growthStoreKpis = map[string]bool{"proceeds_usd": true, "units": true, "iap_units": true, "updates": true, "redownloads": true}
 
-// growthProceedsNote says once why proceeds in US dollars are an estimate.
 const growthProceedsNote = "Estimate: the sales collector converts each currency to US dollars with a fixed rate table; Apple pays in each currency and its Finance report has no US dollar total."
 
-// Pseudo metrics synthesized from non-signal ledgers.
 const (
 	growthAdsSpend       = "ads_spend"
 	growthAdsConversions = "ads_conversions"
@@ -341,7 +300,6 @@ const (
 	growthContentPosts   = "content_posts"
 )
 
-// Validate checks the options after defaults are applied.
 func (o GrowthOptions) Validate() error {
 	if o.WindowDays <= 0 || o.SeriesDays <= 0 || o.StaleDays <= 0 || o.AssessDays <= 0 {
 		return fmt.Errorf("window, series-days, stale-days and assess-days must be positive")
@@ -377,12 +335,6 @@ func normalizeGrowthOptions(o GrowthOptions) GrowthOptions {
 	return o
 }
 
-// ---------------------------------------------------------------------------
-// catalog
-
-// ---------------------------------------------------------------------------
-// data model
-
 type growthPV struct {
 	v  float64
 	at time.Time
@@ -394,45 +346,33 @@ type growthGroup struct {
 	idSet       map[string]bool
 	registered  map[string]bool
 	rows        map[string]int
-	tokens      map[string]bool // lowercased aliases, identifiers, ids, identity keys
+	tokens      map[string]bool
 	scopeTokens map[string]bool
 	surfaces    string
 	essence     *GrowthEssence
 
-	essenceRec      *Essence        // the full essence on file, when any
-	profile         ProductProfile  // declared profile facts
-	profileDeclared map[string]bool // dimensions with a declared value
-	subscriptionIDs bool            // subscription product ids are on file
-	releaseAppIDs   []string        // App Store app ids the release identity names
-	learned         []LearnedFact   // learned facts across the group's ids
+	essenceRec      *Essence
+	profile         ProductProfile
+	profileDeclared map[string]bool
+	subscriptionIDs bool
+	releaseAppIDs   []string
+	learned         []LearnedFact
 	claims          map[string]string
 
-	signals map[string]map[string]growthPV // metric -> date -> value (periodic rows)
-	ranges  map[string]map[string]growthPV // metric -> end date -> value (range snapshots)
-	daily   map[string]map[string]float64  // synthesized + final daily maps by metric
+	signals map[string]map[string]growthPV
+	ranges  map[string]map[string]growthPV
+	daily   map[string]map[string]float64
 	adRows  map[string]growthPV
 	lensAds []AdRow
 
 	adsRevenueRows, adsRows int
-	// reported maps a metric to the newest day its feed is known to have
-	// covered this app, when that is later than its newest value: the
-	// analytics report listed the app, or the ads import for the same
-	// account kept running. A feed is judged stale on this day, not on its
-	// newest value.
-	reported map[string]string
-	// salesUnlisted is the newest Sales report day when every store id of
-	// the app names it alone but no Sales report has ever listed it (no
-	// series row, no ledger value above zero); else empty. Its sales
-	// evidence then reads as not on sale in this account, not as a feed
-	// to refresh.
-	salesUnlisted string
-	// adsLast holds, per ad platform ("" for all of them), the newest day
-	// with an ad row and the newest day a row had spend or impressions.
-	adsLast   map[string]growthAdsLast
-	hyps      []HypothesisCandidate
-	reviews   []Review
-	issues    int
-	canonical string
+	reported                map[string]string
+	salesUnlisted           string
+	adsLast                 map[string]growthAdsLast
+	hyps                    []HypothesisCandidate
+	reviews                 []Review
+	issues                  int
+	canonical               string
 
 	soldKinds        map[string]bool
 	mainProducts     map[string]bool
@@ -471,13 +411,6 @@ func (g *growthGroup) put(m map[string]map[string]growthPV, metric, date string,
 	byDate[date] = growthPV{v: v, at: at}
 }
 
-// ---------------------------------------------------------------------------
-// build
-
-// BuildGrowth folds the signal ledger, the daily App Store sales and analytics
-// series, ads rows, hypotheses, reviews and product registry into the growth
-// projection.
-// It reads only; it never opens the memory store for writing.
 func BuildGrowth(homePath string, opts GrowthOptions) (Growth, error) {
 	opts = normalizeGrowthOptions(opts)
 	if err := opts.Validate(); err != nil {
@@ -490,22 +423,18 @@ func BuildGrowth(homePath string, opts GrowthOptions) (Growth, error) {
 	return w.build(opts), nil
 }
 
-// growthWorld is what the growth projection and the store report view both
-// resolve from the home: the catalogs, the product groups with their daily
-// signals, the store app identity and what the store captures hold.
 type growthWorld struct {
 	cat       *growthAreaCatalog
-	all       []*growthGroup // every product group
-	groups    []*growthGroup // after the --product filter
+	all       []*growthGroup
+	groups    []*growthGroup
 	identity  map[string][]storeAppClaim
 	ascSales  []growthSalesRow
 	salesDays []ascSalesDayIndexRow
 	stores    *storeReportScan
-	fast      []StoreReportCheck // fast checks, run once
+	fast      []StoreReportCheck
 	lens      growthLensInputs
 }
 
-// loadGrowthWorld reads the home once. opts must be normalized.
 func loadGrowthWorld(homePath string, opts GrowthOptions) (*growthWorld, error) {
 	cat := opts.catalog
 	if cat == nil {
@@ -577,8 +506,6 @@ func loadGrowthWorld(homePath string, opts GrowthOptions) (*growthWorld, error) 
 		byID[strings.ToLower(id)] = g
 		return g
 	}
-	// lookup finds a known group without adding one, for sources that may
-	// name a product Compound does not know.
 	lookup := func(id string) *growthGroup {
 		id = strings.TrimSpace(id)
 		if id == "" {
@@ -754,7 +681,6 @@ func loadGrowthWorld(homePath string, opts GrowthOptions) (*growthWorld, error) 
 	return &growthWorld{cat: cat, all: all, groups: groups, identity: identity, ascSales: ascSales, salesDays: salesDays, stores: stores, lens: lens}, nil
 }
 
-// build turns what the home holds into the growth projection.
 func growthProductGroup(groups []*growthGroup, query string, methodScope bool) (*growthGroup, error) {
 	token, key := strings.ToLower(query), identityKey(query)
 	var picked *growthGroup
@@ -905,8 +831,6 @@ func (g *growthGroup) addDaily(metric, date string, v float64) {
 	m[date] += v
 }
 
-// growthGroups seeds one group per where-registry product (its members are the
-// spelling variants of one product).
 func growthGroups(idx *whereIndex) ([]*growthGroup, map[string]*growthGroup) {
 	var groups []*growthGroup
 	byID := map[string]*growthGroup{}
@@ -944,22 +868,7 @@ func growthGroups(idx *whereIndex) ([]*growthGroup, map[string]*growthGroup) {
 
 func (g *growthGroup) finalize(idx *whereIndex) {
 	sort.Strings(g.ids)
-	// The identity owner's rule, so app pages, `product where` and the work
-	// a piece of work records all use one name per app.
 	g.canonical = mainSpelling(g.ids, func(id string) bool { return g.registered[id] }, func(id string) int { return g.rows[strings.ToLower(id)] })
-	// A product's contract facts are read from the member the identity owner
-	// names, not from whichever member sorts first. The aliases of one product
-	// each hold part of its record — the registry bundle on one, a scratch
-	// project contract on another — and a first-wins merge over sorted slugs
-	// decides which record stands by how a name happens to be spelled.
-	//
-	// The canonical member's own record wins, because that member is the
-	// product's identity: its record is the product's record, and an alias's
-	// record never overrides it. When the canonical member records nothing
-	// for a predicate, another member's record is used, and the most recently
-	// recorded one wins, because a later record supersedes an earlier one.
-	// A predicate no member records stays absent, so the reader says nothing
-	// is on file instead of inventing an answer.
 	claims := map[string]mem.Claim{}
 	for _, id := range g.ids {
 		facts := idx.claims[id]
@@ -997,27 +906,13 @@ func (g *growthGroup) finalize(idx *whereIndex) {
 	}
 }
 
-// claimWins reports whether candidate beats prior for one predicate of one
-// product. The canonical member's record stands over an alias's; between two
-// aliases the more recently recorded one stands. The canonical member is the
-// product's identity, so its record is the product's record.
-//
-// A record that answers nothing is no record: "unknown" is how the ledger
-// spells a field nobody filled in, and the reader treats it as missing
-// evidence. Such a record must not stand over a member that does answer the
-// question, or the product's own silence would hide a fact another member
-// holds.
 func (g *growthGroup) claimWins(candidate, prior mem.Claim, candidateID string) bool {
 	candidateBlank := growthClaimBlank(candidate.Object)
 	priorBlank := growthClaimBlank(prior.Object)
 	if candidateBlank != priorBlank {
-		// The member that answers the question stands over the one that does
-		// not, whatever the identity order says.
 		return !candidateBlank
 	}
 	if candidateBlank {
-		// Neither answers; the canonical member's slot still stands, so the
-		// merge stays deterministic.
 		return candidateID == g.canonical && prior.Entity != g.canonical
 	}
 	if candidateID == g.canonical && prior.Entity != g.canonical {
@@ -1029,7 +924,6 @@ func (g *growthGroup) claimWins(candidate, prior mem.Claim, candidateID string) 
 	return candidate.Seq > prior.Seq
 }
 
-// growthClaimBlank reports whether a recorded value answers nothing.
 func growthClaimBlank(value string) bool {
 	v := strings.TrimSpace(value)
 	return v == "" || v == EssenceUnknown
@@ -1047,24 +941,15 @@ func growthHumanize(id string) string {
 	return strings.Join(words, " ")
 }
 
-// ---------------------------------------------------------------------------
-// per-app computation
-
 type growthCtx struct {
-	opts GrowthOptions
-	cat  *growthAreaCatalog
-	// storeEnd is how many days before as-of the store KPI window ends: the
-	// Sales report's newest final day, or 0.
+	opts     GrowthOptions
+	cat      *growthAreaCatalog
 	storeEnd int
-	// world gives store report coverage per app; nil in briefs.
-	world *growthWorld
+	world    *growthWorld
 }
 
 type growthFacts struct {
-	hasAnyData bool
-	// proceeds30 (window_days long) and proceeds90 end on the proceeds KPI's
-	// window end, so the allocation sentence restates the tile's amount;
-	// proceedsFrom and proceedsTo are proceeds30's first and last day.
+	hasAnyData   bool
 	proceeds90   float64
 	proceeds30   float64
 	proceedsFrom string
@@ -1093,7 +978,6 @@ func growthRound(v float64) float64 { return math.Round(v*10000) / 10000 }
 func growthPtr(v float64) *float64 { v = growthRound(v); return &v }
 
 func (c growthCtx) sumRange(m map[string]float64, fromOffset, toOffset int) (sum float64, days int) {
-	// offsets are days before as-of, inclusive; from >= to.
 	for off := toOffset; off <= fromOffset; off++ {
 		if v, ok := m[c.day(off)]; ok {
 			sum += v
@@ -1113,11 +997,6 @@ func latestKey(m map[string]float64) string {
 	return latest
 }
 
-// windowEnd is how many days before as-of the window for a KPI key ends. A
-// store KPI's window ends on the Sales report's newest final day, so a day
-// Apple has not published (or may still correct) is neither counted nor read
-// as a missing day; every other window ends on as-of. Every number that
-// restates a store KPI (the allocation reason, the funnel) uses this end too.
 func (c growthCtx) windowEnd(key string) int {
 	if growthStoreKpis[key] {
 		return c.storeEnd
@@ -1148,7 +1027,6 @@ func (c growthCtx) kpiFor(key string, daily map[string]map[string]float64) Growt
 		return k
 	}
 	m := daily[growthKpiMetric[key]]
-	// The previous window shifts with the current one.
 	v, d := c.sumRange(m, end+w-1, end)
 	p, pd := c.sumRange(m, end+2*w-1, end+w)
 	k.DaysReported = d
@@ -1171,7 +1049,6 @@ func (c growthCtx) kpiFor(key string, daily map[string]map[string]float64) Growt
 	return k
 }
 
-// latestKeyUpTo is the newest date in m on or before last.
 func latestKeyUpTo(m map[string]float64, last string) string {
 	latest := ""
 	for d := range m {
@@ -1218,15 +1095,10 @@ func (c growthCtx) series(daily map[string]map[string]float64) map[string][]Grow
 
 type growthEv struct {
 	GrowthEvidence
-	rows90 int
-	// reported is the newest day the metric's feed covered the app when that
-	// is later than LatestDate (see growthGroup.reported); else empty.
+	rows90   int
 	reported string
 }
 
-// fed is the newest day the evidence's feed is known to have covered the app:
-// its newest value, or a later day its report listed the app. Freshness is
-// judged on it, so a feed that still reports never reads as stopped.
 func (e growthEv) fed() string {
 	if e.reported > e.LatestDate {
 		return e.reported
@@ -1234,7 +1106,6 @@ func (e growthEv) fed() string {
 	return e.LatestDate
 }
 
-// evidence collects, per matching metric, row counts and the latest date.
 func (c growthCtx) evidence(g *growthGroup, globs []string) []growthEv {
 	cut := c.day(90)
 	names := map[string]bool{}
@@ -1285,7 +1156,6 @@ func (c growthCtx) evidence(g *growthGroup, globs []string) []growthEv {
 	return out
 }
 
-// growthCount renders a count with the right singular or plural noun.
 func growthCount(v float64, one, many string) string {
 	if v == 1 {
 		return growthNum(v) + " " + one
@@ -1295,17 +1165,13 @@ func growthCount(v float64, one, many string) string {
 
 func growthDays(n int) string { return growthCount(float64(n), "day", "days") }
 
-// growthMetricSource names the source a metric comes from.
 func growthMetricSource(metric string) string {
 	switch {
 	case metric == "app_store_connect_developer_proceeds_usd", metric == "app_store_connect_units",
 		metric == growthBuyersNetMetric, metric == growthMainBuyersMetric, metric == growthOtherBuyersMetric, metric == "app_store_connect_iap_units", metric == "app_store_connect_app_units", metric == growthSalesFirstDownloads,
 		metric == "app_store_connect_redownloads", metric == "app_store_connect_updates":
-		// Every field the Sales series carries (growthASCSalesValues).
 		return "App Store Connect sales"
 	case strings.HasPrefix(metric, "app_store_") && (strings.Contains(metric, "review") || strings.Contains(metric, "rating")):
-		// Ratings and review counts come from their own feed, which can stop
-		// while the analytics reports keep arriving.
 		return "App Store ratings"
 	case strings.HasPrefix(metric, "app_store_"), strings.HasPrefix(metric, "app."):
 		return "App Store Connect analytics"
@@ -1327,8 +1193,6 @@ func growthMetricSource(metric string) string {
 
 type growthStaleSource struct{ source, date string }
 
-// staleSources folds stale evidence to one entry per source, newest date each,
-// in a stable order.
 func staleSources(stale []growthEv) []growthStaleSource {
 	by := map[string]string{}
 	for _, e := range stale {
@@ -1425,7 +1289,6 @@ func (c growthCtx) buildApp(g *growthGroup) (GrowthApp, growthFacts) {
 	facts.clicks90, _ = c.sumRange(g.daily[growthKpiMetric["web_clicks"]], 89, 0)
 	facts.adConv90, _ = c.sumRange(g.daily[growthKpiMetric["ad_conversions"]], 89, 0)
 
-	// freshness
 	type src struct {
 		name  string
 		globs []string
@@ -1440,7 +1303,7 @@ func (c growthCtx) buildApp(g *growthGroup) (GrowthApp, growthFacts) {
 	app.Freshness.Sources = []GrowthSourceFreshness{}
 	for _, s := range sources {
 		latest := ""
-		for metric, m := range g.daily { // periodic rows first
+		for metric, m := range g.daily {
 			if growthMatchAny(s.globs, metric) {
 				if d := latestKey(m); d > latest {
 					latest = d
@@ -1523,8 +1386,6 @@ func mergeDaily(maps ...map[string]float64) map[string]float64 {
 	return out
 }
 
-// growthSortedKeys lists a map's keys in order, so a walk over it does not
-// depend on map order.
 func growthSortedKeys[V any](m map[string]V) []string {
 	keys := make([]string, 0, len(m))
 	for k := range m {
@@ -1534,8 +1395,6 @@ func growthSortedKeys[V any](m map[string]V) []string {
 	return keys
 }
 
-// latestPoint returns the newest reading across periodic and range rows.
-// When two metrics share the newest date, the first metric by name wins.
 func (c growthCtx) latestPoint(g *growthGroup, globs []string) (v float64, date string, ok bool) {
 	for _, metric := range growthSortedKeys(g.daily) {
 		if !growthMatchAny(globs, metric) || strings.HasPrefix(metric, "ads_") {
@@ -1560,27 +1419,19 @@ func (c growthCtx) latestPoint(g *growthGroup, globs []string) (v float64, date 
 	return
 }
 
-// growthFunnelRead is the number behind one funnel stage: a total over the
-// funnel window, or, when the window has no data, the newest single reading.
 type growthFunnelRead struct {
 	v      float64
-	date   string // newest day behind v
-	days   int    // days summed; 0 for a single reading
-	metric string // the metric summed, for its feed's report day
+	date   string
+	days   int
+	metric string
 	sample bool
 }
 
-// funnelWindow returns how many days before as-of the funnel window ends and
-// its first and last day. It is the store KPIs' window (window_days long,
-// ending on the Sales report's newest final day), so every stage summed over
-// it compares with the others and with the tiles.
 func (c growthCtx) funnelWindow() (end int, from, to string) {
 	end = c.windowEnd("units")
 	return end, c.day(end + c.opts.WindowDays - 1), c.day(end)
 }
 
-// funnelTotal sums one daily metric over the funnel window; ok is false when no
-// day in the window has a value.
 func (c growthCtx) funnelTotal(g *growthGroup, metric string) (growthFunnelRead, bool) {
 	end, _, to := c.funnelWindow()
 	m := g.daily[metric]
@@ -1591,21 +1442,15 @@ func (c growthCtx) funnelTotal(g *growthGroup, metric string) (growthFunnelRead,
 	return growthFunnelRead{v: v, date: latestKeyUpTo(m, to), days: days, metric: metric}, true
 }
 
-// funnelReading is the newest single reading of the metrics, never a sum.
 func (c growthCtx) funnelReading(g *growthGroup, globs ...string) (growthFunnelRead, bool) {
 	v, date, ok := c.latestPoint(g, globs)
 	return growthFunnelRead{v: v, date: date}, ok
 }
 
-// growthSalesDownloadsNote and growthAnalyticsDownloadsNote say where the
-// downloads stage's number comes from; its label names the same count.
 const (
 	growthSalesDownloadsNote     = "Counted by the Sales report (exact)."
 	growthAnalyticsDownloadsNote = "Counted by App Store analytics (noised; the Sales report has no download kinds for this app)."
 )
-
-// ---------------------------------------------------------------------------
-// audit
 
 var growthPaywallText = regexp.MustCompile(`(?i)paywall`)
 
@@ -1641,8 +1486,6 @@ func (g *growthGroup) hasOpenHypothesisFor(spec growthAreaSpec) bool {
 	return false
 }
 
-// growthFormResult is one form's verdict from its metric, custom, record and
-// assessment evidence.
 type growthFormResult struct {
 	spec     growthAreaSpec
 	status   string
@@ -1650,15 +1493,10 @@ type growthFormResult struct {
 	summary  string
 	nextMove string
 	evidence []GrowthEvidence
-	stale    []growthStaleSource // the sources that stopped, for a stale metric verdict
-	// gap overrides the next-move kind growthGapKind derives from the
-	// form, when the form's gap is not missing data: a feed that still
-	// reports while its values stopped asks to assess, not to connect.
-	gap string
+	stale    []growthStaleSource
+	gap      string
 }
 
-// evalMetrics runs the metric and custom evaluators for one form. ok is false
-// when the form declares no metric or custom evidence at all.
 func (c growthCtx) evalMetrics(g *growthGroup, app GrowthApp, spec growthAreaSpec, funnelFresh, funnelAny int) (growthFormResult, bool) {
 	if len(spec.patterns)+len(spec.capped)+len(spec.companion) == 0 && spec.custom == "" {
 		return growthFormResult{}, false
@@ -1683,7 +1521,7 @@ func (c growthCtx) evalMetrics(g *growthGroup, app GrowthApp, spec growthAreaSpe
 	}
 	missing := ""
 	var staleEv []growthEv
-	gap := "" // next-move kind when it differs from the form's default
+	gap := ""
 	status := GrowthMeasured
 	switch spec.custom {
 	case "feedback":
@@ -1757,20 +1595,12 @@ func growthFeedback(g *growthGroup, c growthCtx, a *GrowthAudit) (string, string
 	return GrowthBlind, ""
 }
 
-// metricStatus judges one form's metric evidence. A feed is stale when the
-// newest day it covered the app is old (growthEv.fed), not when its newest
-// value is; a stale entry carries that day as its date, so "Refresh X" names
-// the feed's own last report. When values stopped while the feed still
-// covers the app, the status is partial and quiet is true: the missing text
-// says what stopped, and nothing needs a refresh.
 func (c growthCtx) metricStatus(g *growthGroup, spec growthAreaSpec, full, capped []growthEv, latest string, rows90, stale int) (status, missing string, staleEv []growthEv, quiet bool) {
 	all := append(append([]growthEv{}, full...), capped...)
 	if len(all) == 0 {
 		return GrowthBlind, "", nil, false
 	}
 	var quietEv []growthEv
-	// unlisted is sales evidence of an app no Sales report lists: its old
-	// rows did not stop arriving, they were never the store's report.
 	unlisted := func(e growthEv) bool {
 		return g.salesUnlisted != "" && growthMetricSource(e.Metric) == "App Store Connect sales"
 	}
@@ -1786,8 +1616,6 @@ func (c growthCtx) metricStatus(g *growthGroup, spec growthAreaSpec, full, cappe
 		}
 	}
 	if spec.custom == "unit_economics" {
-		// Currency coverage and report freshness are different questions.
-		// USD and unconverted observations belong to one ads source.
 		ads := growthEv{GrowthEvidence: GrowthEvidence{Metric: growthAdsSpend}}
 		for _, e := range all {
 			if e.Metric == growthAdsSpend || e.Metric == growthAdsUnconverted {
@@ -1877,10 +1705,6 @@ func (c growthCtx) metricStatus(g *growthGroup, spec growthAreaSpec, full, cappe
 	return GrowthMeasured, "", nil, false
 }
 
-// quietNote says that a feed still covers the app while its values stopped:
-// the newest value and the newest covered day across the quiet evidence of
-// the first one's feed. For ads that means the campaign stopped spending,
-// not that the import did.
 func (c growthCtx) quietNote(g *growthGroup, quiet []growthEv) string {
 	e := quiet[0]
 	for _, o := range quiet[1:] {
@@ -1957,7 +1781,6 @@ func (c growthCtx) summary(g *growthGroup, spec growthAreaSpec, status, missing 
 			return s
 		}
 	}
-	// Name where the rows come from as a plain source, never a metric id.
 	names := make([]string, 0, 3)
 	seen := map[string]bool{}
 	rows := 0
@@ -1977,8 +1800,6 @@ func (c growthCtx) summary(g *growthGroup, spec growthAreaSpec, status, missing 
 	if status == GrowthPartial && missing != "" {
 		s += " " + missing
 	}
-	// Analytics downloads are noised; where the Sales report has the exact
-	// count, say which number to trust.
 	if k := app.Kpis["units"]; k.HasData && growthMatchAny(spec.patterns, "app_store_connect_first_time_downloads") {
 		s += fmt.Sprintf(" Downloads use the Sales report: %s in %s.", growthCount(*k.Value, "new download", "new downloads"), growthDays(c.opts.WindowDays))
 	}
@@ -2008,13 +1829,8 @@ func (c growthCtx) summary(g *growthGroup, spec growthAreaSpec, status, missing 
 	return s
 }
 
-// staleSummary names the stale input and its own date, never the newest date
-// across inputs.
 const growthPrivacyMove = "Choose a way to measure this that keeps the app's privacy promise: on-device counts, opt-in feedback, or a few user interviews."
 
-// growthVendorNeutral marks areas whose evidence comes from product-usage
-// analytics. Some apps promise users no third-party analytics, so blind text
-// for these never names a vendor or prescribes a tool.
 func growthVendorNeutral(spec growthAreaSpec) bool {
 	return strings.Contains(strings.ToLower(spec.source), "posthog")
 }
@@ -2104,9 +1920,6 @@ func (c growthCtx) nextMove(g *growthGroup, spec growthAreaSpec, status, missing
 	return "Write a hypothesis and test it."
 }
 
-// ---------------------------------------------------------------------------
-// allocation
-
 const growthAllocationRule = "Last 90 days; proceeds end on the same day as the proceeds tile (the Sales report's newest final day). fix_data: earned proceeds but sales data is stale. grow: proceeds in the window with fresh data. measure: has web clicks or ad conversions but no proceeds or blind activation. hold: little proceeds and traffic. Ranked by 90-day proceeds, then web clicks."
 
 func (c growthCtx) allocate(app GrowthApp, f growthFacts) GrowthAllocation {
@@ -2139,14 +1952,10 @@ func (c growthCtx) allocate(app GrowthApp, f growthFacts) GrowthAllocation {
 	return al
 }
 
-// ---------------------------------------------------------------------------
-// validation
-
 var growthStatuses = map[string]bool{GrowthMeasured: true, GrowthPartial: true, GrowthStale: true, GrowthBlind: true, GrowthNotApplicable: true, GrowthUnknown: true, GrowthDeferred: true}
 
 var growthFunnelStatuses = map[string]bool{GrowthMeasured: true, GrowthPartial: true, GrowthStale: true, GrowthBlind: true, GrowthNotApplicable: true}
 
-// Validate checks the projection against the contract shape.
 func (g Growth) Validate() error {
 	if g.SchemaVersion != GrowthSchemaVersion {
 		return fmt.Errorf("schema_version = %q, want %q", g.SchemaVersion, GrowthSchemaVersion)

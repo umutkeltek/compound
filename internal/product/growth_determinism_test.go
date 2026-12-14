@@ -10,11 +10,6 @@ import (
 	"compound/internal/candidates"
 )
 
-// Same input, same output: the projection built from one home with one
-// injected clock is the same bytes every time. Map iteration order is the
-// usual way this breaks, so the fixture holds ties a map walk could break
-// either way: two activation metrics with the same latest date and
-// different values, and two products whose data covers the same areas.
 func TestGrowthSameInputSameBytes(t *testing.T) {
 	home := t.TempDir()
 	applyGrowthBundle(t, home, "product:steady", func(p *Product) {

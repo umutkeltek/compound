@@ -16,7 +16,6 @@ import (
 	"compound/internal/mem"
 )
 
-// growthAsOf is injected; no growth test reads the wall clock.
 var growthAsOf = time.Date(2026, 11, 12, 0, 0, 0, 0, time.UTC)
 
 func growthOpts() GrowthOptions {
@@ -82,7 +81,6 @@ func writeGrowthAds(t *testing.T, home string, rows ...AdRow) {
 	}
 }
 
-// daily returns one row per day for offsets from..to (days before as-of).
 func growthDaily(product, metric string, from, to int, value float64) []growthRow {
 	var out []growthRow
 	for off := from; off >= to; off-- {
@@ -141,7 +139,6 @@ func TestGrowthMergesSpellingVariantsAndAcceptsAliases(t *testing.T) {
 	if _, err := Apply(home, store, b, "alpha.yaml", tProduct); err != nil {
 		t.Fatal(err)
 	}
-	// The hyphen spelling carries more rows, but the registry id still wins.
 	rows := growthDaily("product:alpha-app", growthSalesFirstDownloads, 5, 0, 2)
 	rows = append(rows, growthRow{product: "product:alpha_app", metric: growthSalesFirstDownloads, date: growthDay(9), value: 1})
 	writeGrowthSignals(t, home, rows...)
@@ -186,8 +183,6 @@ func TestGrowthUnregisteredSpellingsPickMostRows(t *testing.T) {
 	}
 }
 
-// A feed that stops must read as missing, never as zero revenue. This test
-// fails if the series were zero-filled.
 func TestGrowthSeriesNeverZeroFills(t *testing.T) {
 	home := t.TempDir()
 	rows := growthDaily("product:alpha", "app_store_connect_developer_proceeds_usd", 40, 30, 5)
@@ -227,15 +222,12 @@ func TestGrowthKpiWindowPreviousAndDedupe(t *testing.T) {
 	home := t.TempDir()
 	m := "app_store_connect_developer_proceeds_usd"
 	var rows []growthRow
-	// window (offsets 0..29): rows on offsets 1, 3, 5 worth 10 each
 	for _, off := range []int{1, 3, 5} {
 		rows = append(rows, growthRow{product: "product:alpha", metric: m, date: growthDay(off), value: 10})
 	}
-	// previous window (offsets 30..59): two rows worth 4
 	for _, off := range []int{31, 40} {
 		rows = append(rows, growthRow{product: "product:alpha", metric: m, date: growthDay(off), value: 4})
 	}
-	// re-import of offset 1: the later import wins, not a double count
 	rows = append(rows, growthRow{product: "product:alpha", metric: m, date: growthDay(1), value: 12, observed: "2026-11-05T00:00:00Z"})
 	writeGrowthSignals(t, home, rows...)
 	g := buildGrowthT(t, home, growthOpts())
@@ -252,7 +244,6 @@ func TestGrowthKpiWindowPreviousAndDedupe(t *testing.T) {
 	if units := growthApp(t, g, "product:alpha").Kpis["units"]; units.HasData || units.Value != nil {
 		t.Fatalf("absent metric must be null: %+v", units)
 	}
-	// narrower window changes the math
 	o := growthOpts()
 	o.WindowDays = 2
 	k2 := *buildGrowthT(t, home, o).Apps[0].Kpis["proceeds_usd"].Value
@@ -267,7 +258,7 @@ func TestGrowthAdKpisAndCPA(t *testing.T) {
 	writeGrowthAds(t, home,
 		AdRow{Currency: "USD", ProductID: "product:alpha", Date: growthDay(2), Spend: 6, Conversions: 2, ImportedAt: "2026-11-01T00:00:00Z"},
 		AdRow{Currency: "USD", ProductID: "product:alpha", Date: growthDay(3), Spend: 4, Conversions: 0, ImportedAt: "2026-11-01T00:00:00Z"},
-		AdRow{Currency: "USD", ProductID: "product:alpha", Date: growthDay(3), Spend: 4, Conversions: 0, ImportedAt: "2026-11-01T00:00:00Z"}, // exact re-import
+		AdRow{Currency: "USD", ProductID: "product:alpha", Date: growthDay(3), Spend: 4, Conversions: 0, ImportedAt: "2026-11-01T00:00:00Z"},
 		AdRow{Currency: "USD", ProductID: "product:beta-app", Date: growthDay(2), Spend: 3, Conversions: 0, ImportedAt: "2026-11-01T00:00:00Z"},
 	)
 	g := buildGrowthT(t, home, growthOpts())
@@ -287,14 +278,11 @@ func TestGrowthAdKpisAndCPA(t *testing.T) {
 func TestGrowthAuditStatuses(t *testing.T) {
 	home := t.TempDir()
 	var rows []growthRow
-	// ios app: units fresh and plenty, impressions absent, redownloads stale.
 	rows = append(rows, growthDaily("product:ios-one", "app_store_connect_units", 9, 0, 1)...)
 	rows = append(rows, growthDaily("product:ios-one", "app_store_connect_developer_proceeds_usd", 9, 0, 3)...)
 	rows = append(rows, growthRow{product: "product:ios-one", metric: "app_store_connect_redownloads", date: growthDay(60), value: 1})
-	// web app: search console rows, fresh for web_traffic.
 	rows = append(rows, growthDaily("product:web_two", "gsc_clicks", 6, 0, 7)...)
 	rows = append(rows, growthDaily("product:web_two", "gsc_impressions", 6, 0, 70)...)
-	// stale web: last row 20 days ago.
 	rows = append(rows, growthDaily("product:stale-web", "gsc_clicks", 25, 20, 1)...)
 	writeGrowthSignals(t, home, rows...)
 	g := buildGrowthT(t, home, growthOpts())
@@ -328,15 +316,12 @@ func TestGrowthAuditStatuses(t *testing.T) {
 	if wt.Status != GrowthMeasured || !strings.Contains(wt.Summary, "clicks from web search") {
 		t.Fatalf("acquisition_search on a website = %+v", wt)
 	}
-	// The App Store forms never judge a website: the store-only areas fall back
-	// to their base question and never ask for App Store data.
 	for _, id := range []string{"acquisition_listing", "acquisition_paid", "monetization_purchase_prompt", "customer_ratings", "brand_trust"} {
 		got := growthAudit(t, web, id)
 		if strings.Contains(got.Summary+got.NextMove, "App Store") || strings.Contains(got.Summary+got.NextMove, "Apple") {
 			t.Fatalf("%s on a website uses the App Store form: %+v", id, got)
 		}
 	}
-	// The score is the measured share of the areas the profile can judge.
 	judged := len(g.Areas) - web.Coverage.NotApplicable - web.Coverage.Deferred - web.Coverage.Unknown
 	if web.Coverage.Unknown == 0 {
 		t.Fatal("a website with no revenue on file cannot tell whether monetization applies")
@@ -356,10 +341,6 @@ func TestGrowthAuditStatuses(t *testing.T) {
 	if len(web.NextMoves) != growthMaxMoves {
 		t.Fatalf("next_moves = %+v", web.NextMoves)
 	}
-	// No revenue on file hides whether monetization applies, so the profile
-	// comes first; then the open gap that the most applicable areas need,
-	// worked out here from the product's own audit and the catalog's needs so
-	// a catalog edit does not move the expectation.
 	cat, err := loadEmbeddedGrowthCatalog()
 	if err != nil {
 		t.Fatal(err)
@@ -421,14 +402,10 @@ func TestGrowthUnitEconomicsPartialWithoutAdRevenue(t *testing.T) {
 func TestGrowthAllocationClasses(t *testing.T) {
 	home := t.TempDir()
 	var rows []growthRow
-	// fix_data: earned, but the sales feed stopped 25 days ago.
 	rows = append(rows, growthDaily("product:fixme", "app_store_connect_developer_proceeds_usd", 40, 25, 9)...)
-	// grow: proceeds in the window, fresh.
 	rows = append(rows, growthDaily("product:growme", "app_store_connect_developer_proceeds_usd", 5, 0, 2)...)
 	rows = append(rows, growthDaily("product:growme", "app_store_connect_units", 5, 0, 1)...)
-	// measure: web traffic, no proceeds.
 	rows = append(rows, growthDaily("product:measureme", "gsc_clicks", 10, 0, 30)...)
-	// hold: a lone review count and nothing else.
 	rows = append(rows, growthRow{product: "product:holdme", metric: "app_store_connect_review_count", date: growthDay(2), value: 1})
 	writeGrowthSignals(t, home, rows...)
 	g := buildGrowthT(t, home, growthOpts())
@@ -448,7 +425,6 @@ func TestGrowthAllocationClasses(t *testing.T) {
 			t.Fatalf("%s focus = %s, want %s (%s)", id, got[id].Focus, focus, got[id].Reason)
 		}
 	}
-	// ranked by 90-day proceeds (fixme 144, growme 22), then clicks.
 	if got["product:fixme"].Rank != 1 || got["product:growme"].Rank != 2 || got["product:measureme"].Rank != 3 || got["product:holdme"].Rank != 4 {
 		t.Fatalf("ranks = %+v", got)
 	}
@@ -541,7 +517,6 @@ func TestGrowthValidateRejectsBrokenShape(t *testing.T) {
 	}
 }
 
-// The projection must never write to the home it reads.
 func TestGrowthIsReadOnly(t *testing.T) {
 	home := t.TempDir()
 	store, err := mem.Open(home)
@@ -589,8 +564,6 @@ func normalizeGrowthOptionsForTest() GrowthOptions {
 	return o
 }
 
-// Mixed-source areas: the summary and next move must name the input that is
-// actually stale, with its own date, never the newest date across inputs.
 func TestGrowthStaleNamesTheStaleInput(t *testing.T) {
 	home := t.TempDir()
 	rows := growthDaily("product:alpha", "app_store_connect_developer_proceeds_usd", 40, 26, 3)
@@ -620,7 +593,6 @@ func TestGrowthStaleNamesTheStaleInput(t *testing.T) {
 	if ret.Status != GrowthStale {
 		t.Fatalf("retention = %+v", ret)
 	}
-	// Redownloads come from the Sales report, so the stopped input is the sales feed.
 	if strings.Contains(ret.NextMove, "PostHog") || !strings.Contains(ret.NextMove, "App Store Connect sales") || !strings.Contains(ret.NextMove, growthDay(60)) {
 		t.Fatalf("retention next_move names the wrong source: %q", ret.NextMove)
 	}
@@ -639,20 +611,17 @@ func TestGrowthFunnelPurchasesNeedRealPurchaseMetric(t *testing.T) {
 		t.Fatal("no purchases stage")
 		return GrowthFunnelStage{}
 	}
-	// units alone count free downloads: blind, value withheld.
 	home := t.TempDir()
 	writeGrowthSignals(t, home, growthDaily("product:alpha", "app_store_connect_units", 5, 0, 1)...)
 	p := purchases(buildGrowthT(t, home, growthOpts()))
 	if p.Status != GrowthBlind || p.Value != nil || p.Note != "Units are tracked, but purchases are not separated from free downloads." {
 		t.Fatalf("purchases from units = %+v", p)
 	}
-	// IAP units are real purchases.
 	home = t.TempDir()
 	rows := growthDaily("product:alpha", "app_store_connect_units", 5, 0, 1)
 	rows = append(rows, growthRow{product: "product:alpha", metric: "app_store_connect_iap_units", date: growthDay(1), value: 1})
 	writeGrowthSignals(t, home, rows...)
 	p = purchases(buildGrowthT(t, home, growthOpts()))
-	// One day of in-app purchases in the window: a current lower bound.
 	if p.Status != GrowthPartial || p.Value == nil || *p.Value != 1 || !strings.HasPrefix(p.Note, "At least 1 purchase from ") || p.WindowEnd != growthDay(0) || p.DaysReported != 1 {
 		t.Fatalf("purchases from iap units = %+v", p)
 	}
@@ -687,8 +656,6 @@ func TestGrowthSingularCounts(t *testing.T) {
 	}
 }
 
-// Some apps promise users no third-party analytics, so blind text must never
-// name or prescribe a vendor.
 func TestGrowthBlindTextIsVendorNeutral(t *testing.T) {
 	home := t.TempDir()
 	writeGrowthSignals(t, home,
@@ -724,8 +691,6 @@ func TestGrowthBlindTextIsVendorNeutral(t *testing.T) {
 	}
 }
 
-// applyGrowthBundle registers one synthetic product with the given profile,
-// learned facts and essence.
 func applyGrowthBundle(t *testing.T, home, id string, edit func(*Product)) {
 	t.Helper()
 	store, err := mem.Open(home)
@@ -766,7 +731,6 @@ func TestGrowthProfileDeclaredRoundTripsThroughFacts(t *testing.T) {
 	if len(p.Deferred) != 1 || p.Deferred[0].Area != "monetization" || p.Deferred[0].Until != "2027-01-01" {
 		t.Fatalf("deferred = %+v", p.Deferred)
 	}
-	// Store-only funnel stages do not apply to a product that is not sold in a store.
 	for _, f := range app.Funnel {
 		if f.ID == "impressions" && f.Status != GrowthNotApplicable {
 			t.Fatalf("impressions stage for a web app = %+v", f)
@@ -795,8 +759,6 @@ func TestGrowthProfileRejectsUndeclaredValues(t *testing.T) {
 	}
 }
 
-// A set-aside entry must name a catalog area or group; a typo would
-// otherwise be ignored without a word. The error suggests the nearest id.
 func TestGrowthProfileRejectsUnknownDeferral(t *testing.T) {
 	for _, tc := range []struct{ area, near string }{
 		{"monetisation", "monetization"},
@@ -816,7 +778,6 @@ func TestGrowthProfileRejectsUnknownDeferral(t *testing.T) {
 			t.Fatalf("deferral %q: %v", area, err)
 		}
 	}
-	// A contract without a profile imports exactly as before.
 	if err := Validate(registryBundle("product:plain", "Plain")); err != nil {
 		t.Fatal(err)
 	}
@@ -984,10 +945,6 @@ func TestGrowthRecordAndAssessmentEvidence(t *testing.T) {
 	}
 }
 
-// TestGrowthMediumChoiceNeedsAnAssessment guards the embedded catalog: the
-// contract's sales surfaces ("app_store") are not a chosen way to reach
-// buyers, so a product that only lists them has no medium choice on file.
-// A learned fact for the area is the record of the choice.
 func TestGrowthMediumChoiceNeedsAnAssessment(t *testing.T) {
 	home := t.TempDir()
 	applyGrowthBundle(t, home, "product:sold", nil)
@@ -1006,8 +963,6 @@ func TestGrowthMediumChoiceNeedsAnAssessment(t *testing.T) {
 	}
 }
 
-// growthTwelveGroupAreas gives every embedded group two areas: one free, one
-// that needs a single root area in the last group.
 func growthTwelveGroupAreas(t *testing.T) string {
 	t.Helper()
 	cat, err := loadEmbeddedGrowthCatalog()
@@ -1089,7 +1044,6 @@ func TestGrowthNextMovesBlockedAfterNeedsAndSetProfile(t *testing.T) {
 		t.Fatalf("blocked move must follow its need and name it: %+v", moves[1])
 	}
 
-	// No profile and no data: monetization is unknown and the profile move exists.
 	home = t.TempDir()
 	applyGrowthBundle(t, home, "product:silent", nil)
 	app := buildGrowthT(t, home, growthOpts()).Apps[0]
@@ -1151,8 +1105,6 @@ func TestGrowthAreaBrief(t *testing.T) {
 	}
 }
 
-// The text brief names at most four of the areas an area unblocks, then
-// counts the rest.
 func TestGrowthAreaTextCapsUnblocks(t *testing.T) {
 	refs := func(n int) []GrowthAreaRef {
 		out := []GrowthAreaRef{}

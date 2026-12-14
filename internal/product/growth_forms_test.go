@@ -5,10 +5,6 @@ import (
 	"testing"
 )
 
-// A product that is both a phone app and a website judges paid advertising
-// with two forms: Apple Search Ads for the app and the base row for the site.
-// When every ad row is an Apple Search Ads row, both forms read the same rows
-// and say the same thing, so the area reports it once, under the app's form.
 func TestGrowthSameEvidenceFormsReportOnce(t *testing.T) {
 	home := t.TempDir()
 	rows := growthDaily("product:dual", "app_store_connect_units", 6, 0, 1)
@@ -32,8 +28,6 @@ func TestGrowthSameEvidenceFormsReportOnce(t *testing.T) {
 		t.Fatalf("the duplicate form's evidence must not be listed twice: %+v", paid.Evidence)
 	}
 
-	// One row from another ad platform: the base row now reads rows the app
-	// form does not, so both forms stay.
 	ads = append(ads, AdRow{Currency: "USD", ProductID: "product:dual", Platform: "other", Date: growthDay(1), Spend: 4, Conversions: 1, ImportedAt: "2026-11-01T00:00:00Z"})
 	writeGrowthAds(t, home, ads...)
 	paid = growthAudit(t, growthApp(t, buildGrowthT(t, home, growthOpts()), "product:dual"), "acquisition_paid")
@@ -42,8 +36,6 @@ func TestGrowthSameEvidenceFormsReportOnce(t *testing.T) {
 	}
 }
 
-// growthFormFoldAreas has one area whose base row has no evidence rule and
-// one whose base row reads data the phone form does not.
 const growthFormFoldAreas = `areas:
   - id: alpha_reach
     group: alpha
@@ -66,10 +58,6 @@ const growthFormFoldAreas = `areas:
         evidence: {metrics: [app_store_connect_impressions], source: App Store Connect analytics}
 `
 
-// The base row that stands in for a kind without a form is a missing form
-// only when it has an evidence rule that data the kind forms do not read
-// could meet. A base row with no rule cannot be measured on its own, so it
-// does not hold a measured phone form back to partial.
 func TestGrowthBaseFormMissingOnlyWithItsOwnRule(t *testing.T) {
 	cat, err := buildTestGrowthCatalog(t, growthTestCore, growthFormFoldAreas)
 	if err != nil {
@@ -85,7 +73,6 @@ func TestGrowthBaseFormMissingOnlyWithItsOwnRule(t *testing.T) {
 	app := buildGrowthT(t, home, o).Apps[0]
 
 	reach := growthAudit(t, app, "alpha_reach")
-	// The summary names the source in plain words, never the metric id.
 	want := "Store search: 7 rows from App Store Connect analytics, latest " + growthDay(0) + "."
 	if reach.Status != GrowthMeasured || reach.Summary != want || strings.Join(reach.Forms, "; ") != "Store search" || reach.Title != "Reach" {
 		t.Fatalf("base row without a rule\n status %s\n summary %q\n forms %q\n title %q\nwant measured, %q", reach.Status, reach.Summary, reach.Forms, reach.Title, want)

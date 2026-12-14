@@ -8,8 +8,6 @@ import (
 
 func iosProfile(p *Product) { p.Profile = ProductProfile{Kinds: []string{"ios_app"}} }
 
-// writeGrowthAdsImports writes import receipts: which days an import for a
-// platform, account and product covered.
 func writeGrowthAdsImports(t *testing.T, home string, imports ...AdsImport) {
 	t.Helper()
 	var b strings.Builder
@@ -35,17 +33,11 @@ func growthRefreshTitles(app GrowthApp) []string {
 	return out
 }
 
-// "Refresh X" must name the feed that stopped, judged by that feed's own
-// newest report: a stopped ratings feed is not the analytics feed, and an
-// analytics report that still covers the account is current for an app even
-// when Apple has published no product page views or downloads for it for
-// weeks. Only a report that stopped for everyone asks for a refresh.
 func TestGrowthRefreshNamesTheFeedThatStopped(t *testing.T) {
 	build := func(t *testing.T, analyticsUntil int) GrowthApp {
 		home := t.TempDir()
 		applyGrowthBundle(t, home, "product:rated-app", iosProfile)
 		applyGrowthBundle(t, home, "product:busy-app", iosProfile)
-		// The only ratings rows are 200 days old; they also link the store app ids.
 		writeASCLedger(t, home,
 			ascLedgerSignal("sig_reviews", "product:rated-app", "900000041", "app_store_connect_review_count", growthDay(200), 12),
 			ascLedgerSignal("sig_reviews_busy", "product:busy-app", "900000043", "app_store_connect_review_count", growthDay(200), 40))
@@ -57,8 +49,6 @@ func TestGrowthRefreshNamesTheFeedThatStopped(t *testing.T) {
 			if off < analyticsUntil {
 				continue
 			}
-			// The small app: impressions every day, page views and downloads
-			// published only until day 30.
 			observed := map[string]float64{"impressions": 30}
 			if off >= 30 {
 				observed["product_page_views"], observed["first_time_downloads"] = 3, 1
@@ -86,28 +76,17 @@ func TestGrowthRefreshNamesTheFeedThatStopped(t *testing.T) {
 		t.Fatalf("refresh moves = %v, want only the ratings feed", got)
 	}
 	for _, f := range app.Funnel {
-		// Current, not stale; it has one day of data in the window, so it is a lower bound.
 		if f.ID == "product_page_views" && f.Status != GrowthPartial {
 			t.Fatalf("page views stage = %+v, want partial: its report is current, its days are few", f)
 		}
 	}
 
-	// Analytics stopped on day 30 for every app: that is a stopped feed.
 	stopped := growthAudit(t, build(t, 30), "acquisition_listing")
 	if stopped.Status != GrowthStale || !strings.Contains(stopped.NextMove, "Refresh App Store Connect analytics") || !strings.Contains(stopped.NextMove, growthDay(30)) {
 		t.Fatalf("listing after analytics stopped = %s %q, want a refresh from %s", stopped.Status, stopped.NextMove, growthDay(30))
 	}
 }
 
-// An ads campaign that stopped spending is not a stopped import, and a
-// stopped import is not a stopped campaign. Only an import that covers this
-// product (its own receipts, or an account-wide receipt without a product)
-// and reached past its last row shows the import kept running: then the
-// advice is to confirm the campaign stopped, never to refresh. When the
-// product's own import stopped, it is a refresh, even if another product's
-// import on the same account kept going; if its last rows had no spend or
-// impressions, the advice says so, so a paused campaign is not mistaken for
-// missing spend.
 func TestGrowthStoppedCampaignIsNotAStaleImport(t *testing.T) {
 	home := t.TempDir()
 	for _, id := range []string{"product:stopped-ads", "product:dropped-ads", "product:running-ads", "product:cut-off-ads"} {
@@ -122,7 +101,6 @@ func TestGrowthStoppedCampaignIsNotAStaleImport(t *testing.T) {
 		rows = append(rows,
 			AdRow{Currency: "USD", ProductID: "product:stopped-ads", Account: "acct-1", Date: growthDay(off), Spend: spend, Impressions: shown},
 			AdRow{Currency: "USD", ProductID: "product:dropped-ads", Account: "acct-2", Date: growthDay(off), Spend: spend, Impressions: shown},
-			// Still spending on its last row: the import for it stopped.
 			AdRow{Currency: "USD", ProductID: "product:cut-off-ads", Account: "acct-1", CampaignID: "camp2", Date: growthDay(off), Spend: 1, Impressions: 20})
 	}
 	for off := 40; off >= 0; off-- {
@@ -133,13 +111,10 @@ func TestGrowthStoppedCampaignIsNotAStaleImport(t *testing.T) {
 		AdsImport{ProductID: "product:stopped-ads", Account: "acct-1", DateStart: growthDay(43), DateEnd: growthDay(30)},
 		AdsImport{ProductID: "product:cut-off-ads", Account: "acct-1", DateStart: growthDay(43), DateEnd: growthDay(30)},
 		AdsImport{ProductID: "product:running-ads", Account: "acct-1", DateStart: growthDay(13), DateEnd: growthDay(0)},
-		// An account-wide import with no product kept running for acct-2.
 		AdsImport{Account: "acct-2", DateStart: growthDay(13), DateEnd: growthDay(0)},
 	)
 
 	g := buildGrowthT(t, home, growthOpts())
-	// Its own import stopped with its rows; another product's import on the
-	// same account kept running, which says nothing about this product.
 	stopped := growthApp(t, g, "product:stopped-ads")
 	paid := growthAudit(t, stopped, "acquisition_paid")
 	if paid.Status != GrowthStale || !strings.Contains(paid.NextMove, "Refresh") ||

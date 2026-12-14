@@ -7,14 +7,11 @@ import (
 	"time"
 )
 
-// Statuses an area can take besides the evidence statuses: the profile does
-// not say whether it applies, or the owner set it aside.
 const (
 	GrowthUnknown  = "unknown"
 	GrowthDeferred = "deferred"
 )
 
-// Audit bases: what the status rests on.
 const (
 	GrowthBasisMetric     = "metric"
 	GrowthBasisRecord     = "record"
@@ -27,12 +24,9 @@ var growthDimLabel = map[string]string{
 	"kinds": "kinds", "audiences": "audiences", "revenue_models": "revenue models", "objectives": "objectives",
 }
 
-// audit judges every catalog area for one product, in catalog order.
 func (c growthCtx) audit(g *growthGroup, app GrowthApp) []GrowthAudit {
 	funnelFresh, funnelAny := 0, 0
 	for _, f := range app.Funnel {
-		// A partial stage is a window total with days missing: its data is
-		// current, only incomplete, so it counts as fresh.
 		switch f.Status {
 		case GrowthMeasured, GrowthPartial:
 			funnelFresh++
@@ -100,7 +94,6 @@ func (c growthCtx) auditArea(g *growthGroup, app GrowthApp, area growthAreaDef, 
 	return a
 }
 
-// deferral finds an owner's deferral that covers the area and has not lapsed.
 func (c growthCtx) deferral(p GrowthProfile, area growthAreaDef) (GrowthDeferral, bool) {
 	asOf := growthDayStr(c.opts.AsOf)
 	for _, d := range p.Deferred {
@@ -108,15 +101,13 @@ func (c growthCtx) deferral(p GrowthProfile, area growthAreaDef) (GrowthDeferral
 			continue
 		}
 		if d.Until != "" && d.Until < asOf {
-			continue // lapsed
+			continue
 		}
 		return d, true
 	}
 	return GrowthDeferral{}, false
 }
 
-// applies checks the area's profile rule. It returns an empty status when the
-// area applies.
 func (c growthCtx) applies(p GrowthProfile, area growthAreaDef) (status, reason, move string) {
 	var unknown []string
 	for _, dim := range growthProfileDimensions {
@@ -149,9 +140,6 @@ func (c growthCtx) applies(p GrowthProfile, area growthAreaDef) (status, reason,
 	return "", "", ""
 }
 
-// forms resolves the area for the product's kinds: one form per kind, the base
-// row standing in for a kind without a form, and the base row alone when the
-// kind is unknown.
 func (c growthCtx) forms(p GrowthProfile, area growthAreaDef) []growthAreaSpec {
 	if len(p.Kinds.Values) == 0 {
 		return []growthAreaSpec{area.spec("")}
@@ -173,8 +161,6 @@ func (c growthCtx) forms(p GrowthProfile, area growthAreaDef) []growthAreaSpec {
 	return out
 }
 
-// evalForm picks the best verdict one form's evidence supports: metrics and
-// custom evaluators, facts on file, or a recorded assessment.
 func (c growthCtx) evalForm(g *growthGroup, app GrowthApp, area growthAreaDef, spec growthAreaSpec, funnelFresh, funnelAny int) growthFormResult {
 	var candidates []growthFormResult
 	if r, ok := c.evalMetrics(g, app, spec, funnelFresh, funnelAny); ok {
@@ -207,7 +193,6 @@ func (c growthCtx) evalForm(g *growthGroup, app GrowthApp, area growthAreaDef, s
 
 var growthStatusRank = map[string]int{GrowthBlind: 0, GrowthStale: 1, GrowthPartial: 2, GrowthMeasured: 3}
 
-// evalRecord reads the product-contract facts the form names.
 func (c growthCtx) evalRecord(g *growthGroup, spec growthAreaSpec) (growthFormResult, bool) {
 	if len(spec.record) == 0 {
 		return growthFormResult{}, false
@@ -240,7 +225,6 @@ func (c growthCtx) evalRecord(g *growthGroup, spec growthAreaSpec) (growthFormRe
 	return r, true
 }
 
-// evalAssessment reads the newest learned fact that names this area.
 func (c growthCtx) evalAssessment(g *growthGroup, area growthAreaDef, spec growthAreaSpec) (growthFormResult, bool) {
 	var newest *LearnedFact
 	for i := range g.learned {
@@ -270,19 +254,6 @@ func (c growthCtx) evalAssessment(g *growthGroup, area growthAreaDef, spec growt
 	return r, true
 }
 
-// foldForms drops the forms that add nothing to the area's verdict.
-//
-// Two forms that rest on the same rows and read the same (status and
-// summary) are one form, and the more specific one keeps it: a kind's own
-// form over the base row, else the first in profile order. This is the
-// phone app and website case for paid advertising: when every ad row is an
-// Apple Search Ads row, the base row (the website's form) and the app form
-// read the same rows under two metric names.
-//
-// The base row standing in for a kind without a form is not a missing form
-// when it is blind while a kind form has evidence, unless the base row has
-// an evidence rule of its own (metrics, a custom evaluator or facts on file)
-// that data no kind form reads could meet.
 func (g *growthGroup) foldForms(results []growthFormResult) []growthFormResult {
 	if len(results) < 2 {
 		return results
@@ -326,9 +297,6 @@ func (g *growthGroup) foldForms(results []growthFormResult) []growthFormResult {
 	return out
 }
 
-// dataKey names the rows a form result rests on. A metric with rows is keyed
-// by its dates and values, not its name, so two names for the same rows
-// compare equal; other evidence is keyed by its name, count and date.
 func (g *growthGroup) dataKey(r growthFormResult) string {
 	parts := make([]string, 0, len(r.evidence)+1)
 	for _, e := range r.evidence {
@@ -353,8 +321,6 @@ func (g *growthGroup) dataKey(r growthFormResult) string {
 	return strings.Join(parts, "|")
 }
 
-// ruleBeyond reports whether the form has an evidence rule that data outside
-// inputs could meet.
 func (s growthAreaSpec) ruleBeyond(inputs []string) bool {
 	if len(s.patterns)+len(s.capped)+len(s.companion) == 0 && s.custom == "" && len(s.record) == 0 {
 		return false
@@ -367,8 +333,6 @@ func (s growthAreaSpec) ruleBeyond(inputs []string) bool {
 	return false
 }
 
-// combineForms folds the per-form verdicts into the area's one status. When
-// the area has several forms, each summary part names its form.
 func (c growthCtx) combineForms(a *GrowthAudit, results []growthFormResult, labeled bool) {
 	counts := map[string]int{}
 	bases := map[string]bool{}
@@ -418,7 +382,6 @@ func (c growthCtx) combineForms(a *GrowthAudit, results []growthFormResult, labe
 	default:
 		a.Status = GrowthPartial
 	}
-	// The weakest form decides the next move: it is what is missing.
 	weakest := results[0]
 	for _, r := range results[1:] {
 		if growthStatusRank[r.status] < growthStatusRank[weakest.status] {
@@ -438,9 +401,6 @@ func (c growthCtx) combineForms(a *GrowthAudit, results []growthFormResult, labe
 	a.Summary = strings.Join(parts, " ")
 }
 
-// growthStaleOf names the sources behind a stale area, newest date per
-// source, in source order. It is empty when any form is stale on something
-// with no source (an old assessment), so that area keeps its own move.
 func growthStaleOf(results []growthFormResult) []growthStaleSource {
 	by := map[string]string{}
 	for _, r := range results {
@@ -460,7 +420,6 @@ func growthStaleOf(results []growthFormResult) []growthStaleSource {
 	return out
 }
 
-// growthGapKind is the next-move kind that closes a form's gap.
 func growthGapKind(r growthFormResult) string {
 	if r.gap != "" {
 		return r.gap
@@ -475,8 +434,6 @@ func growthGapKind(r growthFormResult) string {
 	return "assess"
 }
 
-// growthCoverage counts statuses. The score is the measured share of the areas
-// that apply and that the profile can judge.
 func growthCoverage(audit []GrowthAudit) GrowthCoverage {
 	var cv GrowthCoverage
 	for _, a := range audit {
@@ -515,7 +472,6 @@ func growthClip(s string, n int) string {
 	return strings.TrimRight(s[:cut], " ,;.") + "..."
 }
 
-// growthWords turns profile values into plain words.
 func growthWords(values []string) []string {
 	out := make([]string, 0, len(values))
 	for _, v := range values {

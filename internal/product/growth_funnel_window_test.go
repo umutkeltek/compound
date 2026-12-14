@@ -5,13 +5,10 @@ import (
 	"testing"
 )
 
-// Every counted funnel stage sums the same days, the store KPIs' window, so a
-// later stage cannot outgrow an earlier one because it covers more days. The
-// downloads stage is named after what it counts and equals its tile.
 func TestGrowthFunnelStagesShareOneWindow(t *testing.T) {
 	home := t.TempDir()
 	var usage []Signal
-	for off := 5; off >= 1; off-- { // a rate: summing it would change its meaning
+	for off := 5; off >= 1; off-- {
 		usage = append(usage, ascLedgerSignal("sig_act"+growthDay(off), "product:example-app", "900000031", "posthog_activation_rate", growthDay(off), 0.4))
 	}
 	registerExampleApps(t, home, map[string]string{"product:example-app": "900000031"}, usage...)
@@ -19,7 +16,7 @@ func TestGrowthFunnelStagesShareOneWindow(t *testing.T) {
 	var sales, analytics []string
 	for off := 40; off >= 0; off-- {
 		iap, final := 1.0, &yes
-		if off <= 2 { // not final yet
+		if off <= 2 {
 			iap, final = 5, &no
 		}
 		sales = append(sales, salesKindsLine("900000031", growthDay(off), 4, 0, 0, iap, 1, final))
@@ -35,7 +32,6 @@ func TestGrowthFunnelStagesShareOneWindow(t *testing.T) {
 	for _, f := range app.Funnel {
 		stage[f.ID] = f
 	}
-	// Newest final sales day is day 3: the window is days 3..32 for every stage.
 	from, to := growthDay(32), growthDay(3)
 	for id, want := range map[string]float64{"impressions": 3000, "product_page_views": 300, "first_time_downloads": 120, "purchases": 30} {
 		f := stage[id]
@@ -58,8 +54,6 @@ func TestGrowthFunnelStagesShareOneWindow(t *testing.T) {
 	}
 }
 
-// Without the Sales report's download kinds the stage falls back to analytics,
-// sums the same window, and says it is the analytics count.
 func TestGrowthFunnelDownloadsFromAnalyticsKeepTheirName(t *testing.T) {
 	home := t.TempDir()
 	registerExampleApps(t, home, map[string]string{"product:example-app": "900000032"})
@@ -79,10 +73,6 @@ func TestGrowthFunnelDownloadsFromAnalyticsKeepTheirName(t *testing.T) {
 	}
 }
 
-// A stage that has data on only some days of the window is a lower bound:
-// Apple leaves small daily values out of its analytics, so its total can be
-// lower than the next stage's. It reads partial and says so; it still counts
-// as a fresh stage, because its data is current.
 func TestGrowthFunnelStageWithMissingDaysIsALowerBound(t *testing.T) {
 	home := t.TempDir()
 	registerExampleApps(t, home, map[string]string{"product:example-app": "900000033"})
@@ -91,7 +81,7 @@ func TestGrowthFunnelStageWithMissingDaysIsALowerBound(t *testing.T) {
 	for off := 40; off >= 1; off-- {
 		sales = append(sales, salesKindsLine("900000033", growthDay(off), 1, 0, 0, 0, 1, &yes))
 		observed := map[string]float64{"impressions": 20}
-		if off%7 == 0 { // page views published on 4 of the 30 window days
+		if off%7 == 0 {
 			observed["product_page_views"] = 2
 		}
 		analytics = append(analytics, ascFunnelLine("900000033", growthDay(off), observed, nil))

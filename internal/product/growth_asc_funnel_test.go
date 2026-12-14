@@ -8,15 +8,12 @@ import (
 	"testing"
 )
 
-// ascFunnelCellSource is the report each analytics cell is published in.
 var ascFunnelCellSource = map[string]struct{ key, name, population string }{
 	"impressions":          {"app_store_discovery_and_engagement_standard", "App Store Discovery and Engagement Standard", "published_impression_counts"},
 	"product_page_views":   {"app_store_discovery_and_engagement_standard", "App Store Discovery and Engagement Standard", "published_product_page_view_counts"},
 	"first_time_downloads": {"app_downloads_standard", "App Downloads Standard", "published_first_time_download_counts"},
 }
 
-// ascFunnelLine builds one v2 analytics row. Cells in observed carry observed
-// evidence; cells in unknown carry a value but "unknown" evidence.
 func ascFunnelLine(appID, date string, observed, unknown map[string]float64) string {
 	row := map[string]any{"schema_version": ascFunnelRowSchemaV2, "asc_app_id": appID, "date": date}
 	evidence, sources := map[string]any{}, map[string]any{}
@@ -57,8 +54,6 @@ func writeASCFunnelSeries(t *testing.T, home string, lines ...string) {
 	}
 }
 
-// Only an observed cell becomes a number. A cell marked unknown, a legacy row
-// without cell state, and an app and day listed twice all stay missing.
 func TestGrowthASCFunnelOnlyObservedCellsCount(t *testing.T) {
 	home := t.TempDir()
 	legacy, _ := json.Marshal(map[string]any{"asc_app_id": "900000001", "date": growthDay(4), "impressions": 400})
@@ -69,7 +64,7 @@ func TestGrowthASCFunnelOnlyObservedCellsCount(t *testing.T) {
 		ascFunnelLine("900000001", growthDay(5), map[string]float64{"impressions": 11}, nil),
 		ascFunnelLine("900000001", growthDay(5), map[string]float64{"impressions": 12}, nil),
 		"not json",
-		ascFunnelLine("900000001", growthDay(-1), map[string]float64{"impressions": 99}, nil), // after as-of
+		ascFunnelLine("900000001", growthDay(-1), map[string]float64{"impressions": 99}, nil),
 	)
 	points, err := loadGrowthASCFunnelSeries(home, "")
 	if err != nil {
@@ -84,7 +79,6 @@ func TestGrowthASCFunnelOnlyObservedCellsCount(t *testing.T) {
 	if ppv := g.signals["app_store_connect_product_page_views"]; len(ppv) != 0 {
 		t.Fatalf("unknown product page views became numbers: %+v", ppv)
 	}
-	// An app id that maps to no app, or to two, takes nothing.
 	other, second := newGrowthGroup(1), newGrowthGroup(2)
 	applyGrowthASCFunnel(points, map[string]map[*growthGroup]bool{"900000001": {other: true, second: true}}, growthDay(0))
 	if len(other.signals) != 0 || len(second.signals) != 0 {
@@ -92,9 +86,6 @@ func TestGrowthASCFunnelOnlyObservedCellsCount(t *testing.T) {
 	}
 }
 
-// The analytics ledger copy stopped 25 days ago, so the two areas analytics
-// feeds read as stale. Reading the analytics series turns them measured, and
-// the series wins on the one day both hold.
 func TestGrowthASCFunnelTurnsStaleAnalyticsAreasMeasured(t *testing.T) {
 	home := t.TempDir()
 	applyGrowthBundle(t, home, "product:example-app", func(p *Product) {
@@ -119,7 +110,6 @@ func TestGrowthASCFunnelTurnsStaleAnalyticsAreasMeasured(t *testing.T) {
 	for off := 10; off >= 3; off-- {
 		lines = append(lines, ascFunnelLine("900000001", growthDay(off), map[string]float64{"impressions": 40, "product_page_views": 9, "first_time_downloads": 2}, nil))
 	}
-	// A fresher day whose downloads cell is not observed must not count.
 	lines = append(lines, ascFunnelLine("900000001", growthDay(2), map[string]float64{"impressions": 40}, map[string]float64{"first_time_downloads": 500}))
 	writeASCFunnelSeries(t, home, lines...)
 
@@ -129,12 +119,10 @@ func TestGrowthASCFunnelTurnsStaleAnalyticsAreasMeasured(t *testing.T) {
 			t.Fatalf("%s with the analytics series = %s (%s), want measured", area, a.Status, a.Summary)
 		}
 	}
-	// Window days 0..29: ledger days 28, 27, 26 (1 each), day 25 from the series (99), days 10..3 (2 each).
 	if k := after.Kpis["first_time_downloads"]; k.Value == nil || *k.Value != 3+99+16 || k.LatestDate != growthDay(3) {
 		t.Fatalf("first-time downloads = %+v, want 118 with latest %s", k, growthDay(3))
 	}
 	for _, f := range after.Funnel {
-		// 13 of 30 window days have impressions: a current but partial total.
 		if f.ID == "impressions" && (f.Status != GrowthPartial || f.AsOf != growthDay(2) || f.DaysReported != 13) {
 			t.Fatalf("impressions stage = %+v", f)
 		}

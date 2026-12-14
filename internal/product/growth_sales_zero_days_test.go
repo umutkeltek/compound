@@ -6,17 +6,11 @@ import (
 	"testing"
 )
 
-// salesIndexLine is one days index row: Apple answered for the whole account
-// on date, and the series holds rows of that many apps.
 func salesIndexLine(date, status string, seriesRows int) string {
 	line, _ := json.Marshal(map[string]any{"date": date, "status": status, "final": true, "series_rows": seriesRows})
 	return string(line)
 }
 
-// A small app has no Sales row on a day it sold nothing, while the report for
-// that day exists. Such a day is zero, not missing. A day the report does not
-// cover, a day whose series is incomplete, and days before the app's first
-// row stay missing.
 func TestGrowthSalesDayWithoutAppRowIsZero(t *testing.T) {
 	home := t.TempDir()
 	registerExampleApps(t, home, map[string]string{"product:busy-app": "900000011", "product:small-app": "900000012"})
@@ -27,7 +21,7 @@ func TestGrowthSalesDayWithoutAppRowIsZero(t *testing.T) {
 		series = append(series, salesKindsLine("900000011", growthDay(off), 3, 0, 0, 0, 2, &yes))
 		rows[growthDay(off)]++
 	}
-	for _, off := range []int{35, 20, 10} { // the small app's first row is day 35
+	for _, off := range []int{35, 20, 10} {
 		series = append(series, salesKindsLine("900000012", growthDay(off), 1, 0, 0, 0, 0.5, &yes))
 		rows[growthDay(off)]++
 	}
@@ -36,9 +30,9 @@ func TestGrowthSalesDayWithoutAppRowIsZero(t *testing.T) {
 	for off := 40; off >= 1; off-- {
 		d := growthDay(off)
 		switch off {
-		case 15: // the index does not list this day: nobody knows it
+		case 15:
 			continue
-		case 25: // the index counts more rows than the series holds: incomplete
+		case 25:
 			index = append(index, salesIndexLine(d, "reported", rows[d]+1))
 			continue
 		}
@@ -48,7 +42,6 @@ func TestGrowthSalesDayWithoutAppRowIsZero(t *testing.T) {
 
 	g := buildGrowthT(t, home, growthOpts())
 	small := growthApp(t, g, "product:small-app")
-	// Window days 1..30 (newest final day is day 1): 30 days less day 15 and day 25.
 	for _, key := range []string{"units", "proceeds_usd", "redownloads"} {
 		k := small.Kpis[key]
 		if k.DaysReported != 28 || k.Value == nil {
@@ -66,15 +59,11 @@ func TestGrowthSalesDayWithoutAppRowIsZero(t *testing.T) {
 			t.Fatalf("day %d = %v, want missing (not in the index, incomplete series, or before the first row)", off, *v)
 		}
 	}
-	// The busy app has a row every day; nothing changes for it.
 	if u := growthApp(t, g, "product:busy-app").Kpis["units"]; u.DaysReported != 30 || *u.Value != 90 {
 		t.Fatalf("busy app units = %+v, want 90 over 30 days", u)
 	}
 }
 
-// A series written before the collector split download kinds carries no
-// new-download count. A day without a row then fills only what the series
-// carries, so new downloads stay unknown instead of turning into zeros.
 func TestGrowthSalesZeroDaysNeverInventUncarriedFields(t *testing.T) {
 	home := t.TempDir()
 	registerExampleApps(t, home, map[string]string{"product:busy-app": "900000011", "product:small-app": "900000012"})
@@ -100,22 +89,17 @@ func TestGrowthSalesZeroDaysNeverInventUncarriedFields(t *testing.T) {
 	}
 }
 
-// The Sales report never holds a zero row, so a zero row in the ledger was
-// written by an older import and does not show the report lists the app. An
-// app known only from such rows stays unknown, and its advice says no Sales
-// report lists it, never "refresh". A ledger row above zero does show the
-// report listed the app: its quiet days from then on are zero.
 func TestGrowthSalesZeroDaysCoverAppsKnownFromTheLedger(t *testing.T) {
 	home := t.TempDir()
 	applyGrowthBundle(t, home, "product:unlisted-app", iosProfile)
 	applyGrowthBundle(t, home, "product:sold-app", iosProfile)
 	applyGrowthBundle(t, home, "product:busy-app", iosProfile)
 	ledger := []Signal{ascLedgerSignal("sig_busy", "product:busy-app", "900000051", "app_store_connect_review_count", growthDay(200), 1)}
-	for off := 80; off >= 50; off-- { // an older import wrote rows until day 50
+	for off := 80; off >= 50; off-- {
 		ledger = append(ledger,
 			ascLedgerSignal("sig_unlisted"+growthDay(off), "product:unlisted-app", "900000052", "app_store_connect_developer_proceeds_usd", growthDay(off), 0))
 		v := 0.0
-		if off == 70 { // one real sale
+		if off == 70 {
 			v = 3
 		}
 		ledger = append(ledger,
@@ -163,8 +147,6 @@ func TestGrowthSalesZeroDaysCoverAppsKnownFromTheLedger(t *testing.T) {
 	}
 }
 
-// A days index row that does not count the day's series rows cannot show the
-// series is complete for that day, so the day stays missing, never zero.
 func TestGrowthSalesZeroDaysNeedTheSeriesRowCount(t *testing.T) {
 	home := t.TempDir()
 	registerExampleApps(t, home, map[string]string{"product:busy-app": "900000061", "product:small-app": "900000062"})
@@ -178,7 +160,7 @@ func TestGrowthSalesZeroDaysNeedTheSeriesRowCount(t *testing.T) {
 			n = 2
 		}
 		line := salesIndexLine(growthDay(off), "reported", n)
-		if off == 5 { // this row does not say how many series rows the day has
+		if off == 5 {
 			line = `{"date":"` + growthDay(off) + `","status":"reported","final":true}`
 		}
 		index = append(index, line)
@@ -198,8 +180,6 @@ func TestGrowthSalesZeroDaysNeedTheSeriesRowCount(t *testing.T) {
 	}
 }
 
-// An app that a shared store id also names may have sold under that id, whose
-// rows nobody can attribute. Its days without a row of its own are not zero.
 func TestGrowthSalesZeroDaysSkipAppsWithASharedID(t *testing.T) {
 	home := t.TempDir()
 	registerExampleApps(t, home,
@@ -213,7 +193,7 @@ func TestGrowthSalesZeroDaysSkipAppsWithASharedID(t *testing.T) {
 		if off == 12 {
 			day = append(day, salesKindsLine("900000072", growthDay(off), 1, 0, 0, 0, 1, &yes))
 		}
-		if off == 6 { // only the shared id sold
+		if off == 6 {
 			day = append(day, salesKindsLine("900000074", growthDay(off), 4, 0, 0, 0, 3, &yes))
 		}
 		series = append(series, day...)

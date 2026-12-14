@@ -6,7 +6,6 @@ import (
 	"strings"
 )
 
-// growthMaxMoves caps the next moves per product.
 const growthMaxMoves = 5
 
 var growthMoveKinds = map[string]bool{
@@ -14,14 +13,10 @@ var growthMoveKinds = map[string]bool{
 	"assess": true, "review_hypothesis": true, "run_experiment": true,
 }
 
-// growthBrief is the command that prints one area's brief for one product.
 func growthBrief(productID, areaID string) string {
 	return fmt.Sprintf("compound product growth --product %s --area %s", productID, areaID)
 }
 
-// growthApplies reports whether an area status belongs to an area that
-// applies to the product and is judged: measured, partial, stale or blind.
-// Unknown, not-applicable and set-aside areas do not.
 func growthApplies(status string) bool {
 	switch status {
 	case GrowthMeasured, GrowthPartial, GrowthStale, GrowthBlind:
@@ -30,8 +25,6 @@ func growthApplies(status string) bool {
 	return false
 }
 
-// unblocks counts, per area, the areas that need it directly or through
-// other areas, counting only the areas that apply to the product.
 func (c *growthAreaCatalog) unblocks(status map[string]string) map[string]int {
 	dependents := map[string][]string{}
 	for _, a := range c.Areas {
@@ -61,9 +54,6 @@ func (c *growthAreaCatalog) unblocks(status map[string]string) map[string]int {
 	return out
 }
 
-// nextMoves ranks what to do next for one product. Order is the whole claim:
-// stale data first, then the missing profile, then open gaps that unblock the
-// most areas, then measured areas to test, then gaps that wait on a need.
 func (c growthCtx) nextMoves(g *growthGroup, app GrowthApp) []GrowthNextMove {
 	status := map[string]string{}
 	index := map[string]int{}
@@ -80,7 +70,7 @@ func (c growthCtx) nextMoves(g *growthGroup, app GrowthApp) []GrowthNextMove {
 		if unblocks[a.AreaID] != unblocks[b.AreaID] {
 			return unblocks[a.AreaID] > unblocks[b.AreaID]
 		}
-		return index[a.AreaID] < index[b.AreaID] // catalog order is group order
+		return index[a.AreaID] < index[b.AreaID]
 	})
 
 	var out []GrowthNextMove
@@ -104,11 +94,6 @@ func (c growthCtx) nextMoves(g *growthGroup, app GrowthApp) []GrowthNextMove {
 		return why
 	}
 
-	// 1. Data that stopped: one move per stopped source, pointing at the first
-	// area (in catalog order) that reads it and listing every such area in
-	// area_ids. An area stale on something with no source (an old assessment)
-	// keeps its own move. Stale data can always be refreshed, so a refresh
-	// move waits on nothing.
 	sourceAreas := map[string][]GrowthAudit{}
 	for _, a := range app.Audit {
 		if a.Status == GrowthStale && !a.assessment && len(a.stale) > 0 {
@@ -152,11 +137,9 @@ func (c growthCtx) nextMoves(g *growthGroup, app GrowthApp) []GrowthNextMove {
 		m.BlockedBy = []string{}
 		add(m)
 	}
-	// 2. The profile, when a missing dimension hides whether areas apply.
 	if m, ok := c.setProfileMove(app); ok {
 		add(m)
 	}
-	// 3. Open gaps nothing blocks.
 	gap := func(a GrowthAudit) bool { return a.Status == GrowthBlind || a.Status == GrowthPartial }
 	for _, a := range ordered {
 		if !gap(a) || len(a.BlockedBy) > 0 {
@@ -171,7 +154,6 @@ func (c growthCtx) nextMoves(g *growthGroup, app GrowthApp) []GrowthNextMove {
 			add(move(a, "assess", growthMoveTitle("Assess", a.Title), gapWhy(a)))
 		}
 	}
-	// 4. Measured areas: test what is known.
 	for _, a := range ordered {
 		if a.Status != GrowthMeasured {
 			continue
@@ -182,7 +164,6 @@ func (c growthCtx) nextMoves(g *growthGroup, app GrowthApp) []GrowthNextMove {
 			add(move(a, "run_experiment", growthMoveTitle("Run an experiment", a.Title), a.Summary))
 		}
 	}
-	// 5. Gaps that wait on a need, naming the need.
 	for _, a := range ordered {
 		if !gap(a) || len(a.BlockedBy) == 0 {
 			continue
@@ -203,13 +184,8 @@ func (c growthCtx) nextMoves(g *growthGroup, app GrowthApp) []GrowthNextMove {
 	return out
 }
 
-// growthMoveTitle names a one-area move as "<what to do>: <area title>", so
-// an area title never reads as part of the sentence ("Assess: What people use
-// today"). A folded refresh names its source instead ("Refresh Search Console").
 func growthMoveTitle(verb, area string) string { return verb + ": " + area }
 
-// growthStaleName names the stopped sources of one area, as its next move
-// names them.
 func growthStaleName(stale []growthStaleSource) string {
 	names := make([]string, 0, len(stale))
 	for _, s := range stale {
@@ -218,9 +194,6 @@ func growthStaleName(stale []growthStaleSource) string {
 	return strings.Join(names, " and ")
 }
 
-// growthRefreshWhy says when a stopped source last sent data and names up to
-// three of the areas that read it. When those areas stopped on different
-// days it names both ends instead of hiding the newer one.
 func growthRefreshWhy(areas []GrowthAudit) string {
 	oldest, newest := "", ""
 	titles := make([]string, 0, 3)
@@ -248,7 +221,6 @@ func growthRefreshWhy(areas []GrowthAudit) string {
 	return fmt.Sprintf("%s %s it: %s.", when, growthCount(float64(len(areas)), "area uses", "areas use"), list)
 }
 
-// setProfileMove asks for the profile dimensions that leave areas unknown.
 func (c growthCtx) setProfileMove(app GrowthApp) (GrowthNextMove, bool) {
 	dims := map[string]bool{}
 	areas := 0
@@ -283,8 +255,6 @@ func (c growthCtx) setProfileMove(app GrowthApp) (GrowthNextMove, bool) {
 	}, true
 }
 
-// openHypothesisFor reports an open hypothesis whose metrics match any form of
-// the area this product is judged on.
 func (c growthCtx) openHypothesisFor(g *growthGroup, app GrowthApp, areaID string) bool {
 	area, ok := c.cat.area(areaID)
 	if !ok {
