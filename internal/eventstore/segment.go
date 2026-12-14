@@ -395,9 +395,9 @@ func (e *engine) put(id string, record []byte, mode putMode, opts AtomicOptions)
 	// size/mtime from a stat. See hotSegmentAppend's freshness guard.
 	absPath := filepath.Join(e.eventsDir, relPath)
 	if info, statErr := os.Stat(absPath); statErr == nil {
-		hotSegmentAppend(absPath, info.Size(), info.ModTime(), parsedFrame{
-			Frame: frame, Offset: start, End: start + int64(len(line)),
-		})
+		appended := parsedFrame{Frame: frame, Offset: start, End: start + int64(len(line))}
+		hotSegmentAppend(absPath, info.Size(), info.ModTime(), appended)
+		hotIDsAppend(absPath, info.Size(), info.ModTime(), appended)
 	}
 	outcome = putOutcome{created: true, diagnosticPath: logicalReferencePrefix + id}
 	releaseErr := e.appendShards.release(frame.Family, lock)
@@ -573,26 +573,15 @@ func (e *engine) checkID(family, id, hash string) (idPresence, string, error) {
 			continue
 		}
 
-		// Hot (last-written, index-0) segment: resolve through the same
-		// per-process memo the read path uses (hotcache.go) instead of a
-		// full parse per put. repairTail's interior sweep just above
-		// (repair.go) already warms this memo for the common case, so this
-		// is a pure map lookup. divergent reproduces base checkID's
-		// scan-every-occurrence semantics: conflict ⇔ (newest frame's hash
-		// != incoming) OR (id has intra-divergent duplicate frames) — an id
-		// in divergent means SOME occurrence's hash differs from every other,
-		// so it can never equal the incoming hash for all occurrences, which
-		// is exactly base checkID's per-frame mismatch scan collapsed to one
-		// lookup (see hotFramesAndDivergent).
-		byID, divergent, err := e.hotFramesAndDivergent(segment.path)
+		view, err := e.hotIDsFor(segment.path)
 		if err != nil {
 			return idAbsent, "", err
 		}
-		if _, ok := divergent[id]; ok {
+		if _, ok := view.divergent[id]; ok {
 			return idConflict, logicalReferencePrefix + id, nil
 		}
-		if frame, ok := byID[id]; ok {
-			if frame.Frame.SHA256 != hash {
+		if existing, ok := view.hashes[id]; ok {
+			if existing != hash {
 				return idConflict, logicalReferencePrefix + id, nil
 			}
 			presence = idAlreadyPresent

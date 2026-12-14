@@ -47,8 +47,11 @@ func parseSegment(path string, tolerateFinalTorn bool) ([]parsedFrame, error) {
 }
 
 func parseSegmentBytes(path string, data []byte, tolerateFinalTorn bool) ([]parsedFrame, error) {
+	return parseSegmentBytesFrom(path, data, 0, 1, tolerateFinalTorn)
+}
+
+func parseSegmentBytesFrom(path string, data []byte, offset, line int, tolerateFinalTorn bool) ([]parsedFrame, error) {
 	frames := make([]parsedFrame, 0)
-	line, offset := 1, 0
 	for offset < len(data) {
 		relEnd := bytes.IndexByte(data[offset:], '\n')
 		complete := relEnd >= 0
@@ -146,6 +149,7 @@ func (e *engine) repairTail(path string) error {
 			return err
 		}
 		invalidateHotSegment(path)
+		invalidateHotIDs(path)
 		e.logf("eventstore: repaired torn final frame in %s at offset %d", path, truncateAt)
 		return nil
 	}
@@ -169,12 +173,7 @@ func (e *engine) repairTail(path string) error {
 		// guarantee and stat-unchanged bytes need no reverification. Either
 		// way this warms the memo so the same put's checkID is a pure map
 		// hit — one full parse per cold process, zero when warm.
-		if fresh, err := e.hotSegmentFresh(path); err != nil {
-			return err
-		} else if fresh {
-			return nil
-		}
-		if _, err := e.hotFrames(path); err != nil {
+		if _, err := e.hotIDsFor(path); err != nil {
 			return err
 		}
 		return nil
@@ -186,6 +185,7 @@ func (e *engine) repairTail(path string) error {
 		return err
 	}
 	invalidateHotSegment(path)
+	invalidateHotIDs(path)
 	e.logf("eventstore: repaired invalid final frame in %s at offset %d", path, lineStart)
 	return nil
 }
