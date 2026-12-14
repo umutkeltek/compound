@@ -127,14 +127,36 @@ func (e *engine) coldMaybeContains(family, id string, cold []segmentFile) bool {
 	return bits.contains(id)
 }
 
+type sealedStat struct {
+	size    int64
+	modNano int64
+}
+
 func sealedSegmentFingerprints(cold []segmentFile) ([]membershipSegment, bool) {
 	dir := filepath.Dir(cold[0].path)
-	root, err := os.OpenRoot(dir)
-	if err == nil {
-		defer root.Close()
-	}
+	bulk := bulkSegmentStats(dir)
+	var root *os.Root
+	rootOpened := false
+	defer func() {
+		if root != nil {
+			root.Close()
+		}
+	}()
 	current := make([]membershipSegment, 0, len(cold))
 	for _, segment := range cold {
+		name := logicalSegmentName(segment.path)
+		if filepath.Dir(segment.path) == dir {
+			if stat, ok := bulk[filepath.Base(segment.path)]; ok {
+				current = append(current, membershipSegment{Name: name, Size: stat.size, ModifiedUnixNano: stat.modNano})
+				continue
+			}
+		}
+		if !rootOpened {
+			rootOpened = true
+			if opened, err := os.OpenRoot(dir); err == nil {
+				root = opened
+			}
+		}
 		// Physical stat on purpose: this runs for every sealed segment on every
 		// put, so it must not open compressed files for their logical size.
 		// The tuple only detects change; a compaction changes it once and the
@@ -144,7 +166,7 @@ func sealedSegmentFingerprints(cold []segmentFile) ([]membershipSegment, bool) {
 			return nil, false
 		}
 		current = append(current, membershipSegment{
-			Name: logicalSegmentName(segment.path), Size: info.Size(), ModifiedUnixNano: info.ModTime().UnixNano(),
+			Name: name, Size: info.Size(), ModifiedUnixNano: info.ModTime().UnixNano(),
 		})
 	}
 	return current, true
