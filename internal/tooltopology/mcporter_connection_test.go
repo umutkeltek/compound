@@ -8,13 +8,6 @@ import (
 	"compound/internal/capgraph"
 )
 
-// writeMCPorterFixture writes a synthetic `mcporter list --json` catalog.
-//
-// Every host and path here is invented. Fixtures are where a real private path
-// or product name gets typed by reflex, and this repo ships public -- so the
-// catalog below deliberately looks nothing like a real machine while keeping the
-// SHAPES that matter: a compound transport string, a path containing a space,
-// an http server, a stdio server, and a server with tools.
 func writeMCPorterFixture(t *testing.T) string {
 	t.Helper()
 	body := `{
@@ -55,11 +48,6 @@ func entryByID(t *testing.T, topo Topology, id string) Entry {
 	return Entry{}
 }
 
-// FALSIFIER (the whole point of the door): mcporter reports transport as one
-// compound string whose first field is the CLASS and whose remainder is the
-// ADDRESS. Keeping only the class is what left every MCP node named-but-
-// unreachable. Revert mcporterConnection to the old strings.Fields(...)[0]
-// behavior and both halves of this test go red.
 func TestMCPorterImportKeepsTheTransportAddressNotJustItsClass(t *testing.T) {
 	topo, err := LoadMCPorterCatalog(writeMCPorterFixture(t), tTopo)
 	if err != nil {
@@ -77,10 +65,6 @@ func TestMCPorterImportKeepsTheTransportAddressNotJustItsClass(t *testing.T) {
 		t.Errorf("http server got a launch command %q; an address is dialed, not run", remote.Connection.LaunchCommand)
 	}
 
-	// The stdio command contains BOTH arguments and a path with a space in it.
-	// Any split greedier than "first whitespace run" truncates it, which is the
-	// silent-corruption failure: the field is populated, so it reads as fixed,
-	// and the command it holds does not run.
 	local := entryByID(t, topo, "mcp:local-svc")
 	if local.Connection == nil {
 		t.Fatal("stdio server imported with no connection facts at all")
@@ -94,9 +78,6 @@ func TestMCPorterImportKeepsTheTransportAddressNotJustItsClass(t *testing.T) {
 	}
 }
 
-// FALSIFIER: "where is this configured" is what makes a broken server fixable
-// without a filesystem hunt. Both the primary source and the additional sources
-// list must survive, deduped.
 func TestMCPorterImportKeepsConfigPathsFromEverySource(t *testing.T) {
 	topo, err := LoadMCPorterCatalog(writeMCPorterFixture(t), tTopo)
 	if err != nil {
@@ -115,22 +96,11 @@ func TestMCPorterImportKeepsConfigPathsFromEverySource(t *testing.T) {
 	}
 }
 
-// FALSIFIER (a wrong answer is worse than no answer): a tool is reached THROUGH
-// the gateway, not by dialing its server's endpoint. If the tool inherited
-// Endpoint, a harness would be told to dial an address that does not serve that
-// tool -- confidently wrong, and it would still look like progress on the
-// reachability number. Delete the comment-guarded split in the tool Entry (copy
-// serverConn wholesale) and this goes red.
 func TestMCPToolDoesNotInheritItsServersEndpoint(t *testing.T) {
 	topo, err := LoadMCPorterCatalog(writeMCPorterFixture(t), tTopo)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The node ID is slugged (fetch_thing -> fetch-thing) because ids are graph
-	// identifiers. The INVOCATION is not: mcporter is called with the server and
-	// tool's real names. Asserting both in one place pins the distinction, because
-	// deriving the command from the id would produce a command that does not run
-	// and would look correct in every report.
 	tool := entryByID(t, topo, "tool:remote-svc.fetch-thing")
 	if tool.Connection == nil {
 		t.Fatal("mcp tool imported with no connection facts")
@@ -141,20 +111,11 @@ func TestMCPToolDoesNotInheritItsServersEndpoint(t *testing.T) {
 	if got, want := tool.Connection.LaunchCommand, "mcporter call remote-svc.fetch_thing"; got != want {
 		t.Errorf("tool launch command = %q, want the gateway invocation %q (real name, not the slugged id)", got, want)
 	}
-	// Config paths DO belong to the tool: they describe the server it lives in,
-	// which is where you go when the tool is missing.
 	if len(tool.Connection.ConfigPaths) != 1 || tool.Connection.ConfigPaths[0] != "/opt/synthetic/conf/remote.json" {
 		t.Errorf("tool config paths = %v, want its server's", tool.Connection.ConfigPaths)
 	}
 }
 
-// FALSIFIER (end to end, against the projection that actually reports the gap):
-// importing a catalog must move `mcp` and `tool` OFF zero reachability. This is
-// the guarantee the whole slice exists to produce, and it is asserted through
-// ComputeReachability rather than by reading the sidecar, because the sidecar
-// being written is not the same claim as the report changing. Drop the
-// AddConnectionSurface call in Apply and this goes red while every unit test
-// above stays green.
 func TestImportMovesMCPAndToolOffZeroReachability(t *testing.T) {
 	home := t.TempDir()
 	topo, err := LoadMCPorterCatalog(writeMCPorterFixture(t), tTopo)
@@ -200,9 +161,6 @@ func TestImportMovesMCPAndToolOffZeroReachability(t *testing.T) {
 	}
 }
 
-// FALSIFIER: a re-import with unchanged sources must add nothing while still
-// reporting every id it covers. Reporting only one of those numbers makes
-// "idempotent" and "did nothing" indistinguishable.
 func TestReimportWithUnchangedSourcesAddsNoDuplicateSurfaces(t *testing.T) {
 	home := t.TempDir()
 	topo, err := LoadMCPorterCatalog(writeMCPorterFixture(t), tTopo)
@@ -236,10 +194,6 @@ func TestReimportWithUnchangedSourcesAddsNoDuplicateSurfaces(t *testing.T) {
 	}
 }
 
-// FALSIFIER (no free reachability): an entry carrying no access facts must mint
-// nothing. Minting an empty record would raise the reachability percentage
-// without making one capability more reachable -- the map becoming the work, and
-// the exact way this metric could be gamed by its own import door.
 func TestEntryWithoutAccessFactsMintsNoSurface(t *testing.T) {
 	home := t.TempDir()
 	topo := validTopology()
@@ -254,8 +208,6 @@ func TestEntryWithoutAccessFactsMintsNoSurface(t *testing.T) {
 		t.Fatalf("factless entries minted surfaces: added=%d ids=%v", report.ConnectionSurfacesAdded, report.ConnectionSurfaceIDs)
 	}
 
-	// An all-empty connection struct is the subtler version of the same bug: it
-	// is non-nil, so a nil check alone would let it through.
 	topo.Entries[0].Connection = &EntryConnection{}
 	empty, err := Apply(home, topo, tTopo)
 	if err != nil {

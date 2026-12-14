@@ -11,9 +11,6 @@ import (
 	"time"
 )
 
-// LoadMCPorterCatalog adapts `mcporter list --json` output into the generic
-// ToolTopology contract. It observes the catalog only; it never invokes MCP
-// tools or mutates mcporter config.
 func LoadMCPorterCatalog(path string, now time.Time) (Topology, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -66,14 +63,6 @@ func LoadMCPorterCatalog(path string, now time.Time) (Topology, error) {
 			Capabilities: limitTokens(mcporterToolNames(server.Tools), 40),
 			Constraints:  mcporterConstraints(server),
 			Weight:       mcporterWeight(status, false),
-			// NOT Retired. mcporter reports how a server responded to a probe, and
-			// a probe is a health observation -- a stdio server that was not running
-			// at that moment, a remote that timed out. Retiring on it made the graph
-			// forget a capability over a transient blip, and because retirement also
-			// removes the node from surfacing, nothing downstream could report the
-			// loss. Degradation is carried by Health (visible) and by the low weight
-			// mcporterWeight already assigns (it ranks down), which is the whole job
-			// retirement was wrongly doing.
 			Health:       mcporterHealth(status),
 			EvidenceRefs: []string{evidenceRef},
 			Connection:   serverConn,
@@ -96,14 +85,6 @@ func LoadMCPorterCatalog(path string, now time.Time) (Topology, error) {
 				Weight:       mcporterWeight(status, true),
 				Health:       mcporterHealth(status),
 				EvidenceRefs: []string{evidenceRef},
-				// A tool is not reached the way its server is. You do not dial an
-				// individual tool, and you do not spawn the server yourself to use
-				// one -- you go through the gateway, which is what mcporter IS. So
-				// the tool's launch command is the gateway invocation, and the
-				// server's endpoint is deliberately NOT inherited: copying it down
-				// would tell a harness to dial an address that does not serve this
-				// tool. Config paths and auth posture DO carry down, because those
-				// are properties of the server the tool lives in.
 				Connection: &EntryConnection{
 					ConfigPaths:   serverConn.ConfigPaths,
 					AuthMode:      serverConn.AuthMode,
@@ -147,16 +128,6 @@ type mcporterTool struct {
 	Description string `json:"description"`
 }
 
-// mcporterConnection projects one catalog server onto the access facts a
-// consumer needs to actually reach it.
-//
-// mcporter reports transport as ONE compound string -- "HTTP https://host/mcp"
-// or "STDIO npx -y pkg" -- where the first field is the class and the remainder
-// is the address or the command. The previous import kept only the first field
-// (as a "transport:http" constraint) and dropped the remainder, so a harness was
-// told an MCP server existed, and told what protocol it spoke, and never told
-// where it was. That is the exact shape of "named but unreachable": the fact was
-// read from the source, then discarded one step before it became useful.
 func mcporterConnection(server mcporterServer) *EntryConnection {
 	conn := &EntryConnection{
 		ConfigPaths: mcporterConfigPaths(server),
@@ -165,8 +136,6 @@ func mcporterConnection(server mcporterServer) *EntryConnection {
 	kind, address := splitTransport(server.Transport)
 	switch {
 	case address == "":
-		// A class with no address teaches nothing; record no address rather than
-		// echoing the class into a field that is supposed to hold a location.
 	case isDialable(kind, address):
 		conn.Endpoint = address
 	default:
@@ -175,10 +144,6 @@ func mcporterConnection(server mcporterServer) *EntryConnection {
 	return conn
 }
 
-// splitTransport cuts mcporter's compound transport string into class and
-// remainder. It splits on the FIRST whitespace run only: stdio commands contain
-// spaces (arguments, and paths with spaces like "/Applications/Open Design.app/..."),
-// so anything greedier truncates the command it is supposed to preserve.
 func splitTransport(transport string) (kind, address string) {
 	trimmed := strings.TrimSpace(transport)
 	if trimmed == "" {
@@ -192,10 +157,6 @@ func splitTransport(transport string) (kind, address string) {
 	return kind, address
 }
 
-// isDialable decides endpoint-vs-launch-command. It trusts the declared class
-// first and falls back to the address shape for classes this adapter has not
-// seen, so an mcporter release that adds a transport name does not silently
-// reclassify a URL as a command (or a command as something to dial).
 func isDialable(kind, address string) bool {
 	switch kind {
 	case "HTTP", "HTTPS", "SSE", "WS", "WSS":
@@ -206,9 +167,6 @@ func isDialable(kind, address string) bool {
 	return strings.Contains(address, "://")
 }
 
-// mcporterConfigPaths collects where this server is DEFINED, deduped and order
-// preserved. Answering "where is it configured" is what makes a broken server
-// fixable without a filesystem hunt.
 func mcporterConfigPaths(server mcporterServer) []string {
 	var paths []string
 	seen := map[string]bool{}
@@ -227,10 +185,6 @@ func mcporterConfigPaths(server mcporterServer) []string {
 	return paths
 }
 
-// mcporterAuthMode reports auth posture ONLY where the catalog gives evidence of
-// it. An unknown posture stays empty rather than defaulting to "none": a
-// confident wrong "none" sends an agent to a server without the credential it
-// needed, which is worse than an admitted gap.
 func mcporterAuthMode(server mcporterServer) string {
 	if strings.TrimSpace(server.AuthCommand) != "" {
 		return "command"
@@ -256,11 +210,6 @@ func mcporterStatus(status string) string {
 	}
 }
 
-// mcporterHealth reports the observed operational state, empty when the server
-// is fine. "on_demand" is mcporter's healthy state for a server that is started
-// when needed -- it is the NORMAL condition for stdio servers, not a degradation,
-// which is precisely why treating anything-but-on_demand as retirement was wrong
-// in both directions.
 func mcporterHealth(status string) string {
 	if status == "on_demand" {
 		return ""

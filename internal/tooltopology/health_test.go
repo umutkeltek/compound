@@ -9,9 +9,6 @@ import (
 	"compound/internal/capgraph"
 )
 
-// writeHealthFixture writes a synthetic catalog with one healthy server and one
-// that was DOWN at probe time. Synthetic hosts and paths only -- this repo ships
-// public, and a fixture is where a real name gets typed by reflex.
 func writeHealthFixture(t *testing.T, downStatus string) string {
 	t.Helper()
 	body := `{
@@ -55,12 +52,6 @@ func nodeByID(t *testing.T, store *capgraph.Store, id string) capgraph.Node {
 	return capgraph.Node{}
 }
 
-// FALSIFIER (the defect this slice removes): a server that was merely DOWN when
-// mcporter probed must not be retired. Retirement removes a node from surfacing,
-// so deriving it from a health probe made the graph forget a capability over a
-// transient blip -- and once it is gone from every offer, nothing downstream can
-// report that it is missing. Restore `Retired: status != "on_demand"` in the
-// adapter and every subtest here goes red.
 func TestATransientlyDownServerIsDegradedNotRetired(t *testing.T) {
 	for _, downStatus := range []string{"offline", "error", "auth"} {
 		t.Run(downStatus, func(t *testing.T) {
@@ -96,14 +87,6 @@ func TestATransientlyDownServerIsDegradedNotRetired(t *testing.T) {
 	}
 }
 
-// FALSIFIER (the exact line between the two states): a broken capability is NOT
-// offered for a task -- an agent handed a dead tool burns a turn finding out --
-// but it must still be NAMED, counted, and listed with its condition.
-//
-// That pair is the whole point of the split, and testing either half alone would
-// miss the bug. Asserting only "not offered" passes under the old retirement
-// behavior too. Asserting only "still named" would pass a version that offers
-// broken tools. The regression this file exists to prevent lives between them.
 func TestADegradedCapabilityIsNamedButNotOffered(t *testing.T) {
 	home := t.TempDir()
 	topo, err := LoadMCPorterCatalog(writeHealthFixture(t, "offline"), tTopo)
@@ -118,8 +101,6 @@ func TestADegradedCapabilityIsNamedButNotOffered(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// NOT offered: a task that matches it by name must not get it back while it
-	// is down. Remove the Health skip in Surface and this half goes red.
 	surfaced, err := store.Surface("flaky svc")
 	if err != nil {
 		t.Fatal(err)
@@ -129,9 +110,6 @@ func TestADegradedCapabilityIsNamedButNotOffered(t *testing.T) {
 			t.Errorf("a broken capability was offered for a task: %+v", s.Node)
 		}
 	}
-	// Sanity that the query itself works -- without this the "not offered" check
-	// above would pass just as well on a task that matches nothing at all, which
-	// is the vacuous-green shape this file is written to avoid.
 	var sawHealthy bool
 	for _, s := range surfaced {
 		if s.Node.ID == "mcp:steady-svc" || s.Node.ID == "tool:steady-svc.do-thing" {
@@ -142,8 +120,6 @@ func TestADegradedCapabilityIsNamedButNotOffered(t *testing.T) {
 		t.Fatal("no healthy capability surfaced either; the query proves nothing about the skip")
 	}
 
-	// STILL NAMED: this is the half retirement destroyed. The node is present,
-	// carries its condition, and keeps the access facts needed to fix it.
 	node := nodeByID(t, store, "mcp:flaky-svc")
 	if node.Health != "offline" {
 		t.Errorf("degraded node Health = %q, want offline", node.Health)
@@ -166,10 +142,6 @@ func TestADegradedCapabilityIsNamedButNotOffered(t *testing.T) {
 	}
 }
 
-// FALSIFIER (the other direction -- a split that makes retirement impossible is
-// just as wrong): a source that says RETIRED or DEPRECATED still retires the
-// node. Retirement is a decision the source states, not an inference from a
-// failed probe, and it must keep working.
 func TestAnExplicitlyWithdrawnEntryStillRetires(t *testing.T) {
 	home := t.TempDir()
 	topo := validTopology()
@@ -186,10 +158,6 @@ func TestAnExplicitlyWithdrawnEntryStillRetires(t *testing.T) {
 	}
 }
 
-// FALSIFIER: degradation must be COUNTED, not just stored. Before this slice a
-// degraded node was excluded from the tally entirely (it was retired), so "down"
-// and "never existed" produced identical reports. Degraded nodes must appear in
-// Nodes AND in Degraded.
 func TestReachabilityCountsDegradedWithoutHidingIt(t *testing.T) {
 	home := t.TempDir()
 	topo, err := LoadMCPorterCatalog(writeHealthFixture(t, "offline"), tTopo)
@@ -227,10 +195,6 @@ func TestReachabilityCountsDegradedWithoutHidingIt(t *testing.T) {
 	}
 }
 
-// FALSIFIER (recovery must be observable, or health is write-once noise): after a
-// server comes back, re-importing clears its Health. If a health change were
-// treated as "no change" by any dedupe path, the node would stay marked down
-// forever and the operator would chase a phantom outage.
 func TestRecoveryClearsHealthOnReimport(t *testing.T) {
 	home := t.TempDir()
 
@@ -261,10 +225,6 @@ func TestRecoveryClearsHealthOnReimport(t *testing.T) {
 	}
 }
 
-// FALSIFIER: "on_demand" is mcporter's HEALTHY state for a server started when
-// needed -- the normal condition for stdio servers. Treating anything-but-
-// on_demand as a problem is what made the old rule wrong in both directions, so
-// pin that the healthy mapping produces no health string.
 func TestOnDemandIsHealthNotDegradation(t *testing.T) {
 	if got := mcporterHealth("on_demand"); got != "" {
 		t.Errorf("mcporterHealth(on_demand) = %q, want empty — on_demand IS healthy", got)

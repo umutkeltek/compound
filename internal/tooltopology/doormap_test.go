@@ -14,7 +14,6 @@ import (
 
 var doorNow = time.Date(2026, 10, 21, 12, 0, 0, 0, time.UTC)
 
-// syntheticDoorReport mirrors the door-doctor report shape with invented doors.
 const syntheticDoorReport = `[
  {"door":"web","status":"PASS","detail":"results returned","use":"websearch \"<query>\"; webfetch <url>"},
  {"door":"store-api","status":"PASS","detail":"key answers","use":"cd <app repo> && env -u HTTPS_PROXY store-cli apps list"},
@@ -92,9 +91,6 @@ func TestScanMCPMalformedSourceIsAGapNotEmpty(t *testing.T) {
 	}
 }
 
-// OpenCode 2.x reads mcp.<name> and mcp.servers.<name> from one file; the old
-// reader reported a server literally named "servers" and missed the real ones.
-// Codex and Hermes servers turned off are not servers the harness runs.
 func TestScanMCPReadsBothOpenCodeLayoutsAndSkipsServersTurnedOff(t *testing.T) {
 	dir := t.TempDir()
 	dmWriteFile(t, filepath.Join(dir, "o.json"), `{"mcp":{"servers":{"alpha":{"type":"local"},"off-1":{"type":"local","enabled":false}},"beta":{"type":"remote","url":"https://h.example/?k=sekret-4"}}}`)
@@ -117,9 +113,6 @@ func TestScanMCPReadsBothOpenCodeLayoutsAndSkipsServersTurnedOff(t *testing.T) {
 	}
 }
 
-// The door map takes its MCP files from the harness registry's wiring facts,
-// plus each signed-in Claude seat's own list. Lanes and dormant harnesses are
-// not sources.
 func TestDefaultMCPSourcesComeFromTheHarnessFacts(t *testing.T) {
 	home := "/Users/example"
 	homes := []harness.ClaudeHome{
@@ -148,8 +141,6 @@ func TestDefaultMCPSourcesComeFromTheHarnessFacts(t *testing.T) {
 	}
 }
 
-// The served block names seats whose list differs from their family's instead
-// of serving every seat's list.
 func TestServedMCPLineNamesSeatsThatDiffer(t *testing.T) {
 	line := renderMCPLine([]MCPSet{
 		{Harness: "claude_code", Servers: []string{"a", "b"}},
@@ -168,7 +159,6 @@ func TestServedMCPLineNamesSeatsThatDiffer(t *testing.T) {
 func TestResolveVersionsWithoutExecuting(t *testing.T) {
 	root := t.TempDir()
 	bin := filepath.Join(root, "bin")
-	// A symlink into a versioned install dir.
 	real := filepath.Join(root, "cask", "tool-a", "1.4.2", "bin", "tool-a")
 	dmWriteFile(t, real, "#!/bin/sh\ntouch "+filepath.Join(root, "EXECUTED")+"\n")
 	os.Chmod(real, 0o755)
@@ -176,13 +166,11 @@ func TestResolveVersionsWithoutExecuting(t *testing.T) {
 	if err := os.Symlink(real, filepath.Join(bin, "tool-a")); err != nil {
 		t.Fatal(err)
 	}
-	// A wrapper script resolved through a vendor version-pin directory.
 	dmWriteFile(t, filepath.Join(bin, "claude"), "#!/bin/sh\ntouch "+filepath.Join(root, "EXECUTED")+"\n")
 	os.Chmod(filepath.Join(bin, "claude"), 0o755)
 	for _, v := range []string{"2.9.0", "2.10.1", "2.10.0"} {
 		dmWriteFile(t, filepath.Join(root, ".local/share/claude/versions", v), "x")
 	}
-	// An unversioned binary falls back to a fingerprint.
 	dmWriteFile(t, filepath.Join(bin, "tool-b"), "#!/bin/sh\n")
 	os.Chmod(filepath.Join(bin, "tool-b"), 0o755)
 
@@ -233,7 +221,6 @@ func TestRefreshChangedSinceLastTracksVersionAndMCPAndDoorChanges(t *testing.T) 
 	if len(first.ChangedSinceLast) != 0 {
 		t.Fatalf("first snapshot has nothing to diff against, got %v", first.ChangedSinceLast)
 	}
-	// Second snapshot: version string changes, MCP server added, door flips, model moves.
 	if err := os.Rename(filepath.Join(root, "cask", "tool-a", "1.0.0"), filepath.Join(root, "cask", "tool-a", "1.1.0")); err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +240,6 @@ func TestRefreshChangedSinceLastTracksVersionAndMCPAndDoorChanges(t *testing.T) 
 			t.Fatalf("changed_since_last missing %q in:\n%s", w, joined)
 		}
 	}
-	// A third refresh that observes nothing new keeps the diff empty but remembers recent changes.
 	third, err := Refresh(home, in, doorNow.Add(2*time.Hour))
 	if err != nil {
 		t.Fatal(err)
@@ -264,7 +250,6 @@ func TestRefreshChangedSinceLastTracksVersionAndMCPAndDoorChanges(t *testing.T) 
 	if len(third.RecentChanges) != len(want) {
 		t.Fatalf("recent changes must roll forward 72h, got %+v", third.RecentChanges)
 	}
-	// ...and forgets them after 72h.
 	fourth, _ := Refresh(home, in, doorNow.Add(80*time.Hour))
 	if len(fourth.RecentChanges) != 0 {
 		t.Fatalf("changes older than 72h must age out, got %+v", fourth.RecentChanges)
@@ -297,9 +282,6 @@ func TestRefreshWithoutDoorReportCarriesDoorsWithOriginalObservationTime(t *test
 	}
 }
 
-// A fresh install has no door map, and a first-time user has no door report to build one
-// from, so the session-start block says nothing rather than asking for one. Corrupt and stale
-// snapshots stay visible notices (below): those are maps someone made that went bad.
 func TestServeDoorMapMissingServesNothing(t *testing.T) {
 	if got := ServeDoorMap(t.TempDir(), doorNow, DefaultDoorMapTTL); got != "" {
 		t.Fatalf("missing snapshot must serve nothing, got %q", got)
@@ -330,7 +312,6 @@ func TestServeDoorMapFreshContainsDoorsRecipesAndChanges(t *testing.T) {
 			t.Fatalf("served block missing %q:\n%s", want, got)
 		}
 	}
-	// Harness versions stay in `compound doors show`; the served block is for acting.
 	if strings.Contains(got, "Versions:") {
 		t.Fatalf("served block must not carry the harness Versions line:\n%s", got)
 	}
@@ -344,7 +325,6 @@ func TestServeDoorMapStaleBeyondTTLWithholdsStatuses(t *testing.T) {
 	if _, err := Refresh(home, baseInputs(t, root), doorNow); err != nil {
 		t.Fatal(err)
 	}
-	// doors observed 1h before doorNow; TTL 24h.
 	fresh := ServeDoorMap(home, doorNow.Add(22*time.Hour), DefaultDoorMapTTL)
 	if strings.Contains(fresh, "STALE") || !strings.Contains(fresh, "PASS web") {
 		t.Fatalf("inside TTL must serve statuses:\n%s", fresh)
@@ -384,7 +364,6 @@ func TestRenderDoorMapNeverExceedsCapUnderWorstCase(t *testing.T) {
 	if !strings.Contains(got, "FAIL door-00") || !strings.Contains(got, "+") {
 		t.Fatalf("failing doors must survive truncation and omissions must be counted:\n%s", got)
 	}
-	// Multi-byte content must never be cut mid-rune.
 	m.Doors[0].Detail = strings.Repeat("é", 400)
 	if out := RenderDoorMap(m, doorNow, doorNow); !strings.HasSuffix(out, "") || strings.ToValidUTF8(out, "?") != out {
 		t.Fatal("served block is not valid UTF-8 after truncation")
@@ -404,10 +383,6 @@ func TestRealisticSnapshotFitsWithMostRecipesVisible(t *testing.T) {
 	}
 }
 
-// A machine shaped like the operator's: three non-passing doors, twelve
-// passing doors whose recipes run up to ~200 bytes, several MCP sets, harness
-// versions, fifteen model lanes and recent changes. Every recipe must reach the
-// harness whole — a recipe cut by "…" is a door the harness rediscovers by hand.
 func TestLiveShapedSnapshotServesEveryRecipeWhole(t *testing.T) {
 	recipe := func(name string, n int) string {
 		s := "tool-" + name + " --flag <value>"
@@ -456,8 +431,6 @@ func TestLiveShapedSnapshotServesEveryRecipeWhole(t *testing.T) {
 	}
 }
 
-// The wiring pointer rides inside the capped block, survives the worst case,
-// and the full drilldown carries it too.
 func TestWiringHintIsServedAndShown(t *testing.T) {
 	if len(WiringHint) > 100 || !strings.Contains(WiringHint, "compound harness map") || !strings.Contains(WiringHint, "compound harness check") {
 		t.Fatalf("hint must be one short line naming both commands: %q", WiringHint)
@@ -475,9 +448,6 @@ func TestWiringHintIsServedAndShown(t *testing.T) {
 	}
 }
 
-// TestNonPassLineIsNotCutWhileBudgetRemains: a non-PASS line carries the cause
-// the reader must act on. It may be cut only when the served block has reached
-// its cap; a cut line next to unused bytes is a cause hidden for nothing.
 func TestNonPassLineIsNotCutWhileBudgetRemains(t *testing.T) {
 	cases := map[string]DoorMap{
 		"short block": {SchemaVersion: DoorMapSchema, GeneratedAt: doorNow.Format(time.RFC3339), Doors: []Door{
@@ -494,8 +464,6 @@ func TestNonPassLineIsNotCutWhileBudgetRemains(t *testing.T) {
 		m.Doors = append(m.Doors, Door{Name: fmt.Sprintf("door-%02d", i), Status: StatusPass, Use: strings.Repeat("step ", 24)})
 		cases["long cause in a full block"] = m
 	}
-	// Several cut lines of uneven length near the cap: one that needs a few
-	// bytes must not strand the share the longer ones could still use.
 	for pass := 8; pass <= 16; pass += 4 {
 		m := DoorMap{SchemaVersion: DoorMapSchema, GeneratedAt: doorNow.Format(time.RFC3339), Doors: []Door{
 			{Name: "near", Status: StatusFail, Detail: strings.Repeat("n", 92)},

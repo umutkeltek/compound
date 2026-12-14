@@ -23,7 +23,6 @@ const doorsUsage = "usage: compound doors <refresh|show|serve> [--json]\n" +
 	"  show    print the full snapshot (doors with recipes, MCP servers, versions, models, changes)\n" +
 	"  serve   print the exact block a harness receives at session start"
 
-// RunDoors is the organ CLI face for `compound doors ...`.
 func RunDoors(args []string) {
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, doorsUsage)
@@ -111,7 +110,6 @@ func parseDoorsFlags(args []string) (doorsFlags, error) {
 
 func refreshFromEnvironment(homePath string, f doorsFlags, now time.Time) (DoorMap, error) {
 	userHome, _ := os.UserHomeDir()
-	// Claude seats are found from the same seams `compound harness check` uses.
 	claudeHomes := harness.DiscoverClaudeHomes(harness.DefaultClaudeHomeSources(userHome, harness.DefaultRegistry(), hookplan.LaneHookSettingsPath))
 	in := Inputs{
 		MCPSources: DefaultMCPSources(userHome, claudeHomes),
@@ -154,7 +152,6 @@ func printDoorMapJSON(m DoorMap) {
 	_ = enc.Encode(m)
 }
 
-// FormatDoorMap is the full drilldown: every door with its recipe, nothing truncated.
 func FormatDoorMap(m DoorMap, now time.Time) string {
 	var b strings.Builder
 	age, _, ok := observedAge(m, now)

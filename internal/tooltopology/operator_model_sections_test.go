@@ -14,11 +14,6 @@ func sampleSection(heading string, lines int, word string) string {
 	return b.String()
 }
 
-// The operator's rules reach agents whole. A rule section that sits past the
-// old byte cap (as his standing decisions do) is served in full, no rule is
-// cut by an "N bytes omitted" line, and only sections that are background,
-// not rules, are left out when the budget is short. Each one left out is
-// named, so nothing is dropped silently.
 func TestServeOperatorModelServesEveryRuleSectionWhole(t *testing.T) {
 	constraints := sampleSection("Standing constraints for agents", 14, "constraint")
 	who := sampleSection("Who", 8, "person")
@@ -56,8 +51,6 @@ func TestServeOperatorModelServesEveryRuleSectionWhole(t *testing.T) {
 	}
 }
 
-// When the rules alone are larger than the budget they are still served
-// whole: the budget only ever leaves out background, never a rule.
 func TestServeOperatorModelRulesOverBudgetStillWhole(t *testing.T) {
 	rules := sampleSection("Standing constraints", 40, "constraint") + "\n" + sampleSection("Standing decisions", 40, "decision")
 	if len(rules) <= MaxOperatorModelBytes {
@@ -79,9 +72,6 @@ func itoaBytes(n int) string {
 	return string(digits)
 }
 
-// Edges: a model at exactly the budget is whole; a model with no sections is
-// one block of rules and is whole however long; bytes past the read limit are
-// named in the closing line.
 func TestServeOperatorModelSectionEdges(t *testing.T) {
 	exact := strings.Repeat("x", MaxOperatorModelBytes)
 	home := t.TempDir()

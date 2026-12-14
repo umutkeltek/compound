@@ -22,7 +22,6 @@ func TestServeOperatorModelAbsentIsSilent(t *testing.T) {
 	if got := ServeOperatorModel(""); got != "" {
 		t.Fatalf("an unset home must serve nothing, got %q", got)
 	}
-	// A directory where the file should be is unreadable as a model: silent, never an error.
 	home := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(home, "config", "operator-model.md"), 0o755); err != nil {
 		t.Fatal(err)
@@ -30,7 +29,6 @@ func TestServeOperatorModelAbsentIsSilent(t *testing.T) {
 	if got := ServeOperatorModel(home); got != "" {
 		t.Fatalf("an unreadable operator model must serve nothing, got %q", got)
 	}
-	// A whitespace-only file carries no preference: silent.
 	blank := t.TempDir()
 	writeOperatorModel(t, blank, " \n\t\n")
 	if got := ServeOperatorModel(blank); got != "" {

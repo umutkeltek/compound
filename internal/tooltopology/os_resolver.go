@@ -11,9 +11,6 @@ import (
 	"time"
 )
 
-// LoadOSResolver adapts a generated tool-resolver JSON view into Compound's
-// generic ToolTopology contract. It is read-only: the generated view is
-// evidence, never the runtime owner.
 func LoadOSResolver(path string, now time.Time) (Topology, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {

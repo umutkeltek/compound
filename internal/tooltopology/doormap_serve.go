@@ -10,18 +10,10 @@ import (
 	"time"
 )
 
-// ServeDoorMap returns the block a harness receives at session start. It never
-// fails and never blocks on anything but one bounded file read. A missing
-// snapshot serves nothing: a fresh install has no door report to build one from,
-// so a request for one would be the first, unusable thing the agent reads. A
-// corrupt or stale snapshot becomes a short visible notice, because a stale
-// table would assert statuses nobody re-checked.
 func ServeDoorMap(home string, now time.Time, ttl time.Duration) string {
 	return LoadSessionDoorMap(home, now, ttl).Full()
 }
 
-// LoadSessionDoorMap reads the snapshot once and decides what a session start
-// may serve from it: nothing, a short notice, or a fresh map.
 func LoadSessionDoorMap(home string, now time.Time, ttl time.Duration) SessionDoorMap {
 	if ttl <= 0 {
 		ttl = DefaultDoorMapTTL
@@ -45,8 +37,6 @@ func LoadSessionDoorMap(home string, now time.Time, ttl time.Duration) SessionDo
 	return SessionDoorMap{fresh: true, m: m, now: now, observed: basis}
 }
 
-// observedAge is how old the DOOR statuses are, falling back to the
-// snapshot time when the doors section carries none.
 func observedAge(m DoorMap, now time.Time) (time.Duration, time.Time, bool) {
 	for _, ts := range []string{m.DoorsObservedAt, m.GeneratedAt} {
 		if ts == "" {
@@ -75,30 +65,17 @@ func humanAge(d time.Duration) string {
 	return fmt.Sprintf("%dd", int(d.Hours()/24))
 }
 
-// Section byte budgets. They stay under MaxServedBytes; RenderDoorMap hands the
-// rest to doors and models, and the final fitBlock cap is the backstop that
-// makes the limit unconditional. Harness versions are not served: they are
-// for `compound doors show`, not for acting on the machine.
-// WiringHint is the one line that points a harness at how every harness is
-// wired, so it asks instead of rediscovering it. It rides inside the block,
-// so MaxServedBytes still caps the whole block.
 const WiringHint = "Harness wiring: compound harness map; prove it live: compound harness check"
 
 const (
-	budgetHeader  = 110
-	budgetDoors   = 2140
-	budgetMCP     = 290
-	budgetModels  = 150
-	budgetChanged = 110
-	// maxRecipeBytes caps one PASS line when the recipes do not all fit.
+	budgetHeader   = 110
+	budgetDoors    = 2140
+	budgetMCP      = 290
+	budgetModels   = 150
+	budgetChanged  = 110
 	maxRecipeBytes = 150
 )
 
-// RenderDoorMap renders the served block for a FRESH snapshot within MaxServedBytes.
-// Pass one uses the base section budgets; whatever the cap has left over is then
-// handed to the sections that lose the most information to truncation (door
-// recipes and the launcher model list). If the enlarged render does not fit,
-// the base render is served.
 func RenderDoorMap(m DoorMap, now, observed time.Time) string {
 	out := renderDoorMapWith(m, now, observed, 0, 0)
 	slack := MaxServedBytes - len(out) - 8
@@ -110,11 +87,6 @@ func RenderDoorMap(m DoorMap, now, observed time.Time) string {
 	} else {
 		slack = 0
 	}
-	// A non-PASS line is cut at badLineBytes first. Bytes the cap still leaves
-	// unused go to the cut ones, so a door's cause is not cut while room remains.
-	// A line that becomes whole frees the rest of its share, so the share is
-	// handed out again until no cut line can grow. A cut that lands after a
-	// space can shift a line by a byte or two, so an overshoot halves the step.
 	extra := 0
 	for round := 0; round < 12; round++ {
 		cut := cutNonPassDoors(m.Doors, badLineBytes+extra)
@@ -158,7 +130,6 @@ func renderDoorMapWith(m DoorMap, now, observed time.Time, slack, badExtra int) 
 	return strings.Join(lines, "\n")
 }
 
-// fitBlock is the unconditional cap.
 func fitBlock(s string) string {
 	if len(s) <= MaxServedBytes {
 		return s
@@ -166,7 +137,6 @@ func fitBlock(s string) string {
 	return truncBytes(s, MaxServedBytes)
 }
 
-// badLineBytes caps a non-PASS line in the base render.
 const badLineBytes = 96
 
 func doorLabel(d Door) string {
@@ -272,8 +242,6 @@ func cutNonPassDoors(doors []Door, limit int) int {
 	return n
 }
 
-// renderDoorLines sizes PASS recipes as if every non-PASS line were capped at
-// badLineBytes; badExtra lets non-PASS lines grow past that cap afterwards.
 func renderDoorLines(doors []Door, budget, badExtra int) []string {
 	if len(doors) == 0 {
 		return []string{"doors: none observed (no door report yet)"}
@@ -297,8 +265,6 @@ func renderDoorLines(doors []Door, budget, badExtra int) []string {
 		return lines
 	}
 	room := budget - used
-	// Every recipe whole when they all fit: an equal share would cut the long
-	// ones while short ones leave bytes unused.
 	whole := make([]string, 0, len(good))
 	wholeBytes := 0
 	for _, d := range good {
@@ -398,9 +364,6 @@ func doorOptionsHeading(doors []Door) string {
 }
 
 func renderMCPLine(sets []MCPSet, budget int) string {
-	// A seat set ("family@home") is not served on its own: the block names the
-	// seats whose list differs from their family's, and `compound harness check`
-	// says how. Serving every seat would crowd out the families.
 	family := map[string][]string{}
 	var bases []MCPSet
 	for _, s := range sets {
@@ -433,7 +396,6 @@ func renderMCPLine(sets []MCPSet, budget int) string {
 	if len(bases) == 0 {
 		return truncBytes("MCP:"+suffix, budget)
 	}
-	// Per-harness share keeps a 23-server bridge from crowding out the rest.
 	share := (budget - len(suffix)) / len(bases)
 	parts := make([]string, 0, len(bases))
 	for _, s := range bases {
@@ -470,7 +432,6 @@ func renderChangedLine(cs []Change, now time.Time, budget int) string {
 	return "Changed: " + joinCapped(parts, budget-9)
 }
 
-// joinCapped joins items with "," until the budget, then states how many were left out.
 func joinCapped(items []string, budget int) string {
 	if budget < 12 {
 		budget = 12

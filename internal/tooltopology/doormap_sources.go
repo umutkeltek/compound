@@ -12,34 +12,22 @@ import (
 	"compound/internal/harness"
 )
 
-// MCP source kinds. A kind names a config SHAPE, not a product; the harness
-// registry owns the shapes and the one reader of them. It extracts server
-// names only and never touches env, args, headers or URLs, so no credential
-// can reach the snapshot.
 const (
-	MCPKindJSONServers = harness.MCPShapeJSONServers // top-level "mcpServers" object
-	MCPKindJSONMCP     = harness.MCPShapeJSONMCP     // "mcp" object: mcp.<name> and mcp.servers.<name>
-	MCPKindTOMLServers = harness.MCPShapeTOMLServers // [mcp_servers.<name>] tables; enabled = false is off
-	MCPKindYAMLServers = harness.MCPShapeYAMLServers // mcp_servers.<name> map; enabled: false is off
+	MCPKindJSONServers = harness.MCPShapeJSONServers
+	MCPKindJSONMCP     = harness.MCPShapeJSONMCP
+	MCPKindTOMLServers = harness.MCPShapeTOMLServers
+	MCPKindYAMLServers = harness.MCPShapeYAMLServers
 )
 
-// MCPSource is one place a harness config declares MCP servers.
 type MCPSource struct {
 	Harness string
 	Kind    string
 	Path    string
-	// Display is the home-relative label shown to readers ("~/..."), so the
-	// snapshot says where to look without embedding the absolute home path.
 	Display string
 }
 
-// seatLabelSeparator joins a family and one of its homes in an MCP set label
-// ("claude_code@seat-a"). The served block summarises those sets.
 const seatLabelSeparator = "@"
 
-// DefaultMCPSources lists the MCP files the harness registry's wiring facts
-// name for every active harness, each signed-in Claude seat's own list, and
-// the bridge config. Absent files are skipped by ScanMCP.
 func DefaultMCPSources(homeDir string, claudeHomes []harness.ClaudeHome) []MCPSource {
 	reg := harness.DefaultRegistry()
 	var out []MCPSource
@@ -49,7 +37,6 @@ func DefaultMCPSources(homeDir string, claudeHomes []harness.ClaudeHome) []MCPSo
 			continue
 		}
 		for _, src := range w.MCP {
-			// "<home>" files belong to one Claude home each; seats are added below.
 			if !strings.HasPrefix(src.Path, "~/") {
 				continue
 			}
@@ -72,8 +59,6 @@ func DefaultMCPSources(homeDir string, claudeHomes []harness.ClaudeHome) []MCPSo
 	return out
 }
 
-// ScanMCP reads server names from each source. A missing file is quiet (the
-// harness may not be installed); an unreadable or unparseable one is a gap.
 func ScanMCP(sources []MCPSource) ([]MCPSet, []string) {
 	var sets []MCPSet
 	var gaps []string
@@ -99,8 +84,6 @@ func ScanMCP(sources []MCPSource) ([]MCPSet, []string) {
 	return sets, gaps
 }
 
-// readMCPNames delegates to the harness registry's reader, so the door map and
-// `compound harness check` can never disagree about what a file declares.
 func readMCPNames(src MCPSource) (names []string, note string, err error) {
 	got, err := harness.ReadMCPServers(src.Kind, src.Path)
 	if err != nil {
@@ -109,13 +92,11 @@ func readMCPNames(src MCPSource) (names []string, note string, err error) {
 	return got.Names, got.Note, nil
 }
 
-// BinarySpec maps a harness name to the executable that launches it.
 type BinarySpec struct {
 	Harness string
 	Binary  string
 }
 
-// DefaultBinaries are the harness executables Compound serves.
 var DefaultBinaries = []BinarySpec{
 	{"claude_code", "claude"},
 	{"codex", "codex"},
@@ -123,17 +104,10 @@ var DefaultBinaries = []BinarySpec{
 	{"oh_my_pi", "omp"},
 }
 
-// vendorVersionDirs are conventional version-pin directories, relative to a
-// user home, used when the executable on PATH is a wrapper rather than a
-// versioned install.
 var vendorVersionDirs = map[string]string{
 	"claude": ".local/share/claude/versions",
 }
 
-// ResolveVersions infers each harness version WITHOUT executing the binary:
-// a version in the resolved install path, a nearby package.json, a vendor
-// version-pin directory, else an "unversioned@<mtime>:<size>" fingerprint that
-// still changes when the binary is replaced.
 func ResolveVersions(specs []BinarySpec, pathDirs []string, homeDir string) []HarnessVersion {
 	out := make([]HarnessVersion, 0, len(specs))
 	for _, s := range specs {

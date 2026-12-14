@@ -8,8 +8,6 @@ import (
 	"compound/internal/capgraph"
 )
 
-// Falsifier 9: the harness-canon-file source class is a watched 14-day freshness policy whose
-// refresh command carries no personal path or operator identity.
 func TestHarnessCanonFreshnessPolicyWatched(t *testing.T) {
 	maxAgeHours, refresh, watched := sourceFreshnessPolicy(capgraph.SourceAuthorityRecord{SourceClass: "harness-canon-file"})
 	if !watched {

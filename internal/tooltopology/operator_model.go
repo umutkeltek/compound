@@ -9,36 +9,18 @@ import (
 	"unicode/utf8"
 )
 
-// Operator model: the operator's standing preferences and decisions, written
-// once as private runtime state under COMPOUND_HOME and served to every
-// harness at session start beside the door map, so no harness needs its own
-// partial copy. It is never tracked in a repository.
 const (
-	// OperatorModelPath is the file, relative to COMPOUND_HOME.
-	OperatorModelPath = "config/operator-model.md"
-	// MaxOperatorModelBytes is the budget for background sections: past it
-	// they are left out and named, while every rule section is served whole.
-	// The hard ceiling on the whole session-start text is not this number: the
-	// hook composes the text at runtime (ServeOperatorModelWithin gives the
-	// model the room the ceiling leaves), and only there may late rule
-	// sections give way.
+	OperatorModelPath     = "config/operator-model.md"
 	MaxOperatorModelBytes = 5120
 
 	operatorModelHeader  = "## Operator model (private, from " + OperatorModelPath + ")"
 	maxOperatorModelRead = 1 << 20
 )
 
-// ServeOperatorModel returns the operator-model block for a session start, or
-// "" when the file is absent, unreadable or blank. Unlike the door map it is
-// silent when missing: most installs never write one, so absence is the
-// normal state, not a gap to announce. The output is a pure function of the
-// file bytes.
 func ServeOperatorModel(home string) string {
 	return ServeOperatorModelWithin(home, 0)
 }
 
-// ServeOperatorModelWithin is ServeOperatorModel held to room bytes; room <= 0
-// means no limit beyond MaxOperatorModelBytes for background sections.
 func ServeOperatorModelWithin(home string, room int) string {
 	if strings.TrimSpace(home) == "" {
 		return ""
@@ -59,18 +41,12 @@ func ServeOperatorModelWithin(home string, room int) string {
 	return renderOperatorModelWithin(string(data), unread, room)
 }
 
-// operatorModelSection is one "## " section of the model, or the text before
-// the first one.
 type operatorModelSection struct {
 	heading string
 	text    string
 	rule    bool
 }
 
-// backgroundHeadingWords open a section heading that describes rather than
-// rules: who he is, background, notes. Every other section, including one
-// with a heading this list does not know, is a rule and is always served
-// whole, so a miss serves more, never less.
 var backgroundHeadingWords = []string{"who", "about", "background", "context", "notes", "history", "examples", "reference"}
 
 func isBackgroundHeading(heading string) bool {
@@ -107,21 +83,10 @@ func splitOperatorModel(content string) []operatorModelSection {
 	return out
 }
 
-// renderOperatorModel trims trailing whitespace and serves the model whole
-// when it fits MaxOperatorModelBytes. When it does not, it keeps every rule
-// section (and the text before the first section) whole, adds background
-// sections in file order while they fit, and names each section it left
-// out, with its size, in one closing line. It never cuts inside a section.
-// unread counts file bytes past the read limit; the closing line names them
-// too.
 func renderOperatorModel(raw string, unread int64) string {
 	return renderOperatorModelWithin(raw, unread, 0)
 }
 
-// renderOperatorModelWithin is renderOperatorModel held to room bytes when room
-// is positive: the whole block, closing line included, stays within room.
-// Past whole sections, every heading stays and each rule is served whole or cut
-// ("… [S.R]"); rules leave from the end only below operatorRuleMinOpening.
 func renderOperatorModelWithin(raw string, unread int64, room int) string {
 	content := strings.TrimRight(raw, " \t\r\n\v\f")
 	if strings.TrimSpace(content) == "" {
@@ -156,9 +121,6 @@ func renderOperatorModelWithin(raw string, unread int64, room int) string {
 	return renderOperatorRulesWithin(content, unread, room)
 }
 
-// renderKeptSections serves the kept sections in file order, plus the first
-// partBytes of section part when part >= 0, and names every section left out or
-// cut, with its size, in one closing line.
 func renderKeptSections(sections []operatorModelSection, keep []bool, part, partBytes int, unread int64, room int) string {
 	var b strings.Builder
 	var left []string
@@ -191,13 +153,6 @@ func renderKeptSections(sections []operatorModelSection, keep []bool, part, part
 		" bytes: " + strings.Join(left, ", ") + "; full text in " + OperatorModelPath + ")"
 }
 
-// ServeSessionStart is the one session-start payload every harness receives:
-// the operator model first, then the door map, one blank line apart when both
-// exist. The operator's rules lead because a harness may keep only the start
-// of a long hook output. `compound doors serve` and the full-pack session start
-// call it, so a lane that only gets `doors serve` (no session hook) still
-// receives the operator model; the on-demand session start composes the same
-// parts within its ceiling (internal/hook composeSessionStart).
 func ServeSessionStart(home string, now time.Time, ttl time.Duration) string {
 	doorMap := ServeDoorMap(home, now, ttl)
 	if model := ServeOperatorModel(home); model != "" && doorMap != "" {
@@ -347,8 +302,6 @@ func renderOperatorRulesWithin(content string, unread int64, room int) string {
 			hi = mid - 1
 		}
 	}
-	// One more rule can shorten the "not served" list by more than it costs,
-	// so the size is not monotonic in the count: try the next few counts too.
 	for n := served + 1; n < len(rules) && n <= served+operatorRuleCountSlack; n++ {
 		if out, ok := fits(operatorRuleMinOpening, n); ok {
 			best = out

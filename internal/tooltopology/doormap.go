@@ -1,19 +1,5 @@
 package tooltopology
 
-// Door map: one cached, evidence-class snapshot of "what doors, tools and MCP
-// servers does this machine offer a harness, and what changed lately".
-//
-// The snapshot is OBSERVED, never executed: it reads files that other owners
-// already publish (a door-doctor JSON report, harness MCP configs, harness
-// binaries on PATH, the launch owner's lane projection) and never starts a
-// door, an MCP server or a harness. It carries names and short recipes, never
-// credential values: MCP configs are read for server NAMES only.
-//
-// The snapshot lives at COMPOUND_HOME/observed/door-map/ and is served to a
-// harness at session start as a size-capped block. A stale or missing snapshot
-// is served as a visible notice, never as silence and never as confident
-// door status.
-
 import (
 	"encoding/json"
 	"errors"
@@ -32,16 +18,9 @@ import (
 )
 
 const (
-	// DoorMapSchema names the snapshot shape.
-	DoorMapSchema = "compound.door_map.v0.1"
-	// DefaultDoorMapTTL is how long door status stays trustworthy enough to
-	// serve. Doors flip on login expiry and device unplugging, so a day is the
-	// outer bound; beyond it the block stops asserting statuses.
+	DoorMapSchema     = "compound.door_map.v0.1"
 	DefaultDoorMapTTL = 24 * time.Hour
-	// MaxServedBytes is the hard cap on the block injected at session start.
-	// It leaves room for every door recipe of a ~15-door machine uncut: a
-	// recipe cut by "…" is a door the harness must rediscover by hand.
-	MaxServedBytes = 3000
+	MaxServedBytes    = 3000
 
 	doorMapDir        = "observed/door-map"
 	doorMapCurrent    = "snapshot.json"
@@ -58,7 +37,6 @@ const (
 	servedRefreshHint = "compound doors refresh"
 )
 
-// Door is one standard way a harness acts on the machine, as last observed.
 type Door struct {
 	Name         string   `json:"door"`
 	Status       string   `json:"status"`
@@ -75,34 +53,29 @@ type Door struct {
 	JobScope     string   `json:"job_scope,omitempty"`
 }
 
-// MCPSet is the MCP server NAMES one harness (or bridge) config declares.
 type MCPSet struct {
 	Harness string   `json:"harness"`
 	Source  string   `json:"source"`
 	Servers []string `json:"servers"`
 }
 
-// HarnessVersion is a harness binary version inferred WITHOUT running it.
 type HarnessVersion struct {
 	Harness string `json:"harness"`
 	Binary  string `json:"binary"`
 	Version string `json:"version"`
 }
 
-// ModelLane is one launcher's route (vendor/model) from the launch owner's projection.
 type ModelLane struct {
 	Launcher string `json:"launcher"`
 	Route    string `json:"route"`
 	Harness  string `json:"harness,omitempty"`
 }
 
-// Change is one observed difference, stamped with when it was first seen.
 type Change struct {
 	What string `json:"what"`
 	At   string `json:"at"`
 }
 
-// DoorMap is the whole snapshot.
 type DoorMap struct {
 	fleet                string
 	SchemaVersion        string           `json:"schema_version"`
@@ -113,19 +86,11 @@ type DoorMap struct {
 	MCP                  []MCPSet         `json:"mcp"`
 	Harnesses            []HarnessVersion `json:"harnesses"`
 	Models               []ModelLane      `json:"models"`
-	// ChangedSinceLast is the pure diff against the immediately previous snapshot.
-	ChangedSinceLast []string `json:"changed_since_last"`
-	// RecentChanges rolls ChangedSinceLast forward for 72h so a refresh that
-	// observes nothing new does not erase the fact that something changed.
-	RecentChanges []Change `json:"recent_changes,omitempty"`
-	// Gaps names what this snapshot could not observe.
-	Gaps []string `json:"gaps,omitempty"`
+	ChangedSinceLast     []string         `json:"changed_since_last"`
+	RecentChanges        []Change         `json:"recent_changes,omitempty"`
+	Gaps                 []string         `json:"gaps,omitempty"`
 }
 
-// ParseDoorDoctor adapts a door-doctor JSON report (an array of
-// {door,status,detail,use}) into Doors. Unknown statuses become "unknown"
-// rather than being guessed. An empty or malformed report is an error: a
-// snapshot must not claim "no doors" when the source simply failed.
 func ParseDoorDoctor(data []byte) ([]Door, error) {
 	doors, _, err := parseDoorDoctor(data)
 	return doors, err
@@ -220,8 +185,6 @@ func normalizeStatus(s string) string {
 	return StatusUnknown
 }
 
-// cleanField removes control characters, collapses whitespace, and caps bytes
-// on a rune boundary so a hostile or noisy report cannot reshape the block.
 func cleanField(s string, max int) string {
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
@@ -253,7 +216,6 @@ func truncBytes(s string, max int) string {
 
 func isRuneStart(b byte) bool { return b&0xC0 != 0x80 }
 
-// Diff lists human-readable differences between two snapshots. prev may be nil.
 func Diff(prev *DoorMap, next DoorMap) []string {
 	if prev == nil {
 		return nil
@@ -351,7 +313,6 @@ func diffMCP(prev, next []MCPSet) []string {
 	return out
 }
 
-// MergeRecent carries recent changes forward and stamps new ones.
 func MergeRecent(prev *DoorMap, changed []string, now time.Time) []Change {
 	seen := map[string]bool{}
 	var out []Change
@@ -376,16 +337,12 @@ func MergeRecent(prev *DoorMap, changed []string, now time.Time) []Change {
 	return out
 }
 
-// Dir returns the snapshot directory under a Compound home.
 func doorMapPath(home, name string) string {
 	return filepath.Join(home, filepath.FromSlash(doorMapDir), name)
 }
 
-// SnapshotPath is the drilldown path served in the block.
 func SnapshotPath(home string) string { return doorMapPath(home, doorMapCurrent) }
 
-// LoadDoorMap reads the current snapshot. os.ErrNotExist is returned (wrapped)
-// when none was produced yet.
 func LoadDoorMap(home string) (DoorMap, error) {
 	return readDoorMap(doorMapPath(home, doorMapCurrent))
 }
@@ -431,9 +388,6 @@ func (l *limitedReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// WriteDoorMap rotates the current snapshot to previous.json and replaces it
-// atomically (temp file + rename), so a concurrent session-start never reads a
-// torn file.
 func WriteDoorMap(home string, m DoorMap) error {
 	return withDoorMapLock(home, func() error { return writeDoorMap(home, m) })
 }
@@ -471,11 +425,7 @@ func writeDoorMap(home string, m DoorMap) error {
 	return homepkg.WriteFileAtomic(path, append(data, '\n'), 0o600)
 }
 
-// Inputs are everything Refresh observes. All of it is data already published
-// by another owner; nothing here is executed.
 type Inputs struct {
-	// DoorsJSON is a door-doctor report; nil carries the previous doors forward
-	// with their ORIGINAL observation time (so staleness keeps counting).
 	DoorsJSON       []byte
 	DoorsObservedAt time.Time
 	MCPSources      []MCPSource
@@ -483,12 +433,9 @@ type Inputs struct {
 	PathDirs        []string
 	HomeDir         string
 	Models          []ModelLane
-	// ModelsObserved is false when no lane projection was available, so the
-	// snapshot records a gap instead of an empty fleet.
-	ModelsObserved bool
+	ModelsObserved  bool
 }
 
-// Refresh observes Inputs, diffs against the stored snapshot, and writes the result.
 func Refresh(home string, in Inputs, now time.Time) (DoorMap, error) {
 	var result DoorMap
 	err := withDoorMapLock(home, func() error {
@@ -655,5 +602,4 @@ func refreshDoorMap(home string, in Inputs, now time.Time) (DoorMap, error) {
 	return m, nil
 }
 
-// semverRe finds a version-looking path component or file name.
 var semverRe = regexp.MustCompile(`\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.]+)?`)

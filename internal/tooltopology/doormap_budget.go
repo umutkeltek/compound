@@ -6,9 +6,6 @@ import (
 	"time"
 )
 
-// SessionDoorMap is the door map as one session start reads it: nothing, a
-// short notice (unreadable, untimed or stale snapshot), or a fresh map that can
-// be rendered whole or shortened to a byte budget.
 type SessionDoorMap struct {
 	notice   string
 	fresh    bool
@@ -17,14 +14,10 @@ type SessionDoorMap struct {
 	observed time.Time
 }
 
-// DoorMapShortenedLine replaces what a shortened door map leaves out.
 const DoorMapShortenedLine = "Door map shortened to fit: passing door detail, job options, MCP servers, model routes and recent changes may be left out; `compound doors show` prints them in full, `compound harness map` the wiring."
 
-// DoorMapMoreLinePrefix opens the line that counts failing or human-only
-// doors a very small budget could not hold.
 const DoorMapMoreLinePrefix = "+%d more failing or human-only doors: compound doors show"
 
-// Full is the block ServeDoorMap serves, at most MaxServedBytes.
 func (d SessionDoorMap) Full() string {
 	if !d.fresh {
 		return d.notice
@@ -32,8 +25,6 @@ func (d SessionDoorMap) Full() string {
 	return RenderDoorMap(d.m, d.now, d.observed)
 }
 
-// Floor is the bytes a shortened map needs to keep its header, every failing
-// and human-only door at its base cap, and the line that names the rest.
 func (d SessionDoorMap) Floor() int {
 	if !d.fresh {
 		return len(d.notice)
@@ -50,9 +41,6 @@ func (d SessionDoorMap) Floor() int {
 	return n
 }
 
-// Least is the bytes of the smallest map Within serves with any content: the
-// header, one line counting the failing and human-only doors, and the line
-// that names the command printing the rest.
 func (d SessionDoorMap) Least() int {
 	if !d.fresh {
 		return len(d.notice)
@@ -73,12 +61,6 @@ func (d SessionDoorMap) Least() int {
 	return n
 }
 
-// Within renders the map in at most budget bytes. The full block is served
-// when it fits. Otherwise failing and human-only doors keep their lines first,
-// as wide as the budget allows; passing doors shrink to short recipes or their
-// names; the MCP, model and change lines give way to one line naming the
-// command that prints them. complete is false only when some failing or
-// human-only door had to be counted instead of shown.
 func (d SessionDoorMap) Within(budget int) (text string, complete bool) {
 	full := d.Full()
 	if len(full) <= budget {
@@ -106,8 +88,6 @@ func doorMapHeaderLine(now, observed time.Time) string {
 		humanAge(now.Sub(observed)), observed.UTC().Format("2006-01-02T15:04Z")), budgetHeader)
 }
 
-// shortBadCaps are the widths tried for failing and human-only lines, widest
-// first; the first width at which every such line fits is served.
 var shortBadCaps = []int{maxFieldBytes + 60, 200, 160, 128, badLineBytes}
 
 func renderDoorMapShort(m DoorMap, now, observed time.Time, budget int) (string, bool) {
@@ -156,8 +136,6 @@ func renderDoorMapShort(m DoorMap, now, observed time.Time, budget int) (string,
 	return truncBytes(strings.Join(lines, "\n"), budget), complete
 }
 
-// fitBadLines serves every failing and human-only door at the widest cap that
-// fits room, or nil when none does.
 func fitBadLines(bad []Door, room int) []string {
 	for _, width := range shortBadCaps {
 		lines := make([]string, 0, len(bad))
@@ -171,8 +149,6 @@ func fitBadLines(bad []Door, room int) []string {
 	return nil
 }
 
-// passNamesReserve keeps room for the line of passing door names, so failing
-// lines widen only into bytes the names do not need.
 func passNamesReserve(good []Door) int {
 	if len(good) == 0 {
 		return 0
@@ -195,9 +171,6 @@ func compactDoorLine(d Door, recipe string, width int) string {
 	return doorLineAtWidth(d, recipe, width)
 }
 
-// shortPassLines fits passing doors into room bytes: whole recipes when they
-// all fit, recipes cut to an equal share when that share is useful, else one
-// line of names.
 func shortPassLines(good []Door, room int) []string {
 	if len(good) == 0 || room <= 0 {
 		return nil
@@ -233,7 +206,6 @@ func shortPassLines(good []Door, room int) []string {
 	return []string{truncBytes(doorOptionsHeading(good)+strings.Join(names, " "), room-1)}
 }
 
-// linesBytes is the bytes lines take, one newline after each.
 func linesBytes(lines []string) int {
 	n := 0
 	for _, line := range lines {
