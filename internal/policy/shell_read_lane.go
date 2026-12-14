@@ -562,7 +562,7 @@ func shellLexWith(command string, keepEmpty bool) ([]shellSegment, bool) {
 		case '"':
 			// Double quotes do not suppress command substitution, so the body
 			// is scanned rather than taken literally.
-			body, nested, end, ok := shellReadDoubleQuoted(runes, i)
+			body, nested, end, ok := shellReadDoubleQuoted(runes, i, keepEmpty)
 			if !ok {
 				return nil, false
 			}
@@ -581,7 +581,7 @@ func shellLexWith(command string, keepEmpty bool) ([]shellSegment, bool) {
 			if !ok {
 				return nil, false
 			}
-			nested, ok := shellLex(body)
+			nested, ok := shellLexWith(body, keepEmpty)
 			if !ok {
 				return nil, false
 			}
@@ -596,7 +596,7 @@ func shellLexWith(command string, keepEmpty bool) ([]shellSegment, bool) {
 				if !ok {
 					return nil, false
 				}
-				nested, ok := shellLex(body)
+				nested, ok := shellLexWith(body, keepEmpty)
 				if !ok {
 					return nil, false
 				}
@@ -735,7 +735,7 @@ func shellDoubleQuoteEscapes(next rune) bool {
 // every command substitution replaced by a placeholder, plus the segments those
 // substitutions run. `"$(cmd)"` executes cmd, so the quotes hide nothing and the
 // inner command must be classified on its own.
-func shellReadDoubleQuoted(runes []rune, open int) (string, []shellSegment, int, bool) {
+func shellReadDoubleQuoted(runes []rune, open int, keepEmpty bool) (string, []shellSegment, int, bool) {
 	text := strings.Builder{}
 	nested := []shellSegment{}
 	for i := open + 1; i < len(runes); i++ {
@@ -759,7 +759,7 @@ func shellReadDoubleQuoted(runes []rune, open int) (string, []shellSegment, int,
 			if !ok {
 				return "", nil, 0, false
 			}
-			segments, ok := shellLex(body)
+			segments, ok := shellLexWith(body, keepEmpty)
 			if !ok {
 				return "", nil, 0, false
 			}
@@ -772,7 +772,7 @@ func shellReadDoubleQuoted(runes []rune, open int) (string, []shellSegment, int,
 				if !ok {
 					return "", nil, 0, false
 				}
-				segments, ok := shellLex(body)
+				segments, ok := shellLexWith(body, keepEmpty)
 				if !ok {
 					return "", nil, 0, false
 				}

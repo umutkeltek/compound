@@ -93,6 +93,9 @@ func TestWholeDiskSearchHeld(t *testing.T) {
 		"find \\\n / -name x",
 		"echo \"it's\" && find / \\\n -name x",
 		"bash -c 'find / \\\n -name x'",
+		"files=$(fd -e swift '' /)",
+		"echo \"$(fd -e swift '' /)\"",
+		"echo `fd -e swift '' /`",
 	}
 	for _, command := range held {
 		got := monitorShell(t, cfg, cwd, command)
@@ -174,6 +177,8 @@ func TestWholeDiskSearchScopedPasses(t *testing.T) {
 		"find / \\\n  -xdev -name '*.swift'",
 		"find /srv \\\n  -name '*.swift'",
 		"echo 'find / \\\n -name x'",
+		"files=$(fd -C / '' tmp)",
+		"echo \"$(fd -C / '' tmp)\"",
 	}
 	for _, command := range passed {
 		got := monitorShell(t, cfg, cwd, command)
@@ -243,6 +248,14 @@ func TestShellLexKeepsEmptyArgumentsOnlyWhenAsked(t *testing.T) {
 	kept, ok := shellLexWith("fd -e swift '' \"\" /", true)
 	if !ok || len(kept) != 1 || !slices.Equal(kept[0].words, []string{"fd", "-e", "swift", "", "", "/"}) {
 		t.Fatalf("shellLexWith keepEmpty = %+v %v", kept, ok)
+	}
+	nestedPlain, ok := shellLex("files=$(fd -e swift '' /)")
+	if !ok || len(nestedPlain) != 2 || !slices.Equal(nestedPlain[1].words, []string{"fd", "-e", "swift", "/"}) {
+		t.Fatalf("shellLex changed substitution bodies for its other callers: %+v %v", nestedPlain, ok)
+	}
+	nestedKept, ok := shellLexWith("files=\"$(fd -e swift '' /)\"", true)
+	if !ok || len(nestedKept) != 2 || !slices.Equal(nestedKept[1].words, []string{"fd", "-e", "swift", "", "/"}) {
+		t.Fatalf("shellLexWith keepEmpty in a substitution = %+v %v", nestedKept, ok)
 	}
 	if _, ok := shellLex("find / \\\n -name x"); ok {
 		t.Fatal("shellLex must still refuse a backslash-newline for its other callers")
