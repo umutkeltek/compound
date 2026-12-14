@@ -37,6 +37,8 @@ var wholeDiskFdValueFlags = map[string]bool{
 	"-j": true, "--threads": true, "-S": true, "--size": true, "--changed-within": true,
 	"--changed-before": true, "-o": true, "--owner": true, "--ignore-file": true,
 	"--max-results": true, "--batch-size": true, "--path-separator": true, "--format": true,
+	"--and": true, "--ignore-contain": true, "--change-newer-than": true, "--newer": true,
+	"--changed-after": true, "--change-older-than": true, "--older": true,
 }
 
 var wholeDiskFdExecFlags = map[string]bool{
@@ -53,7 +55,16 @@ var wholeDiskExecValueFlags = map[string]bool{"-a": true}
 
 var wholeDiskSudoValueFlags = map[string]bool{
 	"-u": true, "-g": true, "-C": true, "-h": true, "-p": true, "-r": true, "-t": true,
-	"-U": true, "-D": true, "-R": true, "-T": true,
+	"-U": true, "-R": true, "-T": true, "--user": true, "--group": true, "--close-from": true,
+	"--host": true, "--prompt": true, "--role": true, "--type": true, "--other-user": true,
+	"--command-timeout": true, "--chroot": true,
+}
+
+const wholeDiskMaxCwd = 1024
+
+type wholeDiskPart struct {
+	text  string
+	group bool
 }
 
 func shellCommandSearchesWholeDisk(command string) bool {
@@ -64,23 +75,120 @@ func wholeDiskSearchText(command string, depth int, cwd string) bool {
 	if depth > 4 || strings.TrimSpace(command) == "" {
 		return false
 	}
-	segments, ok := shellLex(command)
-	if !ok {
-		return false
-	}
-	for _, segment := range segments {
-		for _, expansion := range segment.expansions {
-			if wholeDiskSearchText(expansion, depth+1, cwd) {
+	for _, part := range wholeDiskSplitGroups(command) {
+		if part.group {
+			if wholeDiskSearchText(part.text, depth+1, cwd) {
 				return true
 			}
+			continue
 		}
-		held, next := wholeDiskSearchWords(segment.words, depth, cwd)
+		held, next := wholeDiskSearchChain(part.text, depth, cwd)
 		if held {
 			return true
 		}
 		cwd = next
 	}
 	return false
+}
+
+func wholeDiskSearchChain(command string, depth int, cwd string) (bool, string) {
+	if strings.TrimSpace(command) == "" {
+		return false, cwd
+	}
+	segments, ok := shellLex(command)
+	if !ok {
+		return false, cwd
+	}
+	for i, segment := range segments {
+		for _, expansion := range segment.expansions {
+			if wholeDiskSearchText(expansion, depth+1, cwd) {
+				return true, cwd
+			}
+		}
+		held, next := wholeDiskSearchWords(segment.words, depth, cwd)
+		if held {
+			return true, cwd
+		}
+		inPipeline := segment.piped || (i+1 < len(segments) && segments[i+1].piped)
+		if !inPipeline {
+			cwd = next
+		}
+	}
+	return false, cwd
+}
+
+func wholeDiskSplitGroups(command string) []wholeDiskPart {
+	whole := []wholeDiskPart{{text: command}}
+	runes := []rune(command)
+	parts := []wholeDiskPart{}
+	start, groupStart, groupDepth := 0, 0, 0
+	inSingle, inDouble := false, false
+	var prev rune
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
+		switch {
+		case inSingle:
+			if r == '\'' {
+				inSingle = false
+			}
+			continue
+		case r == '\\':
+			i++
+			continue
+		case inDouble:
+			if r == '"' {
+				inDouble = false
+			}
+			continue
+		case r == '\'':
+			inSingle = true
+		case r == '"':
+			inDouble = true
+		case r == '$' && i+1 < len(runes) && runes[i+1] == '(':
+			end := wholeDiskMatchParen(runes, i+1)
+			if end < 0 {
+				return whole
+			}
+			i = end
+		case r == '(' && groupDepth == 0:
+			if prev != 0 && !strings.ContainsRune(";&|(", prev) {
+				break
+			}
+			parts = append(parts, wholeDiskPart{text: string(runes[start:i])})
+			groupStart, groupDepth = i+1, 1
+		case r == '(':
+			groupDepth++
+		case r == ')' && groupDepth > 0:
+			groupDepth--
+			if groupDepth == 0 {
+				parts = append(parts, wholeDiskPart{text: string(runes[groupStart:i]), group: true})
+				start = i + 1
+			}
+		}
+		if groupDepth == 0 && r != ' ' && r != '\t' {
+			prev = r
+		}
+	}
+	if groupDepth > 0 {
+		return whole
+	}
+	return append(parts, wholeDiskPart{text: string(runes[start:])})
+}
+
+func wholeDiskMatchParen(runes []rune, open int) int {
+	depth := 0
+	for j := open; j < len(runes); j++ {
+		switch runes[j] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return j
+			}
+		}
+	}
+	return -1
 }
 
 func wholeDiskSearchWords(words []string, depth int, cwd string) (bool, string) {
@@ -143,7 +251,7 @@ func wholeDiskStripPrefixes(fields []string, cwd string) ([]string, string, stri
 		case "exec":
 			fields = wholeDiskSkipOptions(fields[1:], wholeDiskExecValueFlags)
 		case "sudo":
-			fields = wholeDiskSkipOptions(fields[1:], wholeDiskSudoValueFlags)
+			fields, cwd = wholeDiskSkipSudo(fields[1:], cwd)
 		case "command":
 			for _, arg := range fields[1:] {
 				if !strings.HasPrefix(arg, "-") {
@@ -201,6 +309,30 @@ func wholeDiskSkipEnv(fields []string, cwd string) ([]string, string, string) {
 	return nil, cwd, ""
 }
 
+func wholeDiskSkipSudo(fields []string, cwd string) ([]string, string) {
+	for len(fields) > 0 {
+		arg := fields[0]
+		switch {
+		case arg == "--":
+			return fields[1:], cwd
+		case !strings.HasPrefix(arg, "-") || arg == "-":
+			return fields, cwd
+		case (arg == "-D" || arg == "--chdir") && len(fields) > 1:
+			cwd = wholeDiskChdir(cwd, fields[1:2])
+			fields = fields[2:]
+		case strings.HasPrefix(arg, "--chdir="):
+			_, value, _ := strings.Cut(arg, "=")
+			cwd = wholeDiskChdir(cwd, []string{value})
+			fields = fields[1:]
+		case wholeDiskSudoValueFlags[arg] && len(fields) > 1:
+			fields = fields[2:]
+		default:
+			fields = fields[1:]
+		}
+	}
+	return fields, cwd
+}
+
 func wholeDiskSkipOptions(fields []string, valued map[string]bool) []string {
 	for len(fields) > 0 {
 		arg := fields[0]
@@ -226,7 +358,11 @@ func wholeDiskChdir(cwd string, args []string) string {
 	if len(args) == 0 {
 		return ""
 	}
-	return wholeDiskResolve(args[0], cwd)
+	next := wholeDiskResolve(args[0], cwd)
+	if len(next) > wholeDiskMaxCwd {
+		return ""
+	}
+	return next
 }
 
 func wholeDiskResolve(path, cwd string) string {
@@ -305,14 +441,15 @@ leading:
 	if len(roots) == 0 {
 		roots = append(roots, ".")
 	}
+	maxDepth := ""
 	for j := i; j < len(args); j++ {
 		arg := args[j]
 		switch {
 		case arg == "-xdev" || arg == "-mount":
 			return false
 		case arg == "-maxdepth":
-			if j+1 < len(args) && wholeDiskShallow(args[j+1]) {
-				return false
+			if j+1 < len(args) {
+				maxDepth = args[j+1]
 			}
 			j++
 		case wholeDiskFindExecPrimaries[arg]:
@@ -326,6 +463,9 @@ leading:
 			j++
 		}
 	}
+	if maxDepth != "" && wholeDiskShallow(maxDepth) {
+		return false
+	}
 	return wholeDiskAnyRoot(roots, cwd)
 }
 
@@ -337,7 +477,8 @@ func wholeDiskShallow(value string) bool {
 func wholeDiskFd(args []string, cwd string) bool {
 	paths := []string{}
 	positional := 0
-	explicitPath := false
+	depth := ""
+	base, baseSet := "", false
 collect:
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -347,29 +488,30 @@ collect:
 		case wholeDiskFdExecFlags[arg] || strings.HasPrefix(arg, "--exec=") || strings.HasPrefix(arg, "--exec-batch="):
 			break collect
 		case arg == "-d" || arg == "--max-depth" || arg == "--exact-depth":
-			if i+1 < len(args) && wholeDiskShallow(args[i+1]) {
-				return false
-			}
-			i++
-		case strings.HasPrefix(arg, "--max-depth=") || strings.HasPrefix(arg, "--exact-depth="):
-			_, value, _ := strings.Cut(arg, "=")
-			if wholeDiskShallow(value) {
-				return false
-			}
-		case strings.HasPrefix(arg, "-d") && !strings.HasPrefix(arg, "--") && len(arg) > 2:
-			if wholeDiskShallow(arg[2:]) {
-				return false
-			}
-		case arg == "--search-path" || arg == "--base-directory":
 			if i+1 < len(args) {
-				paths = append(paths, args[i+1])
-				explicitPath = true
+				depth = args[i+1]
 				i++
 			}
-		case strings.HasPrefix(arg, "--search-path=") || strings.HasPrefix(arg, "--base-directory="):
+		case strings.HasPrefix(arg, "--max-depth=") || strings.HasPrefix(arg, "--exact-depth="):
+			_, depth, _ = strings.Cut(arg, "=")
+		case strings.HasPrefix(arg, "-d") && !strings.HasPrefix(arg, "--") && len(arg) > 2:
+			depth = arg[2:]
+		case arg == "-C" || arg == "--base-directory":
+			if i+1 < len(args) {
+				base, baseSet = args[i+1], true
+				i++
+			}
+		case strings.HasPrefix(arg, "--base-directory="):
+			_, base, _ = strings.Cut(arg, "=")
+			baseSet = true
+		case arg == "--search-path":
+			if i+1 < len(args) {
+				paths = append(paths, args[i+1])
+				i++
+			}
+		case strings.HasPrefix(arg, "--search-path="):
 			_, value, _ := strings.Cut(arg, "=")
 			paths = append(paths, value)
-			explicitPath = true
 		case wholeDiskFdValueFlags[arg]:
 			i++
 		case arg == "--":
@@ -379,7 +521,6 @@ collect:
 				}
 				if positional > 0 {
 					paths = append(paths, rest)
-					explicitPath = true
 				}
 				positional++
 			}
@@ -388,12 +529,17 @@ collect:
 		default:
 			if positional > 0 {
 				paths = append(paths, arg)
-				explicitPath = true
 			}
 			positional++
 		}
 	}
-	if !explicitPath {
+	if depth != "" && wholeDiskShallow(depth) {
+		return false
+	}
+	if baseSet {
+		cwd = wholeDiskResolve(base, cwd)
+	}
+	if len(paths) == 0 {
 		paths = append(paths, ".")
 	}
 	return wholeDiskAnyRoot(paths, cwd)

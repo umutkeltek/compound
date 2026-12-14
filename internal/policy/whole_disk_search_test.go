@@ -3,7 +3,9 @@ package policy
 import (
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestWholeDiskSearchHeld(t *testing.T) {
@@ -67,6 +69,23 @@ func TestWholeDiskSearchHeld(t *testing.T) {
 		"find / -maxdepth 5 -name x",
 		"fd -d 3 x /",
 		"fd pattern / -x echo /tmp",
+		"find / -maxdepth 1 -maxdepth 3 -name x",
+		"find / -maxdepth 0 -name x -maxdepth 2",
+		"cd / && (cd /tmp); find . -name x",
+		"(cd / && find . -name x)",
+		"cd / && (find . -name x)",
+		"cd /tmp; (cd / && fd x)",
+		"echo hi | (cd / && find . -name x)",
+		"sudo --user root find / -name x",
+		"sudo -u root find / -name x",
+		"sudo --user=root -n find / -name x",
+		"sudo -D / find . -name x",
+		"fd --base-directory / x",
+		"fd -C / x",
+		"fd -C / x Volumes",
+		"fd --base-directory=/ x .",
+		"fd -C /tmp x /",
+		"fd -d 1 -d 4 x /",
 	}
 	for _, command := range held {
 		got := monitorShell(t, cfg, cwd, command)
@@ -131,6 +150,18 @@ func TestWholeDiskSearchScopedPasses(t *testing.T) {
 		"fd pattern . -X ls /Volumes",
 		"fd pattern . --exec-batch ls /",
 		"command -v find",
+		"find / -maxdepth 3 -maxdepth 1 -name x",
+		"cd / | find . -name x",
+		"cd / | cat; find . -name x",
+		"cd /tmp && (cd /); find . -name x",
+		"(cd /) ; find . -name x",
+		"sudo --user root find /srv -name x",
+		"sudo -D /srv find . -name x",
+		"fd --base-directory / x tmp",
+		"fd -C / x tmp",
+		"fd -C /srv x",
+		"fd -C /srv x .",
+		"fd -d 4 -d 1 x /",
 	}
 	for _, command := range passed {
 		got := monitorShell(t, cfg, cwd, command)
@@ -156,5 +187,38 @@ func TestWholeDiskSearchPTYChars(t *testing.T) {
 	got := ClassifyToolAction(ToolActionRequest{Tool: "write_stdin", Arguments: map[string]any{"chars": "find / -name x\n"}})
 	if !got.WholeDiskSearch {
 		t.Fatalf("pty chars whole-disk find not flagged: %+v", got)
+	}
+}
+
+func TestWholeDiskSearchKnownGaps(t *testing.T) {
+	knownGaps := []string{
+		"env -S '-i find /'",
+		"find / -exec echo + -xdev {} \\;",
+		"fd -- -x /",
+		"fd x -x echo {} \\; /",
+	}
+	for _, command := range knownGaps {
+		if shellCommandSearchesWholeDisk(command) {
+			t.Errorf("%q: known gap now held; move it to TestWholeDiskSearchHeld and drop it from the HANDOFF gap list", command)
+		}
+	}
+}
+
+func TestWholeDiskSearchRepeatedCdIsLinear(t *testing.T) {
+	var command strings.Builder
+	command.WriteString("cd /srv && ")
+	for range 50000 {
+		command.WriteString("cd abcdefgh && ")
+	}
+	command.WriteString("find . -name x")
+	start := time.Now()
+	if shellCommandSearchesWholeDisk(command.String()) {
+		t.Fatal("a deep relative cd chain must not be held")
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("50000 relative cds took %s; the cd chain must stay linear", elapsed)
+	}
+	if !shellCommandSearchesWholeDisk(strings.Repeat("cd a && cd .. && ", 20000) + "cd / && find . -name x") {
+		t.Fatal("a long chain ending in cd / must still be held")
 	}
 }
