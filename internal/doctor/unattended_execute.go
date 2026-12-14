@@ -1,27 +1,5 @@
 package doctor
 
-// Doctor section: unattended execute — one plain line per lane the route plan
-// names for work.continue.unattended. The line tells the operator at a glance
-// (a) whether a lane is even eligible, (b) what its current capacity reading
-// is and how stale, and (c) whether the operator's grant is present. Fail
-// closed everywhere: missing route plan, missing lane, missing grant, and
-// missing capacity row all render explicit states rather than dropping the
-// row silently.
-//
-// Wiring:
-//   - routeevidence.LoadModelCapabilitiesSnapshot for the route plan
-//   - autonomyproof.GateRole for the eligible/avoid verdict
-//   - a capacity snapshot reader (the production wire calls
-//     executeStageCapacityFromSnapshot; this module does not couple to that
-//     name so the doctor can run without the execute stage package being
-//     initialized)
-//   - ~/.compound/registries/standing-grants.json for the grant presence
-//
-// The check is read-only and writes nothing — the operator runs
-// `compound policy import-standing-grants` (not the doctor) to flip grant
-// status, and `compound capacity freshness <lane>` (also not the doctor) to
-// see the freshness window in isolation.
-
 import (
 	"encoding/json"
 	"fmt"
@@ -37,34 +15,18 @@ import (
 
 const unattendedExecuteCapability = "work.continue.unattended"
 
-// UnattendedExecuteLane is one row in the doctor "unattended execute"
-// section: route eligible/avoid verdict, capacity reading + age, grant
-// presence. JSON-tagged so the doctor's `--json` shape stays consistent
-// with every other section (a future operator dashboard reads the same
-// schema).
 type UnattendedExecuteLane struct {
 	Lane            string   `json:"lane"`
-	RouteGate       string   `json:"route_gate"` // eligible | avoid | undeclared
+	RouteGate       string   `json:"route_gate"`
 	CapacityPercent float64  `json:"capacity_percent,omitempty"`
 	CapacityFresh   bool     `json:"capacity_fresh"`
-	CapacityAge     string   `json:"capacity_age,omitempty"` // human-friendly ("2m0s", "16m0s")
+	CapacityAge     string   `json:"capacity_age,omitempty"`
 	GrantPresent    bool     `json:"grant_present"`
 	Notes           []string `json:"notes,omitempty"`
 }
 
-// CapacityReader is the seam this package uses to ask a lane's live capacity.
-// Production callers wire it to the execute stage's capacity hook (the
-// reader fed by CodexBar's usage row); tests substitute a stub. The
-// signature mirrors the seam-level fn so a one-line wrapper keeps the
-// production contract and the doctor test seam identical.
 type CapacityReader func(homePath, lane string, now time.Time) (usedPercent float64, fresh bool, err error)
 
-// BuildUnattendedExecuteRows walks the route plan, asks the supplied
-// capacity reader for a reading, and returns one row per lane the manifest
-// names for work.continue.unattended. A missing manifest, an unreadable
-// grant registry, or an unreadable capacity feed all surface as explicit
-// values on the row (never as a dropped lane) so the operator sees the
-// real reason a tick would refuse.
 func BuildUnattendedExecuteRows(homePath string, now time.Time, capacity CapacityReader) []UnattendedExecuteLane {
 	if capacity == nil {
 		return nil
@@ -94,10 +56,6 @@ func BuildUnattendedExecuteRows(homePath string, now time.Time, capacity Capacit
 			RouteGate:    gate,
 			GrantPresent: grantPresent,
 		}
-		// Capacity reading — pulled from the supplied reader so the
-		// doctor's verdict matches what the seam would observe at the
-		// next tick. A read error does not drop the row; the row
-		// surfaces fresh=false and a note.
 		used, fresh, capErr := capacity(homePath, harnessName, now)
 		if capErr != nil {
 			row.CapacityFresh = false
@@ -105,9 +63,6 @@ func BuildUnattendedExecuteRows(homePath string, now time.Time, capacity Capacit
 		} else {
 			row.CapacityPercent = used
 			row.CapacityFresh = fresh
-			// Recompute age off the snapshot's lastProven directly so
-			// the doctor surfaces an exact duration (the seam does not
-			// surface the age, just the freshness boolean).
 			if cap, capErr := routeevidence.ReadLaneCapacityWithConfig(harnessName, now, routeevidence.DefaultLaneCapacityConfig(homePath)); capErr == nil {
 				if !cap.LastProven.IsZero() {
 					row.CapacityAge = now.Sub(cap.LastProven).Round(time.Second).String()
@@ -128,9 +83,6 @@ func BuildUnattendedExecuteRows(homePath string, now time.Time, capacity Capacit
 	return rows
 }
 
-// HasUnattendedGrant reads the operator's standing-grants registry and
-// reports whether the unattended grant is present and not expired. A
-// missing registry file is fail-closed (no grant).
 func HasUnattendedGrant(homePath string) bool {
 	if strings.TrimSpace(homePath) == "" {
 		return false
@@ -165,10 +117,6 @@ func HasUnattendedGrant(homePath string) bool {
 	return false
 }
 
-// PrintUnattendedExecute renders the doctor section. Empty state prints
-// one explicit line so the operator knows the manifest had no eligible
-// lane (the alternative — silent absence — would let them think the seam
-// was simply unconfigured).
 func PrintUnattendedExecute(stdout io.Writer, rows []UnattendedExecuteLane) {
 	fmt.Fprintln(stdout, "\n## unattended execute")
 	if len(rows) == 0 {

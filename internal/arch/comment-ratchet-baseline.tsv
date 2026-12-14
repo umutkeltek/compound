@@ -1206,14 +1206,6 @@ internal/distiller/producer_gate_test.go	2
 internal/distiller/request_record.go	3
 internal/distiller/runtime_sources.go	14
 internal/distiller/taste_plan.go	3
-internal/doctor/binarystaleness.go	69
-internal/doctor/binarystaleness_test.go	22
-internal/doctor/exitcode/exitcode.go	129
-internal/doctor/exitcode/exitcode_test.go	27
-internal/doctor/harness_version_drift.go	46
-internal/doctor/harness_version_drift_test.go	28
-internal/doctor/unattended_execute.go	53
-internal/doctor/unattended_execute_test.go	32
 internal/envelope/body_pack_section_test.go	7
 internal/envelope/capability_class_test.go	12
 internal/envelope/effective_contract_schema.go	3

@@ -1,8 +1,3 @@
-// Tests pinning the shared doctor exit-code contract. The contract is
-// named in the package docstring; these tests fail loudly if a future
-// change drifts. The doctor's three callers (compound doctor, compound
-// memory doctor, compound work proof-chain-doctor) share this contract
-// by import, not by copy — when a change breaks one, the fix lives here.
 package exitcode
 
 import (
@@ -11,8 +6,6 @@ import (
 	"testing"
 )
 
-// OK state never writes the count line (it would train the operator to
-// look for it). The doctor's text mode stays quiet on success.
 func TestDoctorExitWith_OKStaysQuiet(t *testing.T) {
 	t.Parallel()
 	var out bytes.Buffer
@@ -25,9 +18,6 @@ func TestDoctorExitWith_OKStaysQuiet(t *testing.T) {
 	}
 }
 
-// Non-empty Problems emit the canonical count line, in the exact shape a
-// tired human (and a shell caller grepping for it) learns to read. Drift
-// here means every downstream grep stops working.
 func TestDoctorExitWith_ProblemsPrintsFinalLine(t *testing.T) {
 	t.Parallel()
 	var out bytes.Buffer
@@ -46,9 +36,6 @@ func TestDoctorExitWith_ProblemsPrintsFinalLine(t *testing.T) {
 	}
 }
 
-// Warnings print under a `warnings:` heading BEFORE the count line, so
-// an operator scanning the bottom of the output sees both without
-// scrolling. Warnings NEVER change the exit code.
 func TestDoctorExitWith_WarningsBlockBeforeCountLine(t *testing.T) {
 	t.Parallel()
 	var out bytes.Buffer
@@ -70,10 +57,6 @@ func TestDoctorExitWith_WarningsBlockBeforeCountLine(t *testing.T) {
 	}
 }
 
-// Warnings only (no problems) exit 0 — the contract is explicit that
-// warnings are info-only and never cause a non-zero exit. Buried
-// warnings inside "ok": true were the failure mode this contract
-// opens with; the doctor that honors this test refuses to recreate it.
 func TestDoctorExitWith_WarningsOnlyExitsZero(t *testing.T) {
 	t.Parallel()
 	var out bytes.Buffer
@@ -89,9 +72,6 @@ func TestDoctorExitWith_WarningsOnlyExitsZero(t *testing.T) {
 	}
 }
 
-// SortedProblems is stable across runs. A doctor that emits the count
-// line from Problems directly would print different orders on different
-// runs (map iteration); this guard makes the count line reproducible.
 func TestDoctorSortedProblems_Deterministic(t *testing.T) {
 	t.Parallel()
 	d := Doctor{Problems: []string{"b", "a", "c"}}
@@ -107,10 +87,6 @@ func TestDoctorSortedProblems_Deterministic(t *testing.T) {
 	}
 }
 
-// FinalLine is the exact string the doctor emits on a problem; the
-// packet documents it as `doctor: N problem(s) found — <hint>`. If a
-// future refactor rewrites it, the doctor's grep targets in scripts and
-// tests stop matching.
 func TestDoctorFinalLine_FormatLocked(t *testing.T) {
 	t.Parallel()
 	d := Doctor{Verb: "doctor", Problems: []string{"x", "y"}, Note: "fix it"}
@@ -121,9 +97,6 @@ func TestDoctorFinalLine_FormatLocked(t *testing.T) {
 	}
 }
 
-// CouldNotRun is a distinct exit so an operator distinguishes "house is
-// on fire" from "my doctor is broken". The constant must NOT share a
-// value with OK or ProblemFound.
 func TestExitCodesDistinct(t *testing.T) {
 	t.Parallel()
 	seen := map[int]string{}

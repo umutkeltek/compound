@@ -1,15 +1,5 @@
 package doctor
 
-// R3A slice 2 deliverable 6: `compound doctor` prints one plain line per
-// lane named by the route plan for work.continue.unattended. Tests pin:
-//   - the line shape (`unattended execute: <lane> capacity <N>% (<age>),
-//     route <eligible|avoid>, grant <present|absent>`);
-//   - the eligibility verdict (gate_role eligible vs avoid from the seeded
-//     manifest);
-//   - the grant presence (with the operator's standing-grants file vs
-//     without);
-//   - the no-route-plan fallback (single explicit line, not silence).
-
 import (
 	"bytes"
 	"encoding/json"
@@ -23,9 +13,6 @@ import (
 	"compound/internal/routeevidence"
 )
 
-// seedRoutePlanForDoctorTest writes a minimal model-capabilities manifest
-// to the test home's registries dir. claimLevel is "capable" (gate_role
-// eligible) or "avoid" (gate_role avoid).
 func seedRoutePlanForDoctorTest(t *testing.T, homePath, claimLevel string) {
 	t.Helper()
 	body := "version: 1\n" +
@@ -52,10 +39,6 @@ func seedRoutePlanForDoctorTest(t *testing.T, homePath, claimLevel string) {
 	}
 }
 
-// seedUnattendedGrantForDoctorTest writes the operator's standing-grants
-// file with grant_unattended_work_continue_v1 present. Caller passes
-// present=true to install the grant; false leaves the file absent
-// (fail-closed default).
 func seedUnattendedGrantForDoctorTest(t *testing.T, homePath string, present bool) {
 	t.Helper()
 	if !present {
@@ -74,17 +57,12 @@ func seedUnattendedGrantForDoctorTest(t *testing.T, homePath string, present boo
 	}
 }
 
-// fakeCapacityReader returns a stub reader that reports 30% used and fresh
-// for the named lane. Tests inject this through CapacityReader so the doctor
-// reads deterministic values without a real CodexBar feed.
 func fakeCapacityReader(used float64, fresh bool) CapacityReader {
 	return func(homePath, lane string, now time.Time) (float64, bool, error) {
 		return used, fresh, nil
 	}
 }
 
-// TestDoctorUnattendedExecutePrintsEligibleLaneLine: a route plan with an
-// eligible lane and the grant installed prints the canonical line shape.
 func TestDoctorUnattendedExecutePrintsEligibleLaneLine(t *testing.T) {
 	homePath := t.TempDir()
 	now := time.Now().UTC()
@@ -120,12 +98,10 @@ func TestDoctorUnattendedExecutePrintsEligibleLaneLine(t *testing.T) {
 	if !strings.Contains(out, "grant present") {
 		t.Fatalf("doctor line must report grant present; got %q", out)
 	}
-	_ = routeevidence.DefaultLaneCapacityConfig // satisfy the routeevidence import if a future row needs it
+	_ = routeevidence.DefaultLaneCapacityConfig
 	_ = fmt.Sprint
 }
 
-// TestDoctorUnattendedExecuteMarksAvoidAndAbsentGrant: an avoid-gate-role
-// lane plus no grant both surface explicit states; the row is not dropped.
 func TestDoctorUnattendedExecuteMarksAvoidAndAbsentGrant(t *testing.T) {
 	homePath := t.TempDir()
 	now := time.Now().UTC()
@@ -147,10 +123,6 @@ func TestDoctorUnattendedExecuteMarksAvoidAndAbsentGrant(t *testing.T) {
 	}
 }
 
-// TestDoctorUnattendedExecuteEmptyStateIsExplicit: when the manifest names
-// no lane for work.continue.unattended the section still renders one
-// explicit line — silence would let an operator think the seam was
-// simply unconfigured.
 func TestDoctorUnattendedExecuteEmptyStateIsExplicit(t *testing.T) {
 	homePath := t.TempDir()
 	rows := BuildUnattendedExecuteRows(homePath, time.Now().UTC(), fakeCapacityReader(0, false))
@@ -164,10 +136,6 @@ func TestDoctorUnattendedExecuteEmptyStateIsExplicit(t *testing.T) {
 	}
 }
 
-// TestDoctorUnattendedExecuteJSONShapeMatchesText: the JSON shape mirrors
-// the plain-text section (a future operator dashboard reads the same
-// schema) — pin the keys so a future rename of the route_gate field
-// shows up here rather than as a silent dashboard regression.
 func TestDoctorUnattendedExecuteJSONShapeMatchesText(t *testing.T) {
 	homePath := t.TempDir()
 	now := time.Now().UTC()

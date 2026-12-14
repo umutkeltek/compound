@@ -8,11 +8,6 @@ import (
 	"compound/internal/harness"
 )
 
-// TestClassifyDriftTable pins the four-way status vocabulary that the named
-// signal renders to the operator: match, drift, unpinned, unobserved. Any
-// new status must be added here AND to RenderHarnessVersionDrift together —
-// a status the renderer cannot handle is a silent "unknown: harness" bullet
-// instead of the named row the operator opened the signal to read.
 func TestClassifyDriftTable(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -38,12 +33,6 @@ func TestClassifyDriftTable(t *testing.T) {
 	}
 }
 
-// TestComputeHarnessVersionDriftFalsifier is the named-signal contract for
-// the fake "0.7.1 vs 0.7.4" case the operator-visible surface must surface.
-// A registry with prime_agent pinned at "0.7.4" and an observed "0.7.1" MUST
-// report drift, with the row carrying both versions so the operator can
-// read the verdict directly. A bare boolean would lose this signal — the
-// named-signal contract is the WHOLE point.
 func TestComputeHarnessVersionDriftFalsifier(t *testing.T) {
 	reg := harness.Registry{Harnesses: map[string]harness.Harness{
 		"prime_agent": {
@@ -56,11 +45,9 @@ func TestComputeHarnessVersionDriftFalsifier(t *testing.T) {
 		},
 		"codex": {
 			Name:            "codex",
-			ExpectedVersion: "", // unpinned
+			ExpectedVersion: "",
 		},
-		"hermes": {
-			// no ExpectedVersion at all
-		},
+		"hermes": {},
 	}}
 	report := ComputeHarnessVersionDriftWithRunner(reg, func(name string) string {
 		switch name {
@@ -100,7 +87,6 @@ func TestComputeHarnessVersionDriftFalsifier(t *testing.T) {
 		t.Fatalf("prime_agent observed = %q, want %q", primeRow.Observed, "0.7.1")
 	}
 
-	// claude_code should be match.
 	for _, row := range report.Rows {
 		if row.Harness == "claude_code" && row.Status != "match" {
 			t.Fatalf("claude_code status = %q, want %q", row.Status, "match")
@@ -113,7 +99,6 @@ func TestComputeHarnessVersionDriftFalsifier(t *testing.T) {
 		}
 	}
 
-	// Rows MUST be sorted by harness name for stable text render.
 	wantOrder := []string{"claude_code", "codex", "hermes", "prime_agent"}
 	for i, want := range wantOrder {
 		if i >= len(report.Rows) {
@@ -125,11 +110,6 @@ func TestComputeHarnessVersionDriftFalsifier(t *testing.T) {
 	}
 }
 
-// TestRenderHarnessVersionDriftDrift is the text-render proof: when the
-// registry surfaces a drift row, the rendered bullet MUST contain "DRIFT"
-// AND both versions AND the harness name. Hiding behind a green/red dot is
-// useless — the operator opens the signal to read WHICH harness drifted and
-// HOW it drifted.
 func TestRenderHarnessVersionDriftDrift(t *testing.T) {
 	rep := HarnessVersionDriftReport{
 		Rows: []HarnessVersionDrift{
@@ -154,9 +134,6 @@ func TestRenderHarnessVersionDriftDrift(t *testing.T) {
 	}
 }
 
-// TestRenderHarnessVersionDriftMatchAndUnpinned covers the non-failing rows
-// — match and unpinned — so the operator who has nothing to fix sees a
-// clear "no action needed" row instead of silence.
 func TestRenderHarnessVersionDriftMatchAndUnpinned(t *testing.T) {
 	rep := HarnessVersionDriftReport{
 		Rows: []HarnessVersionDrift{
@@ -175,8 +152,6 @@ func TestRenderHarnessVersionDriftMatchAndUnpinned(t *testing.T) {
 	if !strings.Contains(out, "unpinned: codex installed=0.9.0") {
 		t.Fatalf("render missing unpinned row: %q", out)
 	}
-	// A harness this machine does not have is never named in the text: an unpinned one
-	// says nothing, a pinned one is counted (the JSON keeps every row).
 	if strings.Contains(out, "lane_not_here") || strings.Contains(out, "pinned_not_here") {
 		t.Fatalf("render names a harness that is not installed: %q", out)
 	}
@@ -188,9 +163,6 @@ func TestRenderHarnessVersionDriftMatchAndUnpinned(t *testing.T) {
 	}
 }
 
-// TestComputeHarnessVersionDriftEmptyRegistry proves the report degrades
-// gracefully when the registry has no harnesses — a falsifier against
-// the "no harnesses registered" panic the operator would otherwise see.
 func TestComputeHarnessVersionDriftEmptyRegistry(t *testing.T) {
 	report := ComputeHarnessVersionDriftWithRunner(harness.Registry{}, func(string) string { return "" })
 	if len(report.Rows) != 0 {
