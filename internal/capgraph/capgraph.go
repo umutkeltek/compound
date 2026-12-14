@@ -1319,26 +1319,34 @@ func (s *Store) loadNodes() ([]Node, error) {
 // loadEdges dedups last-wins by edgeKey, so re-Consuming the same observation is
 // IDEMPOTENT (it does not double-count a feedback edge); distinct contexts or receipts still accumulate.
 func (s *Store) loadEdges() ([]Edge, error) {
-	byKey := map[string]Edge{}
-	var order []string
-	err := readJSONL(s.edgesLog(), func(line []byte) error {
-		var e Edge
-		if err := json.Unmarshal(line, &e); err != nil {
-			return nil // skip a torn/malformed line
+	lines, err := readJSONLLines(s.edgesLog())
+	if err != nil {
+		return make([]Edge, 0), err
+	}
+	byKey := make(map[string]int, len(lines))
+	out := make([]Edge, 0, len(lines))
+	for _, line := range lines {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		e, ok := decodeCanonicalEdgeLine(line)
+		if !ok {
+			var decoded Edge
+			if json.Unmarshal([]byte(line), &decoded) != nil {
+				continue
+			}
+			e = decoded
 		}
 		e = receiptFeedbackStrength(e)
 		k := edgeKey(e)
-		if _, seen := byKey[k]; !seen {
-			order = append(order, k)
+		if i, seen := byKey[k]; seen {
+			out[i] = e
+			continue
 		}
-		byKey[k] = e
-		return nil
-	})
-	out := make([]Edge, 0, len(order))
-	for _, k := range order {
-		out = append(out, byKey[k])
+		byKey[k] = len(out)
+		out = append(out, e)
 	}
-	return out, err
+	return out, nil
 }
 
 // --- helpers ---
@@ -1755,14 +1763,11 @@ func appendJSONL(path string, v any) error {
 }
 
 func readJSONL(path string, fn func([]byte) error) error {
-	b, err := os.ReadFile(path)
+	lines, err := readJSONLLines(path)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
 		return err
 	}
-	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+	for _, line := range lines {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
@@ -1865,9 +1870,8 @@ func sortConstraints(values []SurfacingConstraint) {
 }
 
 func edgeKey(e Edge) string {
-	key := e.Kind + "|" + e.From + "|" + e.To
-	if strings.TrimSpace(e.SourceReceipt) != "" {
-		key += "|" + strings.TrimSpace(e.SourceReceipt)
+	if source := strings.TrimSpace(e.SourceReceipt); source != "" {
+		return e.Kind + "|" + e.From + "|" + e.To + "|" + source
 	}
-	return key
+	return e.Kind + "|" + e.From + "|" + e.To
 }
