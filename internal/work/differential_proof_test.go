@@ -2,6 +2,7 @@ package work
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,6 +43,46 @@ func TestDifferentialProofComparisonAcceptsOnlyBaselineKnownFailures(t *testing.
 	candidate, candidateReport, baseline, baselineReport := differentialComparisonFixture(t)
 	if err := validateDifferentialProofComparison(candidate, candidateReport, baseline, baselineReport); err != nil {
 		t.Fatalf("valid differential proof comparison rejected: %v", err)
+	}
+}
+
+func TestDifferentialProofGoTestNames(t *testing.T) {
+	t.Parallel()
+	const output = "act_alpha rec_alpha hook_alpha /tmp/run-alpha\n--- FAIL: TestSession (0.01s)\n    --- FAIL: TestSession/rules (0.01s)\n        session_test.go:42: id=alpha\nFAIL\nFAIL\texample/session\t0.02s\nFAIL\n"
+	for _, tc := range []struct {
+		name      string
+		run, base string
+		otherStep bool
+		want      string
+	}{
+		{"same failure with fresh IDs", output, strings.ReplaceAll(output, "alpha", "beta"), false, ""},
+		{"different subtest", output, strings.Replace(output, "/rules", "/settings", 1), false, "not present on baseline"},
+		{"different package", output, strings.Replace(output, "example/session", "example/other", 1), false, "not present on baseline"},
+		{"different step", output, output, true, "not an attributable baseline failure"},
+		{"new panic", output + "panic: unexpected fault\n", output, false, "not present on baseline"},
+		{"unfinished package", output + "--- FAIL: TestExtra (0.03s)\n", output, false, "not present on baseline"},
+		{"duplicate failure", output + output, output, false, ""},
+		{"new build failure", output + "FAIL\texample/other [build failed]\n", output, false, "not present on baseline"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate, c, baseline, b := differentialComparisonFixture(t)
+			for _, r := range []*ownedProofReport{&c, &b} {
+				r.Steps[0].Name = "go-test"
+				other := r.Steps[0]
+				other.Name, other.Status, other.FailureFacts = HomeFixtureGateName, "passed", nil
+				r.Steps = append(r.Steps, other)
+			}
+			c.Steps[0].FailureFacts = ProofFailureFacts("go-test", []byte(tc.run), errors.New("exit status 1"))
+			b.Steps[0].FailureFacts = ProofFailureFacts("go-test", []byte(tc.base), errors.New("exit status 1"))
+			if tc.otherStep {
+				b.Steps[1].Status, b.Steps[1].FailureFacts = "failed", b.Steps[0].FailureFacts
+				b.Steps[0].Status, b.Steps[0].FailureFacts = "passed", nil
+			}
+			err := validateDifferentialProofComparison(candidate, c, baseline, b)
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Fatalf("comparison returned %v, want %q", err, tc.want)
+			}
+		})
 	}
 }
 

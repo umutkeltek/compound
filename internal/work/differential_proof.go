@@ -88,8 +88,48 @@ func semanticGoTestFallbackLine(line string) (string, bool) {
 	return "", true
 }
 
+func namedGoTestFailureLabels(output string) ([]string, bool) {
+	labels := map[string]bool{}
+	var tests []string
+	previous := ""
+	for _, raw := range strings.Split(output, "\n") {
+		line := strings.TrimSpace(raw)
+		switch {
+		case strings.HasPrefix(line, "--- FAIL:"):
+			match := goFailTestPattern.FindStringSubmatch(line)
+			if match == nil {
+				return nil, false
+			}
+			tests = append(tests, match[1])
+		case strings.HasPrefix(line, "FAIL\t"), strings.HasPrefix(line, "FAIL "):
+			match := goNormalizedFailPackagePattern.FindStringSubmatch(line)
+			if match == nil || len(tests) == 0 || previous != "FAIL" {
+				return nil, false
+			}
+			for _, test := range tests {
+				labels["go-test:failed-test:"+match[1]+":"+test] = true
+			}
+			tests = nil
+		case strings.HasPrefix(line, "panic:"), strings.HasPrefix(line, "fatal error:"),
+			strings.HasPrefix(line, "signal:"), strings.HasPrefix(line, "go: "), line == "WARNING: DATA RACE":
+			return nil, false
+		}
+		previous = line
+	}
+	if len(tests) != 0 || len(labels) == 0 {
+		return nil, false
+	}
+	return sortedTrueKeys(labels), true
+}
+
 func semanticProofFailureLabels(gate, output string) ([]string, bool) {
-	if (gate != "go-test" && gate != HomeFixtureGateName) || !strings.Contains(output, "panic: test timed out after") {
+	if gate != "go-test" && gate != HomeFixtureGateName {
+		return nil, false
+	}
+	if !strings.Contains(output, "panic: test timed out after") {
+		if gate == "go-test" {
+			return namedGoTestFailureLabels(output)
+		}
 		return nil, false
 	}
 	labels := map[string]bool{}
