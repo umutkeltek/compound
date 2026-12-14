@@ -386,12 +386,13 @@ func BuildCapabilityUsage(homePath string, opts UsageBuildOptions) (CapabilityUs
 	if err != nil && !os.IsNotExist(err) {
 		return proj, err
 	}
-	hookEvents := make([]envelope.HookEvent, 0, len(hookEntries))
-	for _, entry := range hookEntries {
-		record, readErr := entry.Read()
+	hookRows := make([]usageHookRow, 0, 1024)
+	for i := range hookEntries {
+		record, readErr := hookEntries[i].Read()
 		if readErr != nil {
 			return proj, readErr
 		}
+		hookEntries[i] = eventstore.Entry{}
 		var ev envelope.HookEvent
 		if json.Unmarshal(record.Bytes, &ev) != nil || ev.Validate() != nil {
 			continue
@@ -404,19 +405,21 @@ func BuildCapabilityUsage(homePath string, opts UsageBuildOptions) (CapabilityUs
 			}
 		}
 		proj.HookEventsInWindow++
-		hookEvents = append(hookEvents, ev)
-	}
-	sort.Slice(hookEvents, func(i, j int) bool {
-		if hookEvents[i].CreatedAt != hookEvents[j].CreatedAt {
-			return hookEvents[i].CreatedAt < hookEvents[j].CreatedAt
+		if row, keep := newUsageHookRow(ev, nodeIDs, nodeNameIDs); keep {
+			hookRows = append(hookRows, row)
 		}
-		return hookEvents[i].ID < hookEvents[j].ID
+	}
+	sort.Slice(hookRows, func(i, j int) bool {
+		if hookRows[i].createdAt != hookRows[j].createdAt {
+			return hookRows[i].createdAt < hookRows[j].createdAt
+		}
+		return hookRows[i].id < hookRows[j].id
 	})
 
 	offerTriggers := map[string]string{}
 	usageEventKeys := map[string]bool{}
-	for _, ev := range hookEvents {
-		packID := strings.TrimSpace(ev.IDs.ContextPackID)
+	for _, ev := range hookRows {
+		packID := ev.packID
 		if packID == "" {
 			continue
 		}
@@ -442,33 +445,33 @@ func BuildCapabilityUsage(homePath string, opts UsageBuildOptions) (CapabilityUs
 				continue
 			}
 			trigger := boundedUsageTrigger(offer.Why)
-			if ev.IDs.SessionID != "" && trigger != "" {
-				offerTriggers[ev.IDs.SessionID+"\x00"+ref] = trigger
+			if ev.sessionID != "" && trigger != "" {
+				offerTriggers[ev.sessionID+"\x00"+ref] = trigger
 			}
-			addCapabilityOffer(capFor(caps, ref), "pack:"+packID, ev.CreatedAt)
+			addCapabilityOffer(capFor(caps, ref), "pack:"+packID, ev.createdAt)
 			rowKey := "offered\x00" + packID + "\x00" + ref
 			if usageEventKeys[rowKey] {
 				continue
 			}
 			usageEventKeys[rowKey] = true
 			proj.Events = append(proj.Events, CapabilityUsageEvent{
-				EventID:       ev.ID,
-				OccurredAt:    ev.CreatedAt,
+				EventID:       ev.id,
+				OccurredAt:    ev.createdAt,
 				Ref:           ref,
 				Skill:         capabilityRefName(ref),
-				Harness:       ev.Harness,
-				Lane:          usageLane(ev, ""),
-				WorkID:        ev.IDs.WorkID,
-				SessionID:     ev.IDs.SessionID,
+				Harness:       ev.harness,
+				Lane:          ev.lane,
+				WorkID:        ev.workID,
+				SessionID:     ev.sessionID,
 				ContextPackID: packID,
-				HookName:      ev.HookName,
+				HookName:      ev.hookName,
 				Trigger:       trigger,
 				Outcome:       "offered",
 			})
 		}
 	}
-	for _, ev := range hookEvents {
-		use := ev.CapabilityUse
+	for _, ev := range hookRows {
+		use := ev.use
 		if use == nil {
 			continue
 		}
@@ -480,22 +483,22 @@ func BuildCapabilityUsage(homePath string, opts UsageBuildOptions) (CapabilityUs
 		}
 		trigger := boundedUsageTrigger(use.Trigger)
 		if trigger == "" {
-			trigger = offerTriggers[ev.IDs.SessionID+"\x00"+ref]
+			trigger = offerTriggers[ev.sessionID+"\x00"+ref]
 		}
 		a := capFor(caps, ref)
 		a.fired++
-		a.lastFired = laterTS(a.lastFired, ev.CreatedAt)
-		a.firedIn = append(a.firedIn, refReceipt{id: ev.ID, ts: ev.CreatedAt})
+		a.lastFired = laterTS(a.lastFired, ev.createdAt)
+		a.firedIn = append(a.firedIn, refReceipt{id: ev.id, ts: ev.createdAt})
 		proj.Events = append(proj.Events, CapabilityUsageEvent{
-			EventID:    ev.ID,
-			OccurredAt: ev.CreatedAt,
+			EventID:    ev.id,
+			OccurredAt: ev.createdAt,
 			Ref:        ref,
 			Skill:      capabilityRefName(ref),
-			Harness:    ev.Harness,
-			Lane:       usageLane(ev, use.Lane),
-			WorkID:     ev.IDs.WorkID,
-			SessionID:  ev.IDs.SessionID,
-			HookName:   ev.HookName,
+			Harness:    ev.harness,
+			Lane:       ev.useLane,
+			WorkID:     ev.workID,
+			SessionID:  ev.sessionID,
+			HookName:   ev.hookName,
 			Trigger:    trigger,
 			Outcome:    use.Outcome,
 		})
@@ -505,28 +508,24 @@ func BuildCapabilityUsage(homePath string, opts UsageBuildOptions) (CapabilityUs
 	// evidences. This is the path that was missing: a tool invoked
 	// thousands of times had no way to reach a fired count, so it read as
 	// never fired -- the measurement defect, not a behaviour fact.
-	for _, ev := range hookEvents {
-		// The invoked tool's NATIVE name, read from the event's
-		// side_effects where the hook has always recorded it.
-		for _, native := range toolInvocations(ev) {
-			for _, ref := range toolUseRefs(native, nodeIDs, nodeNameIDs) {
-				a := capFor(caps, ref)
-				a.fired++
-				a.lastFired = laterTS(a.lastFired, ev.CreatedAt)
-				a.firedIn = append(a.firedIn, refReceipt{id: ev.ID, ts: ev.CreatedAt})
-				proj.Events = append(proj.Events, CapabilityUsageEvent{
-					EventID:    ev.ID,
-					OccurredAt: ev.CreatedAt,
-					Ref:        ref,
-					Skill:      capabilityRefName(ref),
-					Harness:    ev.Harness,
-					Lane:       usageLane(ev, ""),
-					WorkID:     ev.IDs.WorkID,
-					SessionID:  ev.IDs.SessionID,
-					HookName:   ev.HookName,
-					Outcome:    "used",
-				})
-			}
+	for _, ev := range hookRows {
+		for _, ref := range ev.toolRefs {
+			a := capFor(caps, ref)
+			a.fired++
+			a.lastFired = laterTS(a.lastFired, ev.createdAt)
+			a.firedIn = append(a.firedIn, refReceipt{id: ev.id, ts: ev.createdAt})
+			proj.Events = append(proj.Events, CapabilityUsageEvent{
+				EventID:    ev.id,
+				OccurredAt: ev.createdAt,
+				Ref:        ref,
+				Skill:      capabilityRefName(ref),
+				Harness:    ev.harness,
+				Lane:       ev.lane,
+				WorkID:     ev.workID,
+				SessionID:  ev.sessionID,
+				HookName:   ev.hookName,
+				Outcome:    "used",
+			})
 		}
 	}
 	sort.Slice(proj.Events, func(i, j int) bool {
@@ -926,6 +925,46 @@ func boundedUsageTrigger(raw string) string {
 		trigger = string(runes[:120])
 	}
 	return trigger
+}
+
+type usageHookRow struct {
+	id        string
+	createdAt string
+	harness   string
+	hookName  string
+	sessionID string
+	workID    string
+	packID    string
+	lane      string
+	useLane   string
+	use       *envelope.CapabilityUse
+	toolRefs  []string
+}
+
+func newUsageHookRow(ev envelope.HookEvent, nodes map[string]bool, nameToID map[string][]string) (usageHookRow, bool) {
+	row := usageHookRow{
+		packID: strings.TrimSpace(ev.IDs.ContextPackID),
+		use:    ev.CapabilityUse,
+	}
+	// The invoked tool's NATIVE name, read from the event's
+	// side_effects where the hook has always recorded it.
+	for _, native := range toolInvocations(ev) {
+		row.toolRefs = append(row.toolRefs, toolUseRefs(native, nodes, nameToID)...)
+	}
+	if row.packID == "" && row.use == nil && len(row.toolRefs) == 0 {
+		return usageHookRow{}, false
+	}
+	row.id = ev.ID
+	row.createdAt = ev.CreatedAt
+	row.harness = ev.Harness
+	row.hookName = ev.HookName
+	row.sessionID = ev.IDs.SessionID
+	row.workID = ev.IDs.WorkID
+	row.lane = usageLane(ev, "")
+	if row.use != nil {
+		row.useLane = usageLane(ev, row.use.Lane)
+	}
+	return row, true
 }
 
 func usageLane(ev envelope.HookEvent, stated string) string {

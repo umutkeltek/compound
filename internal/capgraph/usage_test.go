@@ -11,7 +11,7 @@ import (
 )
 
 // writeContextPack writes a valid ContextPack fixture under context/packs.
-func writeContextPack(t *testing.T, home, id string, included []envelope.IncludedRef) {
+func writeContextPack(t testing.TB, home, id string, included []envelope.IncludedRef) {
 	t.Helper()
 	pack := envelope.ContextPack{
 		Header: envelope.Header{
@@ -312,7 +312,7 @@ func writeUsageHookEvent(t *testing.T, home string, ev envelope.HookEvent) {
 	writeFile(t, filepath.Join(home, "events", ev.ID+".json"), string(body))
 }
 
-func addUsagePackOffers(t *testing.T, home, packID string, offers []envelope.CapabilityOffer) {
+func addUsagePackOffers(t testing.TB, home, packID string, offers []envelope.CapabilityOffer) {
 	t.Helper()
 	path := filepath.Join(home, "context", "packs", packID+".json")
 	data, err := os.ReadFile(path)
