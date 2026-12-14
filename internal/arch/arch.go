@@ -245,11 +245,17 @@ func isAllowedGenericLeakPathSegment(segment string) bool {
 // domain, or a synthetic /Users|/home user segment). A line can carry more than one
 // candidate match; only an unallowlisted one is reported.
 func findGenericLeak(line string) string {
-	for _, m := range genericEmailLeak.FindAllStringSubmatch(line, -1) {
-		if isAllowedGenericLeakEmailDomain(m[2]) {
-			continue
+	if strings.Contains(line, "@") {
+		for _, m := range genericEmailLeak.FindAllStringSubmatch(line, -1) {
+			if isAllowedGenericLeakEmailDomain(m[2]) {
+				continue
+			}
+			return m[1]
 		}
-		return m[1]
+	}
+	if !strings.Contains(line, "/U") && !strings.Contains(line, "/u") &&
+		!strings.Contains(line, "/H") && !strings.Contains(line, "/h") {
+		return ""
 	}
 	for _, m := range genericPathLeak.FindAllStringSubmatch(line, -1) {
 		if isAllowedGenericLeakPathSegment(m[3]) {
