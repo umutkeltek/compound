@@ -6,10 +6,6 @@ import (
 	"testing"
 )
 
-// Falsifier F1: every MoveTypes entry has a MoveTypePlain entry.
-// Proves teeth: scratch-add a MoveTypes value, or scratch-delete a
-// MoveTypePlain entry, and this test reds. Revert with a targeted edit.
-
 func TestGlossaryMoveTypePlainCoversMoveTypes(t *testing.T) {
 	covered := map[string]bool{}
 	for _, k := range MoveTypes {
@@ -29,10 +25,6 @@ func TestGlossaryMoveTypePlainCoversMoveTypes(t *testing.T) {
 		}
 	}
 }
-
-// Sibling of MoveTypePlain: the canonical display label per MoveTypes entry.
-// Drift smoke checks this byte-equal against the console; a label-only
-// scratch-mutation in the console reds the smoke (F2 teeth).
 
 func TestGlossaryMoveTypeLabelCoversMoveTypes(t *testing.T) {
 	covered := map[string]bool{}
@@ -54,11 +46,6 @@ func TestGlossaryMoveTypeLabelCoversMoveTypes(t *testing.T) {
 	}
 }
 
-// Pin the five places + their order. The README's "What It Is" thesis line
-// orders them door / ledger / edge / gate / receipt; the console's place
-// walk-through inherits this order; the test fails if a future edit reorders
-// or drops a place, or pads a sixth one.
-
 func TestGlossaryPlainPlacesOrderedFive(t *testing.T) {
 	want := []string{"door", "ledger", "edge", "gate", "receipt"}
 	if len(PlainPlaces) != len(want) {
@@ -73,9 +60,6 @@ func TestGlossaryPlainPlacesOrderedFive(t *testing.T) {
 		}
 	}
 }
-
-// PlainPlaceNames must mirror the ordered slice — the helper is the surface
-// callers index on, so a divergence here is a real bug.
 
 func TestGlossaryPlainPlaceNamesMatchesSlice(t *testing.T) {
 	fromSlice := make([]string, 0, len(PlainPlaces))
@@ -92,9 +76,6 @@ func TestGlossaryPlainPlaceNamesMatchesSlice(t *testing.T) {
 		}
 	}
 }
-
-// SortedMoveTypes must be a stable, sorted copy of MoveTypes — the smoke
-// depends on a deterministic ordering for byte-equal comparisons.
 
 func TestGlossarySortedMoveTypesIsSortedAndIsomorphic(t *testing.T) {
 	got := SortedMoveTypes()
@@ -117,11 +98,6 @@ func TestGlossarySortedMoveTypesIsSortedAndIsomorphic(t *testing.T) {
 		}
 	}
 }
-
-// TermPlain is the per-term one-liner the console renders. The test pins
-// exact wording so the byte-equal check in the drift smoke has a single
-// source of truth — the false teeth would be a future edit that drops a
-// term or rewrites the wording under the console's feet.
 
 func TestGlossaryTermPlainHasEveryExpectedTerm(t *testing.T) {
 	want := []string{"ContextPack", "WorkEnvelope", "ActionIntent", "PolicyDecision", "Receipt", "Transition"}

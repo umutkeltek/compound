@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// validCauseTransition is a minimal Transition that validates with Cause == nil,
-// so each falsifier can attach a Cause and observe only the Cause rule.
 func validCauseTransition() Transition {
 	return Transition{
 		Header: Header{
@@ -29,7 +27,6 @@ func validCauseTransition() Transition {
 	}
 }
 
-// Falsifier 1: a bogus delta_cause is rejected; all four enum values pass.
 func TestTransitionCauseRejectsBadDeltaCause(t *testing.T) {
 	tr := validCauseTransition()
 	tr.Cause = &TransitionCause{DeltaCause: "frobnicate", CausedByRefs: []string{"work_x"}}
@@ -44,7 +41,6 @@ func TestTransitionCauseRejectsBadDeltaCause(t *testing.T) {
 	}
 }
 
-// Falsifier 2: a present Cause with no non-empty caused_by ref is rejected; one ref passes.
 func TestTransitionCauseRequiresCausedByRef(t *testing.T) {
 	tr := validCauseTransition()
 
@@ -64,9 +60,8 @@ func TestTransitionCauseRequiresCausedByRef(t *testing.T) {
 	}
 }
 
-// Falsifier 3: a nil Cause validates and never emits a "cause" JSON key (back-compat).
 func TestTransitionCauseOmittedIsBackcompat(t *testing.T) {
-	tr := validCauseTransition() // Cause left nil
+	tr := validCauseTransition()
 	if err := tr.Validate(); err != nil {
 		t.Fatalf("nil Cause should validate: %v", err)
 	}
@@ -82,7 +77,6 @@ func TestTransitionCauseOmittedIsBackcompat(t *testing.T) {
 	}
 }
 
-// Falsifier F1: a prose next_consumer is rejected by Validate.
 func TestTransitionCauseRejectsProseNextConsumer(t *testing.T) {
 	tr := validCauseTransition()
 	tr.Cause = &TransitionCause{
@@ -95,8 +89,6 @@ func TestTransitionCauseRejectsProseNextConsumer(t *testing.T) {
 	}
 }
 
-// Falsifier F2: a slug-shaped next_consumer passes, an empty next_consumer passes
-// (audit_only), and a nil Cause passes (backward compat).
 func TestTransitionCauseAcceptsSlugEmptyAndNilNextConsumer(t *testing.T) {
 	tr := validCauseTransition()
 
@@ -116,8 +108,6 @@ func TestTransitionCauseAcceptsSlugEmptyAndNilNextConsumer(t *testing.T) {
 	}
 }
 
-// Falsifier F3: ValidateBytes over a serialized Transition carrying a prose
-// next_consumer rejects it — proves the write/read gate, not just the struct method.
 func TestTransitionCauseValidateBytesRejectsProseNextConsumer(t *testing.T) {
 	tr := validCauseTransition()
 	tr.Cause = &TransitionCause{

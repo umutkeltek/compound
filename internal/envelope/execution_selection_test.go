@@ -35,8 +35,6 @@ func selectionWork(id string) WorkEnvelope {
 	}
 }
 
-// A legacy envelope without the field stays valid and re-marshals without it;
-// a complete selection is accepted; each required field is named on refusal.
 func TestExecutionSelectionIsOptionalAndCompleteWhenPresent(t *testing.T) {
 	legacy := selectionWork("work_sel_legacy")
 	if err := legacy.Validate(); err != nil {
@@ -78,8 +76,6 @@ func TestExecutionSelectionIsOptionalAndCompleteWhenPresent(t *testing.T) {
 	}
 }
 
-// The saved selection round-trips byte-for-byte through JSON: this is the
-// property "exit, reopen, same combination" rests on.
 func TestExecutionSelectionRoundTrips(t *testing.T) {
 	w := selectionWork("work_sel_rt")
 	w.ExecutionSelection = validSelection()

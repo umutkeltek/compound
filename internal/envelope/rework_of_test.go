@@ -6,21 +6,6 @@ import (
 	"testing"
 )
 
-// TestReworkOfWorkIDShapeIsValidatedAndOptional pins the shape of the rework lineage edge at the
-// envelope boundary. rework_of_work_id says "this work exists because an earlier landed work broke
-// something"; a rework-rate fold reads it later, so a value that is not a resolvable work id shape
-// is a silently un-foldable edge -- worse than no edge, because it looks like data.
-//
-// The check mirrors the loose work-id rule already used across the tree (see
-// reviewartifact.validDurableWorkID): `work_` prefix, a single path element, and NOT the
-// `work_live_` namespace. There is deliberately no strict hex regex, because `--work-id` admits
-// arbitrary shapes and a strict rule here would reject ids the store itself accepts.
-//
-// Self-reference is refused in the same place: a work cannot be its own rework, and the check has
-// to live where both ids are visible at once.
-//
-// Falsifier: dropping validateReworkOfWorkID from WorkEnvelope.Validate turns this RED with
-// "must be rejected" on the first bad value.
 func TestReworkOfWorkIDShapeIsValidatedAndOptional(t *testing.T) {
 	mk := func(id, reworkOf string) *WorkEnvelope {
 		return &WorkEnvelope{
@@ -52,7 +37,6 @@ func TestReworkOfWorkIDShapeIsValidatedAndOptional(t *testing.T) {
 			t.Fatalf("%s: rework_of_work_id=%q rejection must name the field, got: %v", bad.name, bad.reworkOf, err)
 		}
 	}
-	// Empty (not a rework) and a well-formed edge to another work both validate.
 	for _, good := range []string{"", "work_abc123def456", "work_custom-shaped-id"} {
 		if err := mk("work_rework_shape", good).Validate(); err != nil {
 			t.Fatalf("rework_of_work_id=%q must validate: %v", good, err)
@@ -60,13 +44,6 @@ func TestReworkOfWorkIDShapeIsValidatedAndOptional(t *testing.T) {
 	}
 }
 
-// TestReworkOfWorkIDRoundTripsAndLegacyMissingFieldLoads proves additivity: a work carrying the
-// lineage edge round-trips, and a legacy envelope JSON without the field loads, re-marshals
-// BYTE-IDENTICALLY, and still validates -- so introducing the field cannot perturb any stored
-// work_sha256 (see internal/work.workEnvelopeSHA256).
-//
-// Falsifier: dropping `omitempty` from the field tag, or declaring it anywhere other than last,
-// turns this RED on the byte-identity assertion.
 func TestReworkOfWorkIDRoundTripsAndLegacyMissingFieldLoads(t *testing.T) {
 	w := WorkEnvelope{
 		Header:           hdr(SVWork, "work_rework_roundtrip"),
@@ -89,8 +66,6 @@ func TestReworkOfWorkIDRoundTripsAndLegacyMissingFieldLoads(t *testing.T) {
 		t.Fatalf("a rework work must emit the edge on the wire, got %s", encoded)
 	}
 
-	// Written in canonical marshal order so the byte-identity assertion below is meaningful:
-	// this is the exact shape json.Marshal emits for a stored envelope that predates the field.
 	legacyJSON := `{"schema_version":"compound.work.v0.1","id":"work_legacy_shape","created_at":"2026-06-28T00:00:00Z","producer":{"kind":"cli","name":"compound","version":""},"ids":{},"scope":{},"authority":{"source_class":"runtime","status":"current"},"privacy":"private","risk":"tier1","evidence_refs":[],"uncertainty":{"level":"known"},"owner":"compound","state":"ready","success_predicate":"legacy remains valid","non_goals":[],"run_ids":[],"artifact_ids":[],"verification_ids":[],"memory_candidate_ids":[]}`
 	if strings.Contains(legacyJSON, "rework_of_work_id") {
 		t.Fatal("legacy fixture unexpectedly contains a rework_of_work_id field; test setup error")

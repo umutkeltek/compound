@@ -6,9 +6,6 @@ import (
 	"strings"
 )
 
-// ValidateSchemaVersion classifies the digest codec before a caller hashes an
-// EffectiveContract. Older unbound envelopes remain historical evidence; the
-// instruction-pack reader separately requires a nonempty current context key.
 func (e *EffectiveContract) ValidateSchemaVersion() error {
 	switch e.SchemaVersion {
 	case SVEffectiveContractV01:

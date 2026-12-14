@@ -270,10 +270,6 @@ func TestWorkEnvelopeGitDeliveryRoundTripsAndLegacyMissingFieldLoads(t *testing.
 	}
 }
 
-// TestWorkPredictionRoundTripsAndLegacyMissingFieldLoads covers F2: a WorkEnvelope carrying a
-// staked WorkPrediction round-trips byte-identical, and a hand-written legacy envelope JSON
-// WITHOUT "prediction" loads, validates, and remains legacy-shaped (mirrors the GitDelivery
-// legacy-missing-field precedent — additive optional fields need no schema_version bump).
 func TestWorkPredictionRoundTripsAndLegacyMissingFieldLoads(t *testing.T) {
 	w := WorkEnvelope{
 		Header:           hdr(SVWork, "work_predicted"),
@@ -309,9 +305,6 @@ func TestWorkPredictionRoundTripsAndLegacyMissingFieldLoads(t *testing.T) {
 	}
 }
 
-// TestWorkPredictionValidation covers F3 (envelope layer): a staked prediction's outcome must be
-// one of the CLOSE outcome enum (completed|failed|cancelled) -- NOT a Receipt.Outcome value like
-// "no_op" or "blocked" -- and, when set, move_type must be one of envelope.MoveTypes.
 func TestWorkPredictionValidation(t *testing.T) {
 	base := WorkEnvelope{
 		Header:           hdr(SVWork, "work_predicted_invalid"),
@@ -345,9 +338,6 @@ func TestWorkPredictionValidation(t *testing.T) {
 	}
 }
 
-// TestReceiptSurpriseRoundTripsAndLegacyMissingFieldLoads covers F2 for the Receipt side: a
-// Receipt carrying a Surprise round-trips byte-identical, and a legacy receipt JSON without
-// "surprise" loads and validates.
 func TestReceiptSurpriseRoundTripsAndLegacyMissingFieldLoads(t *testing.T) {
 	rec := Receipt{
 		Header:   withWork(hdr(SVReceipt, "rec_surprised"), "work_predicted"),
@@ -520,9 +510,6 @@ func TestValidateBytesDetectsAndRejects(t *testing.T) {
 	}
 }
 
-// canonicalWorkSHA256 mirrors internal/work.workEnvelopeSHA256: the canonical work hash is taken
-// over the MARSHALED struct, not the on-disk file bytes. Duplicated here (rather than imported)
-// because internal/work depends on this package, not the reverse.
 func canonicalWorkSHA256(t *testing.T, w WorkEnvelope) string {
 	t.Helper()
 	data, err := json.Marshal(w)
@@ -533,17 +520,8 @@ func canonicalWorkSHA256(t *testing.T, w WorkEnvelope) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-// legacyPreRunAttemptWorkJSON is a WorkEnvelope written BEFORE RunAttemptIDs existed. It is the
-// exact shape whose canonical hash is already persisted in lifecycle events, leases, and terminal
-// proof evidence across COMPOUND_HOME.
 const legacyPreRunAttemptWorkJSON = `{"schema_version":"compound.work.v0.1","id":"work_pre_run_attempt","created_at":"2026-07-13T22:00:00Z","producer":{"kind":"cli","name":"compound","version":""},"ids":{},"scope":{},"authority":{"source_class":"runtime","status":"current"},"privacy":"private","risk":"tier1","evidence_refs":[],"uncertainty":{"level":"known"},"owner":"codex","state":"running","success_predicate":"adding a reserved field must not move the canonical work hash","non_goals":[],"run_ids":["act_9f2c1d4e"],"artifact_ids":[],"verification_ids":[],"memory_candidate_ids":[]}`
 
-// TestEmptyRunAttemptIDsIsHashNeutral is the migration guard for the RESERVED run slot. Declaring
-// RunAttemptIDs must not move the canonical work hash of any envelope written before it existed,
-// or every stored work_sha256 is invalidated at once. It proves neutrality by hashing the same
-// envelope through the new struct and requiring a byte-exact match against the pre-field JSON --
-// and then proves the guard is real by showing a POPULATED value does move the hash, so the test
-// fails if `omitempty` is ever dropped from the tag.
 func TestEmptyRunAttemptIDsIsHashNeutral(t *testing.T) {
 	var w WorkEnvelope
 	if err := json.Unmarshal([]byte(legacyPreRunAttemptWorkJSON), &w); err != nil {
@@ -573,9 +551,6 @@ func TestEmptyRunAttemptIDsIsHashNeutral(t *testing.T) {
 		t.Fatalf("canonical work hash moved: got %s want %s", got, want)
 	}
 
-	// The guard must be able to FAIL: a populated run slot is expected to change the hash. If this
-	// does not diverge, `omitempty` is gone or the field is not marshaled at all, and the
-	// neutrality assertion above proves nothing.
 	populated := w
 	populated.RunAttemptIDs = []string{"run_attempt_0001"}
 	if got := canonicalWorkSHA256(t, populated); got == want {
@@ -583,12 +558,6 @@ func TestEmptyRunAttemptIDsIsHashNeutral(t *testing.T) {
 	}
 }
 
-// TestActionIntentIDsKeepsLegacyRunIDsWireName pins the deliberate misnomer. The Go field is
-// ActionIntentIDs because it holds act_* ids, but the wire key stays `run_ids` until the
-// compound.work.v0.2 bump: renaming it changes sha256(json.Marshal(WorkEnvelope)) and invalidates
-// every work_sha256 already persisted in events, leases, and terminal proof evidence (measured:
-// 120/121 real envelopes match today, 0/121 under a renamed key). This test fails on a premature
-// rename.
 func TestActionIntentIDsKeepsLegacyRunIDsWireName(t *testing.T) {
 	data, err := json.Marshal(WorkEnvelope{ActionIntentIDs: []string{"act_abc123"}})
 	if err != nil {
@@ -602,9 +571,6 @@ func TestActionIntentIDsKeepsLegacyRunIDsWireName(t *testing.T) {
 	}
 }
 
-// TestRunAttemptIDsRejectEmptyEntries isolates the non-emptiness rule from the prefix rule
-// (pinned separately by TestRunAttemptIDsRequireRattPrefix): the first entry is a valid ratt_
-// id, so only the empty second entry fails.
 func TestRunAttemptIDsRejectEmptyEntries(t *testing.T) {
 	var w WorkEnvelope
 	if err := json.Unmarshal([]byte(legacyPreRunAttemptWorkJSON), &w); err != nil {
@@ -617,14 +583,6 @@ func TestRunAttemptIDsRejectEmptyEntries(t *testing.T) {
 	}
 }
 
-// TestRunAttemptIDsRequireRattPrefix pins the RunAttempt id shape settled in S1.
-// RunAttempt ids minted by internal/runattempt follow `ratt_<UTC>_<8 hex>`. Any other value
-// (legacy `prun_*` panel ids, `run_*` observation ids, free strings) must be rejected at the
-// envelope boundary so the slot cannot quietly accumulate non-RunAttempt evidence again --
-// that is exactly the bug the v0.1 ActionIntentIDs mix allowed.
-//
-// Falsifier: removing the prefix check from validateRunAttemptIDs turns this RED with
-// "must be rejected" -- verified 2026-07-20.
 func TestRunAttemptIDsRequireRattPrefix(t *testing.T) {
 	mk := func(ids []string) *WorkEnvelope {
 		return &WorkEnvelope{
@@ -636,11 +594,11 @@ func TestRunAttemptIDsRequireRattPrefix(t *testing.T) {
 		}
 	}
 	for _, badID := range []string{
-		"prun_20260718T100000Z_aaaaaaaaaaaa", // legacy panel run id
-		"run_packet",                         // legacy observation id
-		"run_real",                           // legacy writeback id
-		"free_string",                        // arbitrary
-		"RATT_uppercase_is_wrong",            // prefix is lowercase
+		"prun_20260718T100000Z_aaaaaaaaaaaa",
+		"run_packet",
+		"run_real",
+		"free_string",
+		"RATT_uppercase_is_wrong",
 	} {
 		err := mk([]string{badID}).Validate()
 		if err == nil {
@@ -650,26 +608,18 @@ func TestRunAttemptIDsRequireRattPrefix(t *testing.T) {
 			t.Fatalf("RunAttemptIDs=[%q] rejection must name run_attempt_ids[0], got: %v", badID, err)
 		}
 	}
-	// Happy path: a real ratt_ id round-trips.
 	if err := mk([]string{"ratt_20260720T000000Z_aabbccdd"}).Validate(); err != nil {
 		t.Fatalf("well-formed ratt_ id was rejected: %v", err)
 	}
 }
 
-// validateHeader is a test helper: runs the private Header.validate() and returns the
-// public-style error. Same-package access lets us touch the unexported method. Empty
-// idPrefix means the ID-prefix check is skipped (these tests focus on HostBindings).
 func validateHeader(h Header) error {
 	var v verr
 	h.validate(&v, SVWork, "")
 	return v.result("Header")
 }
 
-// TestHeader_HostBindingsOptionalAndWellFormed: HostBindings is additive. A Header without
-// Host field still validates (legacy v0.1 callers stay green). A Header with well-formed
-// Host fields also validates. JSON round-trip preserves all three sub-fields.
 func TestHeader_HostBindingsOptionalAndWellFormed(t *testing.T) {
-	// Case 1: legacy Header without Host — must validate.
 	legacy := hdr(SVWork, "work_legacy_no_host")
 	if err := validateHeader(legacy); err != nil {
 		t.Fatalf("legacy Header (no Host) must validate, got: %v", err)
@@ -678,7 +628,6 @@ func TestHeader_HostBindingsOptionalAndWellFormed(t *testing.T) {
 		t.Fatalf("legacy Header Host must be nil, got: %+v", legacy.Host)
 	}
 
-	// Case 2: Header with all three Host fields populated — must validate.
 	withHost := hdr(SVWork, "work_with_host")
 	withHost.Host = &HostBindings{
 		HostID:   "2e6424e0-e1d8-40b9-abf5-af5454502fb0",
@@ -689,7 +638,6 @@ func TestHeader_HostBindingsOptionalAndWellFormed(t *testing.T) {
 		t.Fatalf("well-formed HostBindings must validate, got: %v", err)
 	}
 
-	// Case 3: JSON round-trip preserves HostBindings fields.
 	b, err := json.Marshal(withHost)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
@@ -709,8 +657,6 @@ func TestHeader_HostBindingsOptionalAndWellFormed(t *testing.T) {
 		t.Fatalf("round-trip mismatch:\n  sent:     %+v\n  received: %+v", withHost.Host, roundTripped.Host)
 	}
 
-	// Case 4: legacy Header (Host == nil) marshals WITHOUT host_bindings key — preserves
-	// the byte-identity contract that existing wire-format consumers depend on.
 	bLegacy, err := json.Marshal(legacy)
 	if err != nil {
 		t.Fatalf("marshal legacy: %v", err)
@@ -720,14 +666,11 @@ func TestHeader_HostBindingsOptionalAndWellFormed(t *testing.T) {
 	}
 }
 
-// TestHeader_HostBindingsMalformedRejected: any non-empty HostBindings field must match
-// the hostname-safe pattern. Slash, equals, semicolon, control bytes, whitespace, and
-// over-length values are all rejected.
 func TestHeader_HostBindingsMalformedRejected(t *testing.T) {
 	cases := []struct {
 		name  string
 		host  HostBindings
-		wants string // substring expected in error message
+		wants string
 	}{
 		{"slash_in_hostname", HostBindings{Hostname: "evil/host"}, "hostname"},
 		{"equals_in_host_id", HostBindings{HostID: "x=y"}, "host_id"},
@@ -751,8 +694,6 @@ func TestHeader_HostBindingsMalformedRejected(t *testing.T) {
 	}
 }
 
-// TestHeader_HostBindingsBoundaryLength: exactly 253 chars is allowed; 254 is not.
-// Pinning the boundary so a future refactor doesn't silently shift it.
 func TestHeader_HostBindingsBoundaryLength(t *testing.T) {
 	maxAllowed := strings.Repeat("a", 253)
 	tooLong := strings.Repeat("a", 254)
@@ -764,9 +705,6 @@ func TestHeader_HostBindingsBoundaryLength(t *testing.T) {
 	}
 }
 
-// The ephemeral work_live_ namespace is for unattributed live-hook mutations;
-// a durable WorkEnvelope must never occupy it (reviewqueue, sourcecontrol, and
-// decisions already refuse it as non-durable).
 func TestWorkEnvelopeValidateRefusesLiveNamespace(t *testing.T) {
 	w := WorkEnvelope{Header: hdr(SVWork, "work_live_abc123"), Owner: "compound", State: "ready", SuccessPredicate: "a state delta exists"}
 	err := w.Validate()
@@ -779,8 +717,6 @@ func TestWorkEnvelopeValidateRefusesLiveNamespace(t *testing.T) {
 	}
 }
 
-// Present ContextPack sections are shape-checked: a hand-written pack carrying
-// an empty-ref position, negative, lease, or body must not validate.
 func TestContextPackValidateChecksPresentSections(t *testing.T) {
 	pack := ContextPack{
 		Header:          hdr(SVContextPack, "ctx_sections"),

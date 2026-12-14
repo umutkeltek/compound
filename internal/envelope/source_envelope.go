@@ -39,9 +39,6 @@ var (
 	}
 )
 
-// SourceOrigin identifies the principal and transport that introduced content.
-// Authenticated marks transport authentication only; it cannot raise model,
-// repository, web, tool, or connector output to operator authority.
 type SourceOrigin struct {
 	Kind          string `json:"kind"`
 	Locator       string `json:"locator,omitempty"`
@@ -49,8 +46,6 @@ type SourceOrigin struct {
 	Authenticated bool   `json:"authenticated,omitempty"`
 }
 
-// SourceParent is the immutable lineage projection needed to prove that a
-// transformation did not raise trust, lower confidentiality, or widen sinks.
 type SourceParent struct {
 	SourceID        string   `json:"source_id"`
 	ContentHash     string   `json:"content_hash"`
@@ -66,8 +61,6 @@ type SourceTransformation struct {
 	Tool     string `json:"tool,omitempty"`
 }
 
-// SourceBinding is the content-addressed lineage carried onto an ActionIntent.
-// A source id without its content hash is not an exact action input binding.
 type SourceBinding struct {
 	SourceID        string `json:"source_id"`
 	ContentHash     string `json:"content_hash"`
@@ -75,9 +68,6 @@ type SourceBinding struct {
 	Confidentiality string `json:"confidentiality"`
 }
 
-// SourceEnvelope makes hostile and derived content data with enforceable
-// lineage. Trust is inherited from the least-trusted ancestor; sinks may only
-// narrow and confidentiality may only stay equal or become more restrictive.
 type SourceEnvelope struct {
 	Header
 	Origin          SourceOrigin          `json:"origin"`
@@ -201,10 +191,6 @@ func DeriveSourceEnvelope(
 	)
 }
 
-// DeriveSourceEnvelopeWithPolicy applies origin-specific restrictions before
-// validation. This is required for outputs such as web or subagent results:
-// their parent may be an authenticated operator prompt, but the new output
-// must be born untrusted rather than temporarily validating as operator input.
 func DeriveSourceEnvelopeWithPolicy(
 	header Header,
 	origin SourceOrigin,

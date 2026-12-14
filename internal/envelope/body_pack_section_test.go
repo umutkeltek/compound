@@ -6,11 +6,6 @@ import (
 	"testing"
 )
 
-// The body_pack section is additive and optional: a pack WITHOUT it stays valid and
-// never serializes a "body_pack" key (the additive precedent — like peers /
-// task_contract / active_positions), and a pack WITH it validates and round-trips
-// losslessly through the typed spine. This is the envelope-side half of falsifier F4
-// (the contract/CLI half lives in internal/contract and cmd/compound).
 func TestContextPackBodyPackSectionIsAdditiveAndRoundTrips(t *testing.T) {
 	base := func() ContextPack {
 		return ContextPack{
@@ -28,7 +23,6 @@ func TestContextPackBodyPackSectionIsAdditiveAndRoundTrips(t *testing.T) {
 		}
 	}
 
-	// Absent body_pack: valid, and no "body_pack" key in the JSON (omitempty on the pointer).
 	without := base()
 	if err := without.Validate(); err != nil {
 		t.Fatalf("pack without body_pack invalid: %v", err)
@@ -41,7 +35,6 @@ func TestContextPackBodyPackSectionIsAdditiveAndRoundTrips(t *testing.T) {
 		t.Fatalf("pack without body_pack unexpectedly serialized a body_pack key: %s", data)
 	}
 
-	// Present body_pack: validates and round-trips (all fields survive).
 	with := base()
 	with.BodyPack = &BodyPackSection{
 		BudgetTokens:        2000,

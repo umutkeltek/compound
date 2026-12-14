@@ -6,9 +6,6 @@ import (
 	"testing"
 )
 
-// The peers section is additive and optional: a pack WITHOUT it stays valid and never
-// serializes a "peers" key (the additive precedent — like task_contract/active_positions),
-// and a pack WITH it validates and round-trips losslessly through the typed spine.
 func TestContextPackPeersSectionIsAdditiveAndRoundTrips(t *testing.T) {
 	base := func() ContextPack {
 		return ContextPack{
@@ -26,7 +23,6 @@ func TestContextPackPeersSectionIsAdditiveAndRoundTrips(t *testing.T) {
 		}
 	}
 
-	// Absent peers: valid, and no "peers" key in the JSON (omitempty on the pointer).
 	without := base()
 	if err := without.Validate(); err != nil {
 		t.Fatalf("pack without peers invalid: %v", err)
@@ -39,7 +35,6 @@ func TestContextPackPeersSectionIsAdditiveAndRoundTrips(t *testing.T) {
 		t.Fatalf("pack without peers unexpectedly serialized a peers key: %s", data)
 	}
 
-	// Present peers: validates and round-trips (all peers fields survive).
 	with := base()
 	with.Peers = &PeersSection{
 		ActiveLeases: []PeerLease{{WorkID: "work_live", Holder: "lane-a", Age: "1h", Stale: false},

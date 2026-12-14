@@ -6,9 +6,6 @@ import (
 	"testing"
 )
 
-// validBranchTransition is a minimal Transition that validates with no
-// opens_branches, so each falsifier can attach branch refs and observe only
-// the branch rules.
 func validBranchTransition() Transition {
 	return Transition{
 		Header: Header{
@@ -30,7 +27,6 @@ func validBranchTransition() Transition {
 	}
 }
 
-// Falsifier 1: a bogus branch kind is rejected; all six enum values pass.
 func TestTransitionBranchRejectsBadKind(t *testing.T) {
 	tr := validBranchTransition()
 	tr.OpensBranches = []BranchRef{{Branch: "branch-lifecycle", Owner: "claude:orchestrator", Kind: "frobnicate"}}
@@ -45,8 +41,6 @@ func TestTransitionBranchRejectsBadKind(t *testing.T) {
 	}
 }
 
-// Falsifier 2: a prose or empty branch slug is rejected (slugs are machine refs,
-// never prose); dotted/dashed lowercase slugs pass.
 func TestTransitionBranchRejectsProseSlug(t *testing.T) {
 	tr := validBranchTransition()
 	for _, bad := range []string{"", "   ", "Freeze the flow", "Uppercase", "-leading-dash"} {
@@ -63,7 +57,6 @@ func TestTransitionBranchRejectsProseSlug(t *testing.T) {
 	}
 }
 
-// Falsifier 3: an empty or prose owner is rejected; consumer refs pass.
 func TestTransitionBranchRejectsProseOwner(t *testing.T) {
 	tr := validBranchTransition()
 	for _, bad := range []string{"", "   ", "the operator"} {
@@ -80,8 +73,6 @@ func TestTransitionBranchRejectsProseOwner(t *testing.T) {
 	}
 }
 
-// Falsifier 4: one statement per branch per transition — a duplicate slug in a
-// single opens_branches list is rejected.
 func TestTransitionBranchRejectsDuplicateSlug(t *testing.T) {
 	tr := validBranchTransition()
 	tr.OpensBranches = []BranchRef{
@@ -100,8 +91,6 @@ func TestTransitionBranchRejectsDuplicateSlug(t *testing.T) {
 	}
 }
 
-// Falsifier 5: omitted opens_branches is backcompat — every pre-existing
-// Transition (nil list) still validates, and the field stays absent from JSON.
 func TestTransitionBranchesOmittedIsBackcompat(t *testing.T) {
 	tr := validBranchTransition()
 	if err := tr.Validate(); err != nil {
@@ -116,8 +105,6 @@ func TestTransitionBranchesOmittedIsBackcompat(t *testing.T) {
 	}
 }
 
-// Falsifier 6: codec round-trip — a Transition carrying opens_branches survives
-// marshal -> ValidateBytes -> unmarshal with every field intact.
 func TestTransitionBranchesCodecRoundTrip(t *testing.T) {
 	tr := validBranchTransition()
 	tr.OpensBranches = []BranchRef{

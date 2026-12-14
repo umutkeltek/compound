@@ -6,8 +6,6 @@ import (
 	"fmt"
 )
 
-// MarshalJSON keeps the legacy known-effect bytes exactly. A failed remote
-// operation with unknown effects must not emit either boolean assertion.
 func (d StateDelta) MarshalJSON() ([]byte, error) {
 	type legacy StateDelta
 	if d.ChangeKnowledge != "unknown" {

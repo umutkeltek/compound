@@ -2,10 +2,6 @@ package envelope
 
 import "strings"
 
-// ActionDeliveryBinding names immutable evidence for one non-source effect.
-// It is not a work-wide exemption from Git delivery. The Work owner must resolve
-// and validate the typed evidence and its binding action before using it at close.
-// Omission preserves the byte shape of historical hash-bound WorkEnvelopes.
 type ActionDeliveryBinding struct {
 	ActionIntentID             string `json:"action_intent_id"`
 	Kind                       string `json:"kind"`
