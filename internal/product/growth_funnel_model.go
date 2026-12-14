@@ -143,9 +143,16 @@ func (c growthCtx) funnelDefs(g *growthGroup) map[string]growthFunnelDef {
 			events("activated", "Activation", "activations", reading("posthog_*activation*", "posthog_*onboarding*"))},
 		"paywall_views": {"paywall_views", "Paywall views", true, eventsBlind("Lights up when the app sends paywall views to app-funnel."),
 			events("paywall_shown", "Paywall views", "paywall views", reading("posthog_*paywall*"))},
-		"purchases": {"purchases", "Purchases", false, "Lights up with the Sales report.", plain("Purchases", "purchases", "",
-			total(growthBuyersNetMetric), total("app_store_connect_iap_units"), reading("app_store_connect_iap_units"),
-			total("app_store_connect_app_units"), reading("app_store_connect_app_units"))},
+		"purchases": {"purchases", "Purchases", false, "Lights up with the Sales report.", func() (growthFunnelRead, string, string, string, bool) {
+			if len(g.mainProducts) > 0 {
+				if r, ok := c.funnelTotal(g, growthMainBuyersMetric); ok {
+					return r, "Purchases", "purchases", growthMainBuyersNote(g), true
+				}
+			}
+			return plain("Purchases", "purchases", "",
+				total(growthBuyersNetMetric), total("app_store_connect_iap_units"), reading("app_store_connect_iap_units"),
+				total("app_store_connect_app_units"), reading("app_store_connect_app_units"))()
+		}},
 		"refunds": {"refunds", "Refunds", true, "Lights up with the Sales report's refund rows.", plain("Refunds", "refunds", "Counted by the Sales report (exact).", total(growthRefundsMetric))},
 		"trials": {"trials", "Trials", true, "Lights up with the Sales report.", func() (growthFunnelRead, string, string, string, bool) {
 			if r, ok := c.funnelTotal(g, appFunnelMetricPrefix+"trial_started"); ok {
@@ -179,6 +186,10 @@ func (c growthCtx) funnelDefs(g *growthGroup) map[string]growthFunnelDef {
 			return r, "Came back on day 7", "installs back on day 7", "Counted by app-funnel weekly cohorts whose seventh day has passed.", ok
 		}},
 	}
+}
+
+func growthMainBuyersNote(g *growthGroup) string {
+	return "Counted by the Sales report: net buyers of " + strings.Join(growthSortedKeys(g.mainProducts), ", ") + " only; other paid products are counted apart."
 }
 
 const (

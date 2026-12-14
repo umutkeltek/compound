@@ -435,6 +435,7 @@ type growthGroup struct {
 	canonical string
 
 	soldKinds        map[string]bool
+	mainProducts     map[string]bool
 	webSites         map[string]bool
 	funnelApp        *appFunnelApp
 	funnelCohorts    []appFunnelCohort
@@ -1298,7 +1299,7 @@ func growthDays(n int) string { return growthCount(float64(n), "day", "days") }
 func growthMetricSource(metric string) string {
 	switch {
 	case metric == "app_store_connect_developer_proceeds_usd", metric == "app_store_connect_units",
-		metric == growthBuyersNetMetric, metric == "app_store_connect_iap_units", metric == "app_store_connect_app_units", metric == growthSalesFirstDownloads,
+		metric == growthBuyersNetMetric, metric == growthMainBuyersMetric, metric == growthOtherBuyersMetric, metric == "app_store_connect_iap_units", metric == "app_store_connect_app_units", metric == growthSalesFirstDownloads,
 		metric == "app_store_connect_redownloads", metric == "app_store_connect_updates":
 		// Every field the Sales series carries (growthASCSalesValues).
 		return "App Store Connect sales"

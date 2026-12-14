@@ -53,6 +53,72 @@ type growthSalesRow struct {
 	CountryPaid          map[string]float64 `json:"country_paid"`
 	CountryBuyersNet     map[string]float64 `json:"country_buyers_net"`
 	CountryProceedsUSD   map[string]float64 `json:"country_proceeds_usd"`
+
+	BuyersNetBySKU        map[string]float64            `json:"buyers_net_by_sku"`
+	CountryBuyersNetBySKU map[string]map[string]float64 `json:"country_buyers_net_by_sku"`
+
+	MainProduct          string             `json:"-"`
+	MainBuyersNet        *float64           `json:"-"`
+	OtherBuyersNet       *float64           `json:"-"`
+	CountryMainBuyersNet map[string]float64 `json:"-"`
+}
+
+func (r growthSalesRow) buyerCountries() map[string]float64 {
+	if r.MainProduct != "" {
+		return r.CountryMainBuyersNet
+	}
+	return r.CountryBuyersNet
+}
+
+func (r growthSalesRow) mainPaidUnits() *float64 {
+	if r.MainProduct == "" || r.PaidUnits == nil {
+		return r.PaidUnits
+	}
+	v := *r.PaidUnits
+	for sku, n := range r.BuyersNetBySKU {
+		if sku != r.MainProduct && n > 0 {
+			v -= n
+		}
+	}
+	return growthPtr(v)
+}
+
+func growthSalesMainProducts(rows []growthSalesRow) {
+	totals := map[string]map[string]float64{}
+	for _, r := range rows {
+		for sku, v := range r.BuyersNetBySKU {
+			if totals[r.AppleIdentifier] == nil {
+				totals[r.AppleIdentifier] = map[string]float64{}
+			}
+			totals[r.AppleIdentifier][sku] += v
+		}
+	}
+	main := map[string]string{}
+	for app, by := range totals {
+		best := ""
+		for _, sku := range growthSortedKeys(by) {
+			if by[sku] > 0 && (best == "" || by[sku] > by[best]) {
+				best = sku
+			}
+		}
+		main[app] = best
+	}
+	for i := range rows {
+		r := &rows[i]
+		sku := main[r.AppleIdentifier]
+		if sku == "" || r.BuyersNetBySKU == nil || r.BuyersNet == nil {
+			continue
+		}
+		r.MainProduct = sku
+		r.MainBuyersNet = growthPtr(r.BuyersNetBySKU[sku])
+		r.OtherBuyersNet = growthPtr(*r.BuyersNet - r.BuyersNetBySKU[sku])
+		if r.CountryBuyersNetBySKU != nil {
+			r.CountryMainBuyersNet = map[string]float64{}
+			for code, v := range r.CountryBuyersNetBySKU[sku] {
+				r.CountryMainBuyersNet[code] = v
+			}
+		}
+	}
 }
 
 // ascSalesDayIndexRow is one day Apple answered for the whole account.
@@ -84,6 +150,8 @@ func growthASCSalesValues(r growthSalesRow) []struct {
 		{"app_store_connect_updates", r.Updates},
 		{growthRefundsMetric, r.RefundUnits},
 		{growthBuyersNetMetric, r.BuyersNet},
+		{growthMainBuyersMetric, r.MainBuyersNet},
+		{growthOtherBuyersMetric, r.OtherBuyersNet},
 		{growthSalesTrialStarts, r.TrialStarts},
 		{growthSalesPaidStarts, r.PaidStarts},
 		{growthSalesRenewals, r.Renewals},
@@ -91,6 +159,11 @@ func growthASCSalesValues(r growthSalesRow) []struct {
 }
 
 const growthBuyersNetMetric = "app_store_connect_buyers_net"
+
+const (
+	growthMainBuyersMetric  = "app_store_connect_main_product_buyers_net"
+	growthOtherBuyersMetric = "app_store_connect_other_products_buyers_net"
+)
 
 const growthRefundsMetric = "app_store_connect_refund_units"
 
@@ -145,6 +218,7 @@ func loadGrowthASCSalesSeries(homePath string) ([]growthSalesRow, error) {
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
+	growthSalesMainProducts(out)
 	return out, err
 }
 
@@ -379,6 +453,12 @@ func applyGrowthASCSales(rows []growthSalesRow, ids map[string]map[*growthGroup]
 		var g *growthGroup
 		for only := range ids[r.AppleIdentifier] {
 			g = only
+		}
+		if r.MainProduct != "" {
+			if g.mainProducts == nil {
+				g.mainProducts = map[string]bool{}
+			}
+			g.mainProducts[r.MainProduct] = true
 		}
 		for productType, units := range r.ProductTypes {
 			if kind := growthSoldKind(productType); kind != "" && units > 0 {

@@ -68,6 +68,59 @@ type GrowthFunnelLens struct {
 	Web           *GrowthLensWeb           `json:"web"`
 	Subscriptions *GrowthLensSubscriptions `json:"subscriptions"`
 	Readable      *GrowthLensReadable      `json:"readable"`
+	Buyers        *GrowthLensBuyers        `json:"buyers"`
+}
+
+type GrowthLensBuyers struct {
+	MainProducts   []string            `json:"main_products"`
+	Main           float64             `json:"main"`
+	Other          float64             `json:"other"`
+	Total          float64             `json:"total"`
+	FirstDownloads float64             `json:"first_downloads"`
+	MainPer100     *float64            `json:"main_per_100"`
+	Products       []GrowthLensProduct `json:"products"`
+	Days           int                 `json:"days"`
+}
+
+type GrowthLensProduct struct {
+	ProductID string  `json:"product_id"`
+	BuyersNet float64 `json:"buyers_net"`
+	Main      bool    `json:"main"`
+}
+
+func growthLensBuyersFrom(rows []growthSalesRow, from, to string) *GrowthLensBuyers {
+	out := &GrowthLensBuyers{MainProducts: []string{}, Products: []GrowthLensProduct{}}
+	main, by, days := map[string]bool{}, map[string]float64{}, map[string]bool{}
+	for _, r := range rows {
+		if r.Date < from || r.Date > to || r.MainProduct == "" {
+			continue
+		}
+		days[r.Date] = true
+		main[r.MainProduct] = true
+		out.Main += *r.MainBuyersNet
+		out.Other += *r.OtherBuyersNet
+		out.Total += *r.BuyersNet
+		if r.FirstDownloads != nil {
+			out.FirstDownloads += *r.FirstDownloads
+		}
+		for sku, v := range r.BuyersNetBySKU {
+			by[sku] += v
+		}
+	}
+	if len(main) == 0 {
+		return nil
+	}
+	out.MainProducts = growthSortedKeys(main)
+	out.Main, out.Other, out.Total, out.FirstDownloads = growthRound(out.Main), growthRound(out.Other), growthRound(out.Total), growthRound(out.FirstDownloads)
+	out.Days = len(days)
+	if out.FirstDownloads > 0 {
+		v := growthLensRound(100*out.Main/out.FirstDownloads, 1)
+		out.MainPer100 = &v
+	}
+	for _, sku := range growthSortedKeys(by) {
+		out.Products = append(out.Products, GrowthLensProduct{ProductID: sku, BuyersNet: growthRound(by[sku]), Main: main[sku]})
+	}
+	return out
 }
 
 type GrowthLensSources struct {
@@ -368,7 +421,7 @@ func (c growthCtx) funnelLens(g *growthGroup, app GrowthApp) *GrowthFunnelLens {
 	}
 	s := c.lensSeries(g, rows, cells)
 	_, from, to := c.funnelWindow()
-	lens := &GrowthFunnelLens{WindowStart: from, WindowEnd: to, Sources: growthLensSourcesFrom(cells, from, to), Countries: growthLensCountriesFrom(rows, from, to)}
+	lens := &GrowthFunnelLens{WindowStart: from, WindowEnd: to, Sources: growthLensSourcesFrom(cells, from, to), Countries: growthLensCountriesFrom(rows, from, to), Buyers: growthLensBuyersFrom(rows, from, to)}
 	found := growthLensDetect(rows)
 	known := map[string]bool{}
 	for _, ch := range found {
@@ -396,7 +449,11 @@ func (c growthCtx) funnelLens(g *growthGroup, app GrowthApp) *GrowthFunnelLens {
 
 func (c growthCtx) lensSeries(g *growthGroup, rows []growthSalesRow, cells map[string][]growthLensCells) growthLensSeries {
 	asOf := growthDayStr(c.opts.AsOf)
-	s := growthLensSeries{buyersNet: g.daily[growthBuyersNetMetric], downloads: map[string]float64{}, paid: map[string]float64{}, refunds: map[string]float64{},
+	buyers := g.daily[growthBuyersNetMetric]
+	if len(g.mainProducts) > 0 {
+		buyers = g.daily[growthMainBuyersMetric]
+	}
+	s := growthLensSeries{buyersNet: buyers, downloads: map[string]float64{}, paid: map[string]float64{}, refunds: map[string]float64{},
 		impressions: map[string]float64{}, pageViews: map[string]float64{}, end: c.day(c.storeEnd), asOf: asOf, sellsNothing: true}
 	for d, list := range cells {
 		for _, cl := range list {
@@ -413,7 +470,7 @@ func (c growthCtx) lensSeries(g *growthGroup, rows []growthSalesRow, cells map[s
 		get func(growthSalesRow) *float64
 	}{
 		{s.downloads, func(r growthSalesRow) *float64 { return r.FirstDownloads }},
-		{s.paid, func(r growthSalesRow) *float64 { return r.PaidUnits }},
+		{s.paid, growthSalesRow.mainPaidUnits},
 		{s.refunds, func(r growthSalesRow) *float64 { return r.RefundUnits }},
 	}
 	own, first := map[string]bool{}, ""
@@ -962,14 +1019,15 @@ func growthLensCountriesFrom(rows []growthSalesRow, from, to string) *GrowthLens
 		if r.Date < from || r.Date > to {
 			continue
 		}
-		if r.CountryBuyersNet == nil {
+		paid := r.buyerCountries()
+		if paid == nil {
 			return nil
 		}
 		carried = true
 		for code, v := range r.CountryDownloads {
 			get(code).Downloads += v
 		}
-		for code, v := range r.CountryBuyersNet {
+		for code, v := range paid {
 			get(code).Paid += v
 		}
 		for code, v := range r.CountryProceedsUSD {

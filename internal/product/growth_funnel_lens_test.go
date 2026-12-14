@@ -509,3 +509,95 @@ func TestGrowthSalesNetBuyers(t *testing.T) {
 		}
 	}
 }
+
+func TestGrowthMainProductBuyersApartFromOtherProducts(t *testing.T) {
+	home := t.TempDir()
+	registerExampleApps(t, home, map[string]string{"product:example-plan": "900000071"})
+	var sales, index []string
+	for off := 30; off >= 1; off-- {
+		day := growthDay(off)
+		bySKU := map[string]float64{"plan.pro": 1}
+		countries := map[string]float64{"US": 1}
+		countryBySKU := map[string]map[string]float64{"plan.pro": {"US": 1}}
+		if off <= 5 {
+			bySKU["plan.oneexport"] = 2
+			countries["DE"] = 2
+			countryBySKU["plan.oneexport"] = map[string]float64{"DE": 2}
+		}
+		if off == 2 {
+			bySKU["plan.gift.pro"] = 1
+			countries["FR"] = 1
+			countryBySKU["plan.gift.pro"] = map[string]float64{"FR": 1}
+		}
+		total := 0.0
+		for _, v := range bySKU {
+			total += v
+		}
+		sales = append(sales, lensSalesRow("900000071", day, map[string]any{"first_downloads": 10, "units": 10, "paid_units": total, "refund_units": 0, "buyers_net": total,
+			"buyers_net_by_sku": bySKU, "country_first_downloads": map[string]float64{"US": 10}, "country_paid": countries, "country_buyers_net": countries,
+			"country_buyers_net_by_sku": countryBySKU}))
+		index = append(index, salesIndexLine(day, "reported", 1))
+	}
+	writeASCSeries(t, home, sales...)
+	writeASCDaysIndex(t, home, index...)
+
+	g := buildGrowthT(t, home, growthOpts())
+	app := growthApp(t, g, "product:example-plan")
+	var purchases *GrowthFunnelStage
+	for i := range app.Funnel {
+		if app.Funnel[i].ID == "purchases" {
+			purchases = &app.Funnel[i]
+		}
+	}
+	if purchases == nil || !lensNear(purchases.Value, 30) || !strings.Contains(purchases.Note, "plan.pro only") {
+		t.Fatalf("purchases = %+v, want 30 buyers of plan.pro only", purchases)
+	}
+	if v := growthPoint(t, app.Series["buyers_net"], growthDay(2)); v == nil || *v != 4 {
+		t.Fatalf("buyers_net on day 2 = %v, want 4 over every product", v)
+	}
+	lens := app.FunnelLens
+	if lens == nil || lens.Buyers == nil {
+		t.Fatal("no buyers in the funnel lens")
+	}
+	b := lens.Buyers
+	if len(b.MainProducts) != 1 || b.MainProducts[0] != "plan.pro" || b.Main != 30 || b.Other != 11 || b.Total != 41 || b.Days != 30 || !lensNear(b.MainPer100, 10) {
+		t.Fatalf("buyers = %+v, want plan.pro 30, other 11, all 41, 10 per 100", b)
+	}
+	want := map[string]float64{"plan.gift.pro": 1, "plan.oneexport": 10, "plan.pro": 30}
+	if len(b.Products) != 3 {
+		t.Fatalf("products = %+v", b.Products)
+	}
+	for _, p := range b.Products {
+		if p.BuyersNet != want[p.ProductID] || p.Main != (p.ProductID == "plan.pro") {
+			t.Fatalf("product %+v, want %v", p, want[p.ProductID])
+		}
+	}
+	if lens.Countries == nil || lens.Countries.Total.Paid != 30 {
+		t.Fatalf("countries = %+v, want 30 paid, all in the US", lens.Countries)
+	}
+	for _, c := range lens.Countries.Rows {
+		if c.Paid != 0 && c.Country != "US" {
+			t.Fatalf("country %+v counts another product as paid", c)
+		}
+	}
+	for _, d := range lens.Daily {
+		if d.Date == growthDay(2) && !lensNear(d.Paid, 1) {
+			t.Fatalf("day 2 paid = %v, want 1 for plan.pro alone", d.Paid)
+		}
+	}
+	boardPurchases := 0.0
+	for _, tr := range g.FunnelBoard.All.Transitions {
+		if tr.To == "purchases" {
+			boardPurchases = tr.NTo
+		}
+	}
+	if boardPurchases != 30 {
+		t.Fatalf("board purchases = %v, want 30", boardPurchases)
+	}
+	var out strings.Builder
+	RenderGrowthText(&out, g)
+	line := "  buyers: " + growthDay(30) + " to " + growthDay(1) + ", plan.pro 30 (counted as purchases, 10 per 100 new downloads); other products plan.gift.pro 1, plan.oneexport 10; all products 41\n"
+	if !strings.Contains(out.String(), line) {
+		t.Fatalf("text lacks %q:\n%s", line, out.String())
+	}
+}

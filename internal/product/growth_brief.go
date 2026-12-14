@@ -409,6 +409,9 @@ func RenderGrowthText(w io.Writer, model Growth) {
 			fmt.Fprintf(w, "  data: %s through %s (the source itself runs %d days behind; this copy is %d days behind it)\n",
 				s.Source, s.LatestDate, s.SourceLagDays, s.PipelineLagDays)
 		}
+		if app.FunnelLens != nil && app.FunnelLens.Buyers != nil {
+			fmt.Fprintf(w, "  buyers: %s\n", growthBuyersLine(app.FunnelLens.WindowStart, app.FunnelLens.WindowEnd, *app.FunnelLens.Buyers))
+		}
 		measured, judged := map[string]int{}, map[string]int{}
 		for _, a := range app.Audit {
 			switch a.Status {
@@ -442,4 +445,23 @@ func RenderGrowthText(w io.Writer, model Growth) {
 			}
 		}
 	}
+}
+
+func growthBuyersLine(from, to string, b GrowthLensBuyers) string {
+	rate := ""
+	if b.MainPer100 != nil {
+		rate = fmt.Sprintf(", %s per 100 new downloads", growthNum(*b.MainPer100))
+	}
+	var other []string
+	for _, p := range b.Products {
+		if !p.Main && p.BuyersNet != 0 {
+			other = append(other, fmt.Sprintf("%s %s", p.ProductID, growthNum(p.BuyersNet)))
+		}
+	}
+	others := "none"
+	if len(other) > 0 {
+		others = strings.Join(other, ", ")
+	}
+	return fmt.Sprintf("%s to %s, %s %s (counted as purchases%s); other products %s; all products %s",
+		from, to, strings.Join(b.MainProducts, ", "), growthNum(b.Main), rate, others, growthNum(b.Total))
 }
