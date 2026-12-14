@@ -279,3 +279,69 @@ func TestFindingLocation(t *testing.T) {
 		t.Errorf("launchd: %q", got)
 	}
 }
+
+func TestApplyNormalExits(t *testing.T) {
+	roster := &backgroundRoster{Schema: backgroundRosterSchema, Items: []backgroundRosterItem{
+		{Source: "user", Label: "listed", Expected: "on", OkExits: []int{0, 1}},
+		{Source: "user", Label: "unlisted", Expected: "on"},
+	}}
+	entry := func(label, lastExit string) ScheduleEntry {
+		p := launchdProcessState{State: "not running", LastExit: lastExit}
+		e := ScheduleEntry{Label: label, Source: scheduleSourceUser, Runtime: &ScheduleRuntimeState{LastExit: lastExit}}
+		if d := launchdFailureDetail(p); d != "" {
+			e.Issues = []scheduleIssue{{Code: issueFailing, Detail: d}}
+		}
+		return e
+	}
+	cases := []struct {
+		name  string
+		entry ScheduleEntry
+		want  string
+	}{
+		{"listed normal exit is not failing", entry("listed", "1"), issueNormalExit},
+		{"listed job with another exit still fails", entry("listed", "3"), issueFailing},
+		{"listed job killed by a signal still fails", entry("listed", "-9"), issueFailing},
+		{"named exit code matches by number", entry("listed", "1: Operation not permitted"), issueNormalExit},
+		{"job without a list fails on exit 1", entry("unlisted", "1"), issueFailing},
+		{"job without a list fails on exit 2", entry("unlisted", "2"), issueFailing},
+		{"job not in the roster fails", entry("other", "1"), issueFailing},
+	}
+	for _, c := range cases {
+		entries := []ScheduleEntry{c.entry}
+		applyNormalExits(entries, roster)
+		if len(entries[0].Issues) != 1 || entries[0].Issues[0].Code != c.want {
+			t.Errorf("%s: got %+v, want %s", c.name, entries[0].Issues, c.want)
+		}
+		if scheduleProblemCodes[issueNormalExit] {
+			t.Errorf("normal-exit must not count as a problem")
+		}
+	}
+	hermes := []ScheduleEntry{{Label: "listed", Source: scheduleSourceUser, Issues: []scheduleIssue{{Code: issueFailing, Detail: "last status error"}}}}
+	applyNormalExits(hermes, roster)
+	if hermes[0].Issues[0].Code != issueFailing {
+		t.Errorf("an entry with no exit code must stay failing: %+v", hermes[0].Issues)
+	}
+	unchanged := []ScheduleEntry{entry("listed", "1")}
+	applyNormalExits(unchanged, nil)
+	if unchanged[0].Issues[0].Code != issueFailing {
+		t.Errorf("no roster must keep today's behaviour: %+v", unchanged[0].Issues)
+	}
+}
+
+func TestLoadBackgroundRosterOkExits(t *testing.T) {
+	dir := t.TempDir()
+	write := func(body string) string {
+		p := filepath.Join(dir, "roster.json")
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	r, err := loadBackgroundRoster(write(`{"schema":"` + backgroundRosterSchema + `","items":[{"source":"user","label":"x","expected":"on","ok_exits":[0,2]}]}`))
+	if err != nil || len(r.Items) != 1 || len(r.Items[0].OkExits) != 2 || r.Items[0].OkExits[1] != 2 {
+		t.Fatalf("ok_exits not read: %+v %v", r, err)
+	}
+	if _, err := loadBackgroundRoster(write(`{"schema":"` + backgroundRosterSchema + `","items":[{"source":"user","label":"x","expected":"on","ok_exits":[-9]}]}`)); err == nil {
+		t.Fatal("a negative ok_exits code must be refused")
+	}
+}

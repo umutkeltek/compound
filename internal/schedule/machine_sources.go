@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -38,6 +39,7 @@ const (
 	issueUnknown          = "unknown"
 	issueUnexpectedActive = "unexpected-running"
 	issueMissing          = "missing"
+	issueNormalExit       = "normal-exit"
 )
 
 // scheduleProblemCodes are findings that need a decision. Every other code is
@@ -102,11 +104,15 @@ func launchdFailureDetail(p launchdProcessState) string {
 	if p.State == "running" || p.LastExit == "" || strings.HasPrefix(p.LastExit, "(") {
 		return ""
 	}
-	code := strings.TrimSpace(strings.SplitN(p.LastExit, ":", 2)[0])
-	if code == "0" {
+	if code, ok := launchdExitCode(p.LastExit); ok && code == 0 {
 		return ""
 	}
 	return fmt.Sprintf("last exit code %s (state: %s)", p.LastExit, p.State)
+}
+
+func launchdExitCode(lastExit string) (int, bool) {
+	code, err := strconv.Atoi(strings.TrimSpace(strings.SplitN(lastExit, ":", 2)[0]))
+	return code, err == nil
 }
 
 // launchdLogFolderIssue names a log folder that is gone. launchd will not start a
@@ -374,6 +380,7 @@ type backgroundRosterItem struct {
 	Owner    string `json:"owner"`
 	Purpose  string `json:"purpose"`
 	Expected string `json:"expected"` // on, on-demand, off, or any (owned, no opinion on running)
+	OkExits  []int  `json:"ok_exits,omitempty"`
 }
 
 type backgroundRoster struct {
@@ -412,6 +419,11 @@ func loadBackgroundRoster(path string) (*backgroundRoster, error) {
 		default:
 			return nil, fmt.Errorf("background roster %s:%s: expected %q must be on, on-demand, off or any", it.Source, it.Label, it.Expected)
 		}
+		for _, code := range it.OkExits {
+			if code < 0 {
+				return nil, fmt.Errorf("background roster %s:%s: ok_exits %d must not be negative; a signal or crash is never normal", it.Source, it.Label, code)
+			}
+		}
 	}
 	return &r, nil
 }
@@ -436,6 +448,34 @@ func entryIsRunningNow(e ScheduleEntry) bool {
 }
 
 func rosterKey(source, label string) string { return source + "\x00" + label }
+
+func applyNormalExits(entries []ScheduleEntry, roster *backgroundRoster) {
+	if roster == nil {
+		return
+	}
+	okExits := make(map[string][]int, len(roster.Items))
+	for _, it := range roster.Items {
+		if len(it.OkExits) > 0 {
+			okExits[rosterKey(it.Source, it.Label)] = it.OkExits
+		}
+	}
+	for i := range entries {
+		e := &entries[i]
+		codes := okExits[rosterKey(string(e.Source), e.Label)]
+		if len(codes) == 0 || e.Runtime == nil {
+			continue
+		}
+		code, ok := launchdExitCode(e.Runtime.LastExit)
+		if !ok || !slices.Contains(codes, code) {
+			continue
+		}
+		for j := range e.Issues {
+			if e.Issues[j].Code == issueFailing {
+				e.Issues[j] = scheduleIssue{Code: issueNormalExit, Detail: fmt.Sprintf("last exit code %s is listed as normal in the roster (ok_exits %v)", e.Runtime.LastExit, codes)}
+			}
+		}
+	}
+}
 
 // rosterFindings compares what is on the machine with what the roster says should be.
 func rosterFindings(entries []ScheduleEntry, roster *backgroundRoster, unread map[string]bool) []scheduleDoctorFinding {

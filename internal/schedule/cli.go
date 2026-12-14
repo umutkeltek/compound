@@ -266,6 +266,10 @@ func cmdScheduleDoctor(args []string) {
 		LoginItems: loginItemState,
 		Codes:      map[string]int{},
 	}
+	rosterPath := backgroundRosterPath()
+	report.Roster = "absent"
+	roster, rosterErr := loadBackgroundRoster(rosterPath)
+	applyNormalExits(entries, roster)
 	seen := map[string]int{}
 	for _, e := range entries {
 		for _, issue := range e.Issues {
@@ -352,10 +356,8 @@ func cmdScheduleDoctor(args []string) {
 			Detail: e.Error(),
 		})
 	}
-	rosterPath := backgroundRosterPath()
-	report.Roster = "absent"
-	if roster, err := loadBackgroundRoster(rosterPath); err != nil {
-		report.Findings = append(report.Findings, scheduleDoctorFinding{Source: scheduleSourceSystem, Code: "source-read-error", Detail: err.Error()})
+	if rosterErr != nil {
+		report.Findings = append(report.Findings, scheduleDoctorFinding{Source: scheduleSourceSystem, Code: "source-read-error", Detail: rosterErr.Error()})
 	} else if roster != nil {
 		report.Roster = rosterPath
 		report.Findings = append(report.Findings, rosterFindings(entries, roster, unreadSources(errs, loginItems))...)
