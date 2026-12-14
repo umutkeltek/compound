@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"slices"
 	"testing"
 	"time"
 )
@@ -38,8 +39,10 @@ func delayedGitReadContext(t *testing.T, parent context.Context, delay time.Dura
 }
 
 func TestSnapshotReadBudgetIsPerCommand(t *testing.T) {
+	t.Parallel()
 	for _, operation := range []string{"capture", "revalidate"} {
 		t.Run(operation, func(t *testing.T) {
+			t.Parallel()
 			repo := initSnapshotRepo(t)
 			sealed, err := CaptureCleanSnapshot(repo, "HEAD")
 			if err != nil {
@@ -70,6 +73,7 @@ func TestSnapshotReadBudgetIsPerCommand(t *testing.T) {
 }
 
 func TestIdentityReadBudgetIsPerCommand(t *testing.T) {
+	t.Parallel()
 	repo := initSnapshotRepo(t)
 	parent, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -107,8 +111,26 @@ func TestCommittedContentReadCommandsHaveDeadline(t *testing.T) {
 	}
 }
 
+func enableSlowGitReadHelper(cmd *exec.Cmd) {
+	cmd.Env = append(cmd.Environ(), "COMPOUND_TEST_GIT_READ_SLOW_HELPER=1")
+}
+
+func TestSlowGitReadHelperIsChildLocal(t *testing.T) {
+	t.Parallel()
+	parent := os.Getenv("COMPOUND_TEST_GIT_READ_SLOW_HELPER")
+	child := exec.Command(os.Args[0])
+	child.Env = []string{"KEEP=1"}
+	enableSlowGitReadHelper(child)
+	if !slices.Equal(child.Env, []string{"KEEP=1", "COMPOUND_TEST_GIT_READ_SLOW_HELPER=1"}) {
+		t.Fatalf("unexpected child environment: %q", child.Env)
+	}
+	if os.Getenv("COMPOUND_TEST_GIT_READ_SLOW_HELPER") != parent {
+		t.Fatal("slow helper changed the test process environment")
+	}
+}
+
 func TestGitReadDeadlineStillBoundsSlowProcess(t *testing.T) {
-	t.Setenv("COMPOUND_TEST_GIT_READ_SLOW_HELPER", "1")
+	t.Parallel()
 	repo := initSnapshotRepo(t)
 	reads := map[string]func(context.Context) error{
 		"identity": func(ctx context.Context) error { _, err := gitOutput(ctx, repo, "status", "--porcelain"); return err },
@@ -119,6 +141,7 @@ func TestGitReadDeadlineStillBoundsSlowProcess(t *testing.T) {
 	}
 	for name, read := range reads {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			parent, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			var child *exec.Cmd
@@ -127,7 +150,11 @@ func TestGitReadDeadlineStillBoundsSlowProcess(t *testing.T) {
 				return child
 			})
 			ownerCalls := 0
-			ctx = ContextWithCommandRunner(ctx, func(_ context.Context, cmd *exec.Cmd) error { ownerCalls++; return cmd.Run() })
+			ctx = ContextWithCommandRunner(ctx, func(_ context.Context, cmd *exec.Cmd) error {
+				ownerCalls++
+				enableSlowGitReadHelper(cmd)
+				return cmd.Run()
+			})
 			if err := read(ctx); !errors.Is(err, context.DeadlineExceeded) {
 				t.Fatalf("slow read error=%v, want per-command deadline", err)
 			}
