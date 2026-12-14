@@ -616,7 +616,12 @@ func groupsFromWorkbench(report work.WorkbenchReport, operatorQuestionItems []st
 			Freshness:       freshness,
 		})
 	}
-	waiting := filterWorkbenchItems(report.Open, workbenchItemWaitsOnOthers)
+	waiting := filterWorkbenchItems(report.Open, func(item work.WorkbenchItem) bool {
+		if _, ok := agentNext[item.WorkID]; ok {
+			return false
+		}
+		return workbenchItemWaitsOnOthers(item)
+	})
 	if len(waiting) > 0 {
 		out = append(out, Group{
 			Key:             "workbench:waiting-on-others",
@@ -1285,7 +1290,11 @@ func workbenchItemNamesOperator(item work.WorkbenchItem) bool {
 	if strings.Contains(text, "conflict") || strings.Contains(text, "operator required") || strings.Contains(text, "requires operator") {
 		return true
 	}
-	blast := deriveBlastRadius(Group{OperatorSummary: text}, BlastLocalReversible)
+	blastText := text
+	if strings.TrimSpace(item.State) == "blocked" {
+		blastText = workbenchItemActionRiskText(item)
+	}
+	blast := deriveBlastRadius(Group{OperatorSummary: blastText}, BlastLocalReversible)
 	return blast == BlastExternalSideEffect || highBlast(blast)
 }
 
@@ -1424,7 +1433,12 @@ func workbenchItemRiskText(item work.WorkbenchItem) string {
 	// Read only the action-bearing fields. Boundaries, stop conditions, and
 	// success predicates commonly name forbidden public/external actions (for
 	// example "do not publish") and must not turn safe work into a false gate.
-	parts := []string{item.CanonicalSurface, item.ReviewTrigger, item.NextAction, item.OpenReason}
+	parts := []string{item.NextAction, item.OpenReason, workbenchItemActionRiskText(item)}
+	return strings.ToLower(strings.Join(parts, " "))
+}
+
+func workbenchItemActionRiskText(item work.WorkbenchItem) string {
+	parts := []string{item.ReviewTrigger}
 	if item.ActionContext != nil {
 		ctx := item.ActionContext
 		parts = append(parts, ctx.Kind, ctx.SourceRef, ctx.SourceID, ctx.Title, ctx.ActionSummary)

@@ -293,3 +293,101 @@ func TestHonestListCountsAddUpToWhatTheSourcesHold(t *testing.T) {
 		t.Fatalf("by_source = %v, want reviews %d and workbench %d read", totals["by_source"], heldReviews, heldWork)
 	}
 }
+
+func TestBlockedReleaseSurfaceWorkRoutesByWaitOwner(t *testing.T) {
+	report := Build(Inputs{Workbench: &work.WorkbenchReport{
+		GeneratedAt: liveNow.Format(time.RFC3339),
+		Open: []work.WorkbenchItem{
+			{
+				WorkID:           "work_held_operator_a",
+				State:            "held",
+				CanonicalSurface: "compound://portfolio/release/sample-held-a",
+				NextAction:       "Choose whether to release the hold.",
+			},
+			{
+				WorkID:           "work_held_operator_b",
+				State:            "held",
+				CanonicalSurface: "compound://portfolio/release/sample-held-b",
+				NextAction:       "Confirm next cycle direction.",
+			},
+			{
+				WorkID:           "work_blocked_upload_a",
+				State:            "blocked",
+				CanonicalSurface: "compound://portfolio/release/sample-app-a",
+				NextAction:       "Waits for work_dependency_release_script to land before publishing upload script.",
+				OpenReason:       "blocked on release dependency task",
+			},
+			{
+				WorkID:           "work_blocked_upload_b",
+				State:            "blocked",
+				CanonicalSurface: "compound://portfolio/release/sample-app-b",
+				NextAction:       "Wait for native proof on target ref.",
+			},
+			{
+				WorkID:           "work_blocked_agent_followup",
+				State:            "blocked",
+				CanonicalSurface: "compound://portfolio/release/sample-app-c",
+				NextAction:       "Waits for follow-up cleanup task.",
+			},
+			{
+				WorkID:           "work_agent_followup_runner",
+				State:            "ready",
+				Owner:            "agent:ops",
+				CanonicalSurface: "compound://portfolio/release/sample-app-c",
+				SuccessPredicate: "Settle work_blocked_agent_followup after upload script lands.",
+			},
+			{
+				WorkID:           "work_blocked_needs_operator_card",
+				State:            "blocked",
+				CanonicalSurface: "compound://portfolio/release/sample-app-d",
+				ReviewCards: []work.WorkbenchReviewCard{{
+					ID:               "card_operator_gate",
+					Kind:             "operator_gate",
+					RequiresOperator: true,
+				}},
+			},
+			{
+				WorkID:           "work_blocked_needs_operator_text",
+				State:            "blocked",
+				CanonicalSurface: "compound://portfolio/release/sample-app-e",
+				NextAction:       "Operator required to resolve credentials.",
+			},
+			{
+				WorkID:           "work_blocked_needs_operator_action",
+				State:            "blocked",
+				CanonicalSurface: "compound://portfolio/release/sample-app-f",
+				ActionContext: &work.WorkActionContext{
+					Kind:             "approval",
+					RequiresOperator: true,
+				},
+			},
+		},
+	}}, liveNow)
+
+	wantIDs(t, "needs_you ids", needsYouIDs(report),
+		"work_blocked_needs_operator_action",
+		"work_blocked_needs_operator_card",
+		"work_blocked_needs_operator_text",
+		"work_held_operator_a",
+		"work_held_operator_b",
+	)
+	if report.Counts.BlockedOnYou != 5 {
+		t.Fatalf("blocked_on_you = %d, want 5", report.Counts.BlockedOnYou)
+	}
+	waiting := groupByKey(t, report, "workbench:waiting-on-others")
+	if waiting.Band != BandWatching || waiting.Kind != KindWaitingOnOthers {
+		t.Fatalf("waiting group = %+v, want watching band and kind %q", waiting, KindWaitingOnOthers)
+	}
+	wantIDs(t, "waiting ids", waiting.ItemIDs, "work_blocked_upload_a", "work_blocked_upload_b")
+	agentNext := groupByKey(t, report, "workbench:held-agent-next")
+	if agentNext.Band != BandWatching || agentNext.Kind != KindWaitingOnOthers {
+		t.Fatalf("agent-next group = %+v, want watching band and kind %q", agentNext, KindWaitingOnOthers)
+	}
+	wantIDs(t, "agent-next ids", agentNext.ItemIDs, "work_blocked_agent_followup")
+	if report.Totals.WaitingOnOthers != 3 {
+		t.Fatalf("waiting_on_others = %d, want 3 (2 waiting-on-others + 1 held-agent-next, no double count)", report.Totals.WaitingOnOthers)
+	}
+	if report.Totals.LiveDecisions+report.Totals.SetAside+report.Totals.WaitingOnOthers+report.Totals.CoveredByRule != report.Totals.TotalRead {
+		t.Fatalf("totals do not add up: %+v", report.Totals)
+	}
+}

@@ -1600,7 +1600,7 @@ func (s *Store) workbenchOperatorGateCards(w envelope.WorkEnvelope, item Workben
 }
 
 func (s *Store) workbenchOperatorGateCardsWithCache(w envelope.WorkEnvelope, item WorkbenchItem, cached *ascProductSignalState) []WorkbenchReviewCard {
-	if w.State != "held" && w.State != "blocked" {
+	if w.State != "held" {
 		return nil
 	}
 	context := strings.ToLower(strings.Join([]string{

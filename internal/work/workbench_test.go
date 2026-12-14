@@ -1200,6 +1200,63 @@ func TestWorkbenchASCOperatorGateUsesObservedSignalDecision(t *testing.T) {
 	}
 }
 
+func TestWorkbenchBlockedASCWorkDoesNotSynthesizeHeldOperatorGateCard(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	blocked, err := s.Create(CreateInput{
+		Owner:            "agent:ops",
+		CanonicalSurface: "compound://portfolio/release/sample-app",
+		DesiredOutcome:   "Build App Store Connect upload script for sample-app",
+		SuccessPredicate: ".asc/archive-and-upload.sh runs after dependency task lands",
+		State:            "blocked",
+	}, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := s.Create(CreateInput{
+		Owner:            "compound-core",
+		SuccessPredicate: "held app-store-connect ASC daily signals need private config before scheduler",
+		State:            "held",
+	}, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	reportNoSignals, err := s.Workbench(fixedNow.Add(time.Minute), WorkbenchOptions{RecentLimit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	blockedItem := findWorkbenchItem(t, reportNoSignals.Open, blocked.ID)
+	if len(blockedItem.ReviewCards) != 0 {
+		t.Fatalf("blocked ASC work must not get synthesized private-config gate card: %+v", blockedItem.ReviewCards)
+	}
+	heldItem := findWorkbenchItem(t, reportNoSignals.Open, held.ID)
+	if len(heldItem.ReviewCards) != 1 || heldItem.ReviewCards[0].Kind != "source_private_config_gate" {
+		t.Fatalf("held ASC work should still get private-config gate card: %+v", heldItem.ReviewCards)
+	}
+
+	writeWorkbenchProductSignals(t, s.home, []workbenchProductSignalRow{
+		{
+			ID:           "sig_asc_units",
+			MetricName:   "app_store_connect_units",
+			ObservedAt:   fixedNow.Add(2 * time.Minute).Format(time.RFC3339),
+			EvidenceRefs: []string{"asc:daily:sample-app:2026-07-04:units"},
+		},
+	})
+	reportWithSignals, err := s.Workbench(fixedNow.Add(3*time.Minute), WorkbenchOptions{RecentLimit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	blockedItem = findWorkbenchItem(t, reportWithSignals.Open, blocked.ID)
+	if len(blockedItem.ReviewCards) != 0 {
+		t.Fatalf("blocked ASC work must not get synthesized refresh gate card: %+v", blockedItem.ReviewCards)
+	}
+	heldItem = findWorkbenchItem(t, reportWithSignals.Open, held.ID)
+	if len(heldItem.ReviewCards) != 1 || heldItem.ReviewCards[0].Kind != "source_refresh_gate" {
+		t.Fatalf("held ASC work should still get refresh gate card: %+v", heldItem.ReviewCards)
+	}
+}
+
 func TestHeldConditionStaleEvidenceDoesNotAutoReleaseWork(t *testing.T) {
 	t.Parallel()
 	s := newStore(t)
