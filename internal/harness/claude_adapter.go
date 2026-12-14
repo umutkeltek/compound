@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -161,7 +162,7 @@ func (a *ClaudeAdapter) Preflight(_ context.Context, in RunInput) (RunInput, err
 
 func (a *ClaudeAdapter) resolveRunInput(in RunInput, suppressRefusalEvidence bool) (RunInput, error) {
 	if !a.tupleBacked {
-		in.Command = a.command
+		in.Command = claudeCodeCommand(a.command)
 		return in, nil
 	}
 	manifest, _, err := routeevidence.LoadModelCapabilitiesFromHome(a.store.Home())
@@ -212,6 +213,9 @@ func (a *ClaudeAdapter) resolveRunInput(in RunInput, suppressRefusalEvidence boo
 			}
 			return RunInput{}, fmt.Errorf("%s adapter: capacity %s: %s", a.Name(), decision.Capacity.State, message)
 		}
+	}
+	if a.Name() == "claude_code" {
+		command = claudeCodeCommand(command)
 	}
 	in.Command = command
 	in.RequestedModelID = modelID
@@ -313,4 +317,26 @@ func (a *ClaudeAdapter) buildCmd(ctx context.Context, in RunInput) *exec.Cmd {
 	cmd.Dir = in.Workspace
 	cmd.Env = append(os.Environ(), in.Env...)
 	return cmd
+}
+
+const claudeUnattendedLauncher = "claude-unattended"
+
+func claudeCodeCommand(command string) string {
+	direct := command
+	if !filepath.IsAbs(direct) {
+		resolved, err := exec.LookPath(command)
+		if err != nil {
+			return command
+		}
+		direct = resolved
+	}
+	if filepath.Base(direct) != "claude" {
+		return command
+	}
+	launcher := filepath.Join(filepath.Dir(direct), claudeUnattendedLauncher)
+	info, err := os.Stat(launcher)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+		return command
+	}
+	return launcher
 }
