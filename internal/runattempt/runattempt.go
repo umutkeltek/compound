@@ -603,6 +603,14 @@ func (s *Store) Get(id string) (RunAttempt, error) {
 }
 
 func (s *Store) get(id string, readEvidence launchEvidenceReader) (RunAttempt, error) {
+	ra, err := s.getRecord(id)
+	if err != nil {
+		return RunAttempt{}, err
+	}
+	return s.withLaunch(ra, readEvidence)
+}
+
+func (s *Store) getRecord(id string) (RunAttempt, error) {
 	if !Valid(id) {
 		return RunAttempt{}, fmt.Errorf("runattempt get: id %q does not match %s pattern", id, Prefix)
 	}
@@ -621,11 +629,15 @@ func (s *Store) get(id string, readEvidence launchEvidenceReader) (RunAttempt, e
 		return RunAttempt{}, fmt.Errorf("runattempt get %s: %w", id, err)
 	}
 	ra.Launch = nil
-	if launch, err := loadLaunchLifecycle(s.home, id, readEvidence); err != nil {
-		return RunAttempt{}, fmt.Errorf("runattempt get %s: launch evidence: %w", id, err)
-	} else if launch != nil {
-		ra.Launch = launch
+	return ra, nil
+}
+
+func (s *Store) withLaunch(ra RunAttempt, readEvidence launchEvidenceReader) (RunAttempt, error) {
+	launch, err := loadLaunchLifecycle(s.home, ra.ID, readEvidence)
+	if err != nil {
+		return RunAttempt{}, fmt.Errorf("runattempt get %s: launch evidence: %w", ra.ID, err)
 	}
+	ra.Launch = launch
 	return ra, nil
 }
 
@@ -1933,21 +1945,33 @@ func (s *Store) list(skip func(id string) bool) ([]RunAttempt, error) {
 		}
 		return nil, fmt.Errorf("runattempt list: %w", err)
 	}
-	ids := make([]string, 0, len(entries))
-	for _, e := range entries {
-		if !strings.HasSuffix(e.Name(), ".json") {
+	names := make([]string, len(entries))
+	for i, e := range entries {
+		names[i] = e.Name()
+	}
+	return s.listIDs(attemptIDs(names), skip)
+}
+
+func attemptIDs(names []string) []string {
+	ids := make([]string, 0, len(names))
+	for _, name := range names {
+		if !strings.HasSuffix(name, ".json") {
 			continue
 		}
-		id := strings.TrimSuffix(e.Name(), ".json")
+		id := strings.TrimSuffix(name, ".json")
 		if !Valid(id) {
 			continue
 		}
 		ids = append(ids, id)
 	}
+	return ids
+}
+
+func (s *Store) listIDs(ids []string, skip func(id string) bool) ([]RunAttempt, error) {
 	if skip != nil {
 		skipped := make([]bool, len(ids))
 		readAttemptRecords(len(ids), func(i int) { skipped[i] = skip(ids[i]) })
-		retained := ids[:0]
+		retained := make([]string, 0, len(ids))
 		for i, id := range ids {
 			if !skipped[i] {
 				retained = append(retained, id)
@@ -1958,14 +1982,7 @@ func (s *Store) list(skip func(id string) bool) ([]RunAttempt, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	out := make([]RunAttempt, len(ids))
-	readErrors := make([]error, len(ids))
-	readEvidence := runattemptReadLaunchEvidence
-	if dir := pinLaunchDirectory(s.home); dir != nil {
-		defer dir.root.Close()
-		readEvidence = dir.read
-	}
-	readAttemptRecords(len(ids), func(i int) { out[i], readErrors[i] = s.get(ids[i], readEvidence) })
+	out, readErrors := s.readListed(ids)
 	var issues []RunAttemptReadIssue
 	write := 0
 	for i, id := range ids {

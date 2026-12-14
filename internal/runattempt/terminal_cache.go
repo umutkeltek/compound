@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 
@@ -18,7 +19,14 @@ type terminalKey [sha256.Size]byte
 
 func terminalVersion(path, id string, observed time.Time) (terminalKey, bool) {
 	var st unix.Stat_t
-	if unix.Lstat(path, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Ino == 0 ||
+	if unix.Lstat(path, &st) != nil {
+		return terminalKey{}, false
+	}
+	return terminalStatVersion(&st, id, observed)
+}
+
+func terminalStatVersion(st *unix.Stat_t, id string, observed time.Time) (terminalKey, bool) {
+	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Ino == 0 ||
 		st.Uid != uint32(os.Geteuid()) || st.Mode&0400 == 0 || observed.Sub(time.Unix(st.Ctim.Sec, st.Ctim.Nsec)) < 2*time.Second {
 		return terminalKey{}, false
 	}
@@ -55,9 +63,10 @@ func (s *Store) listLiveForHook(observed time.Time) ([]RunAttempt, error) {
 	data := make([]byte, sha256.Size, (len(prior)+1)*sha256.Size)
 	var mu sync.Mutex
 	changed := false
-	attempts, err := s.list(func(id string) bool {
+	list, version := s.hookAttemptVersions(observed)
+	attempts, err := list(func(id string) bool {
 		file := s.path(id)
-		key, ok := terminalVersion(file, id, observed)
+		key, ok := version(id)
 		if !ok {
 			return s.recordedTerminal(id)
 		}
@@ -82,4 +91,25 @@ func (s *Store) listLiveForHook(observed time.Time) ([]RunAttempt, error) {
 		_ = home.WriteFileAtomic(path, data, 0600)
 	}
 	return nonTerminal(attempts), err
+}
+
+func (s *Store) hookAttemptVersions(observed time.Time) (func(func(string) bool) ([]RunAttempt, error), func(string) (terminalKey, bool)) {
+	lstat := func(id string) (terminalKey, bool) { return terminalVersion(s.path(id), id, observed) }
+	entries, err := home.LstatDirectoryEntries(filepath.Join(s.home, "run_attempts"))
+	if err != nil {
+		return s.list, lstat
+	}
+	names := make([]string, 0, len(entries))
+	for name := range entries {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	ids := attemptIDs(names)
+	list := func(skip func(string) bool) ([]RunAttempt, error) { return s.listIDs(ids, skip) }
+	return list, func(id string) (terminalKey, bool) {
+		if st, ok := listedStat(entries[id+".json"]); ok {
+			return terminalStatVersion(&st, id, observed)
+		}
+		return lstat(id)
+	}
 }
