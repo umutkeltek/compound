@@ -807,3 +807,83 @@ func TestSourceInPlacePrivacyGateMissingCurrentManifestZeroReads(t *testing.T) {
 		t.Fatalf("source reads = %d before missing-current-manifest refusal, want zero", sourceReads)
 	}
 }
+
+func seedDefaultGateLane(t *testing.T, homePath, family, itemPrivacy, lanePrivacy, provider, baseURL string) (LaneConfig, *fakeEmbedder) {
+	t.Helper()
+	bodyPath := filepath.Join(t.TempDir(), "default-gate-source.md")
+	if err := os.WriteFile(bodyPath, []byte("User: DEFAULT_GATE_PRIVATE_CANARY body text."), 0o644); err != nil {
+		t.Fatalf("write source: %v", err)
+	}
+	manifest, err := sourceobs.BuildSourceManifest(family, []string{bodyPath}, time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatalf("build source manifest: %v", err)
+	}
+	manifest.Items[0].ID = "item_default_gate"
+	manifest.Items[0].SourceKind = "synthetic_dialogue"
+	manifest.Items[0].PageSlug = "Default Gate Fixture"
+	manifest.Items[0].CorpusGeneration = "default-gate-gen"
+	if itemPrivacy != "" {
+		manifest.Items[0].Privacy = itemPrivacy
+	}
+	if _, err := sourceobs.RecordSourceManifest(homePath, manifest); err != nil {
+		t.Fatalf("record source manifest: %v", err)
+	}
+	lane := LaneConfig{
+		Lane:         "default-gate-" + family,
+		SourceFamily: family,
+		Generation:   "default-gate-gen",
+		Privacy:      lanePrivacy,
+		Embedder:     EmbedderConfig{Provider: provider, Model: "synthetic-embedder", Dims: 3, Bits: "f32", BaseURL: baseURL},
+		Chunk:        ChunkConfig{Unit: "runes", Size: 256, Overlap: 16, Boundary: "structure"},
+	}
+	return lane, &fakeEmbedder{identity: lane.Embedder.Identity(), dim: lane.Embedder.Dims}
+}
+
+func TestSourceInPlaceDefaultNeverSendsPrivateItemToPublicLaneEmbedder(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		provider string
+		baseURL  string
+	}{
+		{"outside_embedder", "openai", "https://api.openai.example/v1"},
+		{"local_embedder", "local", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			homePath := t.TempDir()
+			lane, embedder := seedDefaultGateLane(t, homePath, "default_gate_"+tc.name, "", "public", tc.provider, tc.baseURL)
+			_, err := Index(context.Background(), homePath, lane, embedder, IndexOptions{Rebuild: true})
+			if embedder.calls != 0 || embedder.embedded != 0 {
+				t.Fatalf("private source_in_place body reached the public-lane embedder by default: calls=%d embedded=%d", embedder.calls, embedder.embedded)
+			}
+			if err == nil || !strings.Contains(err.Error(), "privacy=private refuses non-private lane") {
+				t.Fatalf("default index error = %v, want privacy refusal", err)
+			}
+		})
+	}
+}
+
+func TestSourceInPlaceDefaultKeepsPrivateItemUsableInPrivateLocalLane(t *testing.T) {
+	homePath := t.TempDir()
+	lane, embedder := seedDefaultGateLane(t, homePath, "default_gate_private_local", "", "private", "ollama", "http://localhost:11434/v1")
+	report, err := Index(context.Background(), homePath, lane, embedder, IndexOptions{Rebuild: true})
+	if err != nil {
+		t.Fatalf("private local lane refused by default: %v", err)
+	}
+	if report.Items != 1 || embedder.embedded == 0 {
+		t.Fatalf("private local lane report = %+v embedded=%d, want one embedded item", report, embedder.embedded)
+	}
+	if _, err := Query(context.Background(), homePath, lane, embedder, "canary", 1); err != nil {
+		t.Fatalf("private local lane query: %v", err)
+	}
+}
+
+func TestSourceInPlaceDefaultAllowsPublicItemToOutsideEmbedder(t *testing.T) {
+	homePath := t.TempDir()
+	lane, embedder := seedDefaultGateLane(t, homePath, "default_gate_public_item", "public", "public", "openai", "https://api.openai.example/v1")
+	if _, err := Index(context.Background(), homePath, lane, embedder, IndexOptions{Rebuild: true}); err != nil {
+		t.Fatalf("public item refused by default: %v", err)
+	}
+	if embedder.embedded == 0 {
+		t.Fatal("public item embedded zero texts")
+	}
+}
