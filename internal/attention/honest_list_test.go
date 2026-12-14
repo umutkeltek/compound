@@ -314,8 +314,14 @@ func TestBlockedReleaseSurfaceWorkRoutesByWaitOwner(t *testing.T) {
 				WorkID:           "work_blocked_upload_a",
 				State:            "blocked",
 				CanonicalSurface: "compound://portfolio/release/sample-app-a",
-				NextAction:       "Waits for work_dependency_release_script to land before publishing upload script.",
-				OpenReason:       "blocked on release dependency task",
+				NextAction:       "Waits for work_dependency_script to land.",
+				OpenReason:       "blocked on dependency task",
+			},
+			{
+				WorkID:           "work_blocked_needs_spend",
+				State:            "blocked",
+				CanonicalSurface: "compound://portfolio/release/sample-app-g",
+				NextAction:       "Needs approval to spend $300 on Apple Search Ads before submit to App Store.",
 			},
 			{
 				WorkID:           "work_blocked_upload_b",
@@ -368,11 +374,12 @@ func TestBlockedReleaseSurfaceWorkRoutesByWaitOwner(t *testing.T) {
 		"work_blocked_needs_operator_action",
 		"work_blocked_needs_operator_card",
 		"work_blocked_needs_operator_text",
+		"work_blocked_needs_spend",
 		"work_held_operator_a",
 		"work_held_operator_b",
 	)
-	if report.Counts.BlockedOnYou != 5 {
-		t.Fatalf("blocked_on_you = %d, want 5", report.Counts.BlockedOnYou)
+	if report.Counts.BlockedOnYou != 6 {
+		t.Fatalf("blocked_on_you = %d, want 6", report.Counts.BlockedOnYou)
 	}
 	waiting := groupByKey(t, report, "workbench:waiting-on-others")
 	if waiting.Band != BandWatching || waiting.Kind != KindWaitingOnOthers {

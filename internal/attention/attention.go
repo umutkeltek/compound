@@ -1290,11 +1290,7 @@ func workbenchItemNamesOperator(item work.WorkbenchItem) bool {
 	if strings.Contains(text, "conflict") || strings.Contains(text, "operator required") || strings.Contains(text, "requires operator") {
 		return true
 	}
-	blastText := text
-	if strings.TrimSpace(item.State) == "blocked" {
-		blastText = workbenchItemActionRiskText(item)
-	}
-	blast := deriveBlastRadius(Group{OperatorSummary: blastText}, BlastLocalReversible)
+	blast := deriveBlastRadius(Group{OperatorSummary: text}, BlastLocalReversible)
 	return blast == BlastExternalSideEffect || highBlast(blast)
 }
 
