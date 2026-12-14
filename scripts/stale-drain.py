@@ -28,8 +28,10 @@ Usage:
   stale-drain.py install-schedule [--weekday N] [--hour N] [--minute N]
   stale-drain.py schedule-doctor
 
-Exit codes (run): 0 drained (possibly no-op); 1 native sweep failed;
-2 sweep succeeded but some work needs proof or owner attention.
+Exit codes (run): 0 drained (possibly no-op); 1 native sweep failed or the
+run itself broke; 2 sweep succeeded and nothing failed, but some work stays
+protected for proof or owner attention (the normal outcome schedule doctor may
+list as ok); 3 a close step was refused or failed for at least one landed item.
 """
 
 import ctypes
@@ -239,7 +241,9 @@ def drain_pass(threshold_hours, home, as_json):
             print("   PROTECTED", work, status)
     if rc != 0:
         return 1
-    return 2 if results["close_refused"] or results["protected"] else 0
+    if results["close_refused"]:
+        return 3
+    return 2 if results["protected"] else 0
 
 
 def plist_path():

@@ -76,6 +76,27 @@ class StaleDrainTest(unittest.TestCase):
         self.assertEqual(result, 0)
         self.assertIn("no selected generations", report["sweep_apply"])
 
+    def test_refused_close_is_not_the_normal_protected_exit(self):
+        def run_command(*args, home):
+            if "--dry-run" in args:
+                return 0, self.plan("work_landed", "work_uncovered")
+            if args[:3] == ("compound", "work", "show"):
+                return 0, self.item(args[3], artifact_ids=["commit:" + "c" * 40])
+            if args[:3] == ("compound", "work", "verifier-verdict"):
+                if args[3] == "work_uncovered":
+                    return 0, "status=uncovered"
+                return 0, "status=covered ref=verifier-verdict:fixture"
+            if args[:3] == ("compound", "work", "advance"):
+                return 0, "advanced"
+            if args[:3] == ("compound", "work", "land-check"):
+                return 1, "error: land-check failed"
+            self.fail("unexpected command %r" % (args,))
+
+        result, report = self.run_drain(run_command)
+        self.assertEqual(result, 3)
+        self.assertEqual(report["close_refused"], [["work_landed", "land-check-refused"]])
+        self.assertEqual(report["protected"], [["work_uncovered", "uncovered"]])
+
     @staticmethod
     def plan(*work_ids):
         return json.dumps({"scanned": len(work_ids), "candidates": [

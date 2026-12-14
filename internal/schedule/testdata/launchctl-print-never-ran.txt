@@ -1,0 +1,76 @@
+gui/501/com.example.stamp-collector = {
+	active count = 0
+	path = /Users/example/Library/LaunchAgents/com.example.stamp-collector.plist
+	type = LaunchAgent
+	state = not running
+
+	program = /opt/homebrew/bin/python3
+	arguments = {
+		/opt/homebrew/bin/python3
+		-I
+		/Users/example/Projects/systems/compound/docs_private/plan/tools/stamp_collector.py
+		run
+	}
+
+	working directory = /Users/example/Projects/systems/compound/docs_private/research
+
+	stdout path = /Users/example/Projects/systems/compound/docs_private/research/state/stamp-collector.log
+	stderr path = /Users/example/Projects/systems/compound/docs_private/research/state/stamp-collector.log
+	inherited environment = {
+		T3CODE_DISABLE_AUTO_UPDATE => true
+		SSH_AUTH_SOCK => /var/run/com.apple.launchd.XXXXXXXXXX/Listeners
+	}
+
+	default environment = {
+		PATH => /usr/bin:/bin:/usr/sbin:/sbin
+	}
+
+	environment = {
+		OSLogRateLimit => 64
+		PATH => /Users/example/.local/bin:/Users/example/.opencode/bin:/Users/example/.bun/install/global/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+		XPC_SERVICE_NAME => com.example.stamp-collector
+	}
+
+	domain = gui/501 [100002]
+	asid = 100002
+	minimum runtime = 10
+	exit timeout = 5
+	runs = 0
+	last exit code = (never exited)
+
+	event triggers = {
+		com.example.stamp-collector.268435527 => {
+			keepalive = 0
+			service = com.example.stamp-collector
+			stream = com.apple.launchd.calendarinterval
+			monitor = com.apple.UserEventAgent-Aqua
+			descriptor = {
+				"Minute" => 30
+				"Hour" => 7
+			}
+		}
+	}
+
+	event channels = {
+		"com.apple.launchd.calendarinterval" = {
+			port = 0x0
+			active = 0
+			managed = 1
+			reset = 0
+			hide = 0
+			watching = 1
+		}
+	}
+
+	spawn type = daemon (3)
+	jetsam priority = 40
+	jetsam memory limit (active) = (unlimited)
+	jetsam memory limit (inactive) = (unlimited)
+	jetsamproperties category = daemon
+	jetsam thread limit = 32
+	cpumon = default
+	job state = uninitialized
+	sanitizer flags = 0x0
+
+	properties = low priority i/o | inferred program
+}

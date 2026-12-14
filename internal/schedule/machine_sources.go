@@ -40,6 +40,8 @@ const (
 	issueUnexpectedActive = "unexpected-running"
 	issueMissing          = "missing"
 	issueNormalExit       = "normal-exit"
+	issueNeverRan         = "never-ran"
+	issueOnDemandNotRun   = "on-demand-not-run"
 )
 
 // scheduleProblemCodes are findings that need a decision. Every other code is
@@ -52,6 +54,7 @@ var scheduleProblemCodes = map[string]bool{
 	issueUnknown:          true,
 	issueUnexpectedActive: true,
 	issueMissing:          true,
+	issueNeverRan:         true,
 	"missing-binary":      true,
 	"duplicate-label":     true,
 	"source-read-error":   true,
@@ -64,12 +67,15 @@ type scheduleIssue struct {
 }
 
 type launchdProcessState struct {
-	State    string
-	PID      string
-	LastExit string
+	State      string
+	PID        string
+	LastExit   string
+	LastSignal string
 }
 
-var launchdTopLevelField = regexp.MustCompile(`^\t(state|pid|last exit code) = (.*)$`)
+const launchdNeverExited = "(never exited)"
+
+var launchdTopLevelField = regexp.MustCompile(`^\t(state|pid|last exit code|last terminating signal) = (.*)$`)
 
 // parseLaunchctlPrint reads only the service's own fields. Nested blocks repeat
 // names such as "state" with deeper indentation and must not win.
@@ -93,6 +99,10 @@ func parseLaunchctlPrint(text string) launchdProcessState {
 			if p.LastExit == "" {
 				p.LastExit = m[2]
 			}
+		case "last terminating signal":
+			if p.LastSignal == "" {
+				p.LastSignal = m[2]
+			}
 		}
 	}
 	return p
@@ -101,13 +111,26 @@ func parseLaunchctlPrint(text string) launchdProcessState {
 // launchdFailureDetail is empty when the job is running or its last run succeeded.
 // A running service keeps the exit code of its previous life, which proves nothing.
 func launchdFailureDetail(p launchdProcessState) string {
-	if p.State == "running" || p.LastExit == "" || strings.HasPrefix(p.LastExit, "(") {
+	if p.State == "running" {
+		return ""
+	}
+	if p.LastSignal != "" {
+		return fmt.Sprintf("last terminating signal %s (state: %s)", p.LastSignal, p.State)
+	}
+	if p.LastExit == "" || strings.HasPrefix(p.LastExit, "(") {
 		return ""
 	}
 	if code, ok := launchdExitCode(p.LastExit); ok && code == 0 {
 		return ""
 	}
 	return fmt.Sprintf("last exit code %s (state: %s)", p.LastExit, p.State)
+}
+
+func launchdNeverRanDetail(p launchdProcessState) string {
+	if p.State == "running" || p.LastSignal != "" || p.LastExit != launchdNeverExited {
+		return ""
+	}
+	return fmt.Sprintf("loaded but launchd records no run since it was loaded (last exit code %s, state: %s)", p.LastExit, p.State)
 }
 
 func launchdExitCode(lastExit string) (int, bool) {
@@ -454,15 +477,25 @@ func applyNormalExits(entries []ScheduleEntry, roster *backgroundRoster) {
 		return
 	}
 	okExits := make(map[string][]int, len(roster.Items))
+	expected := make(map[string]string, len(roster.Items))
 	for _, it := range roster.Items {
+		expected[rosterKey(it.Source, it.Label)] = it.Expected
 		if len(it.OkExits) > 0 {
 			okExits[rosterKey(it.Source, it.Label)] = it.OkExits
 		}
 	}
 	for i := range entries {
 		e := &entries[i]
-		codes := okExits[rosterKey(string(e.Source), e.Label)]
-		if len(codes) == 0 || e.Runtime == nil {
+		key := rosterKey(string(e.Source), e.Label)
+		if want := expected[key]; want != "" && want != "on" {
+			for j := range e.Issues {
+				if e.Issues[j].Code == issueNeverRan {
+					e.Issues[j] = scheduleIssue{Code: issueOnDemandNotRun, Detail: fmt.Sprintf("%s; the roster expects %s, so no run yet is normal", e.Issues[j].Detail, want)}
+				}
+			}
+		}
+		codes := okExits[key]
+		if len(codes) == 0 || e.Runtime == nil || e.Runtime.LastSignal != "" {
 			continue
 		}
 		code, ok := launchdExitCode(e.Runtime.LastExit)

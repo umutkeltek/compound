@@ -345,3 +345,99 @@ func TestLoadBackgroundRosterOkExits(t *testing.T) {
 		t.Fatal("a negative ok_exits code must be refused")
 	}
 }
+
+func readLaunchctlFixture(t *testing.T, name string) launchdProcessState {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return parseLaunchctlPrint(string(raw))
+}
+
+func TestLaunchctlPrintFixtures(t *testing.T) {
+	cases := []struct {
+		file        string
+		state       string
+		lastExit    string
+		lastSignal  string
+		wantFailing bool
+		wantNever   bool
+	}{
+		{"launchctl-print-signal-running.txt", "running", "", "Terminated: 15", false, false},
+		{"launchctl-print-signal-stopped.txt", "not running", "", "Terminated: 15", true, false},
+		{"launchctl-print-never-ran.txt", "not running", "(never exited)", "", false, true},
+	}
+	for _, c := range cases {
+		p := readLaunchctlFixture(t, c.file)
+		if p.State != c.state || p.LastExit != c.lastExit || p.LastSignal != c.lastSignal {
+			t.Errorf("%s: parsed %+v", c.file, p)
+		}
+		if got := launchdFailureDetail(p) != ""; got != c.wantFailing {
+			t.Errorf("%s: failing = %v, want %v (%q)", c.file, got, c.wantFailing, launchdFailureDetail(p))
+		}
+		if got := launchdNeverRanDetail(p) != ""; got != c.wantNever {
+			t.Errorf("%s: never-ran = %v, want %v", c.file, got, c.wantNever)
+		}
+	}
+}
+
+func fixtureEntry(t *testing.T, file, label string) ScheduleEntry {
+	t.Helper()
+	p := readLaunchctlFixture(t, file)
+	e := ScheduleEntry{Label: label, Source: scheduleSourceUser, Runtime: &ScheduleRuntimeState{ProcessState: p.State, LastExit: p.LastExit, LastSignal: p.LastSignal}}
+	if d := launchdFailureDetail(p); d != "" {
+		e.Issues = append(e.Issues, scheduleIssue{Code: issueFailing, Detail: d})
+	}
+	if d := launchdNeverRanDetail(p); d != "" {
+		e.Issues = append(e.Issues, scheduleIssue{Code: issueNeverRan, Detail: d})
+	}
+	return e
+}
+
+func TestSignalIsNeverANormalExit(t *testing.T) {
+	roster := &backgroundRoster{Schema: backgroundRosterSchema, Items: []backgroundRosterItem{
+		{Source: "user", Label: "killed", Expected: "on", OkExits: []int{0, 15}},
+	}}
+	entries := []ScheduleEntry{fixtureEntry(t, "launchctl-print-signal-stopped.txt", "killed")}
+	applyNormalExits(entries, roster)
+	if len(entries[0].Issues) != 1 || entries[0].Issues[0].Code != issueFailing {
+		t.Fatalf("a job ended by a signal must stay failing even when its number is listed: %+v", entries[0].Issues)
+	}
+	if !strings.Contains(entries[0].Issues[0].Detail, "Terminated: 15") {
+		t.Errorf("detail should name the signal: %q", entries[0].Issues[0].Detail)
+	}
+}
+
+func TestNeverRanDependsOnRoster(t *testing.T) {
+	roster := &backgroundRoster{Schema: backgroundRosterSchema, Items: []backgroundRosterItem{
+		{Source: "user", Label: "daily", Expected: "on", OkExits: []int{0}},
+		{Source: "user", Label: "manual", Expected: "on-demand"},
+		{Source: "user", Label: "whatever", Expected: "any"},
+	}}
+	cases := []struct {
+		label, want string
+		problem     bool
+	}{
+		{"daily", issueNeverRan, true},
+		{"manual", issueOnDemandNotRun, false},
+		{"whatever", issueOnDemandNotRun, false},
+		{"unrostered", issueNeverRan, true},
+	}
+	for _, c := range cases {
+		entries := []ScheduleEntry{fixtureEntry(t, "launchctl-print-never-ran.txt", c.label)}
+		applyNormalExits(entries, roster)
+		if len(entries[0].Issues) != 1 || entries[0].Issues[0].Code != c.want {
+			t.Errorf("%s: got %+v, want %s", c.label, entries[0].Issues, c.want)
+			continue
+		}
+		if scheduleProblemCodes[entries[0].Issues[0].Code] != c.problem {
+			t.Errorf("%s: problem = %v, want %v", c.label, !c.problem, c.problem)
+		}
+	}
+	none := []ScheduleEntry{fixtureEntry(t, "launchctl-print-never-ran.txt", "daily")}
+	applyNormalExits(none, nil)
+	if none[0].Issues[0].Code != issueNeverRan {
+		t.Errorf("without a roster a never-run job stays never-ran: %+v", none[0].Issues)
+	}
+}

@@ -52,6 +52,7 @@ type ScheduleRuntimeState struct {
 	Error               string `json:"error,omitempty"`
 	ProcessState        string `json:"process_state,omitempty"`
 	LastExit            string `json:"last_exit,omitempty"`
+	LastSignal          string `json:"last_signal,omitempty"`
 }
 
 type ScheduleEntry struct {
@@ -945,9 +946,12 @@ func projectLaunchdRuntime(entries []ScheduleEntry) {
 		printed, printErr := authority.ExecuteLaunchdCommand(ctx, "/bin/launchctl", "print", fmt.Sprintf("gui/%d/%s", env.UID, e.Label))
 		if printErr == nil && printed.ExitCode == 0 {
 			process := parseLaunchctlPrint(printed.Stdout)
-			state.ProcessState, state.LastExit = process.State, process.LastExit
+			state.ProcessState, state.LastExit, state.LastSignal = process.State, process.LastExit, process.LastSignal
 			if detail := launchdFailureDetail(process); detail != "" {
 				e.Issues = append(e.Issues, scheduleIssue{Code: issueFailing, Detail: detail})
+			}
+			if detail := launchdNeverRanDetail(process); detail != "" {
+				e.Issues = append(e.Issues, scheduleIssue{Code: issueNeverRan, Detail: detail})
 			}
 		}
 		e.Runtime = state
