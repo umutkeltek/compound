@@ -20,6 +20,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"compound/internal/candidates"
 	"compound/internal/envelope"
@@ -660,32 +661,67 @@ func OperationalArchiveFilesRoot(homePath string) string {
 }
 
 func LoadOperationalArchiveIndex(homePath string) ([]OperationalArchiveEntry, error) {
+	entries, _, err := loadOperationalArchiveIndex(homePath, "", false)
+	return entries, err
+}
+
+func LoadOperationalArchiveIndexOfKind(homePath, kind string) ([]OperationalArchiveEntry, bool, error) {
+	return loadOperationalArchiveIndex(homePath, kind, true)
+}
+
+type operationalArchiveIndexSlot struct {
+	operation    string
+	originalPath string
+	entry        int32
+	removed      bool
+}
+
+func loadOperationalArchiveIndex(homePath, kind string, filtered bool) ([]OperationalArchiveEntry, bool, error) {
 	homePath, err := filepath.Abs(expandUser(homePath))
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	data, err := ReadRootedRegularFile(homePath, OperationalArchiveIndexPath(homePath), "operational archive index")
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, nil
+			return nil, false, nil
 		}
-		return nil, err
+		return nil, false, err
 	}
 	if len(data) > 0 && data[len(data)-1] != '\n' {
-		return nil, fmt.Errorf("operational archive index must end with newline")
+		return nil, false, fmt.Errorf("operational archive index must end with newline")
 	}
 	lines := bytes.Count(data, []byte{'\n'})
-	slots := make(map[string]int, lines)
-	entries := make([]OperationalArchiveEntry, 0, lines)
-	removed := make([]bool, 0, lines)
-	activate := func(entry OperationalArchiveEntry) {
-		if slot, ok := slots[entry.ID]; ok {
-			entries[slot] = entry
+	slots := make(map[string]int32, lines)
+	states := make([]operationalArchiveIndexSlot, 0, lines)
+	var entries []OperationalArchiveEntry
+	if !filtered {
+		entries = make([]OperationalArchiveEntry, 0, lines)
+	}
+	activate := func(entry *OperationalArchiveEntry) {
+		slot, ok := slots[entry.ID]
+		if !ok {
+			slot = int32(len(states))
+			slots[entry.ID] = slot
+			states = append(states, operationalArchiveIndexSlot{entry: -1})
+		}
+		state := &states[slot]
+		state.operation = entry.Operation
+		state.originalPath = entry.OriginalPath
+		if filtered && entry.Kind != kind {
+			state.entry = -1
 			return
 		}
-		slots[entry.ID] = len(entries)
-		entries = append(entries, entry)
-		removed = append(removed, false)
+		kept := *entry
+		if filtered {
+			kept = cloneOperationalArchiveEntry(kept)
+		}
+		if state.entry >= 0 {
+			entries[state.entry] = kept
+			return
+		}
+		state.entry = int32(len(entries))
+		entries = append(entries, kept)
 	}
 	var entry OperationalArchiveEntry
 	for i, rest := 0, data; len(rest) > 0; i++ {
@@ -699,42 +735,52 @@ func LoadOperationalArchiveIndex(homePath string) ([]OperationalArchiveEntry, er
 		if len(trimmed) == 0 {
 			continue
 		}
-		line := string(trimmed)
+		var line string
+		if filtered {
+			line = unsafe.String(unsafe.SliceData(trimmed), len(trimmed))
+		} else {
+			line = string(trimmed)
+		}
 		if err := decodeOperationalArchiveIndexLine(line, &entry); err != nil {
-			return nil, fmt.Errorf("parse operational archive index line %d: %w", i+1, err)
+			return nil, false, fmt.Errorf("parse operational archive index line %d: %w", i+1, err)
 		}
 		if entry.SchemaVersion != OperationalArchiveSchemaVersion {
-			return nil, fmt.Errorf("operational archive index line %d schema_version must be %s, got %q", i+1, OperationalArchiveSchemaVersion, entry.SchemaVersion)
+			return nil, false, fmt.Errorf("operational archive index line %d schema_version must be %s, got %q", i+1, OperationalArchiveSchemaVersion, entry.SchemaVersion)
 		}
 		switch entry.Operation {
 		case "archived":
-			if slot, ok := slots[entry.ID]; ok && entries[slot].Operation == "archived" {
-				return nil, fmt.Errorf("operational archive index line %d has repeated active archived operation %s (prior path %s)", i+1, entry.ID, entries[slot].OriginalPath)
+			if slot, ok := slots[entry.ID]; ok && states[slot].operation == "archived" {
+				return nil, false, fmt.Errorf("operational archive index line %d has repeated active archived operation %s (prior path %s)", i+1, entry.ID, states[slot].originalPath)
 			}
-			activate(entry)
+			activate(&entry)
 		case "archived_pending":
 			// A pending entry is the journal marker written BEFORE the
 			// per-file move; a later "archived" or "archived_rolled_back"
 			// line for the same ID replaces it. Two pending entries for the
 			// same ID without an intervening terminal line indicate a
 			// double-write the journal cannot reconcile — fail closed.
-			if slot, ok := slots[entry.ID]; ok && (entries[slot].Operation == "archived_pending" || entries[slot].Operation == "archived") {
-				return nil, fmt.Errorf("operational archive index line %d has repeated pending operation %s (prior line was %s)", i+1, entry.ID, entries[slot].Operation)
+			if slot, ok := slots[entry.ID]; ok && (states[slot].operation == "archived_pending" || states[slot].operation == "archived") {
+				return nil, false, fmt.Errorf("operational archive index line %d has repeated pending operation %s (prior line was %s)", i+1, entry.ID, states[slot].operation)
 			}
-			activate(entry)
+			activate(&entry)
 		case "archived_rolled_back", "restored":
 			if slot, ok := slots[entry.ID]; ok {
-				removed[slot] = true
+				states[slot].removed = true
 				delete(slots, entry.ID)
 			}
 		default:
-			return nil, fmt.Errorf("operational archive index line %d has unknown operation %q", i+1, entry.Operation)
+			return nil, false, fmt.Errorf("operational archive index line %d has unknown operation %q", i+1, entry.Operation)
 		}
 	}
 	order := make([]int32, 0, len(slots))
-	for slot := range entries {
-		if !removed[slot] {
-			order = append(order, int32(slot))
+	active := false
+	for _, state := range states {
+		if state.removed {
+			continue
+		}
+		active = true
+		if state.entry >= 0 {
+			order = append(order, state.entry)
 		}
 	}
 	slices.SortFunc(order, func(a, b int32) int {
@@ -744,7 +790,20 @@ func LoadOperationalArchiveIndex(homePath string) ([]OperationalArchiveEntry, er
 	for i, slot := range order {
 		out[i] = entries[slot]
 	}
-	return out, nil
+	return out, active, nil
+}
+
+func cloneOperationalArchiveEntry(entry OperationalArchiveEntry) OperationalArchiveEntry {
+	entry.SchemaVersion = strings.Clone(entry.SchemaVersion)
+	entry.ID = strings.Clone(entry.ID)
+	entry.Operation = strings.Clone(entry.Operation)
+	entry.CreatedAt = strings.Clone(entry.CreatedAt)
+	entry.Kind = strings.Clone(entry.Kind)
+	entry.Status = strings.Clone(entry.Status)
+	entry.OriginalPath = strings.Clone(entry.OriginalPath)
+	entry.ArchivePath = strings.Clone(entry.ArchivePath)
+	entry.SHA256 = strings.Clone(entry.SHA256)
+	return entry
 }
 
 func ArchiveOperationalHistory(homePath string, opts OperationalArchiveOptions, now time.Time) (OperationalArchiveReport, error) {

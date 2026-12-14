@@ -288,7 +288,7 @@ func queue(homePath string, opt QueueOptions, now time.Time, listing *queueDirLi
 		return QueueReport{}, err
 	}
 	// Sidecars and historical rows must use one fresh archive snapshot per queue.
-	archiveEntries, err := home.LoadOperationalArchiveIndex(homePath)
+	archiveEntries, archiveActive, err := home.LoadOperationalArchiveIndexOfKind(homePath, "review")
 	if err != nil {
 		return QueueReport{}, err
 	}
@@ -296,8 +296,10 @@ func queue(homePath string, opt QueueOptions, now time.Time, listing *queueDirLi
 	if listing != nil {
 		attach = attachArchivedReviewExtraPathsByDir
 	}
-	if err := attach(homePath, report.Items, archiveEntries); err != nil {
-		return QueueReport{}, err
+	if archiveActive {
+		if err := attach(homePath, report.Items, archiveEntries); err != nil {
+			return QueueReport{}, err
+		}
 	}
 	if opt.IncludeArchived {
 		archived, warnings, err := archivedQueueItems(homePath, opt.Area, archiveEntries)
@@ -1069,9 +1071,6 @@ func archivedQueueItems(homePath, area string, entries []home.OperationalArchive
 }
 
 func attachArchivedReviewExtraPaths(homePath string, items []QueueItem, entries []home.OperationalArchiveEntry) error {
-	if len(entries) == 0 {
-		return nil
-	}
 	byOriginal := map[string]home.OperationalArchiveEntry{}
 	for _, entry := range entries {
 		byOriginal[entry.OriginalPath] = entry
@@ -1097,9 +1096,6 @@ func attachArchivedReviewExtraPaths(homePath string, items []QueueItem, entries 
 // the item's directory and sorts its result, so handing it just that group
 // returns the same paths.
 func attachArchivedReviewExtraPathsByDir(homePath string, items []QueueItem, entries []home.OperationalArchiveEntry) error {
-	if len(entries) == 0 {
-		return nil
-	}
 	byOriginal := map[string]home.OperationalArchiveEntry{}
 	byDir := map[string][]home.OperationalArchiveEntry{}
 	for _, entry := range entries {
