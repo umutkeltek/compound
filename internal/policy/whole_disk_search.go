@@ -75,7 +75,7 @@ func wholeDiskSearchText(command string, depth int, cwd string) bool {
 	if depth > 4 || strings.TrimSpace(command) == "" {
 		return false
 	}
-	for _, part := range wholeDiskSplitGroups(command) {
+	for _, part := range wholeDiskSplitGroups(wholeDiskJoinContinuations(command)) {
 		if part.group {
 			if wholeDiskSearchText(part.text, depth+1, cwd) {
 				return true
@@ -95,7 +95,7 @@ func wholeDiskSearchChain(command string, depth int, cwd string) (bool, string) 
 	if strings.TrimSpace(command) == "" {
 		return false, cwd
 	}
-	segments, ok := shellLex(command)
+	segments, ok := shellLexWith(command, true)
 	if !ok {
 		return false, cwd
 	}
@@ -173,6 +173,38 @@ func wholeDiskSplitGroups(command string) []wholeDiskPart {
 		return whole
 	}
 	return append(parts, wholeDiskPart{text: string(runes[start:])})
+}
+
+func wholeDiskJoinContinuations(command string) string {
+	if !strings.Contains(command, "\\\n") {
+		return command
+	}
+	var out strings.Builder
+	runes := []rune(command)
+	inSingle, inDouble := false, false
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
+		switch {
+		case inSingle:
+			if r == '\'' {
+				inSingle = false
+			}
+		case r == '"':
+			inDouble = !inDouble
+		case r == '\'' && !inDouble:
+			inSingle = true
+		case r == '\\' && i+1 < len(runes):
+			if runes[i+1] == '\n' {
+				i++
+				continue
+			}
+			out.WriteRune(r)
+			i++
+			r = runes[i]
+		}
+		out.WriteRune(r)
+	}
+	return out.String()
 }
 
 func wholeDiskMatchParen(runes []rune, open int) int {

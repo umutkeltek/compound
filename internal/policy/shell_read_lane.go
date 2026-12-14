@@ -499,6 +499,10 @@ type shellSegment struct {
 // unterminated quote or substitution, backgrounding, or process substitution —
 // so anything unanalyzable fails closed instead of being read as a bag of words.
 func shellLex(command string) ([]shellSegment, bool) {
+	return shellLexWith(command, false)
+}
+
+func shellLexWith(command string, keepEmpty bool) ([]shellSegment, bool) {
 	if strings.ContainsRune(command, 0) {
 		return nil, false
 	}
@@ -507,12 +511,14 @@ func shellLex(command string) ([]shellSegment, bool) {
 	word := strings.Builder{}
 	trailing := []shellSegment{}
 	heredocs := []shellHeredoc{}
+	quotedWord := false
 
 	endWord := func() {
-		if word.Len() > 0 {
+		if word.Len() > 0 || (keepEmpty && quotedWord) {
 			current.words = append(current.words, word.String())
 			word.Reset()
 		}
+		quotedWord = false
 	}
 	endSegment := func() {
 		endWord()
@@ -550,6 +556,7 @@ func shellLex(command string) ([]shellSegment, bool) {
 			if body == "" || shellWordContinues(runes, end) {
 				current.obfuscated = true
 			}
+			quotedWord = true
 			word.WriteString(body)
 			i = end
 		case '"':
@@ -566,6 +573,7 @@ func shellLex(command string) ([]shellSegment, bool) {
 			if strings.Contains(body, shellSubstitutionPlaceholder) || strings.ContainsRune(body, '$') {
 				current.dynamic = true
 			}
+			quotedWord = true
 			word.WriteString(body)
 			i = end
 		case '`':

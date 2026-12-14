@@ -86,6 +86,13 @@ func TestWholeDiskSearchHeld(t *testing.T) {
 		"fd --base-directory=/ x .",
 		"fd -C /tmp x /",
 		"fd -d 1 -d 4 x /",
+		"fd -e swift '' /",
+		"fd -e swift \"\" /Volumes",
+		"find / -name '' -print",
+		"find / \\\n  -name '*.swift'",
+		"find \\\n / -name x",
+		"echo \"it's\" && find / \\\n -name x",
+		"bash -c 'find / \\\n -name x'",
 	}
 	for _, command := range held {
 		got := monitorShell(t, cfg, cwd, command)
@@ -162,6 +169,11 @@ func TestWholeDiskSearchScopedPasses(t *testing.T) {
 		"fd -C /srv x",
 		"fd -C /srv x .",
 		"fd -d 4 -d 1 x /",
+		"fd -C / '' tmp",
+		"fd --base-directory / \"\" tmp",
+		"find / \\\n  -xdev -name '*.swift'",
+		"find /srv \\\n  -name '*.swift'",
+		"echo 'find / \\\n -name x'",
 	}
 	for _, command := range passed {
 		got := monitorShell(t, cfg, cwd, command)
@@ -220,5 +232,19 @@ func TestWholeDiskSearchRepeatedCdIsLinear(t *testing.T) {
 	}
 	if !shellCommandSearchesWholeDisk(strings.Repeat("cd a && cd .. && ", 20000) + "cd / && find . -name x") {
 		t.Fatal("a long chain ending in cd / must still be held")
+	}
+}
+
+func TestShellLexKeepsEmptyArgumentsOnlyWhenAsked(t *testing.T) {
+	plain, ok := shellLex("fd -e swift '' /")
+	if !ok || len(plain) != 1 || !slices.Equal(plain[0].words, []string{"fd", "-e", "swift", "/"}) {
+		t.Fatalf("shellLex changed for its other callers: %+v %v", plain, ok)
+	}
+	kept, ok := shellLexWith("fd -e swift '' \"\" /", true)
+	if !ok || len(kept) != 1 || !slices.Equal(kept[0].words, []string{"fd", "-e", "swift", "", "", "/"}) {
+		t.Fatalf("shellLexWith keepEmpty = %+v %v", kept, ok)
+	}
+	if _, ok := shellLex("find / \\\n -name x"); ok {
+		t.Fatal("shellLex must still refuse a backslash-newline for its other callers")
 	}
 }
