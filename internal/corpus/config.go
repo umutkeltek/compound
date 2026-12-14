@@ -201,11 +201,18 @@ func ProviderIsLocal(provider, baseURL string) bool {
 	if baseURL == "" {
 		return provider == "ollama" || provider == "local"
 	}
-	if strings.HasPrefix(baseURL, "/") {
-		return true
+	if strings.HasPrefix(baseURL, "//") {
+		return false
 	}
-	if lower := strings.ToLower(baseURL); strings.HasPrefix(lower, "unix:") {
-		return strings.TrimLeft(baseURL[len("unix:"):], "/") != ""
+	if strings.HasPrefix(baseURL, "/") {
+		return len(baseURL) > 1
+	}
+	if strings.HasPrefix(strings.ToLower(baseURL), "unix:") {
+		u, err := url.Parse(baseURL)
+		if err != nil || u.Host != "" || u.User != nil || u.Opaque != "" {
+			return false
+		}
+		return strings.HasPrefix(u.Path, "/") && len(u.Path) > 1
 	}
 	parsed := baseURL
 	if !strings.Contains(parsed, "://") {
