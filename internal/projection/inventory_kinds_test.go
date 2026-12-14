@@ -12,15 +12,14 @@ func TestInventoryKindsEmbeddedSeedIsValid(t *testing.T) {
 		t.Fatalf("LoadInventoryKinds: %v", err)
 	}
 	want := map[string][]string{
-		"account": {"identity_ok", "resources", "cost_month_to_date", "credit_left", "credit_ends", "sign_in_expires"},
-		"host":    {"cpu_pct", "memory_pct", "disk_pct", "guests_running", "cost_month"},
-		"guest":   {"status", "cpu_pct", "memory_pct", "disk_pct"},
-		"service": {"status", "health"},
-		"domain":  {"plan", "renews_on", "has_search_property"},
-		"site":    {"verified", "last_data_day"},
-		"app":     {"status"},
-		"plan":    {"balance", "window_used_pct", "resets_at", "ends_on", "cost_month"},
-		// v0.2 graph kinds
+		"account":          {"identity_ok", "resources", "cost_month_to_date", "credit_left", "credit_ends", "sign_in_expires"},
+		"host":             {"cpu_pct", "memory_pct", "disk_pct", "guests_running", "cost_month"},
+		"guest":            {"status", "cpu_pct", "memory_pct", "disk_pct"},
+		"service":          {"status", "health"},
+		"domain":           {"plan", "renews_on", "has_search_property"},
+		"site":             {"verified", "last_data_day"},
+		"app":              {"status"},
+		"plan":             {"balance", "window_used_pct", "resets_at", "ends_on", "cost_month"},
 		"product":          {},
 		"repo":             {"has_remote", "last_commit"},
 		"deployment":       {"live", "last_deploy"},
@@ -66,7 +65,6 @@ func TestInventoryKindsEmbeddedSeedIsValid(t *testing.T) {
 	if set.OverlayError != "" || set.OverlayPath != "" {
 		t.Fatalf("no home must mean no overlay: %+v", set)
 	}
-	// Boolean warning rules on the four facts the contract names.
 	for kind, fact := range map[string]string{"repo": "has_remote", "identity": "sign_in_works", "backup_target": "off_host", "datastore": "backed_up"} {
 		k, _ := set.Kind(kind)
 		f, _ := k.Fact(fact)
@@ -74,7 +72,6 @@ func TestInventoryKindsEmbeddedSeedIsValid(t *testing.T) {
 			t.Fatalf("%s.%s rule = %+v, want is_false", kind, fact, f)
 		}
 	}
-	// The seed relations and what each means for the walks.
 	meanings := map[string]string{
 		"runs_on": "depends", "deployed_on": "depends", "uses": "depends", "calls": "depends", "sold_through": "depends",
 		"routes_to": "route", "points_to": "route", "serves": "route", "forwards_to": "route",
@@ -95,7 +92,6 @@ func TestInventoryKindsEmbeddedSeedIsValid(t *testing.T) {
 	}
 }
 
-// inventorySeedKindCount is the number of kinds the embedded file serves.
 const inventorySeedKindCount = 22
 
 func TestInventoryKindsRelationValidationAndOverlay(t *testing.T) {
@@ -231,7 +227,6 @@ kinds:
 	if _, ok := host.Fact("cost_month"); !ok {
 		t.Fatal("embedded facts must survive the merge")
 	}
-	// The embedded seed is not mutated by a merge.
 	fresh, _ := LoadInventoryKinds("")
 	freshHost, _ := fresh.Kind("host")
 	freshDisk, _ := freshHost.Fact("disk_pct")

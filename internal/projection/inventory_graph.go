@@ -1,18 +1,5 @@
 package projection
 
-// The system graph: the stored inventory snapshot read as nodes and typed
-// links, and three questions any agent can ask of it: what does X depend on,
-// what depends on X, and what is not known.
-//
-// Relations are data (the kinds file says what each one means). A walk for
-// "depends" follows depends relations and parent (plus route relations when
-// it starts from a hostname); "impact" follows the same links backwards, and
-// route links too. A path is only as sure as its weakest link: an inferred
-// link is never shown as observed. Product references resolve through
-// Compound's product identity owner, which the caller passes in; an
-// unresolved one stays in the graph as an unknown product. The graph reads
-// only files under COMPOUND_HOME and makes no external call.
-
 import (
 	"errors"
 	"fmt"
@@ -26,14 +13,10 @@ import (
 )
 
 const (
-	// InventoryGraphSchemaVersion names `compound system graph --json`.
-	InventoryGraphSchemaVersion = "compound.system_graph.v0.1"
-	// InventoryDependsSchemaVersion names `compound system depends --json`.
+	InventoryGraphSchemaVersion   = "compound.system_graph.v0.1"
 	InventoryDependsSchemaVersion = "compound.system_depends.v0.1"
-	// InventoryImpactSchemaVersion names `compound system impact --json`.
-	InventoryImpactSchemaVersion = "compound.system_impact.v0.1"
-	// DefaultInventoryDependsDepth is how many links deep `depends` walks.
-	DefaultInventoryDependsDepth = 6
+	InventoryImpactSchemaVersion  = "compound.system_impact.v0.1"
+	DefaultInventoryDependsDepth  = 6
 
 	inventoryUnknownProduct = "unknown_product"
 	inventoryNotInInventory = "not_in_inventory"
@@ -42,7 +25,6 @@ const (
 		"no external call, no credentials; links are what the collector observed, declared or inferred, not verified truth"
 )
 
-// Walk outcomes.
 const (
 	InventoryWalkOK        = "ok"
 	InventoryWalkAmbiguous = "ambiguous"
@@ -50,34 +32,20 @@ const (
 	InventoryWalkMissing   = "missing"
 )
 
-// inventoryAccessKinds are the kinds a thing "rests on": the account, the
-// sign-in identity and the store that keeps its secret.
 var inventoryAccessKinds = map[string]bool{"account": true, "identity": true, "secret_store": true}
 
-// InventoryProductResolver maps a product reference ("product:<id>" as a
-// collector wrote it) to the canonical "product:<id>" of Compound's product
-// identity owner, or false when no product matches. nil resolves nothing.
 type InventoryProductResolver func(ref string) (string, bool)
 
 type inventoryNode struct {
 	ID, Kind, Provider, Label string
-	// Unknown is inventoryUnknownProduct or inventoryNotInInventory for a node
-	// that only a link names.
-	Unknown        string
-	Members        []string
-	Carried        bool
-	LastObservedAt string
-	// ObservedAt is when a source last really saw it (v0.2, optional): the
-	// oldest any of its resources gives, since a scout file carries older
-	// evidence than the snapshot.
-	ObservedAt string
-	Facts      map[string]InventoryObservedFact
+	Unknown                   string
+	Members                   []string
+	Carried                   bool
+	LastObservedAt            string
+	ObservedAt                string
+	Facts                     map[string]InventoryObservedFact
 }
 
-// inventoryRelOwnedBy is the ownership relation: a domain, service or host
-// owned by an account. Its meaning is other, so a depends walk leaves it to
-// "rests on"; an impact walk follows it backwards, since what an account owns
-// stops when the account goes.
 const inventoryRelOwnedBy = "owned_by"
 
 type inventoryEdge struct {
@@ -89,23 +57,18 @@ type inventoryEdge struct {
 }
 
 type inventoryGraph struct {
-	kinds     InventoryKindSet
-	kindOrder map[string]int
-	nodes     map[string]*inventoryNode
-	ids       []string
-	edges     []*inventoryEdge
-	out, in   map[string][]*inventoryEdge
-	// resourceNode maps every resource id (and product spelling) to its node.
+	kinds            InventoryKindSet
+	kindOrder        map[string]int
+	nodes            map[string]*inventoryNode
+	ids              []string
+	edges            []*inventoryEdge
+	out, in          map[string][]*inventoryEdge
 	resourceNode     map[string]string
 	unknownRelations int
 	resolve          func(string) (string, bool)
-	// impactCache holds impactCounts per node: dependents, products.
-	impactCache map[string][2]int
+	impactCache      map[string][2]int
 }
 
-// buildInventoryGraph reads an observation as nodes and links. Product
-// resources merge into one node per canonical product; a parent is a runs_on
-// link; the same link twice keeps its strongest confidence.
 func buildInventoryGraph(obs InventoryObservation, kinds InventoryKindSet, resolve InventoryProductResolver) *inventoryGraph {
 	g := &inventoryGraph{
 		kinds: kinds, kindOrder: map[string]int{}, nodes: map[string]*inventoryNode{},
@@ -166,8 +129,6 @@ func buildInventoryGraph(obs InventoryObservation, kinds InventoryKindSet, resol
 		from := g.resourceNode[r.ID]
 		links := r.Links
 		if r.Parent != "" {
-			// A parent is what a thing runs on, except an account: a domain or a
-			// site whose parent is an account is owned by it, it does not run on it.
 			rel := "runs_on"
 			if p := g.nodes[g.resourceNode[r.Parent]]; p != nil && p.Kind == "account" {
 				rel = inventoryRelOwnedBy
@@ -222,8 +183,6 @@ func buildInventoryGraph(obs InventoryObservation, kinds InventoryKindSet, resol
 	return g
 }
 
-// target is the node a link points at: a resource, a resolved product, an
-// unknown product, or a thing that is not in the inventory.
 func (g *inventoryGraph) target(to string) string {
 	if id, ok := g.resourceNode[to]; ok {
 		return id
@@ -249,7 +208,6 @@ func (g *inventoryGraph) target(to string) string {
 	return add(to, "", "", inventoryNotInInventory)
 }
 
-// unknownWhy says why a node is not known, "" for a known one.
 func (n *inventoryNode) unknownWhy() string {
 	switch n.Unknown {
 	case inventoryUnknownProduct:
@@ -260,19 +218,12 @@ func (n *inventoryNode) unknownWhy() string {
 	return ""
 }
 
-// walkHit is how a walk reached a node: how deep, how sure the surest path
-// is (a confidence rank), and the link it came by.
 type walkHit struct {
 	depth int
 	conf  int
 	via   *inventoryEdge
 }
 
-// walk is a bounded breadth-first walk from starts (node -> confidence rank)
-// over the links follow accepts (backwards when reverse). It runs once per
-// confidence level, surest first, so each node gets the confidence of its
-// surest path: the weakest link on that path. Every node is counted once and
-// a cycle ends because a reached node is never entered again.
 func (g *inventoryGraph) walk(starts map[string]int, follow func(*inventoryEdge) bool, reverse bool, maxDepth int) map[string]walkHit {
 	hits := map[string]walkHit{}
 	startIDs := make([]string, 0, len(starts))
@@ -343,11 +294,6 @@ func (g *inventoryGraph) impactFollow(e *inventoryEdge) bool {
 	return e.Meaning == InventoryMeaningDepends || e.Meaning == InventoryMeaningRoute || e.Rel == inventoryRelOwnedBy
 }
 
-// codeAndAddresses looks around the things a depends walk reached: where the
-// code is (code_in links), which hostnames serve them (serves links, and
-// route links from a hostname into them) with the first thing each address
-// leads to, and the domain each address belongs to. Each is reached once, by
-// its surest and then shortest link; a path is as sure as its weakest link.
 func (g *inventoryGraph) codeAndAddresses(hits map[string]walkHit) (code, addresses, domains map[string]walkHit) {
 	code, addresses, domains = map[string]walkHit{}, map[string]walkHit{}, map[string]walkHit{}
 	offer := func(into map[string]walkHit, id string, from walkHit, e *inventoryEdge) {
@@ -403,47 +349,33 @@ func (g *inventoryGraph) codeAndAddresses(hits map[string]walkHit) (code, addres
 	return code, addresses, domains
 }
 
-// impact is everything that depends on id, each counted once.
 func (g *inventoryGraph) impact(id string) map[string]walkHit {
 	hits := g.walk(map[string]int{id: 3}, g.impactFollow, true, len(g.ids)+1)
 	delete(hits, id)
 	return hits
 }
 
-// InventoryGraphStep is one thing a walk reached and how.
 type InventoryGraphStep struct {
-	Resource string `json:"resource"`
-	Kind     string `json:"kind"`
-	Label    string `json:"label"`
-	// Unknown is unknown_product or not_in_inventory for a thing that only a
-	// link names.
-	Unknown string `json:"unknown,omitempty"`
-	Depth   int    `json:"depth"`
-	// Via is the thing this step was reached from; Rel is the link between
-	// them, read from the dependent side ("depends on" for depends, "is
-	// depended on" for impact).
-	Via            string `json:"via"`
-	ViaLabel       string `json:"via_label"`
-	Rel            string `json:"rel"`
-	RelTitle       string `json:"rel_title"`
-	LinkConfidence string `json:"link_confidence"`
-	PathConfidence string `json:"path_confidence"`
-	Evidence       string `json:"evidence"`
-	Carried        bool   `json:"carried"`
-	LastObservedAt string `json:"last_observed_at,omitempty"`
-	// ObservedAt is when a source last really saw the thing, when it says so
-	// (older than the snapshot for second-hand evidence).
-	ObservedAt string `json:"observed_at,omitempty"`
-	// StoreKind is a secret store's kind (vault, keychain, key_file, ...),
-	// never what it holds.
-	StoreKind string   `json:"store_kind,omitempty"`
-	Warnings  []string `json:"warnings"`
-	// viaIsTarget: the link runs from this step to Via (an address reached
-	// by its route into the walk, or any impact step), not from Via to it.
-	viaIsTarget bool
+	Resource       string   `json:"resource"`
+	Kind           string   `json:"kind"`
+	Label          string   `json:"label"`
+	Unknown        string   `json:"unknown,omitempty"`
+	Depth          int      `json:"depth"`
+	Via            string   `json:"via"`
+	ViaLabel       string   `json:"via_label"`
+	Rel            string   `json:"rel"`
+	RelTitle       string   `json:"rel_title"`
+	LinkConfidence string   `json:"link_confidence"`
+	PathConfidence string   `json:"path_confidence"`
+	Evidence       string   `json:"evidence"`
+	Carried        bool     `json:"carried"`
+	LastObservedAt string   `json:"last_observed_at,omitempty"`
+	ObservedAt     string   `json:"observed_at,omitempty"`
+	StoreKind      string   `json:"store_kind,omitempty"`
+	Warnings       []string `json:"warnings"`
+	viaIsTarget    bool
 }
 
-// InventoryGraphNotKnown is a place where an answer stops at "not known".
 type InventoryGraphNotKnown struct {
 	Resource string `json:"resource"`
 	Kind     string `json:"kind"`
@@ -476,7 +408,6 @@ func (g *inventoryGraph) step(id string, h walkHit) InventoryGraphStep {
 	return s
 }
 
-// warnings are the node's facts past their kind's warning rule.
 func (g *inventoryGraph) warnings(n *inventoryNode) []string {
 	out := []string{}
 	kind, ok := g.kinds.Kind(n.Kind)
@@ -497,7 +428,6 @@ func (g *inventoryGraph) warnings(n *inventoryNode) []string {
 	return out
 }
 
-// notKnownFacts are the declared facts a node holds with the value not_known.
 func (g *inventoryGraph) notKnownFacts(n *inventoryNode) []string {
 	var out []string
 	kind, _ := g.kinds.Kind(n.Kind)
@@ -514,8 +444,6 @@ func (g *inventoryGraph) notKnownFacts(n *inventoryNode) []string {
 	return out
 }
 
-// less orders steps: products first when asked, then by depth when asked,
-// then by kind (in kinds-file order), label and id.
 func (g *inventoryGraph) less(a, b InventoryGraphStep, depthFirst, productsFirst bool) bool {
 	if productsFirst && (a.Kind == "product") != (b.Kind == "product") {
 		return a.Kind == "product"
@@ -540,7 +468,6 @@ func (g *inventoryGraph) kindRank(kind string) int {
 	return len(g.kindOrder)
 }
 
-// inventoryGraphSource is the loaded snapshot a graph answer is built from.
 type inventoryGraphSource struct {
 	graph    *inventoryGraph
 	snapshot InventorySnapshotStatus
@@ -568,7 +495,6 @@ func loadInventoryGraph(home string, resolve InventoryProductResolver, now time.
 	return src, nil
 }
 
-// inventorySnapshotState is how old a stored snapshot is: fresh or stale.
 func inventorySnapshotState(snap InventorySnapshot, now time.Time, staleHours float64) InventorySnapshotStatus {
 	observedAt, _ := time.Parse(time.RFC3339, snap.Observation.ObservedAt)
 	age := math.Max(0, now.Sub(observedAt).Hours())

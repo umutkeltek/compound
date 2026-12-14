@@ -6,11 +6,8 @@ import (
 	"strings"
 )
 
-// inventoryGraphTextUnresolvedMax bounds the unresolved references listed in
-// the text view; --json lists them all.
 const inventoryGraphTextUnresolvedMax = 10
 
-// inventorySnapshotLine is the first line of every graph answer.
 func inventorySnapshotLine(s InventorySnapshotStatus, what string) []string {
 	if s.State == "missing" {
 		return []string{what + ": no snapshot.", "Notice: " + s.Notice}
@@ -26,7 +23,6 @@ func inventorySnapshotLine(s InventorySnapshotStatus, what string) []string {
 	return lines
 }
 
-// inventoryPlural is "1 thing" or "N things".
 func inventoryPlural(n int, one, many string) string {
 	if n == 1 {
 		return "1 " + one
@@ -34,7 +30,6 @@ func inventoryPlural(n int, one, many string) string {
 	return fmt.Sprintf("%d %s", n, many)
 }
 
-// inventoryOrderedCounts renders counts with the largest first, then by name.
 func inventoryOrderedCounts(counts map[string]int) string {
 	keys := make([]string, 0, len(counts))
 	for k := range counts {
@@ -56,7 +51,6 @@ func inventoryOrderedCounts(counts map[string]int) string {
 	return strings.Join(parts, ", ")
 }
 
-// inventoryNodeName is a thing as a person reads it: label, masked id, kind.
 func inventoryNodeName(label, id, kind, unknown string) string {
 	switch unknown {
 	case inventoryUnknownProduct:
@@ -70,8 +64,6 @@ func inventoryNodeName(label, id, kind, unknown string) string {
 	return inventoryResourceName(label, id) + " (" + kind + ")"
 }
 
-// FormatInventoryGraphText renders `compound system graph` in plain words.
-// Ids are masked to their last four characters.
 func FormatInventoryGraphText(p InventoryGraphProjection) string {
 	lines := inventorySnapshotLine(p.Snapshot, "System graph")
 	if p.OverlayError != "" {
@@ -139,8 +131,6 @@ func FormatInventoryGraphText(p InventoryGraphProjection) string {
 	return strings.Join(lines, "\n") + "\n"
 }
 
-// inventoryStepTags are the parts of a step a person must not miss: a link or
-// path that is less than observed, warnings, a carried or unknown thing.
 func inventoryStepTags(s InventoryGraphStep) string {
 	var tags []string
 	if s.LinkConfidence != "" && s.LinkConfidence != InventoryConfidenceObserved {
@@ -161,26 +151,16 @@ func inventoryStepTags(s InventoryGraphStep) string {
 	return " · " + strings.Join(tags, " · ")
 }
 
-// inventoryTextFold is how many rows a folded group of a depends or impact
-// answer shows before "... and N more"; --all unfolds every group.
 const inventoryTextFold = 6
 
-// inventoryTextRestsOnFold is how many lines the "rests on" tree shows folded.
 const inventoryTextRestsOnFold = 10
 
-// inventoryMachineKinds are the kinds whose own needs a depends answer folds:
-// a host or a guest also serves many things besides the one asked about.
 var inventoryMachineKinds = map[string]bool{"host": true, "guest": true}
 
-// FormatInventoryWalkText renders `compound system depends` and `compound
-// system impact` in plain words, long groups folded. Ids are masked to their
-// last four characters.
 func FormatInventoryWalkText(p InventoryWalkProjection) string {
 	return FormatInventoryWalkTextWith(p, InventoryTextOptions{})
 }
 
-// FormatInventoryWalkTextWith is FormatInventoryWalkText; All unfolds every
-// group and lists what lies beneath each machine.
 func FormatInventoryWalkTextWith(p InventoryWalkProjection, opts InventoryTextOptions) string {
 	what := "Depends"
 	if p.impact || p.SchemaVersion == InventoryImpactSchemaVersion {
@@ -220,7 +200,6 @@ func FormatInventoryWalkTextWith(p InventoryWalkProjection, opts InventoryTextOp
 	return strings.Join(append(lines, w.lines...), "\n") + "\n"
 }
 
-// inventoryWalkText builds the body of a depends or impact answer.
 type inventoryWalkText struct {
 	p     InventoryWalkProjection
 	all   bool
@@ -231,8 +210,6 @@ func (w *inventoryWalkText) add(format string, args ...any) {
 	w.lines = append(w.lines, fmt.Sprintf(format, args...))
 }
 
-// group adds rows under a heading with their count, at most inventoryTextFold
-// unless all, and says how many more there are and how to list them.
 func (w *inventoryWalkText) group(heading string, rows []string) {
 	if len(rows) == 0 {
 		return
@@ -255,9 +232,6 @@ func inventoryStepName(s InventoryGraphStep) string {
 	return name
 }
 
-// how reads a step from the thing that reached it: "<rel> <name>" when the
-// start reached it, "<name> · <via> <rel> it" deeper. Tags mark a link or path
-// that is not observed, warnings, and a carried thing.
 func (w *inventoryWalkText) how(s InventoryGraphStep) string {
 	rel := inventoryClean(s.RelTitle, inventoryTextLabelMax)
 	if s.viaIsTarget {
@@ -269,7 +243,6 @@ func (w *inventoryWalkText) how(s InventoryGraphStep) string {
 	return inventoryStepName(s) + " · " + inventoryResourceName(s.ViaLabel, s.Via) + " " + rel + " it" + inventoryStepTags(s)
 }
 
-// dependsGroup is the heading a depends step is listed under.
 func dependsGroup(s InventoryGraphStep) string {
 	switch s.Kind {
 	case "datastore", "backup_target":
@@ -299,8 +272,6 @@ func (w *inventoryWalkText) depends() {
 	for _, s := range p.Steps {
 		byID[s.Resource] = s
 	}
-	// What lies beneath a machine is folded into the machine's line: the
-	// machine it runs on is named, the rest counted (--all lists them).
 	beneath, onChain := map[string][]InventoryGraphStep{}, map[string]string{}
 	if !w.all {
 		for _, s := range p.Steps {
@@ -349,7 +320,7 @@ func (w *inventoryWalkText) depends() {
 		}
 		group := dependsGroup(s)
 		if inventoryAccessKinds[s.Kind] {
-			continue // listed under what it rests on
+			continue
 		}
 		if group == "outside" && !w.all {
 			name := inventoryClean(s.Label, 40)
@@ -396,7 +367,6 @@ func (w *inventoryWalkText) depends() {
 	w.restsOn()
 }
 
-// isBeneath says whether s is folded under some machine.
 func (w *inventoryWalkText) isBeneath(beneath map[string][]InventoryGraphStep, s InventoryGraphStep) bool {
 	for _, list := range beneath {
 		for _, b := range list {
@@ -408,8 +378,6 @@ func (w *inventoryWalkText) isBeneath(beneath map[string][]InventoryGraphStep, s
 	return false
 }
 
-// machineTail names the machine a machine runs on and counts the rest of what
-// lies beneath it, by kind.
 func (w *inventoryWalkText) machineTail(top string, list []InventoryGraphStep, onChain map[string]string) string {
 	tail := ""
 	counts := map[string]int{}
@@ -426,7 +394,6 @@ func (w *inventoryWalkText) machineTail(top string, list []InventoryGraphStep, o
 	return tail
 }
 
-// outsideLine lists outside services by name on at most two lines.
 func (w *inventoryWalkText) outsideLine(names []string) {
 	w.add("Needs: outside services (%d):", len(names))
 	const width = 110
@@ -449,9 +416,6 @@ func (w *inventoryWalkText) outsideLine(names []string) {
 	w.add("  %s", strings.TrimSuffix(line, ","))
 }
 
-// restsOn renders accounts, sign-in identities and where their secrets are
-// kept as a tree: each root says what it came from, each child how it hangs
-// on its parent.
 func (w *inventoryWalkText) restsOn() {
 	p := w.p
 	if len(p.RestsOn) == 0 {
@@ -527,8 +491,6 @@ func (w *inventoryWalkText) notKnown() {
 	w.group("Not known", rows)
 }
 
-// seen says when the information was last seen: the snapshot, second-hand
-// evidence older than it, and things carried from a source's last good read.
 func (w *inventoryWalkText) seen() {
 	p := w.p
 	all := append(append(append(append([]InventoryGraphStep{}, p.Steps...), p.Code...), p.Addresses...), p.RestsOn...)

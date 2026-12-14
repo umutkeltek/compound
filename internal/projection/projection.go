@@ -1,5 +1,3 @@
-// Package projection checks GeneratedViewObservation / ProjectionFreshness.
-// A generated view can prove freshness or drift; it cannot promote truth.
 package projection
 
 import (
@@ -61,16 +59,10 @@ type Check struct {
 	Detail string `json:"detail"`
 }
 
-// NeedsWriteback reports whether the projection observation should enter the
-// owner writeback gate. Fresh projections are proof; stale/drifted projections
-// are evidence that an owner surface may need regeneration or review.
 func NeedsWriteback(f Freshness) bool {
 	return f.Status == StatusStale || f.Status == StatusDrifted
 }
 
-// WritebackGate converts a stale/drifted projection observation into the
-// generic owner writeback contract. It only describes the proposed writeback;
-// policy and receipts stay with the spine caller.
 func WritebackGate(f Freshness, actionIntentRef, policyDecisionRef string, now time.Time) writeback.OwnerWritebackGate {
 	return writeback.OwnerWritebackGate{
 		SchemaVersion:     writeback.GateSchemaVersion,
@@ -85,7 +77,6 @@ func WritebackGate(f Freshness, actionIntentRef, policyDecisionRef string, now t
 	}
 }
 
-// EvidenceRefs returns bounded metadata refs for a projection observation.
 func EvidenceRefs(f Freshness) []string {
 	refs := []string{
 		"projection:" + f.ProjectionID,

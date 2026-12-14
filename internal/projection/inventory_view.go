@@ -1,14 +1,5 @@
 package projection
 
-// The read side of the system inventory: one projection over the stored
-// snapshot (and the one before it, for changes). It reads only files under
-// COMPOUND_HOME; it makes no external call and needs no credentials.
-//
-// Unknown is a first-class answer. Every declared fact of a resource's kind is
-// listed; a fact the collector did not report is "not_reported", and a fact
-// whose state is not "ok" never carries a value, so a missing number can never
-// render as a number.
-
 import (
 	"encoding/json"
 	"errors"
@@ -22,9 +13,7 @@ import (
 )
 
 const (
-	// InventorySchemaVersion names the read projection.
-	InventorySchemaVersion = "compound.system_inventory.v0.1"
-	// DefaultInventoryStaleHours is how old a snapshot may be before it is stale.
+	InventorySchemaVersion     = "compound.system_inventory.v0.1"
 	DefaultInventoryStaleHours = 36.0
 
 	inventoryBoundary = "read-only projection over one observed snapshot under COMPOUND_HOME/observed/inventory; " +
@@ -33,17 +22,13 @@ const (
 	inventoryRefreshHint       = "run your collector to write an observation file, then `compound system inventory refresh --collector-json FILE`"
 )
 
-// InventoryQuery narrows the projection.
 type InventoryQuery struct {
 	Kind       string
 	Provider   string
 	StaleHours float64
-	// Products resolves product references (the CLI passes Compound's product
-	// identity owner); nil leaves every product reference unknown.
-	Products InventoryProductResolver
+	Products   InventoryProductResolver
 }
 
-// InventoryProjection is compound.system_inventory.v0.1.
 type InventoryProjection struct {
 	SchemaVersion string                  `json:"schema_version"`
 	GeneratedAt   string                  `json:"generated_at"`
@@ -56,36 +41,26 @@ type InventoryProjection struct {
 	Summary       InventorySummary        `json:"summary"`
 	Attention     []InventoryAttention    `json:"attention"`
 	Changes       InventoryChanges        `json:"changes"`
-	// Shared lists the pieces several things depend on (top 15, products
-	// first); Questions lists what is not known and the declared line that
-	// settles it. Both come from the graph over the whole snapshot, narrowed by
-	// the kind and provider filter. Questions are ranked by how many products
-	// and things depend on what they are about. CoverageGaps are facts no
-	// reader reports for any thing of a kind: one line each, not one question
-	// per thing.
-	Shared       []InventoryShared       `json:"shared"`
-	Questions    []InventoryQuestion     `json:"questions"`
-	CoverageGaps []InventoryCoverageGap  `json:"coverage_gaps"`
-	Resources    []InventoryResourceView `json:"resources"`
+	Shared        []InventoryShared       `json:"shared"`
+	Questions     []InventoryQuestion     `json:"questions"`
+	CoverageGaps  []InventoryCoverageGap  `json:"coverage_gaps"`
+	Resources     []InventoryResourceView `json:"resources"`
 }
 
-// InventorySnapshotStatus says how old the stored snapshot is.
 type InventorySnapshotStatus struct {
-	State      string   `json:"state"` // fresh | stale | missing
+	State      string   `json:"state"`
 	ObservedAt string   `json:"observed_at"`
 	ImportedAt string   `json:"imported_at"`
 	AgeHours   *float64 `json:"age_hours"`
 	Notice     string   `json:"notice"`
 }
 
-// InventoryFilter echoes the query.
 type InventoryFilter struct {
 	Kind       string  `json:"kind"`
 	Provider   string  `json:"provider"`
 	StaleHours float64 `json:"stale_hours"`
 }
 
-// InventorySummary counts what the projection shows.
 type InventorySummary struct {
 	Resources     int            `json:"resources"`
 	ByKind        map[string]int `json:"by_kind"`
@@ -95,22 +70,19 @@ type InventorySummary struct {
 	Carried       int            `json:"carried"`
 }
 
-// InventoryAttention is one thing to look at: a stale or missing snapshot, a
-// source that failed or needs sign-in, or a fact past its warning threshold.
 type InventoryAttention struct {
-	ResourceID string  `json:"resource_id"`
-	Label      string  `json:"label"`
-	Kind       string  `json:"kind"`
-	Fact       string  `json:"fact"`
-	Title      string  `json:"title"`
-	Value      any     `json:"value"`
-	Unit       string  `json:"unit"`
-	Why        string  `json:"why"`
-	rank       int     // 0 snapshot, 1 failed source, 2 sign-in source, 3 warning, 4 failed or sign-in fact
-	past       float64 // how far past the threshold, relative
+	ResourceID string `json:"resource_id"`
+	Label      string `json:"label"`
+	Kind       string `json:"kind"`
+	Fact       string `json:"fact"`
+	Title      string `json:"title"`
+	Value      any    `json:"value"`
+	Unit       string `json:"unit"`
+	Why        string `json:"why"`
+	rank       int
+	past       float64
 }
 
-// InventoryChanges compares the snapshot with the one before it.
 type InventoryChanges struct {
 	PreviousObservedAt string                `json:"previous_observed_at"`
 	Added              []InventoryChangeRef  `json:"added"`
@@ -121,8 +93,6 @@ type InventoryChanges struct {
 	Note               string                `json:"note,omitempty"`
 }
 
-// InventoryLinkChange is one link (resource, relation, target) that appeared
-// or disappeared since the previous import. A parent counts as a runs_on link.
 type InventoryLinkChange struct {
 	ResourceID string `json:"resource_id"`
 	Label      string `json:"label"`
@@ -131,16 +101,13 @@ type InventoryLinkChange struct {
 	Confidence string `json:"confidence"`
 }
 
-// InventoryChangeRef names an added or removed resource.
 type InventoryChangeRef struct {
 	ResourceID string `json:"resource_id"`
 	Kind       string `json:"kind"`
 	Label      string `json:"label"`
-	// Reason is set when refresh dropped a carried resource.
-	Reason string `json:"reason,omitempty"`
+	Reason     string `json:"reason,omitempty"`
 }
 
-// InventoryFactChange is one fact whose value or state changed.
 type InventoryFactChange struct {
 	ResourceID string `json:"resource_id"`
 	Label      string `json:"label"`
@@ -151,27 +118,21 @@ type InventoryFactChange struct {
 	ToState    string `json:"to_state"`
 }
 
-// InventoryResourceView is one resource with every fact its kind declares.
 type InventoryResourceView struct {
-	ID       string          `json:"id"`
-	Kind     string          `json:"kind"`
-	Provider string          `json:"provider"`
-	Label    string          `json:"label"`
-	Parent   string          `json:"parent"`
-	Children int             `json:"children"`
-	Places   []string        `json:"places"`
-	Links    []InventoryLink `json:"links"`
-	// ObservedAt is when the resource was last really seen, when its source
-	// says so (older evidence); "" means as of its source's read.
-	ObservedAt string `json:"observed_at"`
-	// Carried is true when the resource is shown from the last good read
-	// (LastObservedAt) of a source that did not answer this time.
+	ID             string              `json:"id"`
+	Kind           string              `json:"kind"`
+	Provider       string              `json:"provider"`
+	Label          string              `json:"label"`
+	Parent         string              `json:"parent"`
+	Children       int                 `json:"children"`
+	Places         []string            `json:"places"`
+	Links          []InventoryLink     `json:"links"`
+	ObservedAt     string              `json:"observed_at"`
 	Carried        bool                `json:"carried"`
 	LastObservedAt string              `json:"last_observed_at"`
 	Facts          []InventoryFactView `json:"facts"`
 }
 
-// InventoryFactView is one fact as shown. Value is nil unless State is "ok".
 type InventoryFactView struct {
 	Name       string `json:"name"`
 	Title      string `json:"title"`
@@ -184,9 +145,6 @@ type InventoryFactView struct {
 	Warn       bool   `json:"warn"`
 }
 
-// BuildInventory projects the stored snapshot. It fails only on an invalid
-// embedded kinds file or an unknown --kind; a missing or unreadable snapshot
-// is a "missing" state with a notice, never an error.
 func BuildInventory(home string, q InventoryQuery, now time.Time) (InventoryProjection, error) {
 	if q.StaleHours <= 0 {
 		q.StaleHours = DefaultInventoryStaleHours
@@ -234,7 +192,6 @@ func BuildInventory(home string, q InventoryQuery, now time.Time) (InventoryProj
 		p.Attention = append(p.Attention, InventoryAttention{Kind: "snapshot", Title: "Inventory snapshot", Why: p.Snapshot.Notice})
 	}
 
-	// Carried resources per source, and the oldest last good read among them.
 	carriedBySource := map[string]int{}
 	carriedSince := map[string]time.Time{}
 	for _, r := range obs.Resources {
@@ -327,9 +284,6 @@ func BuildInventory(home string, q InventoryQuery, now time.Time) (InventoryProj
 					rank: 3, past: inventoryPastThreshold(f.Value, spec),
 				})
 			}
-			// A fact that failed or needs sign-in is something to fix. A fact
-			// that needs the owner, costs money, is not supported or was not
-			// reported is a standing unknown and is not an attention row.
 			if f.State == "failed" || f.State == "needs_sign_in" {
 				why := f.Title + " " + strings.ReplaceAll(strings.Replace(f.State, "needs_sign_in", "needs sign-in", 1), "_", " ")
 				why += inventoryDetailSuffix(f.Detail)
@@ -402,8 +356,6 @@ func inventoryFilter(resources []InventoryObservedResource, q InventoryQuery) []
 	return out
 }
 
-// inventoryFactViews lists every declared fact in kind order, then the
-// undeclared ("other") facts by name. A non-ok fact never carries a value.
 func inventoryFactViews(kind InventoryKind, facts map[string]InventoryObservedFact, fallbackAt string) []InventoryFactView {
 	out := make([]InventoryFactView, 0, len(kind.Facts)+len(facts))
 	for _, spec := range kind.Facts {
@@ -444,9 +396,6 @@ func inventoryFactView(name, title, group, unit string, f InventoryObservedFact,
 	return v
 }
 
-// inventoryPastThreshold returns how far (relative) an ok numeric value is
-// past its kind's threshold, or 0 when it is not past it. Under the boolean
-// rule is_false, a value of no is 1 past (and yes, or not a bool, is 0).
 func inventoryPastThreshold(value any, spec InventoryFactSpec) float64 {
 	if spec.WarnWhen == inventoryWarnIsFalse {
 		if b, ok := value.(bool); ok && !b {
@@ -493,10 +442,6 @@ func inventoryNumber(value any) (float64, bool) {
 	return 0, false
 }
 
-// diffInventory reports added and removed resources and, for resources in
-// both, facts whose state or value changed (observed_at alone is not a change).
-// A carried resource is never added or removed; a removed resource that refresh
-// dropped carries the drop reason.
 func diffInventory(before, after []InventoryObservedResource, dropped []InventoryChangeRef) InventoryChanges {
 	ch := emptyInventoryChanges()
 	ch.LinksAdded, ch.LinksRemoved = diffInventoryLinks(before, after)
@@ -554,9 +499,6 @@ func emptyInventoryChanges() InventoryChanges {
 		LinksAdded: []InventoryLinkChange{}, LinksRemoved: []InventoryLinkChange{}}
 }
 
-// diffInventoryLinks compares the (resource, relation, target) links of two
-// snapshots; a parent counts as a runs_on link and the same link twice counts
-// once. A carried resource keeps its links, so carrying changes none.
 func diffInventoryLinks(before, after []InventoryObservedResource) (added, removed []InventoryLinkChange) {
 	keyed := func(resources []InventoryObservedResource) (map[string]InventoryLinkChange, []string) {
 		out := map[string]InventoryLinkChange{}

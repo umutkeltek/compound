@@ -18,8 +18,6 @@ const (
 	dashboardProjectionID       = "projection:dashboard-read-model"
 )
 
-// DashboardReadModel is the generic shape of a bounded operator/control
-// dashboard. Cards are projection evidence only; they are not authority.
 type DashboardReadModel struct {
 	Version     int             `json:"version"`
 	GeneratedAt string          `json:"generated_at"`
@@ -39,8 +37,6 @@ type DashboardCard struct {
 	Visibility  string   `json:"visibility"`
 }
 
-// DoctorDashboardReadModel adapts a dashboard read model into ProjectionFreshness.
-// It checks schema shape, source coverage, source path existence/digests, and age.
 func DoctorDashboardReadModel(path string, maxAgeHours int, now time.Time) (Freshness, error) {
 	if maxAgeHours <= 0 {
 		maxAgeHours = DefaultDashboardMaxAgeHours

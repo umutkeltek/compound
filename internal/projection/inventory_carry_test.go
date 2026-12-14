@@ -1,17 +1,11 @@
 package projection
 
-// Falsifiers for carrying a source's resources from its last good read when
-// the source does not answer: one listing tool timing out must not make its
-// resources look removed.
-
 import (
 	"strings"
 	"testing"
 	"time"
 )
 
-// inventorySourceDown sets a source's state and drops its resources, the way a
-// collector reports a source whose listing tool did not answer.
 func inventorySourceDown(source, state string) func(doc map[string]any) {
 	return func(doc map[string]any) {
 		for _, s := range doc["sources"].([]any) {
@@ -180,8 +174,6 @@ func TestInventoryCarryRecoveredSourceReplacesCarriedRows(t *testing.T) {
 		t.Fatalf("recovery projection = summary %+v changes %+v", p.Summary, p.Changes)
 	}
 
-	// A partly recovered source: the resource it lists again is fresh, the
-	// others stay carried, and no id appears twice.
 	t3 := inventoryT0.Add(3 * time.Hour)
 	refreshInventoryAt(t, home, mutateInventoryFixture(t, t3, func(doc map[string]any) {
 		resources := doc["resources"].([]any)

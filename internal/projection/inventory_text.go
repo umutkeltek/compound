@@ -10,21 +10,11 @@ import (
 )
 
 const (
-	// inventoryTextGroupMax is the largest kind-and-provider group listed one
-	// line per resource when no --kind filter is given.
 	inventoryTextGroupMax = 6
 	inventoryTextValueMax = 40
 	inventoryTextLabelMax = 60
 )
 
-// FormatInventoryText renders the projection for a person, in plain words:
-// the snapshot age line, what needs attention (every row, never collapsed),
-// the sources, one line per kind, the changes since the previous import, then
-// resources grouped by kind and provider with the facts that are known. Ids
-// are masked to their last four characters. A fact that is not known never
-// shows a value. Without --kind, a group of more than six resources is one
-// summary line that says how to list it, which keeps a real snapshot near 40
-// lines.
 func FormatInventoryText(p InventoryProjection) string {
 	var lines []string
 	add := func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
@@ -57,7 +47,7 @@ func FormatInventoryText(p InventoryProjection) string {
 
 	var attention []InventoryAttention
 	for _, a := range p.Attention {
-		if a.Kind != "snapshot" { // the notice line already says it
+		if a.Kind != "snapshot" {
 			attention = append(attention, a)
 		}
 	}
@@ -65,7 +55,7 @@ func FormatInventoryText(p InventoryProjection) string {
 		add("Needs attention: nothing.")
 	} else {
 		add("Needs attention (%d):", len(attention))
-		for _, a := range attention { // never collapsed
+		for _, a := range attention {
 			if a.Kind == "source" || a.ResourceID == "" {
 				add("  - %s: %s", inventoryClean(a.Label, inventoryTextLabelMax), inventoryClean(a.Why, 160))
 				continue
@@ -139,8 +129,6 @@ func FormatInventoryText(p InventoryProjection) string {
 		groups[len(groups)-1].items = append(groups[len(groups)-1].items, r)
 	}
 	for _, g := range groups {
-		// Without --kind, a group of more than six resources is one line:
-		// how many, how many warn, how many are carried, and how to list them.
 		if p.Filter.Kind == "" && len(g.items) > inventoryTextGroupMax {
 			warned, carried := 0, 0
 			for _, r := range g.items {
@@ -166,8 +154,6 @@ func FormatInventoryText(p InventoryProjection) string {
 	return strings.Join(lines, "\n") + "\n"
 }
 
-// inventoryResourceLine is one resource: its name, masked id, the facts that
-// are known, and which money questions are not known.
 func inventoryResourceLine(r InventoryResourceView, now time.Time) string {
 	var parts []string
 	costUnknown, creditUnknown := false, false
@@ -203,7 +189,6 @@ func inventoryResourceLine(r InventoryResourceView, now time.Time) string {
 	return line
 }
 
-// inventoryResourceName is the label (when there is one) and the masked id.
 func inventoryResourceName(label, id string) string {
 	label = inventoryClean(label, inventoryTextLabelMax)
 	if label == "" {
@@ -212,8 +197,6 @@ func inventoryResourceName(label, id string) string {
 	return label + " " + MaskInventoryID(id)
 }
 
-// formatInventoryValue renders a known value in plain words. It is only ever
-// called with the value of an ok fact.
 func formatInventoryValue(v any, unit string) string {
 	switch x := v.(type) {
 	case nil:
@@ -259,8 +242,6 @@ func inventoryTitleCase(s string) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
-// inventoryClean makes collector text safe for one line: control characters
-// become spaces and the text is cut at max runes.
 func inventoryClean(s string, max int) string {
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {

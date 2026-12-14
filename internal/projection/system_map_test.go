@@ -64,7 +64,6 @@ func TestBuildSystemMapHydratesTopologyFromHome(t *testing.T) {
 	}
 }
 
-// nodeByID finds a hydrated node in the projection by id.
 func nodeByID(t *testing.T, report SystemMapProjection, id string) SystemMapNode {
 	t.Helper()
 	for _, n := range report.Nodes {
@@ -76,14 +75,7 @@ func nodeByID(t *testing.T, report SystemMapProjection, id string) SystemMapNode
 	return SystemMapNode{}
 }
 
-// TestBuildSystemMapHostReachabilityLiveVsDown is the depth test: a
-// host-reachability node whose probe hits an open listener must render "live",
-// while an identically-shaped node whose probe hits a closed port must render
-// "divergent". If the projection stopped actually probing (e.g. echoed the
-// fixture status), both would collapse to the same value and this fails.
 func TestBuildSystemMapHostReachabilityLiveVsDown(t *testing.T) {
-	// One listener stays open (reachable); the other is opened only to reserve a
-	// port, then closed so the port is guaranteed refused (unreachable).
 	up, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -156,16 +148,11 @@ runtime_probes:
 		t.Fatalf("aggregate evidence = %v, want an unreachable:down ref", all.EvidenceRefs)
 	}
 
-	// Infra lane rolls up: one live host, two not-live (down host + aggregate).
 	if report.Stats["infra"].Live != 1 || report.Stats["infra"].NotLive != 2 {
 		t.Fatalf("infra stats = %+v, want live=1 notLive=2", report.Stats["infra"])
 	}
 }
 
-// TestBuildSystemMapHostReachabilityDegrades proves the projection fails safe:
-// a missing bundle, an unknown probe id, and an empty target each degrade to a
-// non-live status with an explanatory volume — never a panic, never a false
-// "live".
 func TestBuildSystemMapHostReachabilityDegrades(t *testing.T) {
 	home := t.TempDir()
 	writeProjectionFile(t, filepath.Join(home, "config", "system-topology.json"), `{
@@ -176,8 +163,6 @@ func TestBuildSystemMapHostReachabilityDegrades(t *testing.T) {
   ],
   "edges": []
 }`)
-	// A bundle with no matching probe id so "unknown-probe" resolves the bundle
-	// but not the probe.
 	writeProjectionFile(t, filepath.Join(home, "runtime", "lan-hosts.yaml"), `runtime_probes:
   - id: real
     kind: tcp

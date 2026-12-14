@@ -24,8 +24,6 @@ func questionsOfKind(p InventoryProjection, kind string) []InventoryQuestion {
 	return out
 }
 
-// A fact no reader reports for any thing of a kind is a gap in what is
-// collected: one line with the count, not one question per thing.
 func TestInventoryCoverageGapIsOneLineNotAQuestionPerThing(t *testing.T) {
 	threeMore := func(obs *InventoryObservation) {
 		for i := 1; i <= 3; i++ {
@@ -59,8 +57,6 @@ func TestInventoryCoverageGapIsOneLineNotAQuestionPerThing(t *testing.T) {
 		t.Fatalf("inventory text does not count the gap:\n%s", line)
 	}
 
-	// Once one datastore reports it, the fact is collected: the others become
-	// questions and the gap is gone.
 	reported := inventoryWithGraph(t, func(obs *InventoryObservation) {
 		threeMore(obs)
 		findGraphResource(*obs, gfDB).Facts["backed_up"] = gfOK(true)
@@ -75,13 +71,10 @@ func TestInventoryCoverageGapIsOneLineNotAQuestionPerThing(t *testing.T) {
 	}
 }
 
-// Questions are ranked by how many products depend on what they are about,
-// then by dependents, then by label; the default text shows the top 12 with
-// the total and how to see them all.
 func TestInventoryQuestionsRankedByWhatDependsOnThemTopTwelve(t *testing.T) {
 	p := inventoryWithGraph(t, func(obs *InventoryObservation) {
-		reportedElsewhere(obs)                                        // no coverage gap lines in the text
-		findGraphResource(*obs, gfDB).Facts["backed_up"] = gfOK(true) // collected, and not asked
+		reportedElsewhere(obs)
+		findGraphResource(*obs, gfDB).Facts["backed_up"] = gfOK(true)
 		for i := 1; i <= 14; i++ {
 			addDatastore(obs, fmt.Sprintf("pg:datastore:ds%02d", i), fmt.Sprintf("ds-%02d", i),
 				map[string]InventoryObservedFact{"backed_up": gfOK("not_known")})
@@ -127,8 +120,6 @@ func TestInventoryQuestionsRankedByWhatDependsOnThemTopTwelve(t *testing.T) {
 	}
 }
 
-// An identity's second-factor and recovery questions are asked only when an
-// account signs in with it.
 func TestInventoryIdentityQuestionsOnlyWhenAnAccountSignsInWithIt(t *testing.T) {
 	p := inventoryWithGraph(t, func(obs *InventoryObservation) {
 		reportedElsewhere(obs)

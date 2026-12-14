@@ -13,10 +13,6 @@ import (
 
 var systemStatusNow = time.Date(2026, 7, 11, 12, 0, 0, 0, time.UTC)
 
-// TestBuildSystemStatusEmptyHomeGracefulAndOK proves the projection degrades per
-// section rather than failing: a fresh home with no imported authorities still
-// builds, with each not-yet-installed authority reported "missing" (never an
-// error) and every section carrying its canonical source ref.
 func TestBuildSystemStatusEmptyHomeGracefulAndOK(t *testing.T) {
 	h := t.TempDir()
 	if err := home.Init(h, "test", systemStatusNow); err != nil {
@@ -29,11 +25,9 @@ func TestBuildSystemStatusEmptyHomeGracefulAndOK(t *testing.T) {
 	if proj.SchemaVersion != SystemStatusSchemaVersion || proj.ProjectionRef != SystemStatusProjectionRef {
 		t.Fatalf("schema/ref: got %q/%q", proj.SchemaVersion, proj.ProjectionRef)
 	}
-	// workbench read model opens on any home → ok, zero work.
 	if proj.Sections.Workbench.Status != sectionStatusOK || proj.Sections.Workbench.Total != 0 {
 		t.Errorf("empty workbench: status=%q total=%d, want ok/0", proj.Sections.Workbench.Status, proj.Sections.Workbench.Total)
 	}
-	// authorities with no data file yet → missing, not error.
 	for name, got := range map[string]string{
 		"job_roster":     proj.Sections.JobRoster.Status,
 		"route_evidence": proj.Sections.RouteEvidence.Status,
@@ -50,18 +44,12 @@ func TestBuildSystemStatusEmptyHomeGracefulAndOK(t *testing.T) {
 	assertSystemStatusSourceRefs(t, proj)
 }
 
-// TestBuildSystemStatusFoldsAuthoritiesFaithfully is the depth falsifier: it
-// seeds real data into each of the five named authorities, then asserts the
-// folded section EQUALS the authority's own direct computation (no drift) AND
-// carries the canonical source ref. A field mis-map (e.g. open<-total) or a
-// dropped source ref reds this test.
 func TestBuildSystemStatusFoldsAuthoritiesFaithfully(t *testing.T) {
 	h := t.TempDir()
 	if err := home.Init(h, "test", systemStatusNow); err != nil {
 		t.Fatalf("home init: %v", err)
 	}
 
-	// workbench: two real work envelopes through the admission path.
 	store, err := work.Open(h)
 	if err != nil {
 		t.Fatalf("work open: %v", err)
@@ -73,7 +61,6 @@ func TestBuildSystemStatusFoldsAuthoritiesFaithfully(t *testing.T) {
 		t.Fatalf("create held work: %v", err)
 	}
 
-	// route evidence: two valid rows through the package's own builder.
 	for _, rid := range []string{"req-1", "req-2"} {
 		ev, err := routeevidence.Build(routeevidence.BuildInput{
 			CreatedAt:     systemStatusNow,
@@ -93,17 +80,14 @@ func TestBuildSystemStatusFoldsAuthoritiesFaithfully(t *testing.T) {
 		}
 	}
 
-	// job roster: 3 jobs, one enabled+active with an error → 1 active error.
 	writeFile(t, authority.JobRosterAuthorityPath(h), `{"schema_version":"compound.job_roster_authority.v0.1","jobs":[`+
 		`{"name":"alpha","enabled":true,"state":"active","last_status":"ok"},`+
 		`{"name":"beta","enabled":true,"state":"active","last_status":"error","last_error":"boom"},`+
 		`{"name":"gamma","enabled":false,"state":"disabled","last_status":"ok"}]}`)
 
-	// product: one signal for one product.
 	writeFile(t, filepath.Join(h, "ledger", "product-signals.jsonl"),
 		`{"id":"sig-1","product_id":"demoapp","surface":"app","change_event":"release","metric_name":"installs","evidence_refs":[]}`+"\n")
 
-	// capability: 3 nodes, 2 edges (any non-empty JSONL lines count).
 	writeFile(t, filepath.Join(h, "registries", "capability-nodes.jsonl"),
 		"{\"id\":\"n1\"}\n{\"id\":\"n2\"}\n{\"id\":\"n3\"}\n")
 	writeFile(t, filepath.Join(h, "registries", "capability-edges.jsonl"),
@@ -114,9 +98,6 @@ func TestBuildSystemStatusFoldsAuthoritiesFaithfully(t *testing.T) {
 		t.Fatalf("build: %v", err)
 	}
 
-	// --- fold MIRRORS the authority (no drift), with non-zero seeded data ---
-
-	// route evidence
 	rr, err := routeevidence.LoadAuthority(h, 0)
 	if err != nil {
 		t.Fatalf("route authority: %v", err)
@@ -130,7 +111,6 @@ func TestBuildSystemStatusFoldsAuthoritiesFaithfully(t *testing.T) {
 		t.Errorf("route fold drift: proj=%+v authority count=%d tokens=%d", proj.Sections.RouteEvidence, rr.RouteEvidenceCount, rr.TotalTokens)
 	}
 
-	// job roster
 	jr, err := authority.LoadJobRosterAuthority(h)
 	if err != nil {
 		t.Fatalf("job roster authority: %v", err)
@@ -146,7 +126,6 @@ func TestBuildSystemStatusFoldsAuthoritiesFaithfully(t *testing.T) {
 		t.Errorf("job roster fold drift: proj=%+v authority=%+v", proj.Sections.JobRoster, jr)
 	}
 
-	// workbench
 	ws, err := store.Workbench(systemStatusNow, work.WorkbenchOptions{})
 	if err != nil {
 		t.Fatalf("workbench read model: %v", err)
@@ -164,7 +143,6 @@ func TestBuildSystemStatusFoldsAuthoritiesFaithfully(t *testing.T) {
 		t.Errorf("workbench fold drift: proj=%+v authority counts=%+v", proj.Sections.Workbench, ws.Counts)
 	}
 
-	// product (folded from the product-feedback ledger files directly)
 	if proj.Sections.Product.Status != sectionStatusOK ||
 		proj.Sections.Product.SignalCount != 1 ||
 		proj.Sections.Product.ProductCount != 1 ||
@@ -172,17 +150,14 @@ func TestBuildSystemStatusFoldsAuthoritiesFaithfully(t *testing.T) {
 		t.Errorf("product fold: proj=%+v, want ok/signals=1/products=1/reviews=0", proj.Sections.Product)
 	}
 
-	// capability (counted from registry files directly)
 	if proj.Sections.Capability.Status != sectionStatusOK ||
 		proj.Sections.Capability.NodeCount != 3 ||
 		proj.Sections.Capability.EdgeCount != 2 {
 		t.Errorf("capability fold: proj=%+v, want ok/3/2", proj.Sections.Capability)
 	}
 
-	// --- every section carries its canonical source ref ---
 	assertSystemStatusSourceRefs(t, proj)
 
-	// --- verdict flips to attention (active cron error present) ---
 	if proj.Verdict != "attention" {
 		t.Errorf("verdict=%q, want attention (active job error seeded)", proj.Verdict)
 	}
@@ -209,7 +184,6 @@ func assertSystemStatusSourceRefs(t *testing.T, proj SystemStatusProjection) {
 			t.Errorf("section %s source_ref=%q, want %q", section, got, expect[section])
 		}
 	}
-	// the top-level SourceRefs union carries every folded authority ref.
 	for _, ref := range expect {
 		found := false
 		for _, have := range proj.SourceRefs {

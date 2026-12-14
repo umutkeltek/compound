@@ -13,8 +13,6 @@ import (
 
 const ContextRecordSchemaVersion = "compound.projection_context.v0.1"
 
-// ContextRecord is a persisted orientation snapshot for generated-view
-// freshness. It is context evidence only; it never proves source truth.
 type ContextRecord struct {
 	SchemaVersion string    `json:"schema_version"`
 	ID            string    `json:"id"`

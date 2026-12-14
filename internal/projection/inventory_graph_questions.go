@@ -1,9 +1,5 @@
 package projection
 
-// What the graph adds to `compound system inventory`: the pieces many things
-// depend on, the questions a person can settle with one declared line, and
-// one attention row for product references Compound does not know.
-
 import (
 	"fmt"
 	"sort"
@@ -14,19 +10,13 @@ const (
 	inventorySharedMax           = 15
 	inventoryTextSharedMax       = 6
 	inventoryUnknownProductNames = 5
-	// inventoryTextQuestionsMax is how many questions the default text lists;
-	// --all (or --json) lists every one.
-	inventoryTextQuestionsMax = 12
+	inventoryTextQuestionsMax    = 12
 )
 
-// InventoryTextOptions shapes a text view: All lists every row of a group
-// that is otherwise folded to its first few and a count.
 type InventoryTextOptions struct {
 	All bool
 }
 
-// InventoryShared is a piece several things depend on (impact walk): how many
-// things in all, and how many of them are products.
 type InventoryShared struct {
 	Resource   string `json:"resource"`
 	Label      string `json:"label"`
@@ -35,10 +25,6 @@ type InventoryShared struct {
 	Products   int    `json:"products"`
 }
 
-// InventoryQuestion is one thing not known that a declared line settles. Kind
-// is "<resource kind>.<fact>"; About is the resource id. Products and
-// Dependents are how many products and things depend on it (the impact
-// walk): questions are ranked by them, so the ones that matter come first.
 type InventoryQuestion struct {
 	About      string `json:"about"`
 	Kind       string `json:"kind"`
@@ -50,11 +36,6 @@ type InventoryQuestion struct {
 	label      string
 }
 
-// InventoryCoverageGap is a fact that no reader reports for any thing of a
-// kind. That is a gap in what is collected, not a question for a person
-// about each thing, so it is shown once. Kind is "<resource kind>.<fact>";
-// Resources counts the things that would each have been asked; About lists
-// their ids.
 type InventoryCoverageGap struct {
 	Kind       string   `json:"kind"`
 	Resources  int      `json:"resources"`
@@ -63,8 +44,6 @@ type InventoryCoverageGap struct {
 	About      []string `json:"about"`
 }
 
-// inventoryGapWords says, for each question kind, what no reader reports and
-// how the things are counted (one, many).
 var inventoryGapWords = map[string][3]string{
 	"hostname.traced":                {"where hostnames lead, end to end", "hostname", "hostnames"},
 	"deployment.live":                {"whether deployments are live", "deployment of a product with more than one", "deployments of products with more than one"},
@@ -84,8 +63,6 @@ func (gap *InventoryCoverageGap) fill() {
 	gap.AnswerWith = "a collector reader that reports " + fact + ", or declared " + fact + " facts on the ones that matter" + inventoryDeclaredTail
 }
 
-// impactCounts is how many things, and how many products, depend on id
-// (each counted once), computed once per graph.
 func (g *inventoryGraph) impactCounts(id string) (dependents, products int) {
 	if c, ok := g.impactCache[id]; ok {
 		return c[0], c[1]
@@ -103,7 +80,6 @@ func (g *inventoryGraph) impactCounts(id string) (dependents, products int) {
 	return dependents, products
 }
 
-// inventoryQuestionOrder is the order question kinds are listed in.
 var inventoryQuestionOrder = []string{
 	"hostname.traced", "deployment.live", "identity.second_factor_on_file", "identity.recovery_on_file",
 	"datastore.backed_up", "backup_target.off_host", "repo.has_remote",
@@ -111,8 +87,6 @@ var inventoryQuestionOrder = []string{
 
 const inventoryDeclaredTail = "; give by, on and evidence"
 
-// shared lists the pieces with at least two dependents, most products first,
-// then most dependents; at most inventorySharedMax.
 func (g *inventoryGraph) shared() []InventoryShared {
 	out := []InventoryShared{}
 	for _, id := range g.ids {
@@ -145,8 +119,6 @@ func (g *inventoryGraph) shared() []InventoryShared {
 	return out
 }
 
-// factIs reports a fact's ok value: known says whether it is reported, ok
-// and not the value not_known.
 func (n *inventoryNode) factIs(name string) (value any, known bool) {
 	f, ok := n.Facts[name]
 	if !ok || f.State != "ok" || f.Value == inventoryNotKnownValue {
@@ -165,14 +137,8 @@ func inventoryQuestionWhy(fact string, value any, known bool) string {
 	return fact + " is " + fmt.Sprint(value)
 }
 
-// questions are generated from facts that are not known (or no) where one
-// declared line would settle them, ranked by how many products and things
-// depend on what they are about. A fact that no thing of its kind reports is
-// a gap in what is collected: it becomes one coverage gap, not a question per
-// thing. A sign-in identity's second-factor and recovery questions are asked
-// only when an account signs in with it.
 func (g *inventoryGraph) questions() ([]InventoryQuestion, []InventoryCoverageGap) {
-	reported := map[string]bool{} // "<kind>.<fact>" some thing of the kind reports, in any state
+	reported := map[string]bool{}
 	for _, id := range g.ids {
 		if n := g.nodes[id]; n.Unknown == "" {
 			for name := range n.Facts {
@@ -180,13 +146,13 @@ func (g *inventoryGraph) questions() ([]InventoryQuestion, []InventoryCoverageGa
 			}
 		}
 	}
-	signedInWith := map[string]bool{} // identities an account signs in with
+	signedInWith := map[string]bool{}
 	for _, e := range g.edges {
 		if e.Rel == "signs_in_with" && g.nodes[e.From].Kind == "account" {
 			signedInWith[e.To] = true
 		}
 	}
-	deployments := map[string]int{} // deployment -> most deployments any of its products has
+	deployments := map[string]int{}
 	for _, id := range g.ids {
 		if g.nodes[id].Kind != "product" {
 			continue
@@ -239,7 +205,7 @@ func (g *inventoryGraph) questions() ([]InventoryQuestion, []InventoryCoverageGa
 			}
 		case "identity":
 			if !signedInWith[id] {
-				break // no account signs in with it: its factors are not a question
+				break
 			}
 			if v, known := n.factIs("second_factor_on_file"); v != true {
 				ask(id, "identity.second_factor_on_file", "Is a second factor on file for "+label+"?", inventoryQuestionWhy("second factor on file", v, known),
@@ -300,8 +266,6 @@ func (g *inventoryGraph) questions() ([]InventoryQuestion, []InventoryCoverageGa
 	return out, gapList
 }
 
-// unknownProductsAttention is one attention row naming the product references
-// Compound does not know, or nil when there are none.
 func (g *inventoryGraph) unknownProductsAttention() *InventoryAttention {
 	var names []string
 	for _, id := range g.ids {
@@ -326,8 +290,6 @@ func (g *inventoryGraph) unknownProductsAttention() *InventoryAttention {
 	return &InventoryAttention{Kind: "product", Label: "unknown products", Title: "Product references", Why: why, rank: 5}
 }
 
-// addGraphFindings fills shared pieces, questions and the unknown-product row
-// of the inventory projection, narrowed by its kind and provider filter.
 func (p *InventoryProjection) addGraphFindings(g *inventoryGraph, q InventoryQuery) {
 	keep := func(id string) bool {
 		n := g.nodes[id]
@@ -362,8 +324,6 @@ func (p *InventoryProjection) addGraphFindings(g *inventoryGraph, q InventoryQue
 	}
 }
 
-// formatInventoryGraphLines are the inventory text view's lines for shared
-// pieces and the questions count: at most eight.
 func formatInventoryGraphLines(p InventoryProjection) []string {
 	var lines []string
 	if len(p.Shared) > 0 {
@@ -393,14 +353,10 @@ func formatInventoryGraphLines(p InventoryProjection) []string {
 	return append(lines, fmt.Sprintf("Questions: %d (%s)%s; `compound system inventory --questions` lists them.", len(p.Questions), inventoryOrderedCounts(counts), notCollected))
 }
 
-// FormatInventoryQuestionsText lists the top questions, two lines each, and
-// the coverage gaps, with ids masked to their last four characters.
 func FormatInventoryQuestionsText(p InventoryProjection) string {
 	return FormatInventoryQuestionsTextWith(p, InventoryTextOptions{})
 }
 
-// FormatInventoryQuestionsTextWith is FormatInventoryQuestionsText; All lists
-// every question instead of the top inventoryTextQuestionsMax.
 func FormatInventoryQuestionsTextWith(p InventoryProjection, opts InventoryTextOptions) string {
 	lines := inventorySnapshotLine(p.Snapshot, "Questions")
 	if p.Snapshot.State == "missing" {

@@ -1,14 +1,5 @@
 package projection
 
-// System inventory kinds: the data that says which resource kinds exist
-// (account, host, guest, ...) and which facts are worth knowing about each.
-//
-// Kinds are data, not code. The embedded file is the public default; a user
-// may add kinds or facts, or change a warning threshold, in the optional
-// overlay COMPOUND_HOME/config/inventory-kinds.yaml, merged by id. A broken
-// overlay never breaks the read: the embedded kinds are served and the error
-// is reported as OverlayError.
-
 import (
 	"bytes"
 	_ "embed"
@@ -23,16 +14,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// InventoryKindsSchemaVersion names the kinds file shape (embedded and overlay).
-// v0.2 adds relations and the is_false warning rule; a v0.1 overlay still loads.
 const InventoryKindsSchemaVersion = "compound.system_inventory_kinds.v0.2"
 
 const inventoryKindsSchemaV01 = "compound.system_inventory_kinds.v0.1"
 
-// Relation meanings. A depends relation means the source cannot work without
-// the target; the graph walks depends relations (and parent) for "what does X
-// depend on", route relations when it starts from a hostname, and identity
-// relations for the sign-ins and secret stores a thing rests on.
 const (
 	InventoryMeaningDepends  = "depends"
 	InventoryMeaningContains = "contains"
@@ -42,29 +27,21 @@ const (
 	InventoryMeaningOther    = "other"
 )
 
-// InventoryRelParent is the link name of a resource's parent. It is not a
-// relation row: parent counts as runs_on.
 const InventoryRelParent = "parent"
 
-// inventoryWarnIsFalse is the boolean warning rule: warn when a yes/no fact is no.
 const inventoryWarnIsFalse = "is_false"
 
-// InventoryKindsOverlayRel is the overlay path relative to COMPOUND_HOME.
 const InventoryKindsOverlayRel = "config/inventory-kinds.yaml"
 
 const maxInventoryKindsBytes = 1 << 20
 
-// Fact groups. Cost and credit facts that a collector does not report are
-// shown as "not known", never as zero.
 const (
 	InventoryGroupIdentity = "identity"
 	InventoryGroupUse      = "use"
 	InventoryGroupCost     = "cost"
 	InventoryGroupCredit   = "credit"
 	InventoryGroupLimit    = "limit"
-	// InventoryGroupOther is the reader-side group for facts a resource
-	// carries but its kind does not declare. It is never valid in a kinds file.
-	InventoryGroupOther = "other"
+	InventoryGroupOther    = "other"
 )
 
 //go:embed inventory_kinds.yaml
@@ -72,15 +49,12 @@ var embeddedInventoryKinds []byte
 
 var inventoryTokenRe = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
-// InventoryKindsFile is the on-disk shape of the embedded file and the overlay.
 type InventoryKindsFile struct {
 	SchemaVersion string              `yaml:"schema_version" json:"schema_version"`
 	Relations     []InventoryRelation `yaml:"relations" json:"relations"`
 	Kinds         []InventoryKind     `yaml:"kinds" json:"kinds"`
 }
 
-// InventoryRelation is one kind of link between resources: its id, how it
-// reads forwards and backwards, and what it means for the graph walks.
 type InventoryRelation struct {
 	ID           string `yaml:"id" json:"id"`
 	Title        string `yaml:"title" json:"title"`
@@ -88,7 +62,6 @@ type InventoryRelation struct {
 	Meaning      string `yaml:"meaning" json:"meaning"`
 }
 
-// InventoryKind is one resource kind and the facts worth knowing about it.
 type InventoryKind struct {
 	ID       string              `yaml:"id" json:"id"`
 	Title    string              `yaml:"title" json:"title"`
@@ -96,7 +69,6 @@ type InventoryKind struct {
 	Facts    []InventoryFactSpec `yaml:"facts" json:"facts"`
 }
 
-// InventoryFactSpec declares one fact of a kind.
 type InventoryFactSpec struct {
 	Name     string   `yaml:"name" json:"name"`
 	Title    string   `yaml:"title" json:"title"`
@@ -106,19 +78,13 @@ type InventoryFactSpec struct {
 	WarnWhen string   `yaml:"warn_when,omitempty" json:"warn_when,omitempty"`
 }
 
-// InventoryKindSet is the served kinds: embedded, merged with the overlay
-// when the overlay is present and valid.
 type InventoryKindSet struct {
-	Kinds     []InventoryKind
-	Relations []InventoryRelation
-	// OverlayPath is set when an overlay file exists (merged or not).
-	OverlayPath string
-	// OverlayError is the reason a present overlay was ignored; "" when the
-	// overlay was merged or absent.
+	Kinds        []InventoryKind
+	Relations    []InventoryRelation
+	OverlayPath  string
 	OverlayError string
 }
 
-// Kind returns the served kind with the given id.
 func (s InventoryKindSet) Kind(id string) (InventoryKind, bool) {
 	for _, k := range s.Kinds {
 		if k.ID == id {
@@ -128,7 +94,6 @@ func (s InventoryKindSet) Kind(id string) (InventoryKind, bool) {
 	return InventoryKind{}, false
 }
 
-// Fact returns the declared fact of a kind.
 func (k InventoryKind) Fact(name string) (InventoryFactSpec, bool) {
 	for _, f := range k.Facts {
 		if f.Name == name {
@@ -138,7 +103,6 @@ func (k InventoryKind) Fact(name string) (InventoryFactSpec, bool) {
 	return InventoryFactSpec{}, false
 }
 
-// KindIDs lists the served kind ids in file order.
 func (s InventoryKindSet) KindIDs() []string {
 	out := make([]string, 0, len(s.Kinds))
 	for _, k := range s.Kinds {
@@ -147,8 +111,6 @@ func (s InventoryKindSet) KindIDs() []string {
 	return out
 }
 
-// Relation returns the served relation with the given id. parent is served
-// as runs_on.
 func (s InventoryKindSet) Relation(id string) (InventoryRelation, bool) {
 	if id == InventoryRelParent {
 		id = "runs_on"
@@ -161,8 +123,6 @@ func (s InventoryKindSet) Relation(id string) (InventoryRelation, bool) {
 	return InventoryRelation{}, false
 }
 
-// NearestRelation is the served relation id closest to id by edit distance,
-// for an error that says what was probably meant.
 func (s InventoryKindSet) NearestRelation(id string) string {
 	best, bestD := "", -1
 	for _, r := range s.Relations {
@@ -194,10 +154,6 @@ func inventoryEditDistance(a, b string) int {
 	return prev[len(rb)]
 }
 
-// LoadInventoryKinds returns the embedded kinds merged with the overlay under
-// homePath (when homePath is non-empty and the overlay exists). It fails only
-// when the embedded file itself is invalid; any overlay problem is reported in
-// OverlayError while the embedded kinds are served.
 func LoadInventoryKinds(homePath string) (InventoryKindSet, error) {
 	base, err := ParseInventoryKinds(embeddedInventoryKinds)
 	if err != nil {
@@ -259,8 +215,6 @@ func readInventoryKindsOverlay(path string) ([]byte, error) {
 	return data, nil
 }
 
-// ParseInventoryKinds decodes a kinds file strictly: unknown fields and a
-// wrong schema_version are errors. An overlay may omit schema_version.
 func ParseInventoryKinds(data []byte) (InventoryKindsFile, error) {
 	var file InventoryKindsFile
 	dec := yaml.NewDecoder(bytes.NewReader(data))
@@ -283,8 +237,6 @@ func ParseInventoryKinds(data []byte) (InventoryKindsFile, error) {
 	return file, nil
 }
 
-// ValidateInventoryRelations checks unique token-shaped relation ids, titles
-// both ways and a known meaning. parent is reserved: it is served as runs_on.
 func ValidateInventoryRelations(rels []InventoryRelation) error {
 	seen := map[string]bool{}
 	for i, r := range rels {
@@ -314,9 +266,6 @@ func ValidateInventoryRelations(rels []InventoryRelation) error {
 	return nil
 }
 
-// MergeInventoryRelations merges overlay relations into base by id: a known
-// relation takes the overlay's non-empty fields, a new one is appended. The
-// result is not validated here.
 func MergeInventoryRelations(base, overlay []InventoryRelation) []InventoryRelation {
 	out := append([]InventoryRelation(nil), base...)
 	index := map[string]int{}
@@ -345,9 +294,6 @@ func MergeInventoryRelations(base, overlay []InventoryRelation) []InventoryRelat
 	return out
 }
 
-// ValidateInventoryKinds checks unique kind ids, unique fact names per kind,
-// token-shaped ids and names, required titles, known groups, and complete
-// warning thresholds.
 func ValidateInventoryKinds(kinds []InventoryKind) error {
 	if len(kinds) == 0 {
 		return fmt.Errorf("no kinds")
@@ -397,10 +343,6 @@ func ValidateInventoryKinds(kinds []InventoryKind) error {
 	return nil
 }
 
-// MergeInventoryKinds merges overlay kinds into base by id. A known kind takes
-// the overlay's non-empty title and question; its facts merge by name, field
-// by field (an overlay fact may change only warn_at). A new kind or fact is
-// appended. The result is not validated here.
 func MergeInventoryKinds(base, overlay []InventoryKind) []InventoryKind {
 	out := make([]InventoryKind, 0, len(base)+len(overlay))
 	index := map[string]int{}

@@ -29,9 +29,6 @@ func stepIn(steps []InventoryGraphStep, id string) (InventoryGraphStep, bool) {
 	return InventoryGraphStep{}, false
 }
 
-// A depends answer says where the code is and which addresses serve the
-// thing, and what it rests on includes the accounts that own those
-// addresses and what they lead to, with each account's sign-in and store.
 func TestInventoryDependsShowsCodeAddressesAndTheAccountsBehindThem(t *testing.T) {
 	const (
 		siteHost = "hostname:www.shop.example"
@@ -83,13 +80,11 @@ func TestInventoryDependsShowsCodeAddressesAndTheAccountsBehindThem(t *testing.T
 	}
 }
 
-// A parent that is an account is ownership, not a place a thing runs on; and
-// what an account owns depends on it: impact walks ownership backwards.
 func TestInventoryParentAccountIsOwnershipAndImpactFollowsIt(t *testing.T) {
 	const siteHost = "hostname:www.shop.example"
 	edit := func(obs *InventoryObservation) {
 		domain := findGraphResource(*obs, gfDomain)
-		domain.Links, domain.Parent = nil, gfAccountID // the DNS reader gives the account as the domain's parent
+		domain.Links, domain.Parent = nil, gfAccountID
 		shop := findGraphResource(*obs, gfShop)
 		shop.Links = append(shop.Links, gfLink("serves", siteHost, ""))
 		obs.Resources = append(obs.Resources, InventoryObservedResource{ID: siteHost, Kind: "hostname", Provider: "dnsco",
@@ -131,9 +126,6 @@ func TestInventoryParentAccountIsOwnershipAndImpactFollowsIt(t *testing.T) {
 	}
 }
 
-// Long groups fold to a few rows with a count and the option that lists
-// them; what lies beneath a machine folds into the machine's line; --all
-// unfolds everything. The answer says when its information was last seen.
 func TestInventoryDependsTextFoldsLongGroupsAndSaysWhenSeen(t *testing.T) {
 	older := inventoryT0.Add(-30 * time.Hour).UTC().Format(time.RFC3339)
 	p := dependsWith(t, gfShop, func(obs *InventoryObservation) {
@@ -141,7 +133,7 @@ func TestInventoryDependsTextFoldsLongGroupsAndSaysWhenSeen(t *testing.T) {
 			addDatastore(obs, fmt.Sprintf("pg:datastore:extra%d", i), fmt.Sprintf("extra-db-%d", i), nil)
 		}
 		addDatastore(obs, "nas:datastore:share", "nas-share", nil)
-		shop := findGraphResource(*obs, gfShop) // after the appends: a pointer into the grown slice
+		shop := findGraphResource(*obs, gfShop)
 		for i := 1; i <= 8; i++ {
 			shop.Links = append(shop.Links, gfLink("uses", fmt.Sprintf("pg:datastore:extra%d", i), ""))
 		}

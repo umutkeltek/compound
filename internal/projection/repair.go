@@ -11,9 +11,6 @@ import (
 
 const RegenerationPlanSchemaVersion = "compound.projection_regeneration_plan.v0.1"
 
-// RegenerationPlan is a reviewable generated-view repair artifact. It records
-// the evidence needed to regenerate or review an owner view, but never writes
-// that owner view.
 type RegenerationPlan struct {
 	SchemaVersion       string              `json:"schema_version"`
 	ID                  string              `json:"id"`

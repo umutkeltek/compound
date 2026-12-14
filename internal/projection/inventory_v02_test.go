@@ -1,10 +1,5 @@
 package projection
 
-// Falsifiers for the v0.2 observation contract: typed links with confidence,
-// evidence and observed_at, resource observed_at, strict refusal of a link the
-// kinds do not know, the boolean warning rule, and links that survive refresh,
-// carry-forward and the diff. A v0.1 file still imports.
-
 import (
 	"encoding/json"
 	"strings"
@@ -36,7 +31,6 @@ func TestInventoryV02StoresTypedLinksAndResourceObservedAt(t *testing.T) {
 	if repo.ObservedAt != older {
 		t.Fatalf("resource observed_at = %q", repo.ObservedAt)
 	}
-	// A fact without its own time takes the resource's, not the source's.
 	if f, _ := findInventoryFact(repo, "last_commit"); f.ObservedAt != older {
 		t.Fatalf("fact fallback time = %q, want the resource's %q", f.ObservedAt, older)
 	}
@@ -91,15 +85,12 @@ func TestInventoryV02RefusesLinksTheContractDoesNotAllow(t *testing.T) {
 			}
 		})
 	}
-	// A target outside the file is kept (a failed source's resources come back
-	// only by carry-forward) and counted in a note, never refused.
 	res, err := RefreshInventory(t.TempDir(), graphFixture(t, inventoryT0, func(obs *InventoryObservation) {
 		findGraphResource(*obs, gfDB).Links[0].To = "docker:container:gone-zz91"
 	}), InventoryRefreshOptions{}, inventoryT0)
 	if err != nil || len(res.Notes) != 1 || !strings.HasPrefix(res.Notes[0], "1 links point at a resource that is not in the inventory") {
 		t.Fatalf("dangling target: notes %v err %v", res.Notes, err)
 	}
-	// Strict decoding still holds inside a link.
 	var doc map[string]any
 	if err := json.Unmarshal(graphFixture(t, inventoryT0, nil), &doc); err != nil {
 		t.Fatal(err)
@@ -126,7 +117,6 @@ func TestInventoryV01FileStillImportsWithLooseLinks(t *testing.T) {
 	if snap.Observation.SchemaVersion != "compound.system_inventory_observation.v0.1" {
 		t.Fatalf("stored schema = %q", snap.Observation.SchemaVersion)
 	}
-	// Its links stored without v0.2 fields: the snapshot bytes keep the v0.1 shape.
 	raw, _ := json.Marshal(snap.Observation.Resources[2].Links)
 	if strings.Contains(string(raw), "confidence") || !strings.Contains(string(raw), `"rel":"near"`) {
 		t.Fatalf("v0.1 links stored as %s", raw)
@@ -150,7 +140,6 @@ func TestInventoryBooleanWarnRule(t *testing.T) {
 			t.Fatalf("a no under is_false must warn for %s: %+v", id, row)
 		}
 	}
-	// yes, and not reported, do not warn.
 	if inventoryWarned(p, gfIdentity, "sign_in_works") || inventoryWarned(p, gfDB, "backed_up") {
 		t.Fatalf("yes or unreported must not warn: %+v", p.Attention)
 	}
@@ -172,7 +161,6 @@ func TestInventoryBooleanWarnRule(t *testing.T) {
 
 func TestInventoryLinksSurviveCarryForwardAndDiff(t *testing.T) {
 	home := graphImported(t, inventoryT0)
-	// The lab source fails: its resources are carried with their links.
 	t1 := inventoryT0.Add(time.Hour)
 	failed := graphFixture(t, t1, func(obs *InventoryObservation) {
 		for i := range obs.Sources {
@@ -201,11 +189,10 @@ func TestInventoryLinksSurviveCarryForwardAndDiff(t *testing.T) {
 		t.Fatalf("carrying must change no link: %+v", p.Changes)
 	}
 
-	// A link removed and one added show in the diff, with their confidence.
 	t2 := inventoryT0.Add(2 * time.Hour)
 	next := graphFixture(t, t2, func(obs *InventoryObservation) {
 		web := findGraphResource(*obs, gfWebCt)
-		web.Links = web.Links[:1] // drop calls → db container
+		web.Links = web.Links[:1]
 		dep := findGraphResource(*obs, gfDeploy)
 		dep.Links = append(dep.Links, gfLink("calls", gfPay, "inferred"))
 	})

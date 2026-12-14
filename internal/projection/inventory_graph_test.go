@@ -1,12 +1,5 @@
 package projection
 
-// Falsifiers for the system graph and its walks. Each fails without the
-// feature it names: confidence never rises along a path, a cycle ends, the
-// depth limit holds, impact counts each dependent once, product references
-// resolve through the identity owner (both spellings) or show as unknown,
-// carried things keep their links, ambiguity is refused, and text output
-// masks every id. All data is synthetic.
-
 import (
 	"encoding/json"
 	"strings"
@@ -47,7 +40,6 @@ func TestInventoryGraphCountsAndUnresolved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 19 resources, the two spellings of one product merged into one thing.
 	if p.SchemaVersion != InventoryGraphSchemaVersion || p.Nodes != 18 || p.NodesByKind["product"] != 2 || p.NodesByKind["container"] != 2 {
 		t.Fatalf("nodes = %d %v", p.Nodes, p.NodesByKind)
 	}
@@ -65,7 +57,7 @@ func TestInventoryGraphCountsAndUnresolved(t *testing.T) {
 		t.Fatalf("--rel runs_on = %+v", byRel.EdgeList)
 	}
 	byKind, _ := BuildInventoryGraph(home, InventoryGraphQuery{Kind: "identity", Products: gfResolver}, inventoryT0)
-	if byKind.EdgeListTotal != 3 { // account signs in with it; it keeps a secret and recovers through a mailbox
+	if byKind.EdgeListTotal != 3 {
 		t.Fatalf("--kind identity = %+v", byKind.EdgeList)
 	}
 	if _, err := BuildInventoryGraph(home, InventoryGraphQuery{Rel: "run_on"}, inventoryT0); err == nil || !strings.Contains(err.Error(), "nearest: runs_on") {
@@ -92,12 +84,10 @@ func TestInventoryDependsWalksDependsLinksAndEndsWithWhatItRestsOn(t *testing.T)
 	for _, s := range p.Steps {
 		got = append(got, s.Resource)
 	}
-	// By depth, then kind in kinds-file order, then label.
 	want := []string{gfDeploy, gfPay, gfStoreApp, gfDB, gfDBCt, gfGuest, gfWebCt, gfHost}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("steps = %v\nwant %v", got, want)
 	}
-	// code_in is not a dependency: the repo is not in the walk.
 	if _, found := walkStep(p, gfRepo); found {
 		t.Fatal("a repo the code is in is not something the product runs on")
 	}
@@ -111,8 +101,6 @@ func TestInventoryDependsWalksDependsLinksAndEndsWithWhatItRestsOn(t *testing.T)
 	if strings.Join(rests, ",") != "account,mailbox,identity,secret_store" {
 		t.Fatalf("rests on = %v (%+v)", rests, p.RestsOn)
 	}
-	// The account owns the host (declared) and the domain of the address that
-	// serves the shop (observed): it rests on the surer one.
 	if acct, _ := walkStep(p, gfAccountID); acct.PathConfidence != "observed" || acct.Via != gfDomain || acct.RelTitle != "owned by" {
 		t.Fatalf("account step = %+v", acct)
 	}
@@ -142,8 +130,6 @@ func TestInventoryDependsWalksDependsLinksAndEndsWithWhatItRestsOn(t *testing.T)
 }
 
 func TestInventoryDependsInferredLinkIsNeverShownObserved(t *testing.T) {
-	// Without the second container's links, the guest and the host are
-	// reached only through the inferred deployed_on link.
 	data := graphFixture(t, inventoryT0, func(obs *InventoryObservation) {
 		findGraphResource(*obs, gfDBCt).Links = nil
 		findGraphResource(*obs, gfDB).Links = findGraphResource(*obs, gfDB).Links[1:]
@@ -170,8 +156,6 @@ func TestInventoryDependsInferredLinkIsNeverShownObserved(t *testing.T) {
 	if !strings.Contains(text, "deployed on web-ct …:web (container) · link inferred\n") || !strings.Contains(text, "runs on lab-node …e:n1 (host) · path inferred") {
 		t.Fatalf("text must say inferred:\n%s", text)
 	}
-	// The surest path wins when there are several: the full fixture reaches
-	// the web container also through observed links.
 	full := dependsOn(t, graphImported(t, inventoryT0), gfDeploy, 0)
 	if web, _ := walkStep(full, gfWebCt); web.PathConfidence != "observed" {
 		t.Fatalf("an observed path must win over an inferred one: %+v", web)
@@ -180,7 +164,6 @@ func TestInventoryDependsInferredLinkIsNeverShownObserved(t *testing.T) {
 
 func TestInventoryDependsCycleEndsAndDepthLimitHolds(t *testing.T) {
 	home := graphImported(t, inventoryT0)
-	// The two containers call each other: the walk ends, each counted once.
 	p := dependsOn(t, home, gfWebCt, 0)
 	seen := map[string]int{}
 	for _, s := range p.Steps {
@@ -245,7 +228,6 @@ func TestInventoryDependsFollowsRoutesFromAHostname(t *testing.T) {
 	if len(p.NotKnown) != 1 || p.NotKnown[0].Why != "Traced not known" {
 		t.Fatalf("not known = %+v", p.NotKnown)
 	}
-	// From anything else a route link is not a dependency.
 	if _, found := walkStep(dependsOn(t, home, gfDomain, 0), gfHostname); found {
 		t.Fatal("route links are walked only from a hostname")
 	}
@@ -267,8 +249,6 @@ func TestInventoryImpactCountsEachDependentOnceProductsFirst(t *testing.T) {
 			t.Fatalf("products must come first: %+v", p.Steps)
 		}
 	}
-	// The cycle between the containers does not count anything twice, and a
-	// hostname that routes to a container is hit when the host goes.
 	if !seen[gfHostname] || !seen[gfDBCt] || !seen[gfWebCt] {
 		t.Fatalf("impact misses a dependent: %v", seen)
 	}
@@ -276,7 +256,6 @@ func TestInventoryImpactCountsEachDependentOnceProductsFirst(t *testing.T) {
 	if !strings.Contains(text, "What depends on lab-node …e:n1 (host): 8 things, 2 of them products.") {
 		t.Fatalf("impact text:\n%s", text)
 	}
-	// Both spellings of a product are one dependent.
 	pay := impactOf(t, home, gfPay)
 	if len(pay.Steps) != 2 || pay.Products != 2 {
 		t.Fatalf("impact of the pay service = %+v", pay.Steps)
@@ -285,7 +264,6 @@ func TestInventoryImpactCountsEachDependentOnceProductsFirst(t *testing.T) {
 
 func TestInventoryProductReferencesResolveThroughTheIdentityOwner(t *testing.T) {
 	home := graphImported(t, inventoryT0)
-	// Either spelling, or the label, reaches the one merged product.
 	for _, q := range []string{gfNotes, gfNotesAlt, "Notes app", "notes-app"} {
 		p := dependsOn(t, home, q, 0)
 		if p.Status != InventoryWalkOK || p.Start.Resource != gfNotes {
@@ -295,8 +273,6 @@ func TestInventoryProductReferencesResolveThroughTheIdentityOwner(t *testing.T) 
 			t.Fatalf("the old spelling's link must belong to the merged product: %+v", p.Steps)
 		}
 	}
-	// Without the identity owner nothing resolves: every product is unknown,
-	// kept, and shown as such.
 	p, err := BuildInventoryGraph(home, InventoryGraphQuery{}, inventoryT0)
 	if err != nil {
 		t.Fatal(err)
@@ -326,12 +302,10 @@ func TestInventoryWalkAmbiguousAndNotFound(t *testing.T) {
 	if !strings.Contains(text, "2 things match") || !strings.Contains(text, "web-ct …r:db (container)") || !strings.Contains(text, "for example `…r:db`") {
 		t.Fatalf("ambiguous text:\n%s", text)
 	}
-	// Two masked ids that look alike are no help: the text says to use the full id.
 	alike := impactOf(t, home, "…:web")
 	if alike.Status != InventoryWalkAmbiguous || !strings.Contains(FormatInventoryWalkText(alike), "Their masked ids are alike: ask again with the full id from --json.") {
 		t.Fatalf("alike masked ids:\n%s", FormatInventoryWalkText(alike))
 	}
-	// The masked id the text shows is enough to ask again.
 	if again := dependsOn(t, home, "…r:db", 0); again.Status != InventoryWalkOK || again.Start.Resource != gfDBCt {
 		t.Fatalf("masked id query = %+v", again)
 	}
@@ -405,8 +379,6 @@ func TestInventoryGraphTextMasksIDsAndIsDeterministic(t *testing.T) {
 	for _, text := range first[3:] {
 		check("text", text)
 	}
-	// No full id of any thing appears in any text output, the inventory view
-	// and its questions included.
 	inv, _ := BuildInventory(home, InventoryQuery{Products: gfResolver}, inventoryT0)
 	g, _ := BuildInventoryGraph(home, InventoryGraphQuery{Rel: "owned_by", Products: gfResolver}, inventoryT0)
 	texts := append([]string{FormatInventoryText(inv), FormatInventoryQuestionsText(inv), FormatInventoryGraphText(g)}, first[3:]...)

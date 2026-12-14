@@ -39,13 +39,7 @@ type SystemMapNode struct {
 	Projection   string   `json:"projection"`
 	Volume       string   `json:"volume,omitempty"`
 	EvidenceRefs []string `json:"evidenceRefs,omitempty"`
-	// Target binds a node to the live source that hydrates it. For the
-	// "host-reachability" projection it is "<bundlePath>[#<probeID>]": the bundle
-	// path resolves against COMPOUND_HOME (or an absolute / ~-prefixed path), and
-	// an optional "#probeID" fragment selects one probe (per-host node); with no
-	// fragment the whole bundle is aggregated (e.g. "6/7 reachable"). It stays
-	// product-generic: any future projection may reuse it to point at its source.
-	Target string `json:"target,omitempty"`
+	Target       string   `json:"target,omitempty"`
 }
 
 type SystemMapEdge struct {
@@ -206,22 +200,16 @@ func hydrateSystemMapNode(homePath string, node *SystemMapNode, hosts *hostReach
 	}
 }
 
-// hostReachability memoizes live probe reads per bundle for one BuildSystemMap
-// call: a bundle referenced by many host nodes (per-host probes + an aggregate)
-// is loaded and probed exactly once, so a down host is dialed once, not per node.
 type hostReachability struct {
 	homePath string
 	now      time.Time
-	cache    map[string]map[string]runtimebinding.Check // resolved bundle path -> probe id -> check (nil = load failed)
+	cache    map[string]map[string]runtimebinding.Check
 }
 
 func newHostReachability(homePath string, now time.Time) *hostReachability {
 	return &hostReachability{homePath: homePath, now: now, cache: map[string]map[string]runtimebinding.Check{}}
 }
 
-// results loads + probes a bundle once, memoizing by resolved path. ok is false
-// when the bundle could not be loaded (missing/invalid) so callers degrade to an
-// honest "unverified" status instead of claiming reachability they never proved.
 func (h *hostReachability) results(bundlePath string) (map[string]runtimebinding.Check, bool) {
 	if cached, seen := h.cache[bundlePath]; seen {
 		return cached, cached != nil
@@ -236,11 +224,6 @@ func (h *hostReachability) results(bundlePath string) (map[string]runtimebinding
 	return res, true
 }
 
-// hydrateHostReachability turns a live probe read into a topology node's status
-// + volume. A passing probe is "live"; anything else (unreachable, missing
-// bundle, unknown probe) is "divergent" — the observed-truth signal that a host
-// the map expects to be up is not answering. Status is a free string here; the
-// console maps "live" -> green and everything else -> not-live.
 func hydrateHostReachability(node *SystemMapNode, hosts *hostReachability) {
 	bundlePath, probeID := parseHostTarget(node.Target, hosts.homePath)
 	if bundlePath == "" {
@@ -271,7 +254,6 @@ func hydrateHostReachability(node *SystemMapNode, hosts *hostReachability) {
 		node.EvidenceRefs = append(node.EvidenceRefs, "probe:"+probeID+":"+check.Status)
 		return
 	}
-	// Aggregate node: the whole bundle. Live only when every host answers.
 	total := len(results)
 	okCount := 0
 	down := make([]string, 0, total)
@@ -294,11 +276,6 @@ func hydrateHostReachability(node *SystemMapNode, hosts *hostReachability) {
 	}
 }
 
-// parseHostTarget splits a host-reachability target "<bundlePath>[#probeID]" and
-// resolves the bundle path: ~/ expands to the home dir, absolute paths pass
-// through, and a relative path resolves against COMPOUND_HOME. Probe/bundle
-// paths carry no host data into the public repo — the bundle itself is private
-// runtime state under COMPOUND_HOME.
 func parseHostTarget(target, homePath string) (bundlePath, probeID string) {
 	target = strings.TrimSpace(target)
 	if target == "" {

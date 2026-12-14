@@ -7,17 +7,12 @@ import (
 	"time"
 )
 
-// InventoryGraphQuery narrows `compound system graph`'s link list. Kind keeps
-// links with an end of that kind; Rel keeps links of that relation.
 type InventoryGraphQuery struct {
 	Kind     string
 	Rel      string
 	Products InventoryProductResolver
 }
 
-// InventoryGraphProjection is compound.system_graph.v0.1: counts of things by
-// kind and links by relation and by confidence, the references that did not
-// resolve, and the link list when a filter is given.
 type InventoryGraphProjection struct {
 	SchemaVersion     string                  `json:"schema_version"`
 	GeneratedAt       string                  `json:"generated_at"`
@@ -39,22 +34,18 @@ type InventoryGraphProjection struct {
 	EdgeListTruncated bool                    `json:"edge_list_truncated"`
 }
 
-// InventoryGraphFilter echoes the query.
 type InventoryGraphFilter struct {
 	Kind string `json:"kind"`
 	Rel  string `json:"rel"`
 }
 
-// InventoryGraphRef is a link target that is not a known thing: an unknown
-// product, or something no source lists. Links counts how many links name it.
 type InventoryGraphRef struct {
 	Ref   string `json:"ref"`
-	Kind  string `json:"kind"` // unknown_product | not_in_inventory
+	Kind  string `json:"kind"`
 	Label string `json:"label"`
 	Links int    `json:"links"`
 }
 
-// InventoryGraphEdge is one link with both ends named.
 type InventoryGraphEdge struct {
 	From       string `json:"from"`
 	FromKind   string `json:"from_kind"`
@@ -70,12 +61,8 @@ type InventoryGraphEdge struct {
 	Carried    bool   `json:"carried"`
 }
 
-// maxInventoryEdgeList bounds the JSON link list; the total is always given.
 const maxInventoryEdgeList = 2000
 
-// BuildInventoryGraph projects the stored snapshot as a graph. It fails only
-// on an invalid embedded kinds file or an unknown --kind or --rel; a missing
-// snapshot is a "missing" state with a notice.
 func BuildInventoryGraph(home string, q InventoryGraphQuery, now time.Time) (InventoryGraphProjection, error) {
 	src, err := loadInventoryGraph(home, q.Products, now)
 	if err != nil {
@@ -157,48 +144,32 @@ func BuildInventoryGraph(home string, q InventoryGraphQuery, now time.Time) (Inv
 	return p, nil
 }
 
-// InventoryDependsQuery asks what one thing cannot work without.
 type InventoryDependsQuery struct {
 	Target   string
 	Depth    int
 	Products InventoryProductResolver
 }
 
-// InventoryWalkProjection is the answer of `compound system depends`
-// (compound.system_depends.v0.1) and `compound system impact`
-// (compound.system_impact.v0.1).
 type InventoryWalkProjection struct {
-	SchemaVersion string                  `json:"schema_version"`
-	GeneratedAt   string                  `json:"generated_at"`
-	Boundary      string                  `json:"boundary"`
-	Snapshot      InventorySnapshotStatus `json:"snapshot"`
-	OverlayError  string                  `json:"overlay_error"`
-	Query         string                  `json:"query"`
-	// Status is ok, ambiguous (Candidates lists the matches), not_found or
-	// missing (no snapshot); Notice says it in words.
-	Status     string               `json:"status"`
-	Notice     string               `json:"notice"`
-	Start      *InventoryGraphStep  `json:"start"`
-	Candidates []InventoryGraphStep `json:"candidates"`
-	// Depends only: the depth limit, whether route links were followed (a
-	// hostname start), everything the start cannot work without, and the
-	// accounts, identities and secret stores those rest on.
-	DepthLimit     int                  `json:"depth_limit,omitempty"`
-	RoutesFollowed bool                 `json:"routes_followed,omitempty"`
-	Steps          []InventoryGraphStep `json:"steps"`
-	// Code is where its code is (code_in links from the start and from what
-	// the walk reached). Addresses are the hostnames that serve it (serves
-	// links, and route links from a hostname into what the walk reached), each
-	// followed by the first thing its route leads to. Both are depends only.
-	Code      []InventoryGraphStep `json:"code,omitempty"`
-	Addresses []InventoryGraphStep `json:"addresses,omitempty"`
-	RestsOn   []InventoryGraphStep `json:"rests_on"`
-	// Impact only: how many of the dependents are products.
-	Products int `json:"products"`
-	// NotKnown lists where the answer stops at "not known".
-	NotKnown []InventoryGraphNotKnown `json:"not_known"`
-	// impact marks an impact answer for the text view.
-	impact bool
+	SchemaVersion  string                   `json:"schema_version"`
+	GeneratedAt    string                   `json:"generated_at"`
+	Boundary       string                   `json:"boundary"`
+	Snapshot       InventorySnapshotStatus  `json:"snapshot"`
+	OverlayError   string                   `json:"overlay_error"`
+	Query          string                   `json:"query"`
+	Status         string                   `json:"status"`
+	Notice         string                   `json:"notice"`
+	Start          *InventoryGraphStep      `json:"start"`
+	Candidates     []InventoryGraphStep     `json:"candidates"`
+	DepthLimit     int                      `json:"depth_limit,omitempty"`
+	RoutesFollowed bool                     `json:"routes_followed,omitempty"`
+	Steps          []InventoryGraphStep     `json:"steps"`
+	Code           []InventoryGraphStep     `json:"code,omitempty"`
+	Addresses      []InventoryGraphStep     `json:"addresses,omitempty"`
+	RestsOn        []InventoryGraphStep     `json:"rests_on"`
+	Products       int                      `json:"products"`
+	NotKnown       []InventoryGraphNotKnown `json:"not_known"`
+	impact         bool
 }
 
 func newInventoryWalk(schema, query string, now time.Time, src inventoryGraphSource) InventoryWalkProjection {
@@ -210,10 +181,6 @@ func newInventoryWalk(schema, query string, now time.Time, src inventoryGraphSou
 	}
 }
 
-// find resolves a query to one node: an exact id or a resource id merged into
-// a node; otherwise the union of a product the identity owner resolves, a
-// case-insensitive label, and a masked id tail ("…ab12"). Several matches are
-// ambiguous.
 func (g *inventoryGraph) find(query string) (string, []string, string) {
 	q := strings.TrimSpace(query)
 	if q == "" {
@@ -264,7 +231,6 @@ func (g *inventoryGraph) find(query string) (string, []string, string) {
 	return "", ids, fmt.Sprintf("%d things match %q; ask again with one of their ids", len(ids), q)
 }
 
-// startWalk resolves the query or fills the answer's status.
 func startWalk(p *InventoryWalkProjection, g *inventoryGraph, query string) (string, bool) {
 	if g == nil {
 		p.Status, p.Notice = InventoryWalkMissing, p.Snapshot.Notice
@@ -287,10 +253,6 @@ func startWalk(p *InventoryWalkProjection, g *inventoryGraph, query string) (str
 	return id, true
 }
 
-// BuildInventoryDepends answers "what does X depend on": everything X cannot
-// work without, walking depends relations and parent (and route relations
-// when X is a hostname) up to q.Depth links; then the accounts, identities
-// and secret stores those rest on; then where the walk stopped at not known.
 func BuildInventoryDepends(home string, q InventoryDependsQuery, now time.Time) (InventoryWalkProjection, error) {
 	src, err := loadInventoryGraph(home, q.Products, now)
 	if err != nil {
@@ -318,9 +280,6 @@ func BuildInventoryDepends(home string, q InventoryDependsQuery, now time.Time) 
 	}
 	sort.SliceStable(p.Steps, func(i, j int) bool { return g.less(p.Steps[i], p.Steps[j], true, false) })
 
-	// Where its code is and which addresses serve it. Both, and the domain each
-	// address belongs to, also seed what it rests on: a domain or a service an
-	// address leads to is owned by an account.
 	origin := map[string]walkHit{}
 	for nid, h := range hits {
 		origin[nid] = h
@@ -342,8 +301,6 @@ func BuildInventoryDepends(home string, q InventoryDependsQuery, now time.Time) 
 	sort.SliceStable(p.Code, func(i, j int) bool { return g.less(p.Code[i], p.Code[j], false, false) })
 	sort.SliceStable(p.Addresses, func(i, j int) bool { return g.less(p.Addresses[i], p.Addresses[j], true, false) })
 
-	// What it rests on: identity links, and any link to an account, identity
-	// or secret store, from everything reached, as far as they go.
 	access := g.walk(starts, func(e *inventoryEdge) bool {
 		return e.Meaning == InventoryMeaningIdentity || inventoryAccessKinds[g.nodes[e.To].Kind]
 	}, false, len(g.ids)+1)
@@ -352,14 +309,12 @@ func BuildInventoryDepends(home string, q InventoryDependsQuery, now time.Time) 
 			continue
 		}
 		if h.depth == 0 {
-			h = origin[nid] // an account the walk itself reached: show the link it came by
+			h = origin[nid]
 		}
 		p.RestsOn = append(p.RestsOn, g.step(nid, h))
 	}
 	sort.SliceStable(p.RestsOn, func(i, j int) bool { return g.less(p.RestsOn[i], p.RestsOn[j], false, false) })
 
-	// Where it stops at not known: unknown things, facts whose value is
-	// not_known, and things at the depth limit that have more below them.
 	reached := []string{id}
 	for _, s := range p.Steps {
 		reached = append(reached, s.Resource)
@@ -389,9 +344,6 @@ func BuildInventoryDepends(home string, q InventoryDependsQuery, now time.Time) 
 	return p, nil
 }
 
-// BuildInventoryImpact answers "what depends on X": everything that cannot
-// work without X, through any number of depends, parent or route links, each
-// counted once, products first, then by kind.
 func BuildInventoryImpact(home, target string, products InventoryProductResolver, now time.Time) (InventoryWalkProjection, error) {
 	src, err := loadInventoryGraph(home, products, now)
 	if err != nil {

@@ -1,12 +1,5 @@
 package projection
 
-// A synthetic v0.2 observation shaped like a small real estate of systems:
-// two products (one spelled two ways), a deployment on a container on a guest
-// on a host, a shared database, a hostname, a domain, an account with its
-// sign-in identity, secret store and recovery mailbox, a repository, a backup
-// target, an outside service, a cycle and one unknown product reference.
-// Every name is made up; hosts use .example.
-
 import (
 	"encoding/json"
 	"testing"
@@ -44,7 +37,6 @@ func gfLink(rel, to, confidence string) InventoryLink {
 	return InventoryLink{Rel: rel, To: to, Confidence: confidence, Evidence: "fixture"}
 }
 
-// graphObservation is the fixture as a struct, so a test can edit it.
 func graphObservation(at time.Time) InventoryObservation {
 	stamp := at.UTC().Format(time.RFC3339)
 	src := func(id, provider string) InventorySource {
@@ -113,8 +105,6 @@ func graphFixture(t *testing.T, at time.Time, edit func(*InventoryObservation)) 
 	return data
 }
 
-// gfResolver stands in for Compound's product identity owner (the CLI passes
-// the real one): it knows two products, the second under two spellings.
 func gfResolver(ref string) (string, bool) {
 	switch ref {
 	case gfShop:

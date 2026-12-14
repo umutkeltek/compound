@@ -27,9 +27,6 @@ func questionKinds(p InventoryProjection) map[string]string {
 	return out
 }
 
-// reportedElsewhere adds a second identity (an account signs in with it) and
-// a second datastore that report recovery_on_file and backed_up, so those
-// facts are collected for their kinds and stay questions, not coverage gaps.
 func reportedElsewhere(obs *InventoryObservation) {
 	other := InventoryObservedResource{ID: "identity:other-login", Kind: "identity", Provider: "logins", Label: "other login",
 		Source: "logins", Places: []string{}, Facts: map[string]InventoryObservedFact{
@@ -42,7 +39,6 @@ func reportedElsewhere(obs *InventoryObservation) {
 }
 
 func TestInventoryQuestionsEachKindAppearsAndDisappearsWhenOnFile(t *testing.T) {
-	// A second deployment for the shop product, so whether each is live matters.
 	twoDeployments := func(obs *InventoryObservation) {
 		second := InventoryObservedResource{ID: "deploy:site:api", Kind: "deployment", Provider: "sitehost", Label: "api-deploy",
 			Source: "repos", Places: []string{}, Facts: map[string]InventoryObservedFact{}}
@@ -75,12 +71,10 @@ func TestInventoryQuestionsEachKindAppearsAndDisappearsWhenOnFile(t *testing.T) 
 			t.Fatalf("question must say what, why and the declared line: %+v", q)
 		}
 	}
-	// One deployment only: live not known is not a question.
 	if questionKinds(inventoryWithGraph(t, nil))["deployment.live"] != "" {
 		t.Fatal("a product with one deployment raises no live question")
 	}
 
-	// Each fact on file makes its question go away.
 	onFile := inventoryWithGraph(t, func(obs *InventoryObservation) {
 		twoDeployments(obs)
 		findGraphResource(*obs, gfHostname).Facts["traced"] = gfOK("end_to_end")
@@ -99,8 +93,6 @@ func TestInventoryQuestionsEachKindAppearsAndDisappearsWhenOnFile(t *testing.T) 
 	if text := FormatInventoryQuestionsText(onFile); !strings.Contains(text, "No questions") {
 		t.Fatalf("no-questions text:\n%s", text)
 	}
-	// A fact on file as no keeps the identity and backup questions, and a
-	// datastore that says no is a warning, not a question.
 	no := inventoryWithGraph(t, func(obs *InventoryObservation) {
 		reportedElsewhere(obs)
 		findGraphResource(*obs, gfIdentity).Facts["recovery_on_file"] = gfOK(false)
@@ -114,8 +106,6 @@ func TestInventoryQuestionsEachKindAppearsAndDisappearsWhenOnFile(t *testing.T) 
 
 func TestInventorySharedPiecesAndUnknownProductRow(t *testing.T) {
 	p := inventoryWithGraph(t, nil)
-	// The account owns the host and the domain: what it owns stops when it goes,
-	// so it is the most shared piece, then the host.
 	if len(p.Shared) < 2 || p.Shared[0].Resource != gfAccountID || p.Shared[0].Dependents != 10 || p.Shared[0].Products != 2 ||
 		p.Shared[1].Resource != gfHost || p.Shared[1].Dependents != 8 || p.Shared[1].Products != 2 {
 		t.Fatalf("shared = %+v", p.Shared)
@@ -138,7 +128,6 @@ func TestInventorySharedPiecesAndUnknownProductRow(t *testing.T) {
 	if len(rows) != 1 || rows[0].Why != "1 product reference is not a Compound product and is shown as an unknown product: ghost-app" {
 		t.Fatalf("unknown product attention = %+v", rows)
 	}
-	// Without the identity owner, every product reference is unknown: still one row.
 	home := graphImported(t, inventoryT0)
 	bare, _ := BuildInventory(home, InventoryQuery{}, inventoryT0)
 	n := 0
@@ -172,7 +161,6 @@ func TestInventorySharedPiecesAndUnknownProductRow(t *testing.T) {
 	if !strings.Contains(questions, "Questions (4), the ones most products and things depend on first") || !strings.Contains(questions, "  - No reader reports whether datastores are backed up: 1 datastore (datastore.backed_up).") {
 		t.Fatalf("questions text:\n%s", questions)
 	}
-	// Filtered by kind, only that kind's questions and shared pieces remain.
 	byKind, _ := BuildInventory(home, InventoryQuery{Kind: "identity", Products: gfResolver}, inventoryT0.Add(time.Minute))
 	for _, q := range byKind.Questions {
 		if !strings.HasPrefix(q.Kind, "identity.") {

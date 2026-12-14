@@ -10,12 +10,8 @@ import (
 	"time"
 )
 
-// inventoryLongID is a deliberately long fake id: output a person reads may
-// show only its last four characters.
 const inventoryLongID = "aws:account:0d5c3e9a7b41f2c8e6a19d73b5f0c4e2a8d6b1f3e5c7a9d0b2f4e6a8c1d3q7z9"
 
-// inventoryFixture is a synthetic observation. {{T}} is replaced with the
-// observation time so tests never compare the wall clock with fixed dates.
 const inventoryFixture = `{
   "schema_version": "compound.system_inventory_observation.v0.1",
   "observed_at": "{{T}}",
@@ -79,7 +75,6 @@ func inventoryFixtureAt(at time.Time) []byte {
 	return []byte(strings.ReplaceAll(inventoryFixture, "{{T}}", at.UTC().Format(time.RFC3339)))
 }
 
-// mutateInventoryFixture decodes the fixture, applies fn, and re-encodes it.
 func mutateInventoryFixture(t *testing.T, at time.Time, fn func(doc map[string]any)) []byte {
 	t.Helper()
 	var doc map[string]any
@@ -137,7 +132,6 @@ func TestInventoryRefreshStoresSnapshotAndKeepsPrevious(t *testing.T) {
 	if err != nil || prev.Observation.ObservedAt != inventoryT0.Format(time.RFC3339) {
 		t.Fatalf("previous snapshot = %+v, %v", prev.Observation.ObservedAt, err)
 	}
-	// A third import overwrites previous.json with the second snapshot.
 	third := later.Add(time.Hour)
 	if _, err := RefreshInventory(home, inventoryFixtureAt(third), InventoryRefreshOptions{}, third); err != nil {
 		t.Fatalf("third refresh: %v", err)
@@ -298,7 +292,6 @@ func TestInventoryProjectionShape(t *testing.T) {
 	if !ok || host.Children != 2 {
 		t.Fatalf("host = %+v", host)
 	}
-	// Every declared fact is listed in kind order, then the undeclared ones.
 	if len(host.Facts) != 5 || host.Facts[0].Name != "cpu_pct" || host.Facts[4].Name != "cost_month" {
 		t.Fatalf("host facts = %+v", host.Facts)
 	}
@@ -307,7 +300,6 @@ func TestInventoryProjectionShape(t *testing.T) {
 	if !ok || tail.Group != InventoryGroupOther || tail.Value != "q7z9" {
 		t.Fatalf("undeclared fact must be kept as other: %+v", tail)
 	}
-	// Order: failed source, sign-in source, then warnings by how far past.
 	var order []string
 	for _, a := range p.Attention {
 		order = append(order, a.Kind+":"+a.Label+":"+a.Fact)

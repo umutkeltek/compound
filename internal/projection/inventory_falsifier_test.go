@@ -1,12 +1,5 @@
 package projection
 
-// Falsifier tests for the system inventory reader. Each one fails if the
-// feature it names is removed: unknown never renders as a number, unreported
-// money facts say "not known", staleness is visible, thresholds come from the
-// kinds data, refresh enforces the contract, changes are reported, the
-// overlay extends the kinds, a broken overlay still serves, and text shows
-// only masked ids. All data is synthetic.
-
 import (
 	"bytes"
 	"encoding/json"
@@ -17,8 +10,6 @@ import (
 	"time"
 )
 
-// storeInventoryUnchecked writes a snapshot without refresh validation, the
-// way a hand-edited or older-version file could reach the reader.
 func storeInventoryUnchecked(t *testing.T, home string, data []byte, importedAt time.Time) {
 	t.Helper()
 	var obs InventoryObservation
@@ -43,8 +34,6 @@ func inventoryJSON(t *testing.T, p InventoryProjection) string {
 }
 
 func TestInventoryFalsifierNonOKFactNeverRendersANumber(t *testing.T) {
-	// The contract says a non-ok fact has value null, and refresh enforces
-	// it; the reader must still never show a number that slipped through.
 	withValues := func(doc map[string]any) {
 		account := inventoryFixtureResource(doc, 0)["facts"].(map[string]any)
 		account["cost_month_to_date"].(map[string]any)["value"] = 4242.17
@@ -56,7 +45,6 @@ func TestInventoryFalsifierNonOKFactNeverRendersANumber(t *testing.T) {
 	}
 
 	home := t.TempDir()
-	// previous.json carries the same smuggled values, so changes are covered too.
 	storeInventoryUnchecked(t, home, mutateInventoryFixture(t, inventoryT0, withValues), inventoryT0)
 	storeInventoryUnchecked(t, home, mutateInventoryFixture(t, inventoryT0.Add(time.Hour), func(doc map[string]any) {
 		withValues(doc)
@@ -176,8 +164,6 @@ func TestInventoryFalsifierThresholdsComeFromKindsData(t *testing.T) {
 		t.Fatalf("cpu 12 must not warn: %+v", cpu)
 	}
 
-	// Raising the threshold in the overlay removes the warning; adding one
-	// to a fact that had none creates a warning.
 	writeProjectionFile(t, filepath.Join(home, "config", "inventory-kinds.yaml"),
 		"kinds:\n- id: host\n  facts:\n  - {name: disk_pct, warn_at: 90}\n  - {name: cpu_pct, warn_at: 10, warn_when: above}\n")
 	p, _ = BuildInventory(home, InventoryQuery{}, inventoryT0)
@@ -194,7 +180,6 @@ func TestInventoryFalsifierThresholdsComeFromKindsData(t *testing.T) {
 		t.Fatalf("overlay threshold 10 must make cpu 12 warn: %+v", cpu)
 	}
 
-	// A below threshold works the other way round.
 	writeProjectionFile(t, filepath.Join(home, "config", "inventory-kinds.yaml"),
 		"kinds:\n- id: plan\n  facts:\n  - {name: balance, warn_at: 20, warn_when: below}\n")
 	p, _ = BuildInventory(home, InventoryQuery{}, inventoryT0)
@@ -207,13 +192,10 @@ func TestInventoryFalsifierDiffReportsAddedRemovedAndChangedFacts(t *testing.T) 
 	home := inventoryImported(t, inventoryT0)
 	next := mutateInventoryFixture(t, inventoryT0.Add(24*time.Hour), func(doc map[string]any) {
 		resources := doc["resources"].([]any)
-		// remove the stopped container (index 3)
 		resources = append(resources[:3], resources[4:]...)
 		host := resources[1].(map[string]any)["facts"].(map[string]any)
-		// one value change and one state change
 		host["disk_pct"].(map[string]any)["value"] = 88
 		host["memory_pct"] = map[string]any{"value": nil, "unit": "pct", "state": "failed", "detail": "timeout", "observed_at": ""}
-		// keep the plan's reset time equal, so only observed_at moves there
 		plan := resources[4].(map[string]any)["facts"].(map[string]any)
 		plan["resets_at"].(map[string]any)["value"] = inventoryT0.Format(time.RFC3339)
 		resources = append(resources, map[string]any{
@@ -324,7 +306,6 @@ func TestInventoryFalsifierBrokenOverlayStillServesTheRead(t *testing.T) {
 
 func TestInventoryFalsifierTextShowsOnlyMaskedIDs(t *testing.T) {
 	home := inventoryImported(t, inventoryT0)
-	// Two imports, so the changes line and diff paths are exercised too.
 	if _, err := RefreshInventory(home, inventoryFixtureAt(inventoryT0.Add(time.Hour)), InventoryRefreshOptions{}, inventoryT0.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
@@ -357,8 +338,6 @@ func inventoryTextLinesWithPrefix(text, prefix string) int {
 }
 
 func TestInventoryFalsifierTextCollapsesBigGroupsNeverAttention(t *testing.T) {
-	// 20 guests in one kind-and-provider group: the 2 in the fixture plus 18.
-	// Five more warn (memory 99 > 95), twelve have a failed fact.
 	withGuests := func(at time.Time) []byte {
 		return mutateInventoryFixture(t, at, func(doc map[string]any) {
 			stamp := inventoryT0.Format(time.RFC3339)
@@ -386,7 +365,6 @@ func TestInventoryFalsifierTextCollapsesBigGroupsNeverAttention(t *testing.T) {
 	}
 	home := t.TempDir()
 	refreshInventoryAt(t, home, withGuests(inventoryT0), InventoryRefreshOptions{}, inventoryT0)
-	// The lab source then fails, so the whole group is carried.
 	t1 := inventoryT0.Add(time.Hour)
 	failed := mutateInventoryFixture(t, t1, inventorySourceDown("lab", "failed"))
 	refreshInventoryAt(t, home, failed, InventoryRefreshOptions{}, t1)
@@ -406,7 +384,6 @@ func TestInventoryFalsifierTextCollapsesBigGroupsNeverAttention(t *testing.T) {
 	if !strings.Contains(text, "\n    lab-node …de-1: ") {
 		t.Fatalf("a group of six or fewer is listed in full:\n%s", text)
 	}
-	// Attention rows are never collapsed: every failed fact and warning shows.
 	if got := strings.Count(text, "Memory used failed: agent timeout"); got != 12 {
 		t.Fatalf("failed fact rows = %d, want 12:\n%s", got, text)
 	}
@@ -435,9 +412,6 @@ func TestInventoryFalsifierFailedAndSignInFactsAreAttentionStandingUnknownsAreNo
 	data := mutateInventoryFixture(t, inventoryT0, func(doc map[string]any) {
 		host := inventoryFixtureResource(doc, 1)["facts"].(map[string]any)
 		host["memory_pct"] = map[string]any{"value": nil, "unit": "pct", "state": "failed", "detail": "free timed out", "observed_at": inventoryT0.Format(time.RFC3339)}
-		// already in the fixture: account cost_month_to_date costs_money,
-		// credit_left needs_owner; guest disk_pct not_supported; domain plan
-		// needs_sign_in; host cost_month not reported.
 	})
 	home := t.TempDir()
 	if _, err := RefreshInventory(home, data, InventoryRefreshOptions{}, inventoryT0); err != nil {
@@ -464,17 +438,16 @@ func TestInventoryFalsifierFailedAndSignInFactsAreAttentionStandingUnknownsAreNo
 		t.Fatalf("sign-in fact row = %+v (present %v)", plan, ok)
 	}
 	for _, standing := range []string{
-		inventoryLongID + "/cost_month_to_date", // costs_money
-		inventoryLongID + "/credit_left",        // needs_owner
-		inventoryLongID + "/credit_ends",        // not reported
-		"examplehv:vm:101/disk_pct",             // not_supported
+		inventoryLongID + "/cost_month_to_date",
+		inventoryLongID + "/credit_left",
+		inventoryLongID + "/credit_ends",
+		"examplehv:vm:101/disk_pct",
 		"examplehv:node:example-node-1/cost_month",
 	} {
 		if a, found := rows[standing]; found {
 			t.Fatalf("a standing unknown must not be an attention row: %+v", a)
 		}
 	}
-	// failed sources, then warnings, then failed or sign-in facts
 	for i := 1; i < len(order); i++ {
 		if order[i] < order[i-1] {
 			t.Fatalf("attention out of order: %v", order)

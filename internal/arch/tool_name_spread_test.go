@@ -21,7 +21,7 @@ func TestPublicGoToolNameSpread(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ceilings := map[string]int{"switchback": 45, "gbrain": 13, "hermes": 20}
+	ceilings := map[string]int{"switchback": 44, "gbrain": 12, "hermes": 20}
 	matches := make(map[string][]string)
 	for _, path := range files {
 		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") || strings.HasPrefix(path, "operator/") {
