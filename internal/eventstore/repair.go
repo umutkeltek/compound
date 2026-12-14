@@ -173,7 +173,11 @@ func (e *engine) repairTail(path string) error {
 		// guarantee and stat-unchanged bytes need no reverification. Either
 		// way this warms the memo so the same put's checkID is a pure map
 		// hit — one full parse per cold process, zero when warm.
-		if _, err := e.hotIDsFor(path); err != nil {
+		var whole []byte
+		if windowStart == 0 {
+			whole = tail
+		}
+		if _, err := e.hotIDsForRead(path, whole, info); err != nil {
 			return err
 		}
 		return nil

@@ -91,19 +91,9 @@ func (e *engine) coldMaybeContains(family, id string, cold []segmentFile) bool {
 	if len(cold) == 0 {
 		return false
 	}
-	current := make([]membershipSegment, 0, len(cold))
-	for _, segment := range cold {
-		// Physical stat on purpose: this runs for every sealed segment on every
-		// put, so it must not open compressed files for their logical size.
-		// The tuple only detects change; a compaction changes it once and the
-		// filter rebuilds once.
-		_, info, err := resolveSegmentPath(segment.path)
-		if err != nil {
-			return true
-		}
-		current = append(current, membershipSegment{
-			Name: logicalSegmentName(segment.path), Size: info.Size(), ModifiedUnixNano: info.ModTime().UnixNano(),
-		})
+	current, ok := sealedSegmentFingerprints(cold)
+	if !ok {
+		return true
 	}
 
 	path := e.membershipPath(family)
@@ -135,6 +125,39 @@ func (e *engine) coldMaybeContains(family, id string, cold []segmentFile) bool {
 		return true
 	}
 	return bits.contains(id)
+}
+
+func sealedSegmentFingerprints(cold []segmentFile) ([]membershipSegment, bool) {
+	dir := filepath.Dir(cold[0].path)
+	root, err := os.OpenRoot(dir)
+	if err == nil {
+		defer root.Close()
+	}
+	current := make([]membershipSegment, 0, len(cold))
+	for _, segment := range cold {
+		// Physical stat on purpose: this runs for every sealed segment on every
+		// put, so it must not open compressed files for their logical size.
+		// The tuple only detects change; a compaction changes it once and the
+		// filter rebuilds once.
+		info, err := statSealedSegment(root, dir, segment.path)
+		if err != nil {
+			return nil, false
+		}
+		current = append(current, membershipSegment{
+			Name: logicalSegmentName(segment.path), Size: info.Size(), ModifiedUnixNano: info.ModTime().UnixNano(),
+		})
+	}
+	return current, true
+}
+
+func statSealedSegment(root *os.Root, dir, path string) (os.FileInfo, error) {
+	if root != nil && filepath.Dir(path) == dir {
+		if info, err := root.Stat(filepath.Base(path)); err == nil {
+			return info, nil
+		}
+	}
+	_, info, err := resolveSegmentPath(path)
+	return info, err
 }
 
 type membershipBits struct {

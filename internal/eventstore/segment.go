@@ -291,6 +291,10 @@ func (e *engine) appendTarget(family, today string) (string, bool, error) {
 	if err != nil {
 		return "", false, err
 	}
+	return e.appendTargetIn(family, today, segments)
+}
+
+func (e *engine) appendTargetIn(family, today string, segments []segmentFile) (string, bool, error) {
 	seq := 0
 	foundToday := false
 	for _, segment := range segments {
@@ -350,7 +354,7 @@ func (e *engine) put(id string, record []byte, mode putMode, opts AtomicOptions)
 	if err != nil {
 		return putOutcome{}, err
 	}
-	outcome, handled, checkErr := e.checkPutLocked(frame, mode)
+	outcome, segments, handled, checkErr := e.checkPutLocked(frame, mode)
 	if checkErr != nil || handled {
 		releaseErr := e.appendShards.release(frame.Family, lock)
 		return outcome, errors.Join(checkErr, releaseErr)
@@ -377,7 +381,7 @@ func (e *engine) put(id string, record []byte, mode putMode, opts AtomicOptions)
 		if err != nil {
 			return putOutcome{}, err
 		}
-		outcome, handled, checkErr = e.checkPutLocked(frame, mode)
+		outcome, segments, handled, checkErr = e.checkPutLocked(frame, mode)
 		if checkErr != nil || handled {
 			releaseErr := e.appendShards.release(frame.Family, lock)
 			return outcome, errors.Join(checkErr, releaseErr)
@@ -385,7 +389,7 @@ func (e *engine) put(id string, record []byte, mode putMode, opts AtomicOptions)
 	}
 	// This held family lock is the publication linearization point.
 	today := ingestionDay(e.clock())
-	relPath, start, err := e.appendFrameAt(frame.Family, today, line)
+	relPath, start, err := e.appendFrameIn(frame.Family, today, line, segments)
 	if err != nil {
 		releaseErr := e.appendShards.release(frame.Family, lock)
 		return putOutcome{}, errors.Join(err, releaseErr)
@@ -409,33 +413,33 @@ func (e *engine) put(id string, record []byte, mode putMode, opts AtomicOptions)
 
 // checkPutLocked repairs the current family tail and resolves the complete id
 // history. The caller must hold the family's process mutex and flock.
-func (e *engine) checkPutLocked(frame Frame, mode putMode) (putOutcome, bool, error) {
-	last, exists, err := e.lastWritten(frame.Family)
+func (e *engine) checkPutLocked(frame Frame, mode putMode) (putOutcome, []segmentFile, bool, error) {
+	segments, err := e.familySegments(frame.Family)
 	if err != nil {
-		return putOutcome{}, false, err
+		return putOutcome{}, nil, false, err
 	}
-	if exists {
-		if err := e.repairTail(last.path); err != nil {
-			return putOutcome{}, false, err
+	if len(segments) > 0 {
+		if err := e.repairTail(segments[0].path); err != nil {
+			return putOutcome{}, nil, false, err
 		}
 	}
-	presence, existingPath, err := e.checkID(frame.Family, frame.ID, frame.SHA256)
+	presence, existingPath, err := e.checkIDIn(frame.Family, frame.ID, frame.SHA256, segments)
 	if err != nil {
-		return putOutcome{}, false, err
+		return putOutcome{}, nil, false, err
 	}
 	if presence == idAbsent {
-		return putOutcome{}, false, nil
+		return putOutcome{}, segments, false, nil
 	}
 	switch mode {
 	case putExclusive:
-		return putOutcome{}, true, fmt.Errorf("%s: %w", frame.ID, os.ErrExist)
+		return putOutcome{}, nil, true, fmt.Errorf("%s: %w", frame.ID, os.ErrExist)
 	case putIfAbsent:
-		return putOutcome{created: false, diagnosticPath: existingPath}, true, nil
+		return putOutcome{created: false, diagnosticPath: existingPath}, nil, true, nil
 	default:
 		if presence == idConflict {
-			return putOutcome{}, true, fmt.Errorf("%w: %s", ErrIDConflict, frame.ID)
+			return putOutcome{}, nil, true, fmt.Errorf("%w: %s", ErrIDConflict, frame.ID)
 		}
-		return putOutcome{created: false, diagnosticPath: existingPath}, true, nil
+		return putOutcome{created: false, diagnosticPath: existingPath}, nil, true, nil
 	}
 }
 
@@ -449,6 +453,21 @@ func (e *engine) appendFrameAt(family, today string, line []byte) (relPath strin
 	if err != nil {
 		return "", 0, err
 	}
+	return e.appendFrameTo(path, created, line)
+}
+
+func (e *engine) appendFrameIn(family, today string, line []byte, segments []segmentFile) (string, int64, error) {
+	if err := os.MkdirAll(filepath.Join(e.segRoot, family), 0o755); err != nil {
+		return "", 0, err
+	}
+	path, created, err := e.appendTargetIn(family, today, segments)
+	if err != nil {
+		return "", 0, err
+	}
+	return e.appendFrameTo(path, created, line)
+}
+
+func (e *engine) appendFrameTo(path string, created bool, line []byte) (string, int64, error) {
 	flags := os.O_WRONLY | os.O_APPEND
 	if created {
 		flags |= os.O_CREATE | os.O_EXCL
@@ -524,6 +543,24 @@ func (e *engine) exerciseAtomicWriter(writer func(*os.File, []byte) error, line 
 }
 
 func (e *engine) checkID(family, id, hash string) (idPresence, string, error) {
+	if presence, path, found, err := e.checkLegacyID(id, hash); found || err != nil {
+		return presence, path, err
+	}
+	segments, err := e.familySegments(family)
+	if err != nil {
+		return idAbsent, "", err
+	}
+	return e.checkSegmentsID(family, id, hash, segments)
+}
+
+func (e *engine) checkIDIn(family, id, hash string, segments []segmentFile) (idPresence, string, error) {
+	if presence, path, found, err := e.checkLegacyID(id, hash); found || err != nil {
+		return presence, path, err
+	}
+	return e.checkSegmentsID(family, id, hash, segments)
+}
+
+func (e *engine) checkLegacyID(id, hash string) (idPresence, string, bool, error) {
 	// A loose record is authoritative for its id only until the migration
 	// completion gate closes. Once completion.json exists the loose layer is no
 	// longer consulted on the write path: migrated ids live in segments and any
@@ -534,21 +571,20 @@ func (e *engine) checkID(family, id, hash string) (idPresence, string, error) {
 		if data, err := os.ReadFile(legacyPath); err == nil {
 			compact, compactErr := canonical(data)
 			if compactErr != nil {
-				return idAbsent, "", corruptionAt(legacyPath, data, 1, 0, compactErr)
+				return idAbsent, "", false, corruptionAt(legacyPath, data, 1, 0, compactErr)
 			}
 			if recordHash(compact) == hash {
-				return idAlreadyPresent, legacyPath, nil
+				return idAlreadyPresent, legacyPath, true, nil
 			}
-			return idConflict, legacyPath, nil
+			return idConflict, legacyPath, true, nil
 		} else if !errors.Is(err, os.ErrNotExist) {
-			return idAbsent, "", err
+			return idAbsent, "", false, err
 		}
 	}
+	return idAbsent, "", false, nil
+}
 
-	segments, err := e.familySegments(family)
-	if err != nil {
-		return idAbsent, "", err
-	}
+func (e *engine) checkSegmentsID(family, id, hash string, segments []segmentFile) (idPresence, string, error) {
 	presence := idAbsent
 	// Sealed segments (index > 0): a negative-membership proof lets the common
 	// brand-new id skip every sealed index load (membership.go). "Maybe

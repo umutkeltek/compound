@@ -56,6 +56,10 @@ func (e *engine) hotCheckpointPath(family string) string {
 }
 
 func (e *engine) hotIDsFor(path string) (hotIDView, error) {
+	return e.hotIDsForRead(path, nil, nil)
+}
+
+func (e *engine) hotIDsForRead(path string, read []byte, readInfo os.FileInfo) (hotIDView, error) {
 	st, err := os.Stat(path)
 	if err != nil {
 		return hotIDView{}, err
@@ -68,7 +72,7 @@ func (e *engine) hotIDsFor(path string) (hotIDView, error) {
 	}
 	view, ok := hotIDsFromFrameMemo(key, path, st)
 	if !ok {
-		view, err = e.buildHotIDView(path, st)
+		view, err = e.buildHotIDView(path, st, sameReadBytes(read, readInfo, st))
 		if err != nil {
 			return hotIDView{}, err
 		}
@@ -111,10 +115,21 @@ func seedHotFrameMemo(key, path string, st os.FileInfo, frames []parsedFrame, di
 	sharedHotCache.entries[key] = hotSegmentEntry{path: path, size: st.Size(), mtime: st.ModTime(), byID: byID, divergent: divergent}
 }
 
-func (e *engine) buildHotIDView(path string, st os.FileInfo) (hotIDView, error) {
-	data, err := readSegmentBytes(path)
-	if err != nil {
-		return hotIDView{}, err
+func sameReadBytes(read []byte, readInfo, st os.FileInfo) []byte {
+	if read == nil || readInfo == nil || int64(len(read)) != st.Size() || readInfo.Size() != st.Size() ||
+		!readInfo.ModTime().Equal(st.ModTime()) || !os.SameFile(readInfo, st) {
+		return nil
+	}
+	return read
+}
+
+func (e *engine) buildHotIDView(path string, st os.FileInfo, data []byte) (hotIDView, error) {
+	if data == nil {
+		read, err := readSegmentBytes(path)
+		if err != nil {
+			return hotIDView{}, err
+		}
+		data = read
 	}
 	family := filepath.Base(filepath.Dir(path))
 	name := logicalSegmentName(path)
