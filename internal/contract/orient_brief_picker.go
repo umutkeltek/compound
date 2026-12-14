@@ -74,7 +74,9 @@ func pickerInstruction(parts int) string {
 	return "An agent is about to start a task for the owner of a small software company. Below is " + index + " of the company " +
 		"memory: one line per note (file name: one-line summary). Pick at most 4 notes from " + scope + " that the agent must " +
 		"read BEFORE acting: the ones whose rule, trap or decision would change what the agent does on this task. Prefer a " +
-		"note that prevents a costly mistake over a note that is merely about the same topic. Give each pick a score from 0 " +
+		"note that prevents a costly mistake over a note that is merely about the same topic. A summary that starts with a " +
+		"flag in brackets such as [OUT OF DATE], [PARTLY OUT OF DATE], [MAY BE OUT OF DATE] or [ENDED <date>] was judged no " +
+		"longer fully true: prefer a current note on the same subject over it. Give each pick a score from 0 " +
 		"to 10: 9-10 = ignoring it would likely cause a costly mistake on this task; 6-8 = it changes how the task should be " +
 		"done; 3-5 = useful background; below 3 = only the same topic. If nothing in " + scope + " matters for the task, " +
 		"return an empty list. Return JSON: {\"pick\": [{\"file\": \"<file name exactly as written>\", \"score\": <number>}]}" +
@@ -185,7 +187,7 @@ func StartOrientBriefPicker(homePath string, in Input) *OrientBriefPicker {
 	dirs := briefNoteDirs(cfg, in.Cwd)
 	go func() {
 		defer close(p.done)
-		p.run(homePath, cfg.Picker, in.Task, dirs)
+		p.run(homePath, cfg, in.Task, dirs)
 	}()
 	return p
 }
@@ -214,9 +216,11 @@ func (p *OrientBriefPicker) settle(reason string, answers []pickerPartAnswer) {
 	p.reason, p.answers = reason, answers
 }
 
-func (p *OrientBriefPicker) run(homePath string, cfg PickerConfig, task string, dirs []string) {
-	docs, notes, _ := readNoteDocs(dirs, time.Now())
-	index := pickerIndex(dirs, docs, notes)
+func (p *OrientBriefPicker) run(homePath string, notesCfg MemoryNotesConfig, task string, dirs []string) {
+	cfg := notesCfg.Picker
+	now := time.Now()
+	docs, notes, _ := readNoteDocs(dirs, now)
+	index := withPickerValidityFlags(pickerIndex(dirs, docs, notes), pickerValidityFlags(homePath, notesCfg.Validity, now))
 	if len(index) == 0 {
 		p.settle("", nil)
 		return
@@ -273,10 +277,13 @@ func pickerSlowReason(budget time.Duration) string {
 // pickerEntry is one line of the index: the name the picker sees and the
 // note it stands for.
 type pickerEntry struct {
-	name, key, line string
+	name, key, line, flag string
 }
 
 func (e pickerEntry) text() string {
+	if e.flag != "" {
+		return e.name + ": " + e.flag + " " + e.line
+	}
 	return e.name + ": " + e.line
 }
 
