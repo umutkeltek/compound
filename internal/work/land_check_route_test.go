@@ -82,7 +82,7 @@ func TestLandCheckRoutesLandedCandidateProofByRepositoryProfile(t *testing.T) {
 		{
 			name:       "no profile is an explicit verification gap",
 			wantStatus: "unsupported_proof_profile",
-			want:       []string{"verification gap", "remote verifier covers only Compound", "cannot close it"},
+			want:       []string{"verification gap", "remote verifier covers only Compound", "cannot close it", "xcode_consumers_v1", "attach that enrolling commit", "tracked root compound-proof.json, go.mod, or Cargo.toml"},
 			notWant:    []string{"wait for a green verifier verdict", "proof-check --json"},
 		},
 	} {

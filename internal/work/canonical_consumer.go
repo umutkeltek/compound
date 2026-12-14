@@ -11,6 +11,7 @@ import (
 	"path"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -19,6 +20,8 @@ const CanonicalConsumerContractPath = "compound-proof.json"
 const CanonicalConsumerContractLimit = 128 << 10
 const CanonicalConsumerReportLimit = 16 << 20
 const CanonicalConsumerEvidenceBudget = 32 << 20
+
+var canonicalConsumerProfiles = []string{"go_consumers_v1", "xcode_consumers_v1", "bun_consumers_v1", "node_npm_consumers_v1", "python_uv_consumers_v1"}
 
 // CanonicalConsumer is a repository-owned invocation, never a caller replacement.
 // RequiredEnvironment accepts tool/cache directories only, not arbitrary secret-bearing inputs.
@@ -102,7 +105,7 @@ func parseCanonicalConsumerContract(body []byte) (canonicalConsumerContract, err
 	if err := d.Decode(&c); err != nil {
 		return c, fmt.Errorf("consumer contract: %w", err)
 	}
-	if c.SchemaVersion != "compound.proof_consumers.v1" || (c.Profile != "go_consumers_v1" && c.Profile != "xcode_consumers_v1" && c.Profile != "bun_consumers_v1" && c.Profile != "node_npm_consumers_v1" && c.Profile != "python_uv_consumers_v1") {
+	if c.SchemaVersion != "compound.proof_consumers.v1" || !slices.Contains(canonicalConsumerProfiles, c.Profile) {
 		return c, fmt.Errorf("unsupported consumer contract schema/profile")
 	}
 	if len(c.Consumers) == 0 || len(c.Consumers) > 32 {
