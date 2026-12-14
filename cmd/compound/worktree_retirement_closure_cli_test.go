@@ -14,8 +14,9 @@ import (
 )
 
 func TestRetirementApprovalReachesClosure(t *testing.T) {
+	parallelProcessGroup(t)
 	for _, decision := range []string{gitrepository.AuthorizeRetirementAndClose, "authorize_retirement"} {
-		t.Run(decision, func(t *testing.T) {
+		runProcessCase(t, decision, func(t *testing.T) {
 			root := t.TempDir()
 			t.Setenv("COMPOUND_HOME", root)
 			if err := home.Init(root, "test", cliTestNow); err != nil {

@@ -18,6 +18,7 @@ import (
 )
 
 func TestProofCheckPreparationCancellationBeforeAdmission(t *testing.T) {
+	t.Parallel()
 	const helper = "COMPOUND_PREPARATION_DEADLINE_HELPER"
 	if os.Getenv(helper) == "1" {
 		cmdProofCheck([]string{"--repo", os.Getenv("PROOF_PREP_REPO"), "--base", "HEAD", "--work", os.Getenv("PROOF_PREP_WORK"), "--actor", "codex:prep-deadline", "--out", os.Getenv("PROOF_PREP_OUT"), "--execution-timeout", os.Getenv("PROOF_PREP_BUDGET")})
@@ -231,6 +232,9 @@ func TestProofCheckExecutionPlanRetainsCancellation(t *testing.T) {
 	}
 }
 func TestProofCheckExecutionDeadlineStopsBeforeNextGate(t *testing.T) {
+	if runInTestProcess(t) {
+		return
+	}
 	// Use a stable synthetic runtime to isolate the gate execution deadline.
 	originalRuntimeExecutable := proofCheckRuntimeExecutable
 	t.Cleanup(func() { proofCheckRuntimeExecutable = originalRuntimeExecutable })

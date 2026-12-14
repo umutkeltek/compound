@@ -5409,7 +5409,6 @@ func TestWorkDispatchPlanCommandPreviewsSourcePacketReadOnly(t *testing.T) {
 }
 
 func TestInstallScriptBuildsInitializesAndDoctorsTempHome(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("fsync-heavy: skipped in -short mode")
 	}
@@ -5439,7 +5438,7 @@ func TestInstallScriptBuildsInitializesAndDoctorsTempHome(t *testing.T) {
 		"GOCACHE="+filepath.Join(t.TempDir(), "gocache"),
 		"PATH="+installDir+string(os.PathListSeparator)+os.Getenv("PATH"),
 	)
-	out, err := cmd.CombinedOutput()
+	out, err := parallelCommandOutput(t, cmd)
 	if err != nil {
 		t.Fatalf("install.sh failed: %v\n%s", err, out)
 	}

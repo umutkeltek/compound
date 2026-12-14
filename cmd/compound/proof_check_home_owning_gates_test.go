@@ -154,6 +154,9 @@ func TestHomeOwningGateProductionPathsAreContextOnly(t *testing.T) {
 }
 
 func TestProofCheckAttentionFixtureProbeCancellationKillsDescendant(t *testing.T) {
+	if runInTestProcess(t) {
+		return
+	}
 	started, survivor, script := proofCheckGateCancellationScript(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

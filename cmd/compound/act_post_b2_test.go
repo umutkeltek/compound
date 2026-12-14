@@ -151,6 +151,9 @@ func b2Run(t *testing.T, h, id, at string, reconcile, fresh bool) (product.Conte
 }
 
 func TestB2ReviewedMediaScheduleRestartAndPublication(t *testing.T) {
+	if runInTestProcess(t) {
+		return
+	}
 	t.Setenv(product.DistributionExperimentEnv, "1")
 	h := t.TempDir()
 	_ = seedAuthorizedPostDraft(t, h, "active", "integration-synth")
@@ -269,8 +272,9 @@ func b2MeasurePublishedOutcome(t *testing.T, h string, d product.ContentDraft, n
 }
 
 func TestB2UncertaintyAndLocalRecordFailureRecoverWithoutResend(t *testing.T) {
+	parallelProcessGroup(t)
 	for _, mode := range []string{"lost_response", "persist_failure", "truncated_response"} {
-		t.Run(mode, func(t *testing.T) {
+		runProcessCase(t, mode, func(t *testing.T) {
 			t.Setenv(product.DistributionExperimentEnv, "1")
 			h := t.TempDir()
 			d := seedAuthorizedPostDraft(t, h, "active", "integration-synth")
@@ -321,8 +325,9 @@ func TestB2UncertaintyAndLocalRecordFailureRecoverWithoutResend(t *testing.T) {
 }
 
 func TestB2TypedNonpublicationStatesNeverPostOrResend(t *testing.T) {
+	parallelProcessGroup(t)
 	for _, status := range []string{"processing", "unknown", "rejected", "cancelled", "error"} {
-		t.Run(status, func(t *testing.T) {
+		runProcessCase(t, status, func(t *testing.T) {
 			t.Setenv(product.DistributionExperimentEnv, "1")
 			h := t.TempDir()
 			d := seedAuthorizedPostDraft(t, h, "active", "integration-synth")

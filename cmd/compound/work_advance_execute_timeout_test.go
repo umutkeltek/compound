@@ -42,6 +42,9 @@ func runExecuteCapturingExit(t *testing.T, args []string) (string, int) {
 // governed lane was killed at exactly the 5-minute default (median real lane
 // ~577s), so a product lane could never finish its note or outcome.json.
 func TestWorkAdvanceExecuteHonoursRequestedTimeout(t *testing.T) {
+	if runInTestProcess(t) {
+		return
+	}
 	previousDefault := executewire.DefaultLaunchTimeout
 	executewire.DefaultLaunchTimeout = 300 * time.Millisecond
 	t.Cleanup(func() { executewire.DefaultLaunchTimeout = previousDefault })

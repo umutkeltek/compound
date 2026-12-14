@@ -527,6 +527,9 @@ func TestPrepareProofCheckSealedWorkspaceRejectsEscapingSymlinks(t *testing.T) {
 }
 
 func TestPrepareProofCheckSealedWorkspaceDescendantKeepsExecutionBarrierAfterHelperExit(t *testing.T) {
+	if runInTestProcess(t) {
+		return
+	}
 	homePath := t.TempDir()
 	holder := "proof:pfr_sealed_prepare:ratt_20260728T101500Z_aaaaaaaa:work_sealed_prepare:codex-sealed"
 	now := time.Date(2026, 7, 28, 10, 15, 0, 0, time.UTC)

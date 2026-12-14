@@ -56,6 +56,7 @@ func TestCanonicalConsumerAggregateEvidenceRemainsBounded(t *testing.T) {
 }
 
 func TestCanonicalConsumerBackgroundDeadlineRetainsPartialEvidence(t *testing.T) {
+	t.Parallel()
 	partial := strings.Join(strings.Split(consumerGoReportFixture, "\n")[:2], "\n") + "\n"
 	repo, step := consumerRunnerFixture(t, nativeReportScript(partial)+"sleep 30 >/dev/null 2>&1 &\n", func(c map[string]any) { c["timeout_seconds"] = 1 })
 	before := time.Now()

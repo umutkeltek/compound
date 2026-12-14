@@ -19,6 +19,9 @@ import (
 )
 
 func TestAuthorityWorktreeRetireCLIRejectsOversizeRecoveryInventory(t *testing.T) {
+	if runInTestProcess(t) {
+		return
+	}
 	homePath := t.TempDir()
 	t.Setenv("COMPOUND_HOME", homePath)
 	if err := home.Init(homePath, "test", cliTestNow); err != nil {
@@ -36,8 +39,9 @@ func TestAuthorityWorktreeRetireCLIRejectsOversizeRecoveryInventory(t *testing.T
 }
 
 func TestAuthorityWorktreeRetireCLIRejectsUncustodiableRecoveryCountsAndTotals(t *testing.T) {
+	parallelProcessGroup(t)
 	for _, kind := range []string{"aggregate", "count"} {
-		t.Run(kind, func(t *testing.T) {
+		runProcessCase(t, kind, func(t *testing.T) {
 			homePath := t.TempDir()
 			t.Setenv("COMPOUND_HOME", homePath)
 			if err := home.Init(homePath, "test", cliTestNow); err != nil {
@@ -60,8 +64,9 @@ func TestAuthorityWorktreeRetireCLIRejectsUncustodiableRecoveryCountsAndTotals(t
 }
 
 func TestAuthorityWorktreeRetireCLIRechecksReviewedRecoveryInventory(t *testing.T) {
+	parallelProcessGroup(t)
 	for _, kind := range []string{"legacy_oversize", "legacy_aggregate", "legacy_count", "changed", "grown", "missing"} {
-		t.Run(kind, func(t *testing.T) {
+		runProcessCase(t, kind, func(t *testing.T) {
 			homePath := t.TempDir()
 			t.Setenv("COMPOUND_HOME", homePath)
 			if err := home.Init(homePath, "test", cliTestNow); err != nil {

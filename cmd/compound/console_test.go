@@ -322,7 +322,6 @@ func TestConsoleStatusRejectsInvalidShallowReadiness(t *testing.T) {
 }
 
 func TestConsoleSupervisorForwardsTerminationToChildGroup(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	pidPath := filepath.Join(root, "child.pid")
 	marker := filepath.Join(root, "terminated")
@@ -331,6 +330,7 @@ func TestConsoleSupervisorForwardsTerminationToChildGroup(t *testing.T) {
 	if err := os.WriteFile(script, []byte(consoleForwardTerminationFixtureScript), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	t.Parallel()
 	plan := consoleLaunchPlan{
 		ConsoleDir: root,
 		Env: map[string]string{
@@ -375,7 +375,6 @@ func TestConsoleSupervisorForwardsTerminationToChildGroup(t *testing.T) {
 }
 
 func TestConsoleSupervisorKillsChildGroupAfterTerminationGrace(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	pidPath := filepath.Join(root, "child.pid")
 	heartbeatPath := filepath.Join(root, "heartbeat")
@@ -383,6 +382,7 @@ func TestConsoleSupervisorKillsChildGroupAfterTerminationGrace(t *testing.T) {
 	if err := os.WriteFile(script, []byte(consoleIgnoreTerminationFixtureScript), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	t.Parallel()
 	plan := consoleLaunchPlan{
 		ConsoleDir: root,
 		Env: map[string]string{
@@ -432,7 +432,6 @@ func TestConsoleSupervisorKillsChildGroupAfterTerminationGrace(t *testing.T) {
 }
 
 func TestConsoleSupervisorKillsResidualGroupWhenLeaderExitsOnTermination(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	leaderPIDPath := filepath.Join(root, "leader.pid")
 	childPIDPath := filepath.Join(root, "child.pid")
@@ -441,6 +440,7 @@ func TestConsoleSupervisorKillsResidualGroupWhenLeaderExitsOnTermination(t *test
 	if err := os.WriteFile(script, []byte(consoleResidualChildFixtureScript), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	t.Parallel()
 	plan := consoleLaunchPlan{
 		ConsoleDir: root,
 		Env: map[string]string{

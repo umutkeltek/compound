@@ -11,10 +11,7 @@ import (
 )
 
 func TestWorkAdvanceExecuteTimeoutArgumentOwnership(t *testing.T) {
-	previousDefault := executewire.DefaultLaunchTimeout
-	executewire.DefaultLaunchTimeout = 300 * time.Millisecond
-	t.Cleanup(func() { executewire.DefaultLaunchTimeout = previousDefault })
-
+	parallelProcessGroup(t)
 	for _, tc := range []struct {
 		name          string
 		parentTimeout string
@@ -29,7 +26,11 @@ func TestWorkAdvanceExecuteTimeoutArgumentOwnership(t *testing.T) {
 		{"both numeric child", "20s", "30", 0, ""},
 		{"both duration child", "400ms", "30s", 1, "400ms"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		runProcessCase(t, tc.name, func(t *testing.T) {
+			previousDefault := executewire.DefaultLaunchTimeout
+			executewire.DefaultLaunchTimeout = 300 * time.Millisecond
+			t.Cleanup(func() { executewire.DefaultLaunchTimeout = previousDefault })
+
 			fixture := newClaimedExecutionFixture(t, "codex", "child options retain their owner")
 			args := []string{"advance", fixture.workID, "--to", "running", "--execute", "--harness", "os-harness-entrypoints"}
 			if tc.parentTimeout != "" {

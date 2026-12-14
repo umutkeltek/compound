@@ -24,6 +24,7 @@ import (
 // direct child: a nested descendant that keeps the stdout pipe open dies with
 // the group, and no later command launches afterwards.
 func TestProofCheckExecutionDeadlineCancelsNestedProcessGroup(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	descendantPIDPath := filepath.Join(dir, "descendant.pid")
 	laterMarkerPath := filepath.Join(dir, "later-command.txt")

@@ -2612,9 +2612,6 @@ func TestScopedProofHeartbeatAndSweepKeepReservedHolder(t *testing.T) {
 }
 
 func TestProofCheckCommandMinimumTTLHeartbeatPreventsConcurrentRunner(t *testing.T) {
-	// This test gives the child three seconds to reach its runner. Keep the
-	// paired runners isolated from unrelated package tests so that deadline
-	// measures heartbeat admission rather than host scheduler contention.
 	if os.Getenv(proofCheckMinimumTTLCLISubEnv) == "1" {
 		if path := os.Getenv("COMPOUND_PROOF_MINIMUM_TTL_ENTERED"); path != "" {
 			if err := os.WriteFile(path, []byte("process-entered\n"), 0o600); err != nil {
@@ -2663,6 +2660,11 @@ func TestProofCheckCommandMinimumTTLHeartbeatPreventsConcurrentRunner(t *testing
 		os.Exit(0)
 	}
 
+	if useTestProcess() {
+		out, err := parallelCommandOutput(t, isolatedTestCommand(t))
+		checkTestProcess(t, out, err)
+		return
+	}
 	homePath := t.TempDir()
 	now := time.Date(2026, 7, 24, 12, 0, 0, 0, time.UTC)
 	if err := home.Init(homePath, "proof-minimum-ttl-cli-test", now); err != nil {

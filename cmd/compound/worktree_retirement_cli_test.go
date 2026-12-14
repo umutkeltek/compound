@@ -21,6 +21,9 @@ import (
 )
 
 func TestAuthorityWorktreeRetireCLIPlansReviewsAppliesAndRecordsWorkChain(t *testing.T) {
+	if runInTestProcess(t) {
+		return
+	}
 	homePath := t.TempDir()
 	t.Setenv("COMPOUND_HOME", homePath)
 	if err := home.Init(homePath, "test", cliTestNow); err != nil {
@@ -120,6 +123,9 @@ func TestAuthorityWorktreeRetireCLIPlansReviewsAppliesAndRecordsWorkChain(t *tes
 }
 
 func TestAuthorityWorktreeRetireCLILocalOnlyUsesTerminalSourceAuthorityWithoutRemote(t *testing.T) {
+	if runInTestProcess(t) {
+		return
+	}
 	homePath := t.TempDir()
 	t.Setenv("COMPOUND_HOME", homePath)
 	if err := home.Init(homePath, "test", cliTestNow); err != nil {
@@ -184,6 +190,9 @@ func TestAuthorityWorktreeRetireCLILocalOnlyUsesTerminalSourceAuthorityWithoutRe
 }
 
 func TestAuthorityWorktreeRetireCLIRetiresRedundantSurfaceWithoutReclassifyingFailedSource(t *testing.T) {
+	if runInTestProcess(t) {
+		return
+	}
 	homePath := t.TempDir()
 	t.Setenv("COMPOUND_HOME", homePath)
 	if err := home.Init(homePath, "test", cliTestNow); err != nil {
@@ -287,6 +296,9 @@ func TestAuthorityWorktreeRetireCLIRetiresRedundantSurfaceWithoutReclassifyingFa
 }
 
 func TestAuthorityWorktreeRetireCLIPartialRetryRecordsDistinctHonestActions(t *testing.T) {
+	if runInTestProcess(t) {
+		return
+	}
 	homePath := t.TempDir()
 	t.Setenv("COMPOUND_HOME", homePath)
 	if err := home.Init(homePath, "test", cliTestNow); err != nil {
@@ -364,6 +376,9 @@ func TestAuthorityWorktreeRetireCLIPartialRetryRecordsDistinctHonestActions(t *t
 }
 
 func TestAuthorityWorktreeRetireCLIReviewPreservesGeneratedTemplate(t *testing.T) {
+	if runInTestProcess(t) {
+		return
+	}
 	homePath := t.TempDir()
 	t.Setenv("COMPOUND_HOME", homePath)
 	if err := home.Init(homePath, "test", cliTestNow); err != nil {
@@ -455,6 +470,9 @@ func TestAuthorityWorktreeRetireCLIReviewPreservesGeneratedTemplate(t *testing.T
 }
 
 func TestAuthorityWorktreeRetireCLIRefusesStaleSourceLandCheck(t *testing.T) {
+	if runInTestProcess(t) {
+		return
+	}
 	homePath := t.TempDir()
 	t.Setenv("COMPOUND_HOME", homePath)
 	if err := home.Init(homePath, "test", cliTestNow); err != nil {

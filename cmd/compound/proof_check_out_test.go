@@ -896,7 +896,6 @@ func TestProofCheckOutDryRunExitsZeroWithOkVerdict(t *testing.T) {
 // fixture module (not the compound module itself) so the falsifier proves the --out/exit
 // wiring in seconds, not the ~10-minute real compound test suite.
 func TestProofCheckOutTruthfulExitOneOnRedBattery(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("fsync-heavy: skipped in -short mode")
 	}
@@ -958,7 +957,7 @@ func TestProofCheckOutTruthfulExitOneOnRedBattery(t *testing.T) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe, "proof-check", "--ci", "--out", outPath, "--repo", fixture)
 	cmd.Env = append(os.Environ(), "COMPOUND_HOME="+homePath, "GOTOOLCHAIN=local")
-	output, err := cmd.CombinedOutput()
+	output, err := parallelCommandOutput(t, cmd)
 
 	var exitErr *exec.ExitError
 	if !errors.As(err, &exitErr) {

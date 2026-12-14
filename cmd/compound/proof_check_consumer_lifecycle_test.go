@@ -132,6 +132,7 @@ func TestCanonicalConsumerFullLifecycleOwnsNativeGoEvidence(t *testing.T) {
 }
 
 func TestCanonicalConsumerTimeoutRetainsPartialEvidence(t *testing.T) {
+	t.Parallel()
 	partial := strings.Join(strings.Split(consumerGoReportFixture, "\n")[:2], "\n") + "\n"
 	repo, step := consumerRunnerFixture(t, nativeReportScript(partial)+"exec sleep 30\n", func(c map[string]any) { c["timeout_seconds"] = 1 })
 	before := time.Now()
@@ -238,6 +239,7 @@ func TestCanonicalBunConsumerLifecycleOwnsNativeEvidenceAndLandCheck(t *testing.
 }
 
 func TestCanonicalConsumerBackgroundWriterCannotReviseCertifiedReport(t *testing.T) {
+	t.Parallel()
 	script := nativeReportScript(consumerGoReportFixture) + "(sleep 1; printf 'invalid late report\\n' > \"$COMPOUND_PROOF_REPORT\") >/dev/null 2>&1 &\n"
 	repo, step := consumerRunnerFixture(t, script, func(c map[string]any) { c["timeout_seconds"] = 4 })
 	result := runProofCheckStepContext(t.Context(), repo, step, "HEAD", "HEAD")
