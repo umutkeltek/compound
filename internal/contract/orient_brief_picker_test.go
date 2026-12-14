@@ -996,3 +996,33 @@ func TestNotePickerSendsThePartsAtTheSameTime(t *testing.T) {
 		t.Fatalf("want 3 requests in flight together, got %d requests, at most %d at once", len(server.requests), server.maxInFlight)
 	}
 }
+
+func TestNotePickerRequestCarriesTemperatureZero(t *testing.T) {
+	server := &pickerServer{reply: answerNames("note-010.md")}
+	srv := httptest.NewServer(http.HandlerFunc(server.handler))
+	defer srv.Close()
+	home := pickerPartsHome(t, srv.URL, 3000, 60)
+	pickNotes(t, home)
+	_, bodies := server.sent()
+	if len(bodies) != 2 {
+		t.Fatalf("want one request per part, got %d", len(bodies))
+	}
+	for i, body := range bodies {
+		var req map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(body), &req); err != nil {
+			t.Fatalf("part %d: %v", i, err)
+		}
+		temperature, ok := req["temperature"]
+		if !ok {
+			keys := make([]string, 0, len(req))
+			for key := range req {
+				keys = append(keys, key)
+			}
+			sort.Strings(keys)
+			t.Fatalf("part %d was sent with %s and no temperature, so the model samples at its default and the same task gets other notes on a later run", i, strings.Join(keys, ", "))
+		}
+		if string(temperature) != "0" {
+			t.Fatalf("part %d: temperature %s, want 0", i, temperature)
+		}
+	}
+}

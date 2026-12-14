@@ -375,6 +375,11 @@ type pickerRequest struct {
 	ReasoningEffort string            `json:"reasoning_effort,omitempty"`
 }
 
+type pickerRequestAtTemperatureZero struct {
+	pickerRequest
+	Temperature float64 `json:"temperature"`
+}
+
 func buildPickerRequest(cfg PickerConfig, task, instruction string, part []pickerEntry) ([]byte, string) {
 	var system strings.Builder
 	system.WriteString(instruction)
@@ -384,7 +389,7 @@ func buildPickerRequest(cfg PickerConfig, task, instruction string, part []picke
 		}
 		system.WriteString(e.text())
 	}
-	body, err := json.Marshal(pickerRequest{
+	req := pickerRequest{
 		Model: strings.TrimSpace(cfg.Model),
 		Messages: []pickerMessage{
 			{Role: "system", Content: system.String()},
@@ -392,7 +397,8 @@ func buildPickerRequest(cfg PickerConfig, task, instruction string, part []picke
 		},
 		ResponseFormat:  map[string]string{"type": "json_object"},
 		ReasoningEffort: strings.TrimSpace(cfg.Effort),
-	})
+	}
+	body, err := json.Marshal(pickerRequestAtTemperatureZero{pickerRequest: req, Temperature: 0})
 	if err != nil {
 		return nil, "request not built"
 	}

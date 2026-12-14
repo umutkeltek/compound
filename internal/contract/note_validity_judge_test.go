@@ -473,3 +473,24 @@ func TestRedactSecretScannerReadsTheScanReport(t *testing.T) {
 		t.Fatal("a missing scan command is an error, never a clean pass")
 	}
 }
+
+func TestNoteJudgeRequestsCarryNoTemperature(t *testing.T) {
+	f := newJudgeFixture(t)
+	f.build(t)
+	if _, err := f.judge(t, NoteValidityJudgeOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	_, bodies := f.server.sent()
+	if len(bodies) == 0 {
+		t.Fatal("no judge request was sent")
+	}
+	for i, body := range bodies {
+		var req map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(body), &req); err != nil {
+			t.Fatalf("request %d: %v", i, err)
+		}
+		if temperature, ok := req["temperature"]; ok {
+			t.Fatalf("judge request %d of %d carries temperature %s; temperature 0 belongs to the note picker alone", i+1, len(bodies), temperature)
+		}
+	}
+}
