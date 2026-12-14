@@ -30,16 +30,17 @@ import (
 // has always used.
 
 const (
-	HookInstallUsage = "usage: compound hook install [--lane-file lane.yaml | --harness claude-code|claude-zai|claude-minimax|claude-qwen|claude-unattended|claude-provider-lanes|codex|opencode|oh-my-pi|all] [--roster minimal|full] [--scope global|project] [--config-dir DIR] [--base DIR] [--binary PATH] [--check] [--json]\n" +
+	HookInstallUsage = "usage: compound hook install [--lane-file lane.yaml | --harness claude-code|claude-zai|claude-minimax|claude-qwen|claude-unattended|claude-provider-lanes|codex|opencode|oh-my-pi|all] [--roster minimal|full] [--scope global|project] [--config-dir DIR] [--base DIR] [--binary PATH] [--check] [--json] [--force]\n" +
 		"  --scope project wires the current project (its .claude local settings file) unless --base names another folder.\n" +
 		"  claude-provider-lanes (also part of all) gives every other launcher Claude profile a record-only hook set."
-	HookUninstallUsage = "usage: compound hook uninstall [--harness claude-code|claude-zai|claude-minimax|claude-qwen|claude-unattended|claude-provider-lanes|codex|opencode|oh-my-pi|all] [--scope global|project] [--config-dir DIR] [--base DIR] [--check] [--json]\n" +
+	HookUninstallUsage = "usage: compound hook uninstall [--harness claude-code|claude-zai|claude-minimax|claude-qwen|claude-unattended|claude-provider-lanes|codex|opencode|oh-my-pi|all] [--scope global|project] [--config-dir DIR] [--base DIR] [--check] [--json] [--force]\n" +
 		"  removes only Compound's hook entries (or, for OpenCode and oh-my-pi, Compound's own hook file); every other setting and hook stays as it was.\n" +
 		"  With no --harness it turns Compound off for every assistant it is connected to; `compound init` connects them again."
-	InitUsage = "usage: compound init [--harness claude-code|codex|opencode|oh-my-pi] [--plugin] [--check] [--base DIR] [--binary PATH]\n" +
+	InitUsage = "usage: compound init [--harness claude-code|codex|opencode|oh-my-pi] [--plugin] [--check] [--base DIR] [--binary PATH] [--force]\n" +
 		"  sets Compound up for this user: creates the Compound home if it is missing, wires the hooks of every\n" +
 		"  supported harness found here (Claude Code, Codex, OpenCode, oh-my-pi), and checks that `compound` is on PATH.\n" +
-		"  Set --base DIR to select the harness profiles when COMPOUND_HOME differs from ~/.compound.\n" +
+		"  COMPOUND_HOME must be DIR/.compound for the --base DIR it wires (default: your home folder), and only the\n" +
+		"  installed compound (~/.local/bin/compound or the one on PATH) changes your own profiles; --force does either anyway.\n" +
 		"  --check only reports; it changes nothing and exits 1 when something still needs `compound init`\n" +
 		"  or a wired harness reports that it did not load Compound (the same rows `compound harness check` prints).\n" +
 		"  --plugin leaves Claude Code to the Compound plugin and saves that choice: no direct Claude Code connection is\n" +
@@ -51,7 +52,7 @@ const (
 
 type setupOptions struct {
 	scope, base, binary string
-	check, json         bool
+	check, json, force  bool
 }
 
 func setupFlagSet(name string, stderr io.Writer) (*flag.FlagSet, *setupOptions) {
@@ -64,6 +65,7 @@ func setupFlagSet(name string, stderr io.Writer) (*flag.FlagSet, *setupOptions) 
 	flags.StringVar(&o.binary, "binary", "", "")
 	flags.BoolVar(&o.check, "check", false, "")
 	flags.BoolVar(&o.json, "json", false, "")
+	flags.BoolVar(&o.force, "force", false, "")
 	return flags, o
 }
 
@@ -158,6 +160,10 @@ func RunInstallCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "error:", err)
 		return 2
 	}
+	if err := guardProfileWrite(o, "", false); err != nil {
+		fmt.Fprintln(stderr, "error:", err)
+		return 2
+	}
 	report, err := installHooks(o, req)
 	if err != nil {
 		fmt.Fprintln(stderr, "error:", err)
@@ -200,6 +206,10 @@ func RunUninstallCommand(args []string, stdout, stderr io.Writer) int {
 		harnesses = []string{h}
 	default:
 		fmt.Fprintf(stderr, "error: --harness must be claude-code, claude-zai, claude-minimax, claude-qwen, claude-unattended, %s, codex, opencode, oh-my-pi, or all\n%s\n", hookplan.ProviderLanesHarness, HookUninstallUsage)
+		return 2
+	}
+	if err := guardProfileWrite(o, "", false); err != nil {
+		fmt.Fprintln(stderr, "error:", err)
 		return 2
 	}
 	pluginLine, pluginErr := turnOffClaudePlugin(o, strings.TrimSpace(*harnessFlag), strings.TrimSpace(*configDir), time.Now())
@@ -317,7 +327,6 @@ func RunInitCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "error: --harness must be one of %s\n%s\n", strings.Join(hookplan.SetupHarnessNames(), ", "), InitUsage)
 		return 2
 	}
-	implicitBase := strings.TrimSpace(o.base) == ""
 	if err := o.resolve(); err != nil {
 		fmt.Fprintln(stderr, "error:", err)
 		return 2
@@ -329,9 +338,11 @@ func RunInitCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "error:", err)
 		return 1
 	}
-	if implicitBase && !o.check && !*viaPlugin && homePath != filepath.Join(o.base, ".compound") {
-		fmt.Fprintf(stderr, "error: COMPOUND_HOME selects %s but init would write harness profiles under %s. Pass --base DIR explicitly or use --check to inspect only.\n", homePath, o.base)
-		return 2
+	if !*viaPlugin {
+		if err := guardProfileWrite(o, homePath, true); err != nil {
+			fmt.Fprintln(stderr, "error:", err)
+			return 2
+		}
 	}
 	homeState := "ready"
 	if _, err := home.LoadManifest(homePath); errors.Is(err, fs.ErrNotExist) && o.check {
@@ -482,7 +493,8 @@ func liveWiredLine(o *setupOptions, h hookplan.SetupHarness, configPath string) 
 	}
 	rows, err := harness.CheckWiring(harness.WiringCheck{
 		Registry: reg, UserHome: o.base, Only: entry.Name,
-		Probe: harness.ExecWiringProbe(harness.WiringProbeTimeout, o.base),
+		Probe:           harness.ExecWiringProbe(harness.WiringProbeTimeout, o.base),
+		NativeHookDrift: hookplan.NativeHookDrift,
 	})
 	if err != nil {
 		return line + "; not verified: " + err.Error(), "", false

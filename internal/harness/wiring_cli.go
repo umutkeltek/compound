@@ -31,8 +31,8 @@ type HookPlan struct {
 	// RecordOnlyInstall is the `hook install --harness` selector for those homes.
 	RecordOnlyInstall string
 	// PreToolState names a settings file's Compound pre-tool hook.
-	PreToolState          func(settingsPath string) string
-	NativeClaudeHookDrift func(userHome, settingsPath string) string
+	PreToolState    func(settingsPath string) string
+	NativeHookDrift func(userHome, harnessName, settingsPath string) string
 }
 
 // ClaudeHomes finds the Claude homes, the hook plan's lane homes included.

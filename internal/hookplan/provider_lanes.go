@@ -172,9 +172,9 @@ func WiringHookPlan() harness.HookPlan {
 			}
 			return out, err
 		},
-		RecordOnlyInstall:     ProviderLanesHarness,
-		PreToolState:          PreToolHookState,
-		NativeClaudeHookDrift: nativeClaudeHookDrift,
+		RecordOnlyInstall: ProviderLanesHarness,
+		PreToolState:      PreToolHookState,
+		NativeHookDrift:   NativeHookDrift,
 	}
 }
 

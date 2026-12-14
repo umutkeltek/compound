@@ -14,7 +14,7 @@ import (
 func TestInitAfterTheInstallersHomeInitKeepsLightRecords(t *testing.T) {
 	for _, used := range []bool{false, true} {
 		base := t.TempDir()
-		homePath := filepath.Join(t.TempDir(), "home")
+		homePath := filepath.Join(base, ".compound")
 		t.Setenv("COMPOUND_HOME", homePath)
 		if err := home.Init(homePath, home.HomeKindGlobal, cliTestNow); err != nil {
 			t.Fatal(err)

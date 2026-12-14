@@ -363,30 +363,74 @@ func TestUninstallIsolatedOhMyPiProfile(t *testing.T) {
 	}
 }
 
-func TestInitCustomHomeRequiresExplicitBaseBeforeWriting(t *testing.T) {
+func TestInitGuardsTheAccountProfiles(t *testing.T) {
 	m := newSetupMachine(t)
 	m.withClaude(t)
 	m.withCommand(t, "codex")
+	saved := accountHome
+	t.Cleanup(func() { accountHome = saved })
+	accountHome = func() string { return m.userHome }
 	scratch := t.TempDir()
-	t.Setenv("COMPOUND_HOME", filepath.Join(scratch, "store"))
-	before := snapshotTree(t, m.userHome)
-	var out, stderr bytes.Buffer
-	if code := RunInitCommand(nil, &out, &stderr); code != 2 || !strings.Contains(stderr.String(), "--base") {
-		t.Fatalf("implicit base exit %d: %s%s", code, out.String(), stderr.String())
+	refused := func(cmd func([]string, *bytes.Buffer, *bytes.Buffer) int, want string, args ...string) {
+		t.Helper()
+		before, beforeScratch := snapshotTree(t, m.userHome), snapshotTree(t, scratch)
+		code, out, errOut := m.run(t, cmd, args...)
+		if code != 2 || !strings.Contains(errOut, want) {
+			t.Fatalf("%v: exit %d, want 2 and %q: %s%s", args, code, want, out, errOut)
+		}
+		if !maps.Equal(before, snapshotTree(t, m.userHome)) || !maps.Equal(beforeScratch, snapshotTree(t, scratch)) {
+			t.Fatalf("%v: a refused run changed files", args)
+		}
 	}
-	if len(snapshotTree(t, scratch)) != 0 || !maps.Equal(before, snapshotTree(t, m.userHome)) {
-		t.Fatal("refused init changed files")
-	}
+	install := func(args []string, out, errOut *bytes.Buffer) int { return RunInstallCommand(args, out, errOut) }
+
+	t.Setenv("COMPOUND_HOME", filepath.Join(scratch, "inithome"))
+	refused(initCmd, "COMPOUND_HOME is")
+	refused(initCmd, "COMPOUND_HOME is", "--base", m.userHome)
+	refused(initCmd, "COMPOUND_HOME is", "--base", scratch)
 	if code, _, errOut := m.run(t, initCmd, "--check"); code != 1 {
 		t.Fatalf("check exit %d: %s", code, errOut)
 	}
-	if code, _, errOut := m.run(t, initCmd, "--base", scratch); code != 0 {
-		t.Fatalf("explicit base exit %d: %s", code, errOut)
+
+	t.Setenv("COMPOUND_HOME", m.compoundHome)
+	refused(initCmd, "not the installed compound")
+	refused(install, "not the installed compound", "--harness", "claude-code")
+
+	t.Setenv("COMPOUND_HOME", filepath.Join(scratch, ".compound"))
+	before := snapshotTree(t, m.userHome)
+	if code, out, errOut := m.run(t, initCmd, "--base", scratch); code != 0 {
+		t.Fatalf("isolated init exit %d: %s%s", code, out, errOut)
 	}
 	if _, err := os.Stat(filepath.Join(scratch, ".codex", "hooks.json")); err != nil {
 		t.Fatal(err)
 	}
 	if !maps.Equal(before, snapshotTree(t, m.userHome)) {
-		t.Fatal("isolated init changed user profiles")
+		t.Fatal("isolated init changed the account profiles")
+	}
+
+	t.Setenv("COMPOUND_HOME", m.compoundHome)
+	if code, out, errOut := m.run(t, initCmd, "--force"); code != 0 {
+		t.Fatalf("--force exit %d: %s%s", code, out, errOut)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(m.binary); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(exe, m.binary); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errOut := m.run(t, initCmd); code != 0 {
+		t.Fatalf("installed binary exit %d: %s%s", code, out, errOut)
+	}
+	link := filepath.Join(scratch, "home-link")
+	if err := os.Symlink(m.compoundHome, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("COMPOUND_HOME", link)
+	if code, out, errOut := m.run(t, initCmd); code != 0 {
+		t.Fatalf("COMPOUND_HOME through a symlink exit %d: %s%s", code, out, errOut)
 	}
 }

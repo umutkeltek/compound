@@ -336,13 +336,12 @@ func assertSessionEndInstallShape(t *testing.T, settingsPath string) {
 			}
 		}
 	}
-	if counts["adapter"] != 1 || counts["legacy"] != 0 || counts["direct"] != 0 {
+	if counts["adapter"] != 1 || counts["legacy"] != 0 || counts["direct"] != 0 || counts["foreign-wrapper hook session-end-adapter --live --harness claude_code"] != 0 {
 		t.Fatalf("managed SessionEnd counts = %+v, want one adapter and no retired hooks", counts)
 	}
 	for _, foreign := range []string{
 		"foreign-mixed",
 		"foreign SessionReceipt.hook.ts --audit",
-		"foreign-wrapper hook session-end-adapter --live --harness claude_code",
 		"foreign-only",
 	} {
 		if counts[foreign] != 1 {

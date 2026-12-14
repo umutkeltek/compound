@@ -113,8 +113,8 @@ type WiringCheck struct {
 	RetryDelay time.Duration
 	// PreToolState is the hook plan's reader of a home's Compound pre-tool
 	// hook (HookPlan.PreToolState); nil leaves it "not read".
-	PreToolState          func(settingsPath string) string
-	NativeClaudeHookDrift func(userHome, settingsPath string) string
+	PreToolState    func(settingsPath string) string
+	NativeHookDrift func(userHome, harnessName, settingsPath string) string
 	// Executable reports whether a hook command's first word is a program that
 	// can run; nil looks it up the way a shell would (exec.LookPath).
 	Executable func(word string) bool
@@ -294,8 +294,8 @@ func (c WiringCheck) claudeContextRow(w *Wiring, home ClaudeHome) WiringRow {
 	}
 	switch {
 	case wired && missing == "":
-		if c.NativeClaudeHookDrift != nil && (home.Kind == ClaudeHomeDefault || home.Kind == ClaudeHomeNative) {
-			row.Found = c.NativeClaudeHookDrift(c.UserHome, path)
+		if c.NativeHookDrift != nil && (home.Kind == ClaudeHomeDefault || home.Kind == ClaudeHomeNative) {
+			row.Found = c.NativeHookDrift(c.UserHome, "claude_code", path)
 			if row.Found == "" {
 				row.Status, row.Found = WiringPass, "all required Compound hooks are present once"
 				return row
@@ -312,6 +312,11 @@ func (c WiringCheck) claudeContextRow(w *Wiring, home ClaudeHome) WiringRow {
 		row.Found = "settings.json unreadable: " + err.Error()
 	default:
 		row.Found = "SessionStart does not run the Compound hook"
+		if c.NativeHookDrift != nil && (home.Kind == ClaudeHomeDefault || home.Kind == ClaudeHomeNative) {
+			if drift := c.NativeHookDrift(c.UserHome, "claude_code", path); drift != "" {
+				row.Found = drift
+			}
+		}
 	}
 	switch {
 	case home.Kind == ClaudeHomeDefault:
@@ -449,6 +454,12 @@ func (c WiringCheck) hookFileContextRow(name string, w *Wiring) WiringRow {
 	if name != "codex" {
 		row.Status, row.Found = WiringPass, "SessionStart runs the Compound hook"
 		return row
+	}
+	if c.NativeHookDrift != nil {
+		if drift := c.NativeHookDrift(c.UserHome, name, path); drift != "" {
+			row.Status, row.Found, row.Fix = WiringFail, drift, "compound init --harness "+name
+			return row
+		}
 	}
 	if c.Probe == nil {
 		row.Status, row.Found = WiringUnknownRow, "SessionStart runs the Compound hook; Codex was not asked whether hooks are on"
@@ -837,7 +848,7 @@ func firstLine(s string) string {
 // runWiringCheck is the `compound harness check` verb behind RunWiringCommand.
 func runWiringCheck(reg Registry, only string, homes []ClaudeHome, userHome string, plan HookPlan, asJSON bool, stdout, stderr io.Writer) int {
 	rows, err := CheckWiring(WiringCheck{
-		Registry: reg, UserHome: userHome, Homes: homes, Only: only, PreToolState: plan.PreToolState, NativeClaudeHookDrift: plan.NativeClaudeHookDrift,
+		Registry: reg, UserHome: userHome, Homes: homes, Only: only, PreToolState: plan.PreToolState, NativeHookDrift: plan.NativeHookDrift,
 		Probe:         ExecWiringProbe(WiringProbeTimeout, userHome),
 		SkillAdapters: RenderedSkillAdapterPaths(),
 	})

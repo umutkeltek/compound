@@ -233,9 +233,9 @@ func TestFullHomeCanaryScanSeesTheText(t *testing.T) {
 }
 
 func TestInitWritesLightOnlyForTheHomeItCreates(t *testing.T) {
-	base := t.TempDir()
 	for _, existing := range []bool{false, true} {
-		homePath := filepath.Join(t.TempDir(), "home")
+		base := t.TempDir()
+		homePath := filepath.Join(base, ".compound")
 		t.Setenv("COMPOUND_HOME", homePath)
 		if existing {
 			if err := home.Init(homePath, home.HomeKindGlobal, cliTestNow); err != nil {

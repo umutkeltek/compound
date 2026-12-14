@@ -1247,13 +1247,6 @@ func trimHookShellToken(token string) string {
 
 func isCompoundSessionEndCommand(command string) bool {
 	trimmed := strings.TrimSpace(command)
-	// Two verb paths feed the SessionEnd binding: session-end-adapter (Claude family only,
-	// bounded adapter seam) and session-end (generic; routes through sessionEnd() in
-	// hook.go, which is what codex 0.149.x uses post rule_delta). The harness gate below
-	// matches what HookCommandForEvent actually emits: the bounded adapter stays
-	// Claude-family, the generic verb is permitted for codex and any future lane with a
-	// native SessionEnd event. The legacy `$HOME/.claude/hooks/SessionReceipt.hook.ts`
-	// path is captured earlier in hookIsCompoundEvent and does not reach this function.
 	for _, c := range []struct {
 		verb       string
 		claudeOnly bool
@@ -1266,12 +1259,11 @@ func isCompoundSessionEndCommand(command string) bool {
 		if markerAt < 0 {
 			continue
 		}
-		executable := strings.TrimSpace(trimmed[:markerAt])
 		harnessName := strings.TrimSpace(trimmed[markerAt+len(marker):])
-		if c.claudeOnly && !isClaudeFamilyHarnessName(harnessName) {
+		if strings.TrimSpace(trimmed[:markerAt]) == "" || harnessName == "" || strings.ContainsAny(harnessName, " \t") {
 			continue
 		}
-		if !isCompoundExecutableToken(executable) {
+		if c.claudeOnly && !isClaudeFamilyHarnessName(harnessName) {
 			continue
 		}
 		return true
@@ -1292,26 +1284,6 @@ func isClaudeFamilyHarnessName(name string) bool {
 	}
 }
 
-func isCompoundExecutableToken(token string) bool {
-	token = strings.TrimSpace(token)
-	if token == "" {
-		return false
-	}
-	if strings.HasPrefix(token, "'") {
-		if !strings.HasSuffix(token, "'") || len(token) < 2 {
-			return false
-		}
-		decoded := strings.ReplaceAll(token[1:len(token)-1], `'\''`, `'`)
-		if shellQuote(decoded) != token {
-			return false
-		}
-		token = decoded
-	} else if strings.ContainsAny(token, " \t\r\n'\"`$;&|<>") {
-		return false
-	}
-	return filepath.Base(filepath.Clean(token)) == "compound"
-}
-
 func reconcileHookEventGroups(
 	groups []any,
 	event string,
@@ -1327,15 +1299,6 @@ func reconcileHookEventGroups(
 	// existing entry explicitly set one (timeout > 0); a zero valued
 	// already-installed binding is a deliberate "no override" and is
 	// preserved as such — adopting 0 would be a no-op anyway.
-	owned := func(hook any) bool {
-		if event == "SessionEnd" && desired != nil {
-			fields, _ := hook.(map[string]any)
-			if fields["command"] == desired.Command {
-				return true
-			}
-		}
-		return hookIsCompoundEvent(hook, event)
-	}
 	adoptedTimeout := 0
 	for _, group := range groups {
 		entry, ok := group.(map[string]any)
@@ -1350,7 +1313,7 @@ func reconcileHookEventGroups(
 		}
 		groupHasCompound := false
 		for _, hook := range inner {
-			if owned(hook) {
+			if hookIsCompoundEvent(hook, event) {
 				groupHasCompound = true
 				break
 			}
@@ -1358,7 +1321,7 @@ func reconcileHookEventGroups(
 		kept := make([]any, 0, len(inner))
 		removedFromGroup := 0
 		for _, hook := range inner {
-			if owned(hook) {
+			if hookIsCompoundEvent(hook, event) {
 				removed++
 				removedFromGroup++
 				continue
@@ -1367,7 +1330,7 @@ func reconcileHookEventGroups(
 		}
 		if adoptedTimeout == 0 && groupHasCompound {
 			for _, hook := range inner {
-				if owned(hook) {
+				if hookIsCompoundEvent(hook, event) {
 					if fields, ok := hook.(map[string]any); ok {
 						adoptedTimeout = positiveTimeoutSeconds(fields["timeout"])
 					}
