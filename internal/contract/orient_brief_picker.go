@@ -157,6 +157,7 @@ type OrientBriefPicker struct {
 	mu       sync.Mutex
 	reason   string
 	answers  []pickerPartAnswer
+	cached   []string
 }
 
 type pickerPartAnswer struct {
@@ -184,7 +185,7 @@ func StartOrientBriefPicker(homePath string, in Input) *OrientBriefPicker {
 	dirs := briefNoteDirs(cfg, in.Cwd)
 	go func() {
 		defer close(p.done)
-		p.run(cfg.Picker, in.Task, dirs)
+		p.run(homePath, cfg.Picker, in.Task, dirs)
 	}()
 	return p
 }
@@ -201,6 +202,9 @@ func (p *OrientBriefPicker) wait() ([]string, string) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if len(p.cached) > 0 {
+		return p.cached, ""
+	}
 	return pickerOutcome(p.reason, p.answers)
 }
 
@@ -210,7 +214,7 @@ func (p *OrientBriefPicker) settle(reason string, answers []pickerPartAnswer) {
 	p.reason, p.answers = reason, answers
 }
 
-func (p *OrientBriefPicker) run(cfg PickerConfig, task string, dirs []string) {
+func (p *OrientBriefPicker) run(homePath string, cfg PickerConfig, task string, dirs []string) {
 	docs, notes, _ := readNoteDocs(dirs, time.Now())
 	index := pickerIndex(dirs, docs, notes)
 	if len(index) == 0 {
@@ -225,6 +229,13 @@ func (p *OrientBriefPicker) run(cfg PickerConfig, task string, dirs []string) {
 	key, err := readPickerKey(cfg.APIKeyFile)
 	if err != nil {
 		p.settle("api key file unreadable", nil)
+		return
+	}
+	cache := newPickerCache(homePath, cfg.BaseURL, key, bodies, index)
+	if keys := cache.load(); len(keys) > 0 {
+		p.mu.Lock()
+		p.cached = keys
+		p.mu.Unlock()
 		return
 	}
 	answers := make([]pickerPartAnswer, len(bodies))
@@ -250,6 +261,9 @@ func (p *OrientBriefPicker) run(cfg PickerConfig, task string, dirs []string) {
 		}()
 	}
 	wg.Wait()
+	if keys, notice := pickerOutcome("", answers); notice == "" && len(keys) > 0 && ctx.Err() == nil {
+		cache.save(keys)
+	}
 }
 
 func pickerSlowReason(budget time.Duration) string {
