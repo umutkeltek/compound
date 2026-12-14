@@ -101,9 +101,11 @@ func buildHookEnforcementRows(hooks []doctorHook) ([]doctorHookEnforcement, int)
 		}
 	}
 	keys := slices.Sorted(maps.Keys(targets))
+	homes := doctor.NewProbeHomes(initHookProbeHome)
+	defer func() { _ = homes.Close() }()
 	details := doctor.ProbeHooks(keys, func(key string) string {
 		target := targets[key]
-		return probeHookPosture(target.Binary, target.Args, target.Posture, target.ExpectedHarness)
+		return probeHookPosture(homes, target.Binary, target.Args, target.Posture, target.ExpectedHarness)
 	})
 	rows := make([]doctorHookEnforcement, 0, len(keys))
 	failing := 0
@@ -155,21 +157,21 @@ var hookCommandWords = hookplan.HookCommandWords
 // A governed-only binding is probed on both sides of its posture: without a
 // RunAttempt id (the operator's own session) it must observe, and with one (a
 // governed run) it must return the exact gate exit.
-func probeHookPosture(binaryPath string, installedArgs []string, posture, expectedHarness string) string {
+func probeHookPosture(homes *doctor.ProbeHomes, binaryPath string, installedArgs []string, posture, expectedHarness string) string {
 	if detail := hook.ValidateDoctorProbeArgs(installedArgs, posture == hookPostureEnforced, expectedHarness); detail != "" {
 		return detail
 	}
 	if posture == hookPostureGovernedOnly {
-		if detail := probeHookPostureRun(binaryPath, installedArgs, hookPostureObservationOnly, nil); detail != "" {
+		if detail := probeHookPostureRun(homes, binaryPath, installedArgs, hookPostureObservationOnly, nil); detail != "" {
 			return "outside a governed run: " + detail
 		}
 		governedEnv := []string{runattempt.LaunchEnvRunAttemptID + "=" + doctorProbeRunAttemptID}
-		if detail := probeHookPostureRun(binaryPath, installedArgs, hookPostureEnforced, governedEnv); detail != "" {
+		if detail := probeHookPostureRun(homes, binaryPath, installedArgs, hookPostureEnforced, governedEnv); detail != "" {
 			return "inside a governed run: " + detail
 		}
 		return ""
 	}
-	return probeHookPostureRun(binaryPath, installedArgs, posture, nil)
+	return probeHookPostureRun(homes, binaryPath, installedArgs, posture, nil)
 }
 
 // doctorProbeRunAttemptID marks the probe's governed side. The hook only checks
@@ -178,7 +180,7 @@ const doctorProbeRunAttemptID = "ratt_doctor_hook_probe"
 
 // probeHookPostureRun runs the installed command once in a throwaway home with
 // extraEnv added and checks its exit against the expected posture.
-func probeHookPostureRun(binaryPath string, installedArgs []string, posture string, extraEnv []string) string {
+func probeHookPostureRun(homes *doctor.ProbeHomes, binaryPath string, installedArgs []string, posture string, extraEnv []string) string {
 	nonce, err := mintHookProbeNonce()
 	if err != nil {
 		return "could not mint a probe nonce: " + err.Error()
@@ -190,7 +192,7 @@ func probeHookPostureRun(binaryPath string, installedArgs []string, posture stri
 	defer os.RemoveAll(sandbox)
 
 	homePath := filepath.Join(sandbox, "home")
-	if err := home.Init(homePath, "doctor-hook-probe", time.Now().UTC()); err != nil {
+	if err := homes.Make(homePath); err != nil {
 		return "could not initialize the probe home: " + err.Error()
 	}
 	targetPath := filepath.Join(sandbox, "probe-"+nonce)
@@ -243,6 +245,10 @@ func probeHookPostureRun(binaryPath string, installedArgs []string, posture stri
 		)
 	}
 	return ""
+}
+
+func initHookProbeHome(homePath string) error {
+	return home.Init(homePath, "doctor-hook-probe", time.Now().UTC())
 }
 
 func hookPostureExpectedExit(posture, outcome string) (int, bool) {

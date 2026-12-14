@@ -282,6 +282,12 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "error:", err)
 		return 1
 	}
+	var runAttempts []runattempt.RunAttempt
+	var runAttemptsErr error
+	var attemptScan sync.WaitGroup
+	attemptScan.Go(func() { runAttempts, runAttemptsErr = runattempt.Open(homePath).List() })
+	surfacing := buildSurfacingCoverage(homePath, time.Now())
+
 	rep := doctorReport{Home: homePath}
 	rep.UnattendedExecute = doctor.BuildUnattendedExecuteRows(homePath, time.Now().UTC(), executewire.CapacityFromSnapshot)
 
@@ -330,11 +336,6 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	rep.HookHint = firstNonEmpty(doctorHookWireHint(append(append([]doctorHook(nil), rep.Hooks...), rep.HookFiles...)), rep.HookHint)
 	rep.HookHint = firstNonEmpty(rep.HookHint, hookplan.ClaudePluginDoctorHint(base))
 
-	var runAttempts []runattempt.RunAttempt
-	var runAttemptsErr error
-	var attemptScan sync.WaitGroup
-	attemptScan.Go(func() { runAttempts, runAttemptsErr = runattempt.Open(homePath).List() })
-
 	var sections sync.WaitGroup
 	// 1b) Hook enforcement — the check above proves the config names Compound's command; this
 	// proves the binary behind that command still refuses a mutation. A wired-but-no-op gate is
@@ -348,7 +349,7 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	sections.Go(func() { rep.HarnessVersionDrift = doctor.ComputeHarnessVersionDrift(harness.DefaultRegistry()) })
 	// 6) Surfacing coverage — read-only lanes/harnesses × communication-surfaces matrix.
 	sections.Go(func() {
-		rep.Surfacing, rep.SurfacingNote, rep.SurfacingInjection = buildSurfacingCoverage(homePath, rep.Hooks, time.Now())
+		rep.Surfacing, rep.SurfacingNote, rep.SurfacingInjection = surfacing(rep.Hooks)
 	})
 	// 4b) Retention — scan the repo this doctor runs against for accumulators, and check them
 	// against the declared classes. Scoped to the resolved repo root rather than the whole
@@ -1114,24 +1115,31 @@ func laneCellFingerprint(s string, n int) string {
 // observation report does not record a per-harness split). Rows are the capgraph's agent-lane
 // nodes when any are imported; otherwise the hook harness list, with an explicit note so the
 // matrix is never silently empty on a fresh home. It writes nothing and makes no provider call.
-func buildSurfacingCoverage(homePath string, hooks []doctorHook, now time.Time) ([]surfacingRow, string, surfacingInjection) {
-	guardByHarness := map[string]string{}
-	for _, h := range hooks {
-		guardByHarness[surfacingHarnessAlias(h.Harness)] = hookplan.GuardStatus(h.Status)
-	}
+func buildSurfacingCoverage(homePath string, now time.Time) func(hooks []doctorHook) ([]surfacingRow, string, surfacingInjection) {
 	var orientByHarness, peersByContract map[string]time.Time
 	var harnessByContract map[string]string
 	var inj surfacingInjection
+	var lanes []capgraph.AgentLaneNode
 	var scans sync.WaitGroup
 	scans.Go(func() { orientByHarness, harnessByContract = scanEffectiveContracts(homePath) })
 	scans.Go(func() { peersByContract = lastPeersByContract(homePath) })
 	scans.Go(func() { inj = injectionGlobalSummary(homePath, now) })
-	scans.Wait()
-	peersByHarness := doctor.LatestByAlias(peersByContract, harnessByContract)
+	scans.Go(func() { lanes = agentLaneRows(homePath) })
+	return func(hooks []doctorHook) ([]surfacingRow, string, surfacingInjection) {
+		scans.Wait()
+		return surfacingCoverageFrom(hooks, orientByHarness, doctor.LatestByAlias(peersByContract, harnessByContract), inj, lanes, now)
+	}
+}
+
+func surfacingCoverageFrom(hooks []doctorHook, orientByHarness, peersByHarness map[string]time.Time, inj surfacingInjection, lanes []capgraph.AgentLaneNode, now time.Time) ([]surfacingRow, string, surfacingInjection) {
+	guardByHarness := map[string]string{}
+	for _, h := range hooks {
+		guardByHarness[surfacingHarnessAlias(h.Harness)] = hookplan.GuardStatus(h.Status)
+	}
 
 	var rows []surfacingRow
 	note := ""
-	if lanes := agentLaneRows(homePath); len(lanes) > 0 {
+	if len(lanes) > 0 {
 		for _, ln := range lanes {
 			rows = append(rows, surfacingRowFor(ln.Name, ln.Harness, guardByHarness, orientByHarness, peersByHarness, inj, now))
 		}

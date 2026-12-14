@@ -8,6 +8,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"compound/internal/doctor"
 )
 
 func killRecordedPID(t *testing.T, pidPath string) {
@@ -38,8 +40,10 @@ func TestHookProbeWaitDelayBoundsAChildThatKeepsThePipeOpen(t *testing.T) {
 			t.Cleanup(func() { killRecordedPID(t, pidPath) })
 			stub := writeExecutable(t, filepath.Join(dir, "compound"),
 				"#!/bin/sh\nsleep 120 &\necho $! > "+quoteJSON(pidPath)+"\n"+tc.tail)
+			homes := doctor.NewProbeHomes(initHookProbeHome)
+			t.Cleanup(func() { _ = homes.Close() })
 			start := time.Now()
-			detail := probeHookPostureRun(stub, []string{"hook", "pre-tool-use", "--live"}, hookPostureObservationOnly, nil)
+			detail := probeHookPostureRun(homes, stub, []string{"hook", "pre-tool-use", "--live"}, hookPostureObservationOnly, nil)
 			elapsed := time.Since(start)
 			if want := "observation-only probe timed out after 1s"; detail != want {
 				t.Fatalf("detail = %q, want %q", detail, want)

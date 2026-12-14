@@ -156,7 +156,7 @@ const wantContractsWalkGolden = `[
 func TestDoctorContractsEffectiveWalkGoldenRichFixture(t *testing.T) {
 	t.Parallel()
 	home, now := buildContractsWalkFixture(t)
-	rows, _, _ := buildSurfacingCoverage(home, fixtureHooks(), now)
+	rows, _, _ := buildSurfacingCoverage(home, now)(fixtureHooks())
 	if got := pinRows(rows); got != wantContractsWalkGolden {
 		t.Fatalf("contracts/effective-derived rows changed:\ngot:\n%s\nwant:\n%s", got, wantContractsWalkGolden)
 	}
@@ -206,7 +206,7 @@ func TestDoctorContractsEffectiveWalkGoldenMissingDirs(t *testing.T) {
 	t.Parallel()
 	home := t.TempDir() // no contracts/, no context/ at all
 	now := time.Date(2026, 7, 17, 12, 0, 0, 0, time.UTC)
-	rows, _, _ := buildSurfacingCoverage(home, fixtureHooks(), now)
+	rows, _, _ := buildSurfacingCoverage(home, now)(fixtureHooks())
 	if got := pinRows(rows); got != wantContractsWalkGoldenMissingDirs {
 		t.Fatalf("missing-dir rows changed:\ngot:\n%s\nwant:\n%s", got, wantContractsWalkGoldenMissingDirs)
 	}
