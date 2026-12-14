@@ -243,7 +243,7 @@ func TestPackWithCapabilitiesPopulatedTaxonomyWithoutClassifierSeedStaysFlat(t *
 		RepoKind: "control-plane", RepoKindVia: "flag", Mode: "execute",
 	}
 	trace := EngineDependencyTrace{Outcome: EngineOutcomeNotAttempted}
-	snapshot, err := loadRuntimeSnapshot(in, DefaultPolicy(), home, &trace)
+	snapshot, err := loadRuntimeSnapshot(in, DefaultPolicy(), home, &trace, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +276,7 @@ func TestPackWithCapabilitiesWithoutProbeTriggerMatchesFlatPackByteForByte(t *te
 		t.Fatal(err)
 	}
 	trace := EngineDependencyTrace{Outcome: EngineOutcomeNotAttempted}
-	snapshot, err := loadRuntimeSnapshot(in, DefaultPolicy(), home, &trace)
+	snapshot, err := loadRuntimeSnapshot(in, DefaultPolicy(), home, &trace, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

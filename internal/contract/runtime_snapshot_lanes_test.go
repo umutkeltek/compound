@@ -1,6 +1,7 @@
 package contract
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -181,7 +182,7 @@ func TestRuntimeSnapshotRejectsInvalidHooksBeforeStartingCacheLanes(t *testing.T
 	_, err = loadRuntimeSnapshot(Input{
 		Harness: "codex", Cwd: "/repo/compound", Task: embedder.task,
 		RepoKind: "control-plane", RepoKindVia: "fixture", Mode: "execute",
-	}, DefaultPolicy(), home, nil)
+	}, DefaultPolicy(), home, nil, nil)
 	if err == nil {
 		t.Fatal("invalid installed-hook authority unexpectedly materialized")
 	}
@@ -241,5 +242,46 @@ func TestPromptMaterializationOverlapsExternalIntake(t *testing.T) {
 	}
 	if !includedRefPresent(got.ContextPack.Included, externalRepoIntakeRef(input.Task)) {
 		t.Fatal("prompt context lost the independently read external evidence")
+	}
+}
+
+type waitingCapabilityEmbedder struct {
+	runtimeSemanticEmbedder
+	memoryReady chan struct{}
+	waitErr     error
+}
+
+func (e *waitingCapabilityEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, error) {
+	if e.waitErr == nil {
+		e.waitErr = waitForRuntimeSnapshotLanePeer("memory dependencies", e.memoryReady)
+	}
+	return e.runtimeSemanticEmbedder.Embed(ctx, texts)
+}
+
+func TestRuntimeMemoryProceedsDuringCapabilityRanking(t *testing.T) {
+	home := t.TempDir()
+	graph, err := capgraph.Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := graph.Add(capgraph.Node{ID: "skill:release", Kind: "skill", Name: "Release", Triggers: []string{"deployment automation"}, Weight: 1}); err != nil {
+		t.Fatal(err)
+	}
+	e := &waitingCapabilityEmbedder{memoryReady: make(chan struct{})}
+	e.task = "deployment automation"
+	priorResolver, priorCapture := breadthEmbedderResolver, runtimeMemoryDependenciesCaptured
+	t.Cleanup(func() {
+		breadthEmbedderResolver, runtimeMemoryDependenciesCaptured = priorResolver, priorCapture
+	})
+	breadthEmbedderResolver = func(string) (breadth.EmbedderAdapter, bool) { return e, true }
+	runtimeMemoryDependenciesCaptured = func() { close(e.memoryReady) }
+	t.Setenv("COMPOUND_MEM_ENGINE_BIN", "")
+	in := Input{Harness: "codex", Cwd: t.TempDir(), Task: e.task, RepoKind: "product", RepoKindVia: "flag", Mode: "execute"}
+	got, err := MaterializeRuntime(in, DefaultPolicy(), home, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.waitErr != nil || e.taskCalls != 1 || got.MemoryView == nil || !hasIncluded(got.ContextPack, "capability://skill:release") {
+		t.Fatalf("memory and capability results did not overlap: wait=%v calls=%d offers=%v", e.waitErr, e.taskCalls, got.ContextPack.CapabilityOffers)
 	}
 }

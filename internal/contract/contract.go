@@ -655,53 +655,52 @@ func MaterializeRuntime(in Input, pol OrientationPolicy, homePath string, now ti
 		return result, nil
 	}
 	result.EffectiveContract.SourceRevisions = append([]envelope.SourceRev(nil), result.ContextPack.SourceRevisions...)
-	// External intake reads review history independently of the memory snapshot,
-	// peers and installed binding. Join both reads before exposing either result.
-	result, externalIntake, err := joinRuntimeSnapshotLanes(
-		func() (RuntimeMaterialization, error) {
-			snapshot, err := loadRuntimeSnapshot(in, pol, homePath, &result.EngineDependencyTrace)
-			if err != nil {
-				return result, err
-			}
-			result.MemoryView = snapshot.memoryView
-			result.EffectiveContract = projectRuntimeContract(result.EffectiveContract, snapshot)
-			result.ContextPack = projectRuntimePack(result.ContextPack, in, snapshot)
-			result.ContextPack.Retrieval = retrievalPostureFromEngineTrace(result.EngineDependencyTrace)
-			result.ContextPack.Peers = buildPeersSection(homePath, now)
-			return bindRuntimeInstalledHarnessEntrypointRevision(homePath, result)
-		},
-		func() (capgraph.ExternalRepoIntakeReport, error) {
-			return capgraph.ExternalRepoIntakeReportForHome(homePath, in.Task)
-		},
-	)
+	var evidence runtimeEvidence
+	snapshot, err := loadRuntimeSnapshot(in, pol, homePath, &result.EngineDependencyTrace, func() error {
+		var err error
+		evidence, err = readRuntimeEvidence(homePath, in, now)
+		return err
+	})
 	if err != nil {
 		return result, err
 	}
-	result.ContextPack, err = appendPackOnlyEvidence(result.ContextPack, in, homePath, now, externalIntake)
+	result.MemoryView = snapshot.memoryView
+	result.EffectiveContract = projectRuntimeContract(result.EffectiveContract, snapshot)
+	result.ContextPack = projectRuntimePack(result.ContextPack, in, snapshot)
+	result.ContextPack.Retrieval = retrievalPostureFromEngineTrace(result.EngineDependencyTrace)
+	result.ContextPack.Peers = evidence.peers
+	if evidence.binding.Source != "" {
+		binding := []envelope.SourceRev{evidence.binding}
+		result.EffectiveContract.SourceRevisions = mergeSourceRevisions(result.EffectiveContract.SourceRevisions, binding)
+		result.ContextPack.SourceRevisions = mergeSourceRevisions(result.ContextPack.SourceRevisions, binding)
+	}
+	result.ContextPack, err = appendPackOnlyEvidence(result.ContextPack, in, homePath, now, evidence.intake)
 	return result, err
 }
 
-func bindRuntimeInstalledHarnessEntrypointRevision(
-	homePath string,
-	runtime RuntimeMaterialization,
-) (RuntimeMaterialization, error) {
-	source, revision, found, err := authority.InstalledHarnessEntrypointBinding(
-		homePath,
-		runtime.EffectiveContract.Harness,
+type runtimeEvidence struct {
+	intake  capgraph.ExternalRepoIntakeReport
+	peers   *envelope.PeersSection
+	binding envelope.SourceRev
+}
+
+func readRuntimeEvidence(homePath string, in Input, now time.Time) (runtimeEvidence, error) {
+	var evidence runtimeEvidence
+	binding, intake, err := joinRuntimeSnapshotLanes(
+		func() (envelope.SourceRev, error) {
+			source, revision, found, err := authority.InstalledHarnessEntrypointBinding(homePath, in.Harness)
+			if err != nil || !found {
+				return envelope.SourceRev{}, err
+			}
+			return envelope.SourceRev{Source: source, Rev: revision}, nil
+		},
+		func() (capgraph.ExternalRepoIntakeReport, error) {
+			evidence.peers = buildPeersSection(homePath, now)
+			return capgraph.ExternalRepoIntakeReportForHome(homePath, in.Task)
+		},
 	)
-	if err != nil || !found {
-		return runtime, err
-	}
-	binding := []envelope.SourceRev{{Source: source, Rev: revision}}
-	runtime.EffectiveContract.SourceRevisions = mergeSourceRevisions(
-		runtime.EffectiveContract.SourceRevisions,
-		binding,
-	)
-	runtime.ContextPack.SourceRevisions = mergeSourceRevisions(
-		runtime.ContextPack.SourceRevisions,
-		binding,
-	)
-	return runtime, nil
+	evidence.binding, evidence.intake = binding, intake
+	return evidence, err
 }
 
 // CompileWithRuntime compiles the static contract and enriches it with runtime
@@ -714,14 +713,14 @@ func CompileWithRuntime(in Input, pol OrientationPolicy, homePath string, now ti
 	}
 	ec.SourceRevisions = resolveSourceRevisions(ec.SourceRevisions, in.Cwd)
 	trace := EngineDependencyTrace{Outcome: EngineOutcomeNotAttempted}
-	snapshot, err := loadRuntimeSnapshot(in, pol, homePath, &trace)
+	snapshot, err := loadRuntimeSnapshot(in, pol, homePath, &trace, nil)
 	if err != nil {
 		return ec, err
 	}
 	return projectRuntimeContract(ec, snapshot), nil
 }
 
-func loadRuntimeSnapshot(in Input, pol OrientationPolicy, homePath string, trace *EngineDependencyTrace) (runtimeSnapshot, error) {
+func loadRuntimeSnapshot(in Input, pol OrientationPolicy, homePath string, trace *EngineDependencyTrace, evidence func() error) (runtimeSnapshot, error) {
 	in = withoutHookEventPlaceholderTask(in)
 	var snapshot runtimeSnapshot
 	var err error
@@ -733,21 +732,27 @@ func loadRuntimeSnapshot(in Input, pol OrientationPolicy, homePath string, trace
 	if err != nil {
 		return snapshot, err
 	}
+	store, err := mem.Open(homePath)
+	if err != nil {
+		return snapshot, err
+	}
+	load := func() (runtimeSnapshot, error) {
+		return completeRuntimeSnapshot(snapshot, store, in, pol, homePath, trace)
+	}
+	if evidence == nil {
+		return load()
+	}
+	result, _, err := joinRuntimeSnapshotLanes(load, func() (struct{}, error) {
+		return struct{}{}, evidence()
+	})
+	return result, err
+}
+
+func completeRuntimeSnapshot(snapshot runtimeSnapshot, store *mem.Store, in Input, pol OrientationPolicy, homePath string, trace *EngineDependencyTrace) (runtimeSnapshot, error) {
+	var err error
 	taskEmbedder := resolveTaskEmbedder(homePath, in.Task)
 	if in.ReadOnlyRetrieval && taskEmbedder != nil {
 		taskEmbedder = &exactTaskMemoizingEmbedder{inner: taskEmbedder, task: in.Task}
-	}
-	laneResults := startRuntimeSnapshotLanes(homePath, in, taskEmbedder)
-	lanes := <-laneResults
-	if lanes.err != nil {
-		return snapshot, lanes.err
-	}
-	snapshot.capabilityHits, snapshot.capabilityTotal = lanes.capability.hits, lanes.capability.total
-	if snapshot.capabilityTotal > 0 {
-		snapshot.capabilityRevision, err = capgraph.AuthorityRevision(homePath)
-		if err != nil {
-			return snapshot, err
-		}
 	}
 	snapshot.osAdaptation.offer, snapshot.osAdaptation.rev, snapshot.osAdaptation.ok, err = osAdaptationSteeringOffer(in)
 	if err != nil {
@@ -757,31 +762,54 @@ func loadRuntimeSnapshot(in Input, pol OrientationPolicy, homePath string, trace
 	if err != nil {
 		return snapshot, err
 	}
-	memoryResult := lanes.memory
-	snapshot.memoryView = memoryResult.view
-	dependencies := captureRuntimeMemoryDependencies(homePath, in, memoryResult.view)
+	capability, memory, err := joinRuntimeSnapshotLanes(
+		func() (runtimeCapabilityLaneResult, error) {
+			hits, total, err := surfaceCapabilityHits(homePath, in, taskEmbedder)
+			result := runtimeCapabilityLaneResult{hits: hits, total: total}
+			if err == nil && total > 0 {
+				result.revision, err = capgraph.AuthorityRevision(homePath)
+			}
+			return result, err
+		},
+		func() (runtimeSnapshot, error) {
+			return loadRuntimeMemory(snapshot, store, homePath, in, pol, trace, taskEmbedder)
+		},
+	)
+	memory.capabilityHits = capability.hits
+	memory.capabilityTotal = capability.total
+	memory.capabilityRevision = capability.revision
+	return memory, err
+}
+
+func loadRuntimeMemory(snapshot runtimeSnapshot, store *mem.Store, homePath string, in Input, pol OrientationPolicy, trace *EngineDependencyTrace, taskEmbedder breadth.EmbedderAdapter) (runtimeSnapshot, error) {
+	view, err := store.CurrentViewForTopic(in.Topic)
+	if err != nil {
+		return snapshot, err
+	}
+	snapshot.memoryView = view
+	dependencies := captureRuntimeMemoryDependencies(homePath, in, view)
 	snapshot.productFenceRevision = dependencies.ProductFence.Revision
-	snapshot.productEssence, snapshot.hasProductEssence = productEssenceForFence(memoryResult.view, dependencies.ProductFence)
-	snapshot.decisions, snapshot.decisionRevisions, snapshot.excludedDecisions, err = loadDecisionRefsFromView(in, memoryResult.view, dependencies.ProductFence)
+	snapshot.productEssence, snapshot.hasProductEssence = productEssenceForFence(view, dependencies.ProductFence)
+	snapshot.decisions, snapshot.decisionRevisions, snapshot.excludedDecisions, err = loadDecisionRefsFromView(in, view, dependencies.ProductFence)
 	if err != nil {
 		return snapshot, err
 	}
 	if captured := runtimeMemoryDependenciesCaptured; captured != nil {
 		captured()
 	}
-	semantic := semanticTaskRankResultWithEmbedderFromView(homePath, in, trace, taskEmbedder, memoryResult.store, memoryResult.view, &dependencies.RecallCandidate)
+	semantic := semanticTaskRankResultWithEmbedderFromView(homePath, in, trace, taskEmbedder, store, view, &dependencies.RecallCandidate)
 	dependencies.RecallConsumed = semantic.ConsumedRecall
 	semanticRanks := semantic.Ranks
-	snapshot.probePlan, err = buildProbeSelectionPlan(homePath, in, memoryResult.store, memoryResult.view)
+	snapshot.probePlan, err = buildProbeSelectionPlan(homePath, in, store, view)
 	if err != nil {
 		return snapshot, err
 	}
 	if snapshot.probePlan == nil {
-		snapshot.memoryRefs, snapshot.excludedMemoryRefs, err = loadMemoryRefsFromView(in, pol.Memory[in.RepoKind], semanticRanks, memoryResult.view, &dependencies)
+		snapshot.memoryRefs, snapshot.excludedMemoryRefs, err = loadMemoryRefsFromView(in, pol.Memory[in.RepoKind], semanticRanks, view, &dependencies)
 		if err != nil {
 			return snapshot, err
 		}
-		snapshot.positionRefs, snapshot.excludedPositionRefs, err = loadPositionRefsFromView(in, pol.Memory[in.RepoKind], semanticRanks, memoryResult.view, dependencies.TopicSet, dependencies.SelfEntities, dependencies.ProductFence, dependencies.AmbientScope)
+		snapshot.positionRefs, snapshot.excludedPositionRefs, err = loadPositionRefsFromView(in, pol.Memory[in.RepoKind], semanticRanks, view, dependencies.TopicSet, dependencies.SelfEntities, dependencies.ProductFence, dependencies.AmbientScope)
 		if err != nil {
 			return snapshot, err
 		}
@@ -789,29 +817,19 @@ func loadRuntimeSnapshot(in Input, pol OrientationPolicy, homePath string, trace
 		dependencies.ProbeRevision = snapshot.probePlan.Revision
 		snapshot.probeRevision = snapshot.probePlan.Revision
 		snapshot.memoryRefs, snapshot.positionRefs, snapshot.excludedMemoryRefs, snapshot.probeGroups = loadProbeGroupedRefsFromView(
-			in, pol.Memory[in.RepoKind], semanticRanks, memoryResult.view, &dependencies, snapshot.probePlan,
+			in, pol.Memory[in.RepoKind], semanticRanks, view, &dependencies, snapshot.probePlan,
 		)
 	}
 	if len(snapshot.memoryRefs) > 0 || len(snapshot.excludedMemoryRefs) > 0 || len(snapshot.positionRefs) > 0 || len(snapshot.excludedPositionRefs) > 0 || snapshot.probePlan != nil {
-		snapshot.memoryRevision = runtimeMemoryRevision(memoryResult.view, dependencies)
+		snapshot.memoryRevision = runtimeMemoryRevision(view, dependencies)
 	}
 	return snapshot, nil
 }
 
 type runtimeCapabilityLaneResult struct {
-	hits  []capgraph.Surfaced
-	total int
-}
-
-type runtimeMemoryLaneResult struct {
-	store *mem.Store
-	view  *mem.CurrentView
-}
-
-type runtimeSnapshotLaneResult struct {
-	capability runtimeCapabilityLaneResult
-	memory     runtimeMemoryLaneResult
-	err        error
+	hits     []capgraph.Surfaced
+	total    int
+	revision string
 }
 
 type runtimeLaneOutcome[T any] struct {
@@ -836,33 +854,6 @@ func joinRuntimeSnapshotLanes[A, B any](left func() (A, error), right func() (B,
 	leftResult := <-leftDone
 	rightResult := <-rightDone
 	return leftResult.value, rightResult.value, errors.Join(leftResult.err, rightResult.err)
-}
-
-func startRuntimeSnapshotLanes(homePath string, in Input, taskEmbedder breadth.EmbedderAdapter) <-chan runtimeSnapshotLaneResult {
-	done := make(chan runtimeSnapshotLaneResult, 1)
-	go func() {
-		capability, memory, err := joinRuntimeSnapshotLanes(
-			func() (runtimeCapabilityLaneResult, error) {
-				hits, total, err := surfaceCapabilityHits(homePath, in, taskEmbedder)
-				return runtimeCapabilityLaneResult{hits: hits, total: total}, err
-			},
-			func() (runtimeMemoryLaneResult, error) {
-				store, err := mem.Open(homePath)
-				if err != nil {
-					return runtimeMemoryLaneResult{}, err
-				}
-				var view *mem.CurrentView
-				if strings.TrimSpace(in.Topic) == "" {
-					view, err = store.CurrentView()
-				} else {
-					view, err = store.CurrentViewForTopic(in.Topic)
-				}
-				return runtimeMemoryLaneResult{store: store, view: view}, err
-			},
-		)
-		done <- runtimeSnapshotLaneResult{capability: capability, memory: memory, err: err}
-	}()
-	return done
 }
 
 type runtimeTemperatureDependency struct {
@@ -1659,7 +1650,7 @@ func packWithCapabilities(in Input, pol OrientationPolicy, homePath string, now 
 		pack.Retrieval = retrievalPostureFromEngineTrace(*trace)
 		return pack, nil
 	}
-	snapshot, err := loadRuntimeSnapshot(in, pol, homePath, trace)
+	snapshot, err := loadRuntimeSnapshot(in, pol, homePath, trace, nil)
 	if err != nil {
 		return pack, err
 	}
@@ -1819,7 +1810,7 @@ func peerActiveLeases(homePath string, now time.Time) ([]envelope.PeerLease, int
 	if _, err := os.Stat(filepath.Join(homePath, "work", "leases")); err != nil {
 		return nil, 0
 	}
-	store, err := work.Open(homePath)
+	store, err := work.OpenReadOnly(homePath)
 	if err != nil {
 		return nil, 0
 	}
@@ -2372,11 +2363,11 @@ func (e *exactTaskMemoizingEmbedder) Identity() string { return e.inner.Identity
 func (e *exactTaskMemoizingEmbedder) Dim() int         { return e.inner.Dim() }
 
 func (e *exactTaskMemoizingEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	if len(texts) != 1 || texts[0] != e.task {
 		return e.inner.Embed(ctx, texts)
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
 	if !e.resolved {
 		vectors, err := e.inner.Embed(ctx, texts)
 		e.err = err

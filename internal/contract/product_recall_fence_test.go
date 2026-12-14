@@ -427,7 +427,7 @@ func TestProductRecallFenceServedPackContainsNoSiblingProductIdentity(t *testing
 		RepoKind: "product", RepoKindVia: "flag", Mode: "execute",
 	}
 	var trace EngineDependencyTrace
-	snapshot, err := loadRuntimeSnapshot(in, DefaultPolicy(), home, &trace)
+	snapshot, err := loadRuntimeSnapshot(in, DefaultPolicy(), home, &trace, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
