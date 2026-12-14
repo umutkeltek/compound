@@ -2,6 +2,7 @@ package policy
 
 import (
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -15,20 +16,51 @@ var wholeDiskFindLeadingFlags = map[string]bool{
 	"-H": true, "-L": true, "-P": true, "-E": true, "-X": true, "-s": true, "-d": true,
 }
 
+var wholeDiskFindValuePrimaries = map[string]bool{
+	"-name": true, "-iname": true, "-path": true, "-ipath": true, "-wholename": true, "-iwholename": true,
+	"-regex": true, "-iregex": true, "-lname": true, "-ilname": true, "-regextype": true,
+	"-type": true, "-xtype": true, "-user": true, "-group": true, "-uid": true, "-gid": true,
+	"-perm": true, "-size": true, "-links": true, "-inum": true, "-samefile": true, "-fstype": true,
+	"-mtime": true, "-atime": true, "-ctime": true, "-Btime": true, "-mmin": true, "-amin": true,
+	"-cmin": true, "-Bmin": true, "-used": true, "-mindepth": true, "-context": true, "-flags": true,
+	"-printf": true, "-fprint": true, "-fprint0": true, "-fls": true, "-files0-from": true,
+	"-anewer": true, "-cnewer": true, "-acl": true, "-xattrname": true,
+}
+
+var wholeDiskFindExecPrimaries = map[string]bool{
+	"-exec": true, "-execdir": true, "-ok": true, "-okdir": true,
+}
+
 var wholeDiskFdValueFlags = map[string]bool{
 	"-e": true, "--extension": true, "-t": true, "--type": true, "-E": true, "--exclude": true,
-	"-d": true, "--max-depth": true, "--min-depth": true, "--exact-depth": true,
-	"-x": true, "--exec": true, "-X": true, "--exec-batch": true, "-c": true, "--color": true,
+	"--min-depth": true, "-c": true, "--color": true,
 	"-j": true, "--threads": true, "-S": true, "--size": true, "--changed-within": true,
 	"--changed-before": true, "-o": true, "--owner": true, "--ignore-file": true,
 	"--max-results": true, "--batch-size": true, "--path-separator": true, "--format": true,
 }
 
-func shellCommandSearchesWholeDisk(command string) bool {
-	return wholeDiskSearchText(command, 0)
+var wholeDiskFdExecFlags = map[string]bool{
+	"-x": true, "--exec": true, "-X": true, "--exec-batch": true,
 }
 
-func wholeDiskSearchText(command string, depth int) bool {
+var wholeDiskTimeoutValueFlags = map[string]bool{"-s": true, "-k": true, "--signal": true, "--kill-after": true}
+
+var wholeDiskNiceValueFlags = map[string]bool{"-n": true, "--adjustment": true}
+
+var wholeDiskStdbufValueFlags = map[string]bool{"-i": true, "-o": true, "-e": true}
+
+var wholeDiskExecValueFlags = map[string]bool{"-a": true}
+
+var wholeDiskSudoValueFlags = map[string]bool{
+	"-u": true, "-g": true, "-C": true, "-h": true, "-p": true, "-r": true, "-t": true,
+	"-U": true, "-D": true, "-R": true, "-T": true,
+}
+
+func shellCommandSearchesWholeDisk(command string) bool {
+	return wholeDiskSearchText(command, 0, "")
+}
+
+func wholeDiskSearchText(command string, depth int, cwd string) bool {
 	if depth > 4 || strings.TrimSpace(command) == "" {
 		return false
 	}
@@ -38,41 +70,187 @@ func wholeDiskSearchText(command string, depth int) bool {
 	}
 	for _, segment := range segments {
 		for _, expansion := range segment.expansions {
-			if wholeDiskSearchText(expansion, depth+1) {
+			if wholeDiskSearchText(expansion, depth+1, cwd) {
 				return true
 			}
 		}
-		if wholeDiskSearchWords(segment.words, depth) {
+		held, next := wholeDiskSearchWords(segment.words, depth, cwd)
+		if held {
 			return true
 		}
+		cwd = next
 	}
 	return false
 }
 
-func wholeDiskSearchWords(words []string, depth int) bool {
+func wholeDiskSearchWords(words []string, depth int, cwd string) (bool, string) {
 	for len(words) > 0 && shellControlKeywords[words[0]] {
 		words = words[1:]
 	}
-	fields, ok := shellStripCommandPrefixes(words)
+	fields, innerCwd, script, ok := wholeDiskStripPrefixes(words, cwd)
+	if script != "" {
+		return wholeDiskSearchText(script, depth+1, innerCwd), cwd
+	}
 	if !ok || len(fields) == 0 {
-		return false
+		return false, cwd
 	}
 	verb := shellVerbName(fields[0])
 	args := fields[1:]
 	switch verb {
+	case "cd", "pushd":
+		return false, wholeDiskChdir(cwd, args)
 	case "find", "gfind", "bfs":
-		return wholeDiskFind(args)
+		return wholeDiskFind(args, innerCwd), cwd
 	case "fd", "fdfind":
-		return wholeDiskFd(args)
+		return wholeDiskFd(args, innerCwd), cwd
 	case "xargs":
-		return wholeDiskSearchWords(operatorGatedXargsPayload(args), depth+1)
+		held, _ := wholeDiskSearchWords(operatorGatedXargsPayload(args), depth+1, innerCwd)
+		return held, cwd
 	}
 	if wholeDiskSearchShells[verb] {
 		if script, ok := wholeDiskShellScript(args); ok {
-			return wholeDiskSearchText(script, depth+1)
+			return wholeDiskSearchText(script, depth+1, innerCwd), cwd
 		}
 	}
-	return false
+	return false, cwd
+}
+
+func wholeDiskStripPrefixes(fields []string, cwd string) ([]string, string, string, bool) {
+	for len(fields) > 0 {
+		head := fields[0]
+		if shellLooksLikeAssignment(head) {
+			fields = fields[1:]
+			continue
+		}
+		switch shellVerbName(head) {
+		case "env":
+			rest, nextCwd, script := wholeDiskSkipEnv(fields[1:], cwd)
+			if script != "" {
+				return nil, nextCwd, script, false
+			}
+			fields, cwd = rest, nextCwd
+		case "timeout", "gtimeout":
+			fields = wholeDiskSkipOptions(fields[1:], wholeDiskTimeoutValueFlags)
+			if len(fields) > 0 {
+				fields = fields[1:]
+			}
+		case "nice":
+			fields = wholeDiskSkipOptions(fields[1:], wholeDiskNiceValueFlags)
+		case "stdbuf":
+			fields = wholeDiskSkipOptions(fields[1:], wholeDiskStdbufValueFlags)
+		case "nohup", "builtin", "time", "caffeinate":
+			fields = wholeDiskSkipOptions(fields[1:], nil)
+		case "exec":
+			fields = wholeDiskSkipOptions(fields[1:], wholeDiskExecValueFlags)
+		case "sudo":
+			fields = wholeDiskSkipOptions(fields[1:], wholeDiskSudoValueFlags)
+		case "command":
+			for _, arg := range fields[1:] {
+				if !strings.HasPrefix(arg, "-") {
+					break
+				}
+				if strings.ContainsAny(arg, "vV") {
+					return nil, cwd, "", false
+				}
+			}
+			fields = wholeDiskSkipOptions(fields[1:], nil)
+		default:
+			return fields, cwd, "", true
+		}
+	}
+	return nil, cwd, "", false
+}
+
+func wholeDiskSkipEnv(fields []string, cwd string) ([]string, string, string) {
+	for len(fields) > 0 {
+		arg := fields[0]
+		switch {
+		case arg == "--":
+			return fields[1:], cwd, ""
+		case arg == "-S" || arg == "--split-string":
+			if len(fields) < 2 {
+				return nil, cwd, ""
+			}
+			return nil, cwd, strings.Join(fields[1:], " ")
+		case strings.HasPrefix(arg, "--split-string="):
+			_, value, _ := strings.Cut(arg, "=")
+			return nil, cwd, strings.Join(append([]string{value}, fields[1:]...), " ")
+		case strings.HasPrefix(arg, "-S") && len(arg) > 2 && !strings.HasPrefix(arg, "--"):
+			return nil, cwd, strings.Join(append([]string{arg[2:]}, fields[1:]...), " ")
+		case arg == "-C" || arg == "--chdir":
+			if len(fields) < 2 {
+				return nil, cwd, ""
+			}
+			cwd = wholeDiskChdir(cwd, fields[1:2])
+			fields = fields[2:]
+		case strings.HasPrefix(arg, "--chdir="):
+			_, value, _ := strings.Cut(arg, "=")
+			cwd = wholeDiskChdir(cwd, []string{value})
+			fields = fields[1:]
+		case arg == "-u" || arg == "--unset" || arg == "-P":
+			if len(fields) < 2 {
+				return nil, cwd, ""
+			}
+			fields = fields[2:]
+		case strings.HasPrefix(arg, "-") || shellLooksLikeAssignment(arg):
+			fields = fields[1:]
+		default:
+			return fields, cwd, ""
+		}
+	}
+	return nil, cwd, ""
+}
+
+func wholeDiskSkipOptions(fields []string, valued map[string]bool) []string {
+	for len(fields) > 0 {
+		arg := fields[0]
+		if arg == "--" {
+			return fields[1:]
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			return fields
+		}
+		if valued[arg] && len(fields) > 1 {
+			fields = fields[2:]
+			continue
+		}
+		fields = fields[1:]
+	}
+	return fields
+}
+
+func wholeDiskChdir(cwd string, args []string) string {
+	for len(args) > 0 && (args[0] == "-P" || args[0] == "-L" || args[0] == "-e" || args[0] == "-@" || args[0] == "--") {
+		args = args[1:]
+	}
+	if len(args) == 0 {
+		return ""
+	}
+	return wholeDiskResolve(args[0], cwd)
+}
+
+func wholeDiskResolve(path, cwd string) string {
+	path = strings.TrimSpace(path)
+	if path == "" || path == "-" || strings.ContainsAny(path, "$`") || strings.HasPrefix(path, "~") {
+		return ""
+	}
+	if strings.HasPrefix(path, "/") {
+		if strings.HasSuffix(path, "/*") {
+			return wholeDiskGlob(filepath.Clean(strings.TrimSuffix(path, "*")))
+		}
+		return path
+	}
+	if cwd == "" {
+		return ""
+	}
+	if path == "*" || strings.HasSuffix(path, "/*") {
+		return wholeDiskGlob(filepath.Join(cwd, strings.TrimSuffix(path, "*")))
+	}
+	return filepath.Join(cwd, path)
+}
+
+func wholeDiskGlob(dir string) string {
+	return strings.TrimSuffix(dir, "/") + "/*"
 }
 
 func wholeDiskShellScript(args []string) (string, bool) {
@@ -93,81 +271,137 @@ func wholeDiskShellScript(args []string) (string, bool) {
 	return "", false
 }
 
-func wholeDiskFind(args []string) bool {
+func wholeDiskFind(args []string, cwd string) bool {
 	roots := []string{}
 	i := 0
+leading:
 	for i < len(args) {
 		arg := args[i]
-		if arg == "-x" {
+		switch {
+		case arg == "-x":
 			return false
-		}
-		if arg == "-f" && i+1 < len(args) {
+		case arg == "--":
+			i++
+			break leading
+		case arg == "-f" && i+1 < len(args):
 			roots = append(roots, args[i+1])
 			i += 2
-			continue
-		}
-		if wholeDiskFindLeadingFlags[arg] || strings.HasPrefix(arg, "-O") {
+		case arg == "-D" && i+1 < len(args):
+			i += 2
+		case wholeDiskFindLeadingFlags[arg] || strings.HasPrefix(arg, "-O"):
 			i++
-			continue
+		default:
+			break leading
 		}
-		break
 	}
 	for i < len(args) {
 		arg := args[i]
-		if strings.HasPrefix(arg, "-") || arg == "(" || arg == "!" || arg == "\\(" {
+		if strings.HasPrefix(arg, "-") || arg == "(" || arg == "!" || arg == "\\(" || arg == ")" {
 			break
 		}
 		roots = append(roots, arg)
 		i++
 	}
-	for _, arg := range args[i:] {
-		if arg == "-xdev" || arg == "-mount" {
+	if len(roots) == 0 {
+		roots = append(roots, ".")
+	}
+	for j := i; j < len(args); j++ {
+		arg := args[j]
+		switch {
+		case arg == "-xdev" || arg == "-mount":
 			return false
+		case arg == "-maxdepth":
+			if j+1 < len(args) && wholeDiskShallow(args[j+1]) {
+				return false
+			}
+			j++
+		case wholeDiskFindExecPrimaries[arg]:
+			for j+1 < len(args) && args[j+1] != ";" && args[j+1] != `\;` && args[j+1] != "+" {
+				j++
+			}
+			j++
+		case arg == "-fprintf":
+			j += 2
+		case wholeDiskFindValuePrimaries[arg] || strings.HasPrefix(arg, "-newer"):
+			j++
 		}
 	}
-	return wholeDiskAnyRoot(roots)
+	return wholeDiskAnyRoot(roots, cwd)
 }
 
-func wholeDiskFd(args []string) bool {
+func wholeDiskShallow(value string) bool {
+	depth, err := strconv.Atoi(strings.TrimSpace(value))
+	return err == nil && depth <= 1
+}
+
+func wholeDiskFd(args []string, cwd string) bool {
 	paths := []string{}
 	positional := 0
+	explicitPath := false
+collect:
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
 		case arg == "--one-file-system" || arg == "--mount" || arg == "--xdev":
 			return false
+		case wholeDiskFdExecFlags[arg] || strings.HasPrefix(arg, "--exec=") || strings.HasPrefix(arg, "--exec-batch="):
+			break collect
+		case arg == "-d" || arg == "--max-depth" || arg == "--exact-depth":
+			if i+1 < len(args) && wholeDiskShallow(args[i+1]) {
+				return false
+			}
+			i++
+		case strings.HasPrefix(arg, "--max-depth=") || strings.HasPrefix(arg, "--exact-depth="):
+			_, value, _ := strings.Cut(arg, "=")
+			if wholeDiskShallow(value) {
+				return false
+			}
+		case strings.HasPrefix(arg, "-d") && !strings.HasPrefix(arg, "--") && len(arg) > 2:
+			if wholeDiskShallow(arg[2:]) {
+				return false
+			}
 		case arg == "--search-path" || arg == "--base-directory":
 			if i+1 < len(args) {
 				paths = append(paths, args[i+1])
+				explicitPath = true
 				i++
 			}
 		case strings.HasPrefix(arg, "--search-path=") || strings.HasPrefix(arg, "--base-directory="):
 			_, value, _ := strings.Cut(arg, "=")
 			paths = append(paths, value)
+			explicitPath = true
 		case wholeDiskFdValueFlags[arg]:
 			i++
 		case arg == "--":
 			for _, rest := range args[i+1:] {
+				if wholeDiskFdExecFlags[rest] {
+					break
+				}
 				if positional > 0 {
 					paths = append(paths, rest)
+					explicitPath = true
 				}
 				positional++
 			}
-			i = len(args)
+			break collect
 		case strings.HasPrefix(arg, "-"):
 		default:
 			if positional > 0 {
 				paths = append(paths, arg)
+				explicitPath = true
 			}
 			positional++
 		}
 	}
-	return wholeDiskAnyRoot(paths)
+	if !explicitPath {
+		paths = append(paths, ".")
+	}
+	return wholeDiskAnyRoot(paths, cwd)
 }
 
-func wholeDiskAnyRoot(roots []string) bool {
+func wholeDiskAnyRoot(roots []string, cwd string) bool {
 	for _, root := range roots {
-		if wholeDiskRoot(root) {
+		if wholeDiskRoot(wholeDiskResolve(root, cwd)) {
 			return true
 		}
 	}
