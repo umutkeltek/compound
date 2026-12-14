@@ -10,7 +10,7 @@ func launchctlPrintFixture(args []string) string {
 	var b strings.Builder
 	b.WriteString("gui/501/com.example.job = {\n")
 	b.WriteString("\tactive count = 0\n")
-	b.WriteString("\tpath = /Users/example/Library/LaunchAgents/com.example.job.plist\n")
+	b.WriteString("\tpath = /example/LaunchAgents/com.example.job.plist\n")
 	b.WriteString("\ttype = LaunchAgent\n")
 	b.WriteString("\tstate = not running\n\n")
 	b.WriteString("\tprogram = " + args[0] + "\n")
@@ -19,7 +19,7 @@ func launchctlPrintFixture(args []string) string {
 		b.WriteString("\t\t" + a + "\n")
 	}
 	b.WriteString("\t}\n\n")
-	b.WriteString("\tworking directory = /Users/example\n\n")
+	b.WriteString("\tworking directory = /example\n\n")
 	b.WriteString("\tenvironment = {\n\t\tXPC_SERVICE_NAME => com.example.job\n\t}\n\n")
 	b.WriteString("\tdomain = gui/501 [100002]\n")
 	b.WriteString("\tlast exit code = 0\n")
@@ -37,13 +37,13 @@ func TestParseLaunchdServiceMultilineArguments(t *testing.T) {
 		"inline script last": {
 			"/usr/bin/python3", "-c",
 			"import sys\nif x:\n end=1\n while True:\n  break\nsys.exit(0)\n",
-			"/Users/example/.local/scripts/backup.sh",
+			"/example/scripts/backup.sh",
 		},
 		"shell script with blank lines and braces": {
 			"/bin/sh", "-c",
 			"S=/tmp\nf() { echo hi; }\n\ng() {\n  echo x\n}\n\ttabbed line\nexit 0\n",
 		},
-		"single line arguments": {"/bin/sh", "/Users/example/.local/scripts/doors_refresh.sh"},
+		"single line arguments": {"/bin/sh", "/example/scripts/doors_refresh.sh"},
 	}
 	for name, want := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -51,7 +51,7 @@ func TestParseLaunchdServiceMultilineArguments(t *testing.T) {
 			if err != nil {
 				t.Fatalf("parse: %v", err)
 			}
-			if path != "/Users/example/Library/LaunchAgents/com.example.job.plist" || program != want[0] {
+			if path != "/example/LaunchAgents/com.example.job.plist" || program != want[0] {
 				t.Fatalf("identity: path %q program %q", path, program)
 			}
 			if !reflect.DeepEqual(got, want) {
