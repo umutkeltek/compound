@@ -11,7 +11,7 @@ import (
 
 // newScanRepo builds a real git repo, because the undeclared-accumulator discriminator is
 // `git check-ignore` and a fake directory tree would not exercise it.
-func newScanRepo(t *testing.T, gitignore string) string {
+func newScanRepo(t testing.TB, gitignore string) string {
 	t.Helper()
 	root := t.TempDir()
 	for _, args := range [][]string{

@@ -19,6 +19,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -117,34 +119,23 @@ func ScanRetentionWithOptions(roots []string, options RetentionScanOptions) Rete
 		}
 		report.Scanned = append(report.Scanned, root)
 
+		var dirs []string
 		for _, dir := range candidateDirs(root) {
 			if seen[dir] {
 				continue
 			}
 			seen[dir] = true
+			dirs = append(dirs, dir)
+		}
 
-			classID, useIgnoreHeuristic := classifyDir(root, dir)
-
-			// Only size a directory once it is worth a verdict. Sizing every source tree
-			// would make the check slow without changing any answer.
-			if classID == "" {
-				if !useIgnoreHeuristic || !looksLikeAccumulator(root, dir) {
-					continue
-				}
-			}
-			size, truncated := dirBytes(dir)
-			if size == 0 {
+		for _, found := range measureCandidates(root, dirs) {
+			if !found.sized {
 				continue
 			}
-
-			instance := RetentionInstance{
-				Path:           dir,
-				Bytes:          size,
-				Truncated:      truncated,
-				RecentlyActive: recentlyActive(dir, time.Now()),
-			}
-			if classID != "" {
-				class, ok := RetentionClassByID(classID)
+			instance := found.instance
+			size := instance.Bytes
+			if found.classID != "" {
+				class, ok := RetentionClassByID(found.classID)
 				if ok {
 					instance.ClassID = class.ID
 					instance.Rebuildable = class.Rebuildable
@@ -460,7 +451,22 @@ const walkEntryBudget = 40_000
 // Symlinks are never followed: a symlinked cache would otherwise be counted against whichever
 // root happened to be scanned first, and could double-count or escape the root entirely.
 func dirBytes(dir string) (int64, bool) {
-	var total int64
+	return dirBytesWithin(dir, walkEntryBudget)
+}
+
+func dirBytesWithin(dir string, budget int) (int64, bool) {
+	var total atomic.Int64
+	entries := make(chan fs.DirEntry, dirBytesStatWorkers*64)
+	var stat sync.WaitGroup
+	for range dirBytesStatWorkers {
+		stat.Go(func() {
+			for entry := range entries {
+				if info, statErr := entry.Info(); statErr == nil {
+					total.Add(info.Size())
+				}
+			}
+		})
+	}
 	var seen int
 	truncated := false
 	_ = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
@@ -468,19 +474,75 @@ func dirBytes(dir string) (int64, bool) {
 			return nil // an unreadable subtree is not a reason to abandon the whole count
 		}
 		seen++
-		if seen > walkEntryBudget {
+		if seen > budget {
 			truncated = true
 			return filepath.SkipAll
 		}
 		if entry.IsDir() || !entry.Type().IsRegular() {
 			return nil
 		}
-		if info, statErr := entry.Info(); statErr == nil {
-			total += info.Size()
-		}
+		entries <- entry
 		return nil
 	})
-	return total, truncated
+	close(entries)
+	stat.Wait()
+	return total.Load(), truncated
+}
+
+const (
+	dirBytesStatWorkers     = 8
+	retentionMeasureWorkers = 4
+)
+
+type retentionCandidate struct {
+	classID  string
+	instance RetentionInstance
+	sized    bool
+}
+
+func measureCandidates(root string, dirs []string) []retentionCandidate {
+	out := make([]retentionCandidate, len(dirs))
+	next := make(chan int)
+	var workers sync.WaitGroup
+	for range min(retentionMeasureWorkers, len(dirs)) {
+		workers.Go(func() {
+			for i := range next {
+				out[i] = measureCandidate(root, dirs[i])
+			}
+		})
+	}
+	for i := range dirs {
+		next <- i
+	}
+	close(next)
+	workers.Wait()
+	return out
+}
+
+func measureCandidate(root, dir string) retentionCandidate {
+	classID, useIgnoreHeuristic := classifyDir(root, dir)
+
+	// Only size a directory once it is worth a verdict. Sizing every source tree
+	// would make the check slow without changing any answer.
+	if classID == "" {
+		if !useIgnoreHeuristic || !looksLikeAccumulator(root, dir) {
+			return retentionCandidate{}
+		}
+	}
+	size, truncated := dirBytes(dir)
+	if size == 0 {
+		return retentionCandidate{}
+	}
+	return retentionCandidate{
+		classID: classID,
+		sized:   true,
+		instance: RetentionInstance{
+			Path:           dir,
+			Bytes:          size,
+			Truncated:      truncated,
+			RecentlyActive: recentlyActive(dir, time.Now()),
+		},
+	}
 }
 
 func sortInstances(items []RetentionInstance) {

@@ -438,6 +438,49 @@ func TestDoctorComposesOrganState(t *testing.T) {
 	}
 }
 
+func TestDoctorJoinsEveryBackgroundSectionBeforeReporting(t *testing.T) {
+	t.Setenv("COMPOUND_PLACEMENT_GUARD_MODE", "")
+	t.Setenv("PLACEMENT_GUARD_MODE", "")
+	home := t.TempDir()
+	base := t.TempDir()
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	first, err := finding.Record(home, finding.Finding{Topic: "retention", Body: "v1"}, now)
+	if err != nil {
+		t.Fatalf("record first: %v", err)
+	}
+	if _, err := finding.Record(home, finding.Finding{Topic: "retention", Body: "v2", Supersedes: first.ID}, now.Add(time.Minute)); err != nil {
+		t.Fatalf("record second: %v", err)
+	}
+	args := []string{"--home", home, "--base", base, "--binary", "/usr/local/bin/compound"}
+	for run := range 3 {
+		var out, errOut bytes.Buffer
+		runDoctor(append(append([]string(nil), args...), "--json"), &out, &errOut)
+		var rep doctorReport
+		if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+			t.Fatalf("run %d: parse doctor json: %v (%q)", run, err, errOut.String())
+		}
+		if rep.FindingsTotal != 2 || rep.FindingsLive != 1 || rep.FindingsSuperseded != 1 {
+			t.Fatalf("run %d: findings total=%d live=%d superseded=%d", run, rep.FindingsTotal, rep.FindingsLive, rep.FindingsSuperseded)
+		}
+		if rep.Retention == nil || len(rep.Retention.Scanned) != 1 || rep.Retention.Scanned[0] != resolveRetentionScanRoot() {
+			t.Fatalf("run %d: retention section missing or unscoped: %+v", run, rep.Retention)
+		}
+		if len(rep.Surfacing) != 2 || rep.SurfacingNote == "" || rep.SurfacingInjection.Scope != "global" {
+			t.Fatalf("run %d: surfacing section missing: rows=%+v note=%q injection=%+v", run, rep.Surfacing, rep.SurfacingNote, rep.SurfacingInjection)
+		}
+		if rep.BindingFreshness.BinaryPath != "/usr/local/bin/compound" {
+			t.Fatalf("run %d: binding freshness section missing: %+v", run, rep.BindingFreshness)
+		}
+		var text, textErr bytes.Buffer
+		runDoctor(args, &text, &textErr)
+		for _, want := range []string{"- 2 total (1 live, 1 superseded)", "no agent lanes imported", "## retention", "## surfacing coverage"} {
+			if !strings.Contains(text.String(), want) {
+				t.Fatalf("run %d: text doctor lacks %q:\n%s", run, want, text.String())
+			}
+		}
+	}
+}
+
 // TestFindingRecordPersistsEveryEvidenceFlag replays the multi --evidence CLI
 // invocation that silently dropped all but the first ref (live repro
 // find_ddcc04dc0641: 3 of 4 refs lost). It falsifies the single-valueFlag parse

@@ -340,6 +340,26 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	// the failure mode with no other signal anywhere.
 	rep.HookEnforcement, rep.HookEnforcementFailing = buildHookEnforcementRows(rep.Hooks)
 
+	var sections sync.WaitGroup
+	// 6) Surfacing coverage — read-only lanes/harnesses × communication-surfaces matrix.
+	sections.Go(func() {
+		rep.Surfacing, rep.SurfacingNote, rep.SurfacingInjection = buildSurfacingCoverage(homePath, rep.Hooks, time.Now())
+	})
+	// 4b) Retention — scan the repo this doctor runs against for accumulators, and check them
+	// against the declared classes. Scoped to the resolved repo root rather than the whole
+	// home: a recursive home sweep inside a health command would be slow enough that people
+	// stop running it, and a check nobody runs protects nothing. The report names what it
+	// scanned so "clean" is never confused with "did not look".
+	sections.Go(func() {
+		if repoRoot := resolveRetentionScanRoot(); repoRoot != "" {
+			scan := policy.ScanRetention([]string{repoRoot})
+			rep.Retention = &scan
+		}
+	})
+	sections.Go(func() {
+		rep.BindingFreshness, rep.BindingFreshnessNote = contract.BuildBindingFreshnessReport(homePath, binary) // R3B 2026-09-04: hook-binding freshness (compute+render in contract).
+	})
+
 	// 2) The legacy layout has one shared lease. After cutover, proof has
 	// one selected resource and landing must be queried for a bound work; there
 	// is no truthful home-wide landing holder to project into the old fields.
@@ -373,22 +393,24 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	}
 
 	// 3) Findings — total, superseded (any id named by another finding's Supersedes), live.
-	if fs, ferr := finding.List(homePath, ""); ferr == nil {
-		superseded := map[string]bool{}
-		for _, f := range fs {
-			if s := strings.TrimSpace(f.Supersedes); s != "" {
-				superseded[s] = true
+	sections.Go(func() {
+		if fs, ferr := finding.List(homePath, ""); ferr == nil {
+			superseded := map[string]bool{}
+			for _, f := range fs {
+				if s := strings.TrimSpace(f.Supersedes); s != "" {
+					superseded[s] = true
+				}
+			}
+			rep.FindingsTotal = len(fs)
+			for _, f := range fs {
+				if superseded[f.ID] {
+					rep.FindingsSuperseded++
+				} else {
+					rep.FindingsLive++
+				}
 			}
 		}
-		rep.FindingsTotal = len(fs)
-		for _, f := range fs {
-			if superseded[f.ID] {
-				rep.FindingsSuperseded++
-			} else {
-				rep.FindingsLive++
-			}
-		}
-	}
+	})
 
 	// 3b) C3: RunAttempt crash terminality — count stuck (pending/running)
 	// attempts and report the oldest. Read-only; sweeping lives on the
@@ -471,23 +493,11 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	}
 	rep.PlacementSources = buildPlacementSourceFreshness(homePath)
 
-	// 4b) Retention — scan the repo this doctor runs against for accumulators, and check them
-	// against the declared classes. Scoped to the resolved repo root rather than the whole
-	// home: a recursive home sweep inside a health command would be slow enough that people
-	// stop running it, and a check nobody runs protects nothing. The report names what it
-	// scanned so "clean" is never confused with "did not look".
-	if repoRoot := resolveRetentionScanRoot(); repoRoot != "" {
-		scan := policy.ScanRetention([]string{repoRoot})
-		rep.Retention = &scan
-	}
-
 	// 5) Permission posture — per-harness authority drift, read-only (harness.PermissionDrift
 	// only reads; it never renders/applies). Emission of an observation batch stays exclusively
 	// on `compound harness drift --emit-divergence`, never here.
 	rep.PermissionPosture = buildPermissionPostureRows(homePath)
-
-	// 6) Surfacing coverage — read-only lanes/harnesses × communication-surfaces matrix.
-	rep.Surfacing, rep.SurfacingNote, rep.SurfacingInjection = buildSurfacingCoverage(homePath, rep.Hooks, time.Now())
+	sections.Wait()
 
 	// 7) Projection freshness — which persisted projections predate the running
 	// binary, i.e. "is the fix I just installed actually being served?". Read-only:
@@ -535,7 +545,6 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	// also counted as a problem (exit 1), because a harness running a
 	// different binary than the registry pinned is actionable, not advisory.
 	rep.HarnessVersionDrift = doctor.ComputeHarnessVersionDrift(harness.DefaultRegistry())
-	rep.BindingFreshness, rep.BindingFreshnessNote = contract.BuildBindingFreshnessReport(homePath, binary) // R3B 2026-09-04: hook-binding freshness (compute+render in contract).
 
 	// Doctor exit-code contract (packet work_3da5d3c76707): a doctor that
 	// finds a real, actionable problem exits 1, prints a final
