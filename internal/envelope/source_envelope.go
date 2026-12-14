@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"regexp"
 	"sort"
 	"strings"
 )
@@ -38,7 +37,6 @@ var (
 		ConfidentialityRestricted,
 		ConfidentialitySecret,
 	}
-	sourceSinkSlug = regexp.MustCompile(`^[a-z][a-z0-9_.:-]*$`)
 )
 
 // SourceOrigin identifies the principal and transport that introduced content.
@@ -298,10 +296,23 @@ func enumRank(value string, values []string) int {
 	return -1
 }
 
+func isSourceSinkSlug(sink string) bool {
+	if sink == "" || sink[0] < 'a' || sink[0] > 'z' {
+		return false
+	}
+	for i := 1; i < len(sink); i++ {
+		c := sink[i]
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '_' && c != '.' && c != ':' && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
 func validateSourceSinks(v *verr, field string, sinks []string) {
 	seen := map[string]struct{}{}
 	for i, sink := range sinks {
-		if !sourceSinkSlug.MatchString(sink) {
+		if !isSourceSinkSlug(sink) {
 			v.addf("%s[%d]=%q must be a sink slug", field, i, sink)
 		}
 		if _, exists := seen[sink]; exists {
