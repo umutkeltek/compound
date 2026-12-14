@@ -199,7 +199,8 @@ class HelperAdmissionTests(unittest.TestCase):
 
     def test_terminal_handoff_rechecks_generation_when_launch_lock_is_acquired(self):
         for generation, state, expected_advances in [
-                ("pol_prior", "verifying", 0), ("pol_seen", "held", 0), ("pol_seen", "verifying", 1)]:
+                ("pol_prior", "verifying", 0), ("pol_seen", "held", 0), ("pol_seen", "verifying", 1),
+                ("pol_seen", "running", 0)]:
             record = dict(self.record(state), policy_decision_id=generation)
             with self.subTest(generation=generation, state=state), self.show_base(record), patch.object(service, "run") as run:
                 service.tick(self.binary, self.home, self.workspace, after_generation="pol_seen")
@@ -213,6 +214,139 @@ class HelperAdmissionTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     service.tick(self.binary, self.home, self.workspace, start=start)
                 run.assert_not_called()
+
+    def write_attempt(self, attempt):
+        (self.home / "run_attempts" / (attempt["id"] + ".json")).write_text(json.dumps(attempt))
+        (self.home / "run_attempts" / (attempt["id"] + ".transcript")).write_text("fixture transcript\n")
+
+    def wedged(self, **overrides):
+        # The native owner finished its harness attempt and died before its
+        # `running -> verifying` write: the attempt exists, the envelope lacks it.
+        (self.home / "run_attempts").mkdir(exist_ok=True)
+        record = dict(self.record("running"), policy_decision_id="pol_running", run_ids=["act_prior", "act_running"],
+                      run_attempt_ids=["ratt_20261214T135529Z_4bcd75aa"])
+        attempt = {"id": "ratt_20261214T140640Z_7f80ca1d", "work_id": record["id"], "action_intent_id": "act_running",
+                   "origin": "harness_execution", "status": "succeeded", "harness": "os-harness-entrypoints"}
+        attempt.update(overrides)
+        self.write_attempt(attempt)
+        return record, attempt
+
+    def advance_recorder(self, record, commands):
+        def command(binary, args, **kwargs):
+            commands.append((args, kwargs))
+            if args[:2] == ["work", "advance"] and args[4] == "verifying":
+                record["state"] = "verifying"
+        return command
+
+    def test_tick_replays_a_dropped_finalization_then_resumes_the_normal_refresh(self):
+        record, attempt = self.wedged()
+        # A newer attempt of another work under the same action id is not this reservation's.
+        self.write_attempt({"id": "ratt_20261214T140900Z_ffffffffffff", "work_id": "work_unrelated",
+                            "action_intent_id": "act_running", "origin": "harness_execution", "status": "succeeded"})
+        commands = []
+        with self.show_base(record), patch.object(service, "run", side_effect=self.advance_recorder(record, commands)):
+            service.tick(self.binary, self.home, self.workspace)
+        self.assertEqual([args[4] for args, _ in commands], ["verifying", "running"])
+        settle, settle_options = commands[0]
+        self.assertEqual(settle, [
+            "work", "advance", record["id"], "--to", "verifying", "--by", service.ACTOR,
+            "--expected-work-state", "running", "--expected-policy-decision", "pol_running",
+            "--expected-action-intent", "act_running", "--run-attempt", attempt["id"],
+            "--note", "harness os-harness-entrypoints succeeded; finalization replayed by the memory service tick",
+            "--verification", str(self.home / "run_attempts" / (attempt["id"] + ".transcript"))])
+        self.assertEqual(settle_options, {"timeout": service.SETTLE_TIMEOUT, "lock_fd": commands[1][1]["lock_fd"]})
+        launch, launch_options = commands[1]
+        self.assertNotIn("--execute", settle)
+        self.assertIn("--execute", launch)
+        self.assertIn("--resume-verifying", launch)
+        self.assertIn("refresh", launch)
+        self.assertEqual(launch_options["timeout"], 540)
+        self.assertIsNotNone(launch_options["lock_fd"])
+
+    def test_guard_confirmation_heals_the_same_wedge(self):
+        record, _ = self.wedged()
+        commands = []
+        with self.show_base(record), patch.object(service, "backend_health", return_value=dict(
+                READY, indexing_status="stale", indexing_recheck=True)), patch.object(
+                service, "run", side_effect=self.advance_recorder(record, commands)):
+            service.tick(self.binary, self.home, self.workspace, confirm_idle=True)
+        self.assertEqual([args[4] for args, _ in commands], ["verifying", "running"])
+        self.assertIn("--resume-verifying", commands[1][0])
+        self.assertIn("refresh", commands[1][0])
+
+    def test_settle_time_comes_from_the_launch_budget(self):
+        # The guard allows 1200 s for its lock wait and this launch, so a slow settle must not lengthen the tick.
+        for recovery_only, clocks, expected in [(False, [0, 100, 109], 531), (True, [0, 100, 109], 231),
+                                                (True, [0, 100, 400], 60)]:
+            record, _ = self.wedged()
+            commands = []
+            with self.subTest(recovery_only=recovery_only, clocks=clocks), self.show_base(record), patch.object(
+                    service, "run", side_effect=self.advance_recorder(record, commands)), patch.object(
+                    service.time, "monotonic", side_effect=clocks):
+                service.tick(self.binary, self.home, self.workspace, recovery_only=recovery_only)
+            self.assertEqual(len(commands), 2)
+            self.assertEqual(commands[1][1]["timeout"], expected)
+
+    def test_running_work_without_one_succeeded_reserved_attempt_is_still_refused(self):
+        for label, change in [
+            ("live", {"status": "running"}), ("pending", {"status": "pending"}), ("failed", {"status": "failed"}),
+            ("abandoned", {"status": "abandoned"}), ("superseded", {"status": "superseded"}),
+            ("claim origin", {"origin": "claim"}), ("another reservation", {"action_intent_id": "act_prior"}),
+            ("another work", {"work_id": "work_unrelated"}), ("unreadable id", {"id": "../escape"}),
+        ]:
+            record, _ = self.wedged(**change)
+            with self.subTest(label), self.show_base(record), patch.object(service, "run") as run:
+                with self.assertRaisesRegex(RuntimeError, "maintenance work is running; no automatic takeover"):
+                    service.tick(self.binary, self.home, self.workspace)
+                run.assert_not_called()
+                self.assertEqual(record["state"], "running")
+        for label, build in [
+            ("missing", lambda record: os.remove(self.home / "run_attempts" / "ratt_20261214T140640Z_7f80ca1d.json")),
+            ("no reservation", lambda record: record.update(policy_decision_id="")),
+            ("unreadable", lambda record: (self.home / "run_attempts" / "ratt_20261214T140640Z_7f80ca1d.json").write_text("{")),
+            ("two reserved attempts", lambda record: self.write_attempt({
+                "id": "ratt_20261214T140701Z_00000000", "work_id": record["id"],
+                "action_intent_id": "act_running", "origin": "harness_execution", "status": "running"})),
+        ]:
+            with self.subTest(label):
+                record, _ = self.wedged()
+                build(record)
+                with self.show_base(record), patch.object(service, "run") as run:
+                    with self.assertRaisesRegex(RuntimeError, "maintenance work is running; no automatic takeover"):
+                        service.tick(self.binary, self.home, self.workspace)
+                    run.assert_not_called()
+
+    def test_running_work_is_refused_when_newer_attempts_exceed_the_bounded_scan(self):
+        record, _ = self.wedged()
+        for n in range(2):
+            self.write_attempt({"id": "ratt_20261214T14%02d00Z_ffffffffffff" % (10 + n), "work_id": "work_unrelated"})
+        with patch.object(service, "MAX_SETTLE_SCAN", 2), self.show_base(record), patch.object(service, "run") as run:
+            with self.assertRaisesRegex(RuntimeError, "maintenance work is running; no automatic takeover"):
+                service.tick(self.binary, self.home, self.workspace)
+            run.assert_not_called()
+        with patch.object(service, "MAX_SETTLE_SCAN", 3), self.show_base(record), patch.object(
+                service, "run", side_effect=self.advance_recorder(record, [])):
+            service.tick(self.binary, self.home, self.workspace)
+        self.assertEqual(record["state"], "verifying")
+
+    def test_settle_refused_by_native_policy_launches_nothing(self):
+        record, _ = self.wedged()
+        def refuse(binary, args, **kwargs):
+            raise RuntimeError("Compound refused or failed: work advance")
+        with self.show_base(record), patch.object(service, "run", side_effect=refuse) as run:
+            with self.assertRaisesRegex(RuntimeError, "settle Compound refused or failed: work advance"):
+                service.tick(self.binary, self.home, self.workspace)
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(run.call_args.args[1][:5], ["work", "advance", record["id"], "--to", "verifying"])
+        self.assertEqual(record["state"], "running")
+
+    def test_no_launch_when_the_settle_did_not_read_back_verifying(self):
+        record, _ = self.wedged()
+        with self.show_base(record), patch.object(service, "run") as run:
+            with self.assertRaisesRegex(RuntimeError, "settle left the maintenance work in running"):
+                service.tick(self.binary, self.home, self.workspace)
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(run.call_args.args[1][4], "verifying")
 
     def test_tick_refuses_wrong_owner_or_work_id_before_mutation(self):
         for state in ("ready", "claimed", "verifying"):

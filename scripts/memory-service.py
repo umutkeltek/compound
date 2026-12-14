@@ -7,6 +7,8 @@ ledger, promotes source statements, or revives retired ingestion jobs.
 Explicit tick --start may claim only this service's existing READY work.
 Tick --recovery-only runs the same admitted recovery without corpus refresh;
 HELD work still requires operator release outside this helper.
+A tick that finds the work still running after its launcher died replays the dropped
+running -> verifying write of a succeeded harness attempt, then goes on as usual.
 """
 import argparse
 import fcntl
@@ -20,6 +22,8 @@ import sys
 ACTOR = "automation:memory-refresh"
 MAX_WORK_REVISION = 64
 TERMINAL_WORK_STATES = ("failed", "cancelled", "completed")
+SETTLE_TIMEOUT = 120
+MAX_SETTLE_SCAN = 5000
 
 import datetime
 import re
@@ -256,6 +260,85 @@ def claim_ready(binary, home, record):
     return claimed
 
 
+def reserved_attempts(home, record):
+    # Read the attempts the current reservation minted for this work and no
+    # finalization attached. The native owner mints one right after its
+    # `-> running` write and attaches it only when it finalizes, so an
+    # unattached attempt sorts after every attached one. None means more newer
+    # attempts exist than this helper reads.
+    attached = record.get("run_attempt_ids") or []
+    newest = max(attached, default="")
+    directory = home / "run_attempts"
+    names = []
+    with os.scandir(directory) as entries:
+        for entry in entries:
+            name = entry.name
+            if (name.startswith("ratt_") and name.endswith(".json") and name > newest
+                    and name[:-5] not in attached):
+                names.append(name)
+    if len(names) > MAX_SETTLE_SCAN:
+        return None
+    action = (record.get("run_ids") or [None])[-1]
+    found = []
+    for name in sorted(names, reverse=True):
+        try:
+            attempt = json.loads((directory / name).read_text())
+        except (OSError, ValueError):
+            continue
+        if (isinstance(attempt, dict) and attempt.get("work_id") == record["id"]
+                and attempt.get("action_intent_id") == action):
+            found.append(attempt)
+    return found
+
+
+def settle_dropped_finalization(binary, home, record, lock_fd=None):
+    # Replay the `running -> verifying` write a native owner dropped after its
+    # harness attempt had already succeeded (2026-12-14: the launch deadline
+    # stopped the owner during that write). The caller holds the launch lock and
+    # every owner inherits it, so no launcher or native owner of this work is
+    # alive. Exactly one succeeded harness attempt bound to the current
+    # reservation is settled, by this service through native policy under that
+    # exact reservation. Anything else keeps the refusal: a failed attempt may
+    # close or retry its work, and that is not this helper's decision.
+    wid = record["id"]
+    reason = "reserved attempt is missing or unreadable"
+    attempt = None
+    try:
+        attempts = reserved_attempts(home, record)
+    except OSError:
+        attempts = None
+    if attempts:
+        reason = "reserved attempt is not one finished success"
+        if (record.get("policy_decision_id") and len(attempts) == 1
+                and attempts[0].get("origin") == "harness_execution"
+                and attempts[0].get("status") == "succeeded"
+                and re.fullmatch(r"ratt_[A-Za-z0-9_]+", str(attempts[0].get("id")))):
+            attempt = attempts[0]
+    if attempt is None:
+        raise RuntimeError("maintenance work is running; no automatic takeover (" + reason + ")")
+    rid = attempt["id"]
+    print(json.dumps({"status": "settling_dropped_finalization", "work_id": wid,
+                      "run_attempt_id": rid}), flush=True)
+    args = ["work", "advance", wid, "--to", "verifying", "--by", ACTOR,
+            "--expected-work-state", "running",
+            "--expected-policy-decision", record["policy_decision_id"],
+            "--expected-action-intent", record["run_ids"][-1],
+            "--run-attempt", rid,
+            "--note", "harness " + str(attempt.get("harness") or "os-harness-entrypoints")
+            + " succeeded; finalization replayed by the memory service tick"]
+    transcript = home / "run_attempts" / (rid + ".transcript")
+    if transcript.is_file():
+        args += ["--verification", str(transcript)]
+    try:
+        run(binary, args, timeout=SETTLE_TIMEOUT, lock_fd=lock_fd)
+    except RuntimeError as error:
+        raise RuntimeError("settle " + str(error)) from None
+    settled = maintenance_work(binary, home)
+    if settled["id"] != wid or settled.get("state") != "verifying":
+        raise RuntimeError("settle left the maintenance work in " + str(settled.get("state")))
+    return settled
+
+
 def _tick_locked(binary, home, workspace, start=False, recovery_only=False, lock_fd=None, after_generation=None):
     record = maintenance_work(binary, home)
     wid = record["id"]
@@ -265,6 +348,15 @@ def _tick_locked(binary, home, workspace, start=False, recovery_only=False, lock
         return
     if record.get("state") == "ready" and start:
         record = claim_ready(binary, home, record)
+    budget = 240 if recovery_only else 540
+    if record.get("state") == "running":
+        # No launcher holds the lock this tick owns, so a success whose
+        # finalizing write was dropped can only be replayed, never raced.
+        began = time.monotonic()
+        record = settle_dropped_finalization(binary, home, record, lock_fd=lock_fd)
+        # The settle spends from the launch budget: the guard that asks for a
+        # confirmation allows twenty minutes for its lock wait and this launch.
+        budget = max(60, budget - round(time.monotonic() - began))
     state = record["state"]
     if state not in ("claimed", "verifying"):
         raise RuntimeError("maintenance work is " + state + "; no automatic takeover")
@@ -276,7 +368,7 @@ def _tick_locked(binary, home, workspace, start=False, recovery_only=False, lock
     operation = "recover" if recovery_only else "refresh"
     run(binary, args + ["--", sys.executable, str(Path(__file__).resolve()), operation,
                          "--binary", str(binary), "--memory-home", str(home), "--workspace", str(workspace)],
-        timeout=240 if recovery_only else 540, lock_fd=lock_fd)
+        timeout=budget, lock_fd=lock_fd)
 
 
 def tick(binary, home, workspace, start=False, recovery_only=False, after_generation=None, confirm_idle=False):
