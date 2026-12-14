@@ -83,10 +83,11 @@ Notes:
 - `provider` is `ollama` or `openai` (both drive the OpenAI `/v1/embeddings` shape).
 - `dims` must match the model's real output dimension (`nomic-embed-text` is 768). A mismatch is
   rejected at index time — it is a checked invariant, not a silent truncation.
-- `privacy: public` allows any reachable endpoint. `privacy: private` refuses a non-loopback
-  embedder by construction, so private corpora cannot be shipped to a remote service by accident.
+- `privacy: public` allows any reachable endpoint. `privacy: private` accepts only an embedder at
+  `localhost`, `127.0.0.1`, `::1` or a unix socket, so private corpora cannot be shipped to a
+  remote service by accident. `0.0.0.0` and other `127.x` addresses do not count as local.
 - Files registered with `--source-in-place` are labelled `private`. A lane that is not
-  `privacy: private` with a loopback embedder refuses them before any read or embedding. To send
+  `privacy: private` with a local embedder refuses them before any read or embedding. To send
   one source's in-place files to a public lane's embedder anyway, set
   `source_in_place_privacy_gate: false` on that lane.
 

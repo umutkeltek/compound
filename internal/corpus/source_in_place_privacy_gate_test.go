@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -890,5 +891,85 @@ func TestSourceInPlaceDefaultAllowsPublicItemToOutsideEmbedder(t *testing.T) {
 	}
 	if embedder.embedded == 0 {
 		t.Fatal("public item embedded zero texts")
+	}
+}
+
+func TestProviderIsLocalAcceptsOnlyLoopbackNamesAndUnixSockets(t *testing.T) {
+	for _, tc := range []struct {
+		baseURL string
+		want    bool
+	}{
+		{"http://localhost:11434/v1", true},
+		{"localhost:11434/v1", true},
+		{"http://LOCALHOST:11434/v1", true},
+		{"http://127.0.0.1:11434/v1", true},
+		{"127.0.0.1:11434/v1", true},
+		{"http://[::1]:11434/v1", true},
+		{"unix:///var/run/ollama.sock", true},
+		{"unix:/var/run/ollama.sock", true},
+		{"/var/run/ollama.sock", true},
+		{"unix://", false},
+		{"http://0.0.0.0:11434/v1", false},
+		{"0.0.0.0:11434/v1", false},
+		{"http://127.0.0.2:11434/v1", false},
+		{"http://127.1.2.3:11434/v1", false},
+		{"http://[::]:11434/v1", false},
+		{"http://192.168.1.5:11434/v1", false},
+		{"http://localhost.example.com/v1", false},
+		{"https://api.openai.example/v1", false},
+	} {
+		if got := ProviderIsLocal("ollama", tc.baseURL); got != tc.want {
+			t.Errorf("ProviderIsLocal(%q) = %t, want %t", tc.baseURL, got, tc.want)
+		}
+	}
+}
+
+func TestSourceInPlaceDefaultPrivateItemByEmbedderAddress(t *testing.T) {
+	local := []string{"http://localhost:11434/v1", "http://127.0.0.1:11434/v1", "http://[::1]:11434/v1", "unix:///var/run/ollama.sock", "/var/run/ollama.sock"}
+	notLocal := []string{"http://0.0.0.0:11434/v1", "http://127.0.0.2:11434/v1", "http://192.168.1.5:11434/v1", "https://api.openai.example/v1"}
+	for i, baseURL := range local {
+		t.Run("private_lane_local_"+strconv.Itoa(i), func(t *testing.T) {
+			homePath := t.TempDir()
+			lane, embedder := seedDefaultGateLane(t, homePath, "addr_local_"+strconv.Itoa(i), "", "private", "ollama", baseURL)
+			if _, err := Index(context.Background(), homePath, lane, embedder, IndexOptions{Rebuild: true}); err != nil {
+				t.Fatalf("private lane with %s refused: %v", baseURL, err)
+			}
+			if embedder.embedded == 0 {
+				t.Fatalf("private lane with %s embedded nothing", baseURL)
+			}
+		})
+	}
+	for i, baseURL := range notLocal {
+		t.Run("not_local_"+strconv.Itoa(i), func(t *testing.T) {
+			homePath := t.TempDir()
+			lane, embedder := seedDefaultGateLane(t, homePath, "addr_private_"+strconv.Itoa(i), "", "private", "ollama", baseURL)
+			_, err := Index(context.Background(), homePath, lane, embedder, IndexOptions{Rebuild: true})
+			if err == nil || !strings.Contains(err.Error(), "refuses non-local embedder") {
+				t.Fatalf("private lane with %s error = %v, want non-local refusal", baseURL, err)
+			}
+			if embedder.calls != 0 {
+				t.Fatalf("private lane with %s called the embedder %d times", baseURL, embedder.calls)
+			}
+
+			homePath = t.TempDir()
+			lane, embedder = seedDefaultGateLane(t, homePath, "addr_public_"+strconv.Itoa(i), "", "public", "ollama", baseURL)
+			_, err = Index(context.Background(), homePath, lane, embedder, IndexOptions{Rebuild: true})
+			if err == nil || !strings.Contains(err.Error(), "privacy=private refuses non-private lane") {
+				t.Fatalf("public lane with %s error = %v, want privacy refusal", baseURL, err)
+			}
+			if embedder.calls != 0 {
+				t.Fatalf("public lane with %s called the embedder %d times", baseURL, embedder.calls)
+			}
+
+			homePath = t.TempDir()
+			lane, embedder = seedDefaultGateLane(t, homePath, "addr_optout_"+strconv.Itoa(i), "", "public", "ollama", baseURL)
+			lane.SourceInPlacePrivacyGate = gateSetting(false)
+			if _, err := Index(context.Background(), homePath, lane, embedder, IndexOptions{Rebuild: true}); err != nil {
+				t.Fatalf("explicit per-lane allowance with %s refused: %v", baseURL, err)
+			}
+			if embedder.embedded == 0 {
+				t.Fatalf("explicit per-lane allowance with %s embedded nothing", baseURL)
+			}
+		})
 	}
 }
