@@ -77,8 +77,14 @@ func newOwnedRetirementFixtureForActor(t *testing.T, failure, actor string) owne
 
 func newOwnedRetirementFixtureForDecision(t *testing.T, failure, actor, decision string) ownedRetirementFixture {
 	t.Helper()
+	return snapshotOwnedRetirementFixture(t, strings.Join([]string{failure, actor, decision}, "\x00"), func(t *testing.T, homePath, gitRoot string) ownedRetirementFixture {
+		return buildOwnedRetirementFixture(t, homePath, gitRoot, failure, actor, decision)
+	})
+}
+
+func buildOwnedRetirementFixture(t *testing.T, homePath, gitRoot, failure, actor, decision string) ownedRetirementFixture {
+	t.Helper()
 	now := time.Now().UTC()
-	homePath := t.TempDir()
 	if err := homepkg.Init(homePath, "test", now); err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +103,7 @@ func newOwnedRetirementFixtureForDecision(t *testing.T, failure, actor, decision
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixture := newRetirementGitFixture(t)
+	fixture := newRetirementGitFixtureAt(t, gitRoot)
 	planRequest := retirementPlanRequest(fixture)
 	planRequest.OwnerProof = retirementTestOwner(t, s, w.ID)
 	plan, err := BuildWorktreeRetirementPlan(context.Background(), planRequest, WorktreeRetirementDependencies{RecoveryInventoryPreflight: work.PreflightRetirementRecoveryInventory, Git: ExecWorktreeRetirementGit{}, Liveness: staticRetirementLiveness{state: WorktreeLivenessUnused}}, now)

@@ -939,8 +939,12 @@ func retirementPlanRequest(f retirementGitFixture) WorktreeRetirementPlanRequest
 
 func newRetirementGitFixture(t *testing.T) retirementGitFixture {
 	t.Helper()
+	return newRetirementGitFixtureAt(t, t.TempDir())
+}
+
+func newRetirementGitFixtureAt(t *testing.T, root string) retirementGitFixture {
+	t.Helper()
 	tpl := sharedRetirementGitTemplate(t)
-	root := t.TempDir()
 	copyRetirementGitTemplate(t, tpl, root)
 	worktree, err := filepath.EvalSymlinks(filepath.Join(root, "candidate-worktree"))
 	if err != nil {

@@ -25,6 +25,7 @@ var (
 
 func TestMain(m *testing.M) {
 	code := m.Run()
+	removeLaunchdFixtureRoot()
 	if retirementGitTemplateState.root != "" {
 		_ = os.RemoveAll(retirementGitTemplateState.root)
 	}

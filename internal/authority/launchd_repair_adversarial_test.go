@@ -133,18 +133,32 @@ func newAdversarialLaunchdFixture(t *testing.T) *adversarialLaunchdFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(home, "Library", "LaunchAgents")
-	if err = os.MkdirAll(dir, 0700); err != nil {
+	return writeAdversarialLaunchdFixture(t, home)
+}
+
+func writeAdversarialLaunchdFixture(t *testing.T, home string) *adversarialLaunchdFixture {
+	t.Helper()
+	f := adversarialLaunchdFixtureAt(t, home)
+	if err := os.MkdirAll(filepath.Dir(f.plist), 0700); err != nil {
 		t.Fatal(err)
 	}
+	for _, p := range f.proofs {
+		if err := os.WriteFile(p.Path, adversarialLaunchdSource, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return f
+}
+
+var adversarialLaunchdSource = []byte("synthetic source\n")
+
+func adversarialLaunchdFixtureAt(t *testing.T, home string) *adversarialLaunchdFixture {
+	t.Helper()
+	dir := filepath.Join(home, "Library", "LaunchAgents")
 	f := &adversarialLaunchdFixture{plist: filepath.Join(dir, adversarialLabel+".plist"), candidate: filepath.Join(home, "candidate.plist")}
 	exe, script := filepath.Join(home, "python"), filepath.Join(home, "observer.py")
 	for _, p := range []string{exe, script} {
-		b := []byte("synthetic source\n")
-		if err = os.WriteFile(p, b, 0600); err != nil {
-			t.Fatal(err)
-		}
-		f.proofs = append(f.proofs, LaunchdSourceProof{Path: p, SHA256: launchdBytesDigest(b)})
+		f.proofs = append(f.proofs, LaunchdSourceProof{Path: p, SHA256: launchdBytesDigest(adversarialLaunchdSource)})
 	}
 	f.before = map[string]any{"Label": adversarialLabel, "ProgramArguments": []any{exe, script, "run", "--hours", "5"}, "StartCalendarInterval": map[string]any{"Hour": 3, "Minute": 15}, "EnvironmentVariables": map[string]any{"EXAMPLE_MODE": "observe"}}
 	f.after = map[string]any{"Label": adversarialLabel, "ProgramArguments": []any{exe, script, "run", "--hours", "1", "--only", "example"}, "StartCalendarInterval": map[string]any{"Hour": 3, "Minute": 15}, "EnvironmentVariables": map[string]any{"EXAMPLE_MODE": "observe"}}
@@ -381,7 +395,16 @@ func (f *adversarialLiveFixture) writeConfig(t *testing.T) {
 
 func newAdversarialLiveFixture(t *testing.T) *adversarialLiveFixture {
 	t.Helper()
-	f := &adversarialLiveFixture{f: newAdversarialLaunchdFixture(t), home: t.TempDir(), now: time.Now().UTC(), disabled: true}
+	return snapshotLaunchdFixture(t, "live", func(t *testing.T, s launchdFixtureSlot) *adversarialLiveFixture {
+		return buildAdversarialLiveFixture(t, s)
+	}, func(t *testing.T, f *adversarialLiveFixture) {
+		f.installLaunchctl(t)
+	})
+}
+
+func buildAdversarialLiveFixture(t *testing.T, s launchdFixtureSlot) *adversarialLiveFixture {
+	t.Helper()
+	f := &adversarialLiveFixture{f: writeAdversarialLaunchdFixture(t, s.user), home: s.compound, now: time.Now().UTC(), disabled: true}
 	if err := homepkg.Init(f.home, "test", f.now); err != nil {
 		t.Fatal(err)
 	}
@@ -414,6 +437,11 @@ func newAdversarialLiveFixture(t *testing.T) *adversarialLiveFixture {
 		t.Fatal(err)
 	}
 	f.review = f.sealReview(t, false)
+	f.installLaunchctl(t)
+	return f
+}
+
+func (f *adversarialLiveFixture) installLaunchctl(t *testing.T) {
 	f.f.env.Run = func(_ context.Context, exe string, args ...string) (LaunchdCommandResult, error) {
 		if exe != "/bin/launchctl" {
 			t.Fatalf("unexpected executable %s", exe)
@@ -449,7 +477,6 @@ func newAdversarialLiveFixture(t *testing.T) *adversarialLiveFixture {
 		}
 		return LaunchdCommandResult{}, nil
 	}
-	return f
 }
 
 func (f *adversarialLiveFixture) sealReview(t *testing.T, rollback bool) LaunchdRepairReview {

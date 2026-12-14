@@ -18,7 +18,18 @@ import (
 
 func completedLaunchdPredecessor(t *testing.T) *adversarialLiveFixture {
 	t.Helper()
-	f := newAdversarialLiveFixture(t)
+	return snapshotLaunchdFixture(t, "completed", func(t *testing.T, s launchdFixtureSlot) *adversarialLiveFixture {
+		f := buildAdversarialLiveFixture(t, s)
+		completeLaunchdPredecessor(t, f)
+		return f
+	}, func(t *testing.T, f *adversarialLiveFixture) {
+		f.installLaunchctl(t)
+		f.installPlutilReadback()
+	})
+}
+
+func completeLaunchdPredecessor(t *testing.T, f *adversarialLiveFixture) {
+	t.Helper()
 	r, err := f.apply()
 	if err != nil {
 		t.Fatal(err)
@@ -42,6 +53,10 @@ func completedLaunchdPredecessor(t *testing.T) *adversarialLiveFixture {
 	}
 	// Separately authorized quiescence is simulated outside the repair owner.
 	f.disabled, f.loaded = true, false
+	f.installPlutilReadback()
+}
+
+func (f *adversarialLiveFixture) installPlutilReadback() {
 	base := f.f.env.Run
 	f.f.env.Run = func(ctx context.Context, exe string, args ...string) (LaunchdCommandResult, error) {
 		if exe == "/usr/bin/plutil" {
@@ -50,7 +65,6 @@ func completedLaunchdPredecessor(t *testing.T) *adversarialLiveFixture {
 		}
 		return base(ctx, exe, args...)
 	}
-	return f
 }
 
 func launchdSuccessorPlan(t *testing.T, f *adversarialLiveFixture, old LaunchdRepairPlan, explicit bool) (LaunchdRepairPlan, error) {
