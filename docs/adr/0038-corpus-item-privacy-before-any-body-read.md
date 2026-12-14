@@ -15,6 +15,9 @@ Each section below is one decision. The text under it is the removed comment, wo
 
 ### The source_in_place privacy gate is an explicit opt-in
 
+**Changed 2026-12-15 (C-565, issue #78).** The quoted text below records the old default and no longer holds. `source_in_place_privacy_gate` is now three-way. Unset: the gate is on for every lane that is not `privacy: private` with a loopback embedder, so a private in-place item is refused before any read or embedding there. A `privacy: private` loopback lane keeps the old behaviour, because nothing it embeds leaves the machine. `true`: the gate is on in every lane. `false`: an explicit allowance for that one lane, the only way a private in-place item reaches a public lane's embedder. Tests: `TestSourceInPlaceDefaultNeverSendsPrivateItemToPublicLaneEmbedder`, `TestSourceInPlaceDefaultKeepsPrivateItemUsableInPrivateLocalLane`, `TestSourceInPlacePrivacyGateExplicitOffAllowsPrivateItemInPublicLane`, `TestSourceInPlacePrivateItemInPublicLaneRefusedByDefault`.
+
+
 From `internal/corpus/config.go:42-53`:
 
 > SourceInPlacePrivacyGate is an explicit opt-in that tightens the

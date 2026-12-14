@@ -44,13 +44,13 @@ func seedSourceInPlaceLaneForGate(t *testing.T, homePath, body, family string, i
 			BaseURL:  embedderBaseURL,
 		},
 		Chunk:                    ChunkConfig{Unit: "runes", Size: 256, Overlap: 16, Boundary: "structure"},
-		SourceInPlacePrivacyGate: gateEnabled,
+		SourceInPlacePrivacyGate: gateSetting(gateEnabled),
 	}
 	embedder := &fakeEmbedder{identity: lane.Embedder.Identity(), dim: lane.Embedder.Dims}
 	return lane, embedder, bodyPath
 }
 
-func TestSourceInPlacePrivacyGateDefaultOffAllowsLegacyQuickstart(t *testing.T) {
+func TestSourceInPlacePrivacyGateExplicitOffAllowsPrivateItemInPublicLane(t *testing.T) {
 	homePath := t.TempDir()
 	lane, embedder, _ := seedSourceInPlaceLaneForGate(t, homePath,
 		"User: legacy public-lane private-source-in-place text.",
@@ -62,7 +62,7 @@ func TestSourceInPlacePrivacyGateDefaultOffAllowsLegacyQuickstart(t *testing.T) 
 		false,
 	)
 	if SourceInPlacePrivacyGateEnabled(lane) {
-		t.Fatalf("default-off contract broken: SourceInPlacePrivacyGateEnabled = true")
+		t.Fatalf("explicit allowance ignored: SourceInPlacePrivacyGateEnabled = true")
 	}
 	if _, err := Index(context.Background(), homePath, lane, embedder, IndexOptions{Rebuild: true}); err != nil {
 		t.Fatalf("default-off index refused: %v", err)
@@ -271,7 +271,7 @@ func TestSourceInPlacePrivacyGateClosesLegacyIndexAtQuery(t *testing.T) {
 	}
 	t.Cleanup(func() { readSourceInPlaceBody = originalRead })
 
-	lane.SourceInPlacePrivacyGate = true
+	lane.SourceInPlacePrivacyGate = gateSetting(true)
 	_, err := QueryWithOptions(context.Background(), homePath, lane, embedder, "private", 1, QueryOptions{IncludeText: true})
 	if err == nil || !strings.Contains(err.Error(), "privacy=private refuses non-private lane") {
 		t.Fatalf("gated query error = %v, want privacy refusal", err)
@@ -377,11 +377,11 @@ func TestSourceInPlacePrivacyGateYAMLRoundTrip(t *testing.T) {
 	if err := yaml.Unmarshal(omitted, &decoded); err != nil {
 		t.Fatalf("unmarshal omitted gate: %v", err)
 	}
-	if decoded.SourceInPlacePrivacyGate {
+	if decoded.SourceInPlacePrivacyGate != nil {
 		t.Fatal("omitted YAML gate decoded enabled")
 	}
 
-	base.SourceInPlacePrivacyGate = true
+	base.SourceInPlacePrivacyGate = gateSetting(true)
 	enabled, err := yaml.Marshal(base)
 	if err != nil {
 		t.Fatalf("marshal enabled gate: %v", err)
@@ -393,7 +393,7 @@ func TestSourceInPlacePrivacyGateYAMLRoundTrip(t *testing.T) {
 	if err := yaml.Unmarshal(enabled, &decoded); err != nil {
 		t.Fatalf("unmarshal enabled gate: %v", err)
 	}
-	if !decoded.SourceInPlacePrivacyGate {
+	if decoded.SourceInPlacePrivacyGate == nil || !*decoded.SourceInPlacePrivacyGate {
 		t.Fatal("enabled YAML gate did not round-trip")
 	}
 }
@@ -591,7 +591,8 @@ func TestSourceInPlacePrivacyGateDefaultOffMixedPolicyDoesNotWidenIndexedPrivate
 			Dims:     3,
 			Bits:     "f32",
 		},
-		Chunk: ChunkConfig{Unit: "runes", Size: 256, Overlap: 16, Boundary: "structure"},
+		Chunk:                    ChunkConfig{Unit: "runes", Size: 256, Overlap: 16, Boundary: "structure"},
+		SourceInPlacePrivacyGate: gateSetting(false),
 	}
 	embedder := &fakeEmbedder{identity: lane.Embedder.Identity(), dim: lane.Embedder.Dims}
 	if _, err := Index(context.Background(), homePath, lane, embedder, IndexOptions{Rebuild: true}); err != nil {
@@ -695,7 +696,7 @@ func TestSourceInPlacePrivacyGateQueryTitleRespectsCurrentPrivacy(t *testing.T) 
 			Bits:     "f32",
 		},
 		Chunk:                    ChunkConfig{Unit: "runes", Size: 256, Overlap: 16, Boundary: "structure"},
-		SourceInPlacePrivacyGate: true,
+		SourceInPlacePrivacyGate: gateSetting(true),
 	}
 	embedder := &fakeEmbedder{identity: lane.Embedder.Identity(), dim: lane.Embedder.Dims}
 	if _, err := Index(context.Background(), homePath, lane, embedder, IndexOptions{Rebuild: true}); err != nil {
@@ -806,6 +807,10 @@ func TestSourceInPlacePrivacyGateMissingCurrentManifestZeroReads(t *testing.T) {
 	if sourceReads != 0 {
 		t.Fatalf("source reads = %d before missing-current-manifest refusal, want zero", sourceReads)
 	}
+}
+
+func gateSetting(enabled bool) *bool {
+	return &enabled
 }
 
 func seedDefaultGateLane(t *testing.T, homePath, family, itemPrivacy, lanePrivacy, provider, baseURL string) (LaneConfig, *fakeEmbedder) {

@@ -39,7 +39,7 @@ type LaneConfig struct {
 	Embedder     EmbedderConfig `json:"embedder" yaml:"embedder"`
 	Chunk        ChunkConfig    `json:"chunk" yaml:"chunk"`
 
-	SourceInPlacePrivacyGate bool `json:"source_in_place_privacy_gate,omitempty" yaml:"source_in_place_privacy_gate,omitempty"`
+	SourceInPlacePrivacyGate *bool `json:"source_in_place_privacy_gate,omitempty" yaml:"source_in_place_privacy_gate,omitempty"`
 }
 
 type EmbedderConfig struct {
@@ -165,7 +165,10 @@ func ValidateLaneConfig(lane LaneConfig) (LaneConfig, error) {
 }
 
 func SourceInPlacePrivacyGateEnabled(lane LaneConfig) bool {
-	return lane.SourceInPlacePrivacyGate
+	if lane.SourceInPlacePrivacyGate != nil {
+		return *lane.SourceInPlacePrivacyGate
+	}
+	return !laneIsPrivateLocal(lane)
 }
 
 func validateCurrentItemAccess(lane LaneConfig, item sourceobs.SourceManifestItem) error {

@@ -85,6 +85,10 @@ Notes:
   rejected at index time — it is a checked invariant, not a silent truncation.
 - `privacy: public` allows any reachable endpoint. `privacy: private` refuses a non-loopback
   embedder by construction, so private corpora cannot be shipped to a remote service by accident.
+- Files registered with `--source-in-place` are labelled `private`. A lane that is not
+  `privacy: private` with a loopback embedder refuses them before any read or embedding. To send
+  one source's in-place files to a public lane's embedder anyway, set
+  `source_in_place_privacy_gate: false` on that lane.
 
 ## 5. Index
 

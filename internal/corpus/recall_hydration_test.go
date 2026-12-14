@@ -44,7 +44,7 @@ func TestRecallReadsBodiesOnlyAfterGlobalSelection(t *testing.T) {
 func TestRecallRechecksPrivacyBeforeMaterializingSelectedEvidence(t *testing.T) {
 	f := seedCorpusTextFixtureWith(t, corpusFixtureOpts{privacy: "public", fileName: "sensitive-source-name.md", body: "SOURCE_BECAME_PRIVATE_AFTER_RANKING"})
 	f.lane.Privacy = "private"
-	f.lane.SourceInPlacePrivacyGate = true
+	f.lane.SourceInPlacePrivacyGate = gateSetting(true)
 	previous := runCorpusEngineQuery
 	runCorpusEngineQuery = func(engine *mem.ProtocolEngine, text string, k int) ([]mem.Hit, error) {
 		hits, err := previous(engine, text, k)

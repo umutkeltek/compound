@@ -190,11 +190,15 @@ func seedCorpusTextFixtureWith(t *testing.T, opts corpusFixtureOpts) corpusTextF
 		t.Fatalf("record source manifest: %v", err)
 	}
 
+	lanePrivacy := "public"
+	if itemPrivacy == "private" {
+		lanePrivacy = "private"
+	}
 	lane := LaneConfig{
 		Lane:         "corpus-synthetic",
 		SourceFamily: family,
 		Generation:   "generation-fixture",
-		Privacy:      "public",
+		Privacy:      lanePrivacy,
 		Embedder: EmbedderConfig{
 			Provider: "local",
 			Model:    "synthetic-embedder",

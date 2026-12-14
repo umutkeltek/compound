@@ -542,7 +542,7 @@ func TestOwnedSnapshotPrivateItemInPublicLaneRefusesIndex(t *testing.T) {
 	}
 }
 
-func TestSourceInPlacePrivateItemInPublicLaneUnchanged(t *testing.T) {
+func TestSourceInPlacePrivateItemInPublicLaneRefusedByDefault(t *testing.T) {
 	homePath := t.TempDir()
 	body := "User: in-place chunk alpha"
 	sourcePath := filepath.Join(t.TempDir(), "in-place-source.md")
@@ -576,8 +576,12 @@ func TestSourceInPlacePrivateItemInPublicLaneUnchanged(t *testing.T) {
 		Chunk: ChunkConfig{Unit: "runes", Size: 256, Overlap: 16, Boundary: "structure"},
 	}
 	embedder := &fakeEmbedder{identity: lane.Embedder.Identity(), dim: lane.Embedder.Dims}
-	if _, err := Index(context.Background(), homePath, lane, embedder, IndexOptions{Rebuild: true}); err != nil {
-		t.Fatalf("source_in_place privacy=private in a public lane must remain indexed in this slice: %v", err)
+	_, err = Index(context.Background(), homePath, lane, embedder, IndexOptions{Rebuild: true})
+	if err == nil || !strings.Contains(err.Error(), "privacy=private refuses non-private lane") {
+		t.Fatalf("source_in_place privacy=private in a public lane index error = %v, want refusal", err)
+	}
+	if embedder.calls != 0 {
+		t.Fatalf("embedder called %d times for a refused private item", embedder.calls)
 	}
 }
 
@@ -604,7 +608,7 @@ func TestSourceInPlaceCorpusBehaviorUnchanged(t *testing.T) {
 		Lane:         "in-place",
 		SourceFamily: family,
 		Generation:   "inplace-gen",
-		Privacy:      "public",
+		Privacy:      "private",
 		Embedder: EmbedderConfig{
 			Provider: "local",
 			Model:    "synthetic-embedder",
