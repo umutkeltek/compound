@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -22,6 +23,7 @@ func TestMain(m *testing.M) {
 	// the production capacity and delegated-harness adapters during init. Pure work tests own no
 	// model-router or capacity fixtures; routeevidence exercises both real adapters against
 	// injected temp paths.
+	isolateTestGitConfig()
 	LaneCapacityGuard = nil
 	DelegateHarnessResolver = nil
 	DelegateHarnessReadiness = func(DelegateHarnessReadinessRequest) (DelegateHarnessReadinessResult, error) {
@@ -40,6 +42,16 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	os.RemoveAll(landingGoldenRoot)
 	os.Exit(code)
+}
+
+func isolateTestGitConfig() {
+	count, _ := strconv.Atoi(os.Getenv("GIT_CONFIG_COUNT"))
+	for _, entry := range [][2]string{{"core.hooksPath", os.DevNull}, {"maintenance.auto", "false"}} {
+		os.Setenv("GIT_CONFIG_KEY_"+strconv.Itoa(count), entry[0])
+		os.Setenv("GIT_CONFIG_VALUE_"+strconv.Itoa(count), entry[1])
+		count++
+	}
+	os.Setenv("GIT_CONFIG_COUNT", strconv.Itoa(count))
 }
 
 func TestDispatchPlanSelectsReadyWorkWithoutClaiming(t *testing.T) {
