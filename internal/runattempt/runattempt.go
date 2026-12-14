@@ -599,6 +599,10 @@ func (s *Store) MintWithID(id, workID, actor, harness string, now time.Time) (Ru
 }
 
 func (s *Store) Get(id string) (RunAttempt, error) {
+	return s.get(id, runattemptReadLaunchEvidence)
+}
+
+func (s *Store) get(id string, readEvidence launchEvidenceReader) (RunAttempt, error) {
 	if !Valid(id) {
 		return RunAttempt{}, fmt.Errorf("runattempt get: id %q does not match %s pattern", id, Prefix)
 	}
@@ -617,7 +621,7 @@ func (s *Store) Get(id string) (RunAttempt, error) {
 		return RunAttempt{}, fmt.Errorf("runattempt get %s: %w", id, err)
 	}
 	ra.Launch = nil
-	if launch, err := loadLaunchLifecycle(s.home, id); err != nil {
+	if launch, err := loadLaunchLifecycle(s.home, id, readEvidence); err != nil {
 		return RunAttempt{}, fmt.Errorf("runattempt get %s: launch evidence: %w", id, err)
 	} else if launch != nil {
 		ra.Launch = launch
@@ -1956,7 +1960,12 @@ func (s *Store) list(skip func(id string) bool) ([]RunAttempt, error) {
 	}
 	out := make([]RunAttempt, len(ids))
 	readErrors := make([]error, len(ids))
-	readAttemptRecords(len(ids), func(i int) { out[i], readErrors[i] = s.Get(ids[i]) })
+	readEvidence := runattemptReadLaunchEvidence
+	if dir := pinLaunchDirectory(s.home); dir != nil {
+		defer dir.root.Close()
+		readEvidence = dir.read
+	}
+	readAttemptRecords(len(ids), func(i int) { out[i], readErrors[i] = s.get(ids[i], readEvidence) })
 	var issues []RunAttemptReadIssue
 	write := 0
 	for i, id := range ids {

@@ -675,23 +675,28 @@ func validateLaunchEvidenceDirectoryInfo(path string, info os.FileInfo) error {
 }
 
 func readLaunchEvidence(homePath, id, kind string) (launchEvidence, error) {
-	directoryBefore, err := inspectLaunchEvidenceDirectory(homePath)
+	var dir pinnedLaunchDirectory
+	return dir.read(homePath, id, kind)
+}
+
+func (d *pinnedLaunchDirectory) read(homePath, id, kind string) (launchEvidence, error) {
+	directoryBefore, err := d.inspect(homePath)
 	if err != nil {
 		return launchEvidence{}, err
 	}
 	path := launchEvidencePath(homePath, id, kind)
-	before, err := os.Lstat(path)
+	before, err := d.lstat(path)
 	if err != nil {
 		return launchEvidence{}, err
 	}
 	if err := validateLaunchEvidenceFileInfo(path, before); err != nil {
 		return launchEvidence{}, err
 	}
-	body, err := home.ReadRootedRegularFile(homePath, path, "RunAttempt launch evidence")
+	body, err := d.readFile(homePath, path, before)
 	if err != nil {
 		return launchEvidence{}, err
 	}
-	after, err := os.Lstat(path)
+	after, err := d.lstat(path)
 	if err != nil {
 		return launchEvidence{}, err
 	}
@@ -701,7 +706,7 @@ func readLaunchEvidence(homePath, id, kind string) (launchEvidence, error) {
 	if !os.SameFile(before, after) {
 		return launchEvidence{}, fmt.Errorf("runattempt launch evidence: file identity changed while reading %s", path)
 	}
-	directoryAfter, err := inspectLaunchEvidenceDirectory(homePath)
+	directoryAfter, err := d.inspect(homePath)
 	if err != nil {
 		return launchEvidence{}, err
 	}
@@ -770,7 +775,7 @@ func validateLaunchEvidence(evidence launchEvidence, id, kind string) error {
 	return nil
 }
 
-func loadLaunchLifecycle(homePath, id string) (*LaunchLifecycle, error) {
+func loadLaunchLifecycle(homePath, id string, readEvidence launchEvidenceReader) (*LaunchLifecycle, error) {
 	// Sidecars are immutable and additive, and writeLaunchEvidence refuses to
 	// publish either disposition before durable prepared evidence. A reader can
 	// nevertheless straddle those two publications: prepared absent on its
@@ -783,7 +788,7 @@ func loadLaunchLifecycle(homePath, id string) (*LaunchLifecycle, error) {
 			exists   bool
 		}
 		read := func(kind string) (evidenceResult, error) {
-			evidence, err := runattemptReadLaunchEvidence(homePath, id, kind)
+			evidence, err := readEvidence(homePath, id, kind)
 			if errors.Is(err, os.ErrNotExist) {
 				return evidenceResult{}, nil
 			}
