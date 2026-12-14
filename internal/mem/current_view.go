@@ -93,13 +93,27 @@ func (s *Store) currentViewForTopic(topicToken string, includeLessons bool) (*Cu
 			return decodeCurrentViewRowsSkipping[Edge](raw, input, &skipped)
 		}
 	}
+	var edges []Edge
+	var edgeErr error
+	var decoded chan struct{}
+	if !includeLessons && len(edgesRaw) >= 1<<20 {
+		decoded = make(chan struct{})
+		go func() {
+			defer close(decoded)
+			edges, edgeErr = decodeEdges(edgesRaw, "edges")
+		}()
+	}
 	claims, err := decodeClaims(claimsRaw, "claims")
+	if decoded != nil {
+		<-decoded
+	} else if err == nil {
+		edges, edgeErr = decodeEdges(edgesRaw, "edges")
+	}
 	if err != nil {
 		return nil, err
 	}
-	edges, err := decodeEdges(edgesRaw, "edges")
-	if err != nil {
-		return nil, err
+	if edgeErr != nil {
+		return nil, edgeErr
 	}
 	var topic EntityResolution
 	hasTopic := topicToken != ""
@@ -341,11 +355,10 @@ func decodeCurrentViewRows[T any](raw []byte, input string) ([]T, error) {
 		if len(line) == 0 {
 			continue
 		}
-		var row T
-		if err := json.Unmarshal(line, &row); err != nil {
+		out = out[:len(out)+1]
+		if err := json.Unmarshal(line, &out[len(out)-1]); err != nil {
 			return nil, fmt.Errorf("decode current-view %s row %d: %w", input, index+1, err)
 		}
-		out = append(out, row)
 	}
 	return out, nil
 }
