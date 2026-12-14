@@ -10,13 +10,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
+	"compound/internal/doctor"
 	"compound/internal/envelope"
 	"compound/internal/home"
 	"compound/internal/hook"
@@ -98,22 +100,17 @@ func buildHookEnforcementRows(hooks []doctorHook) ([]doctorHookEnforcement, int)
 			target.Harnesses[entry.Harness] = true
 		}
 	}
-	keys := make([]string, 0, len(targets))
-	for key := range targets {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-
+	keys := slices.Sorted(maps.Keys(targets))
+	details := doctor.ProbeHooks(keys, func(key string) string {
+		target := targets[key]
+		return probeHookPosture(target.Binary, target.Args, target.Posture, target.ExpectedHarness)
+	})
 	rows := make([]doctorHookEnforcement, 0, len(keys))
 	failing := 0
-	for _, key := range keys {
+	for i, key := range keys {
 		target := targets[key]
-		harnesses := make([]string, 0, len(target.Harnesses))
-		for harness := range target.Harnesses {
-			harnesses = append(harnesses, harness)
-		}
-		sort.Strings(harnesses)
-		detail := probeHookPosture(target.Binary, target.Args, target.Posture, target.ExpectedHarness)
+		harnesses := slices.Sorted(maps.Keys(target.Harnesses))
+		detail := details[i]
 		status := "observing"
 		switch target.Posture {
 		case hookPostureEnforced:
