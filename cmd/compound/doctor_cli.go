@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"compound/internal/capgraph"
@@ -329,6 +330,11 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	rep.HookHint = firstNonEmpty(doctorHookWireHint(append(append([]doctorHook(nil), rep.Hooks...), rep.HookFiles...)), rep.HookHint)
 	rep.HookHint = firstNonEmpty(rep.HookHint, hookplan.ClaudePluginDoctorHint(base))
 
+	var runAttempts []runattempt.RunAttempt
+	var runAttemptsErr error
+	var attemptScan sync.WaitGroup
+	attemptScan.Go(func() { runAttempts, runAttemptsErr = runattempt.Open(homePath).List() })
+
 	// 1b) Hook enforcement — the check above proves the config names Compound's command; this
 	// proves the binary behind that command still refuses a mutation. A wired-but-no-op gate is
 	// the failure mode with no other signal anywhere.
@@ -388,8 +394,6 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	// attempts and report the oldest. Read-only; sweeping lives on the
 	// `compound run-attempt sweep` verb, never here.
 	//
-	// Sweep-teeth (DEC-0027 build step 1, work_195771b63a58) extends this
-	// pass with two extra counters read from the same ListNonTerminal walk:
 	//   - RunAttemptsStuckPastTTL: how many of the stuck attempts have last
 	//     activity older than DefaultSweepThreshold. The predicate requires
 	//     this to be zero after a sweep; non-zero is a finding.
@@ -397,11 +401,7 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	//     sweep_classification="ambiguous" (had transcript/diff/test or
 	//     observed_external before the sweep terminalized them). These
 	//     were swept but still need operator reconciliation.
-	//
-	// All three counters come from one walk of the on-disk run_attempts
-	// JSON — doctor never invokes the sweep, never writes, never crosses
-	// the read-only boundary this section already lives inside.
-	runAttempts, runAttemptsErr := runattempt.Open(homePath).List()
+	attemptScan.Wait()
 	rep.RunAttemptsReadError = runAttemptsErr != nil
 	rep.RunAttemptsUnreadableIDs = runattempt.UnreadableRunAttemptIDs(runAttemptsErr)
 	rep.RunAttemptsUnreadable = len(rep.RunAttemptsUnreadableIDs)
@@ -460,7 +460,7 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 
 	// 3c: worktree locks whose owning delegate is terminal. Read-only; the
 	// release path is delegate teardown, never a health command.
-	rep.WorktreeLocks, rep.WorktreeLocksStale = buildWorktreeLockRows(homePath)
+	rep.WorktreeLocks, rep.WorktreeLocksStale = buildWorktreeLockRows(homePath, runAttempts, runAttemptsErr)
 
 	// 4) Placement guard mode — observe is fail-open (record-only).
 	if cfg, _, cerr := policy.LoadConfig(homePath); cerr == nil {

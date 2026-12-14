@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 
+	"compound/internal/runattempt"
 	"compound/internal/work"
 )
 
@@ -16,17 +17,13 @@ import (
 // terminal. Reported, never repaired — doctor writes nothing, and releasing a
 // lock is the experimental teardown path's job (`compound work delegate
 // sweep --experimental-delegate-mutations`), not a health command's.
-func buildWorktreeLockRows(homePath string) ([]work.DelegateWorktreeLockRow, int) {
+func buildWorktreeLockRows(homePath string, attempts []runattempt.RunAttempt, readErr error) ([]work.DelegateWorktreeLockRow, int) {
 	// Doctor writes nothing, so its read of the lock table must not materialize
 	// work/ or events/ either (see work.OpenReadOnly).
-	store, err := work.OpenReadOnly(homePath)
-	if err != nil {
+	if _, err := work.OpenReadOnly(homePath); err != nil || readErr != nil {
 		return nil, 0
 	}
-	rows, err := store.DelegateWorktreeLockReport(work.NewGitWorktreeLockReaper())
-	if err != nil {
-		return nil, 0
-	}
+	rows := work.DelegateWorktreeLocksForAttempts(work.NewGitWorktreeLockReaper(), attempts)
 	stale := 0
 	for _, row := range rows {
 		if row.Stale {

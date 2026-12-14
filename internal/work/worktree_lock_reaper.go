@@ -155,6 +155,13 @@ func (s *Store) DelegateWorktreeLockReport(reaper WorktreeLockReaper) ([]Delegat
 	if err != nil {
 		return nil, err
 	}
+	return DelegateWorktreeLocksForAttempts(reaper, attempts), nil
+}
+
+func DelegateWorktreeLocksForAttempts(reaper WorktreeLockReaper, attempts []runattempt.RunAttempt) []DelegateWorktreeLockRow {
+	if reaper == nil {
+		return nil
+	}
 	type agg struct {
 		attempts int
 		live     int
@@ -209,7 +216,7 @@ func (s *Store) DelegateWorktreeLockReport(reaper WorktreeLockReaper) ([]Delegat
 		sort.Strings(row.WorkIDs)
 		rows = append(rows, row)
 	}
-	return rows, nil
+	return rows
 }
 
 // canonicalWorkspacePath normalizes a recorded workspace for comparison

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -36,7 +37,15 @@ func TestDoctorFlagsWorktreeLockWhoseDelegateIsTerminal(t *testing.T) {
 	seedAttempt(t, raStore, "work_stale000000", stale, true)
 	seedAttempt(t, raStore, "work_live0000000", live, false)
 
-	rows, staleCount := buildWorktreeLockRows(home)
+	attempts, err := raStore.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedAttempt(t, raStore, "work_later000000", stale, false)
+	if rows, count := buildWorktreeLockRows(home, attempts, errors.New("incomplete census")); len(rows) != 0 || count != 0 {
+		t.Fatalf("partial snapshot classified locks: %+v", rows)
+	}
+	rows, staleCount := buildWorktreeLockRows(home, attempts, nil)
 	if staleCount != 1 {
 		t.Fatalf("stale lock count = %d, want 1; rows=%+v", staleCount, rows)
 	}
