@@ -29,6 +29,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -543,6 +544,19 @@ func homeUserHome() string {
 	return "/var/empty"
 }
 
+func forEachLaunchAgent(count int, read func(int)) {
+	n := min(count, 4)
+	var workers sync.WaitGroup
+	for start := range n {
+		workers.Go(func() {
+			for i := start; i < count; i += n {
+				read(i)
+			}
+		})
+	}
+	workers.Wait()
+}
+
 func collectLaunchAgents(dir string) ([]ScheduleEntry, error) {
 	if _, err := os.Stat(dir); err != nil {
 		if os.IsNotExist(err) {
@@ -562,8 +576,12 @@ func collectLaunchAgents(dir string) ([]ScheduleEntry, error) {
 		return nil, err
 	}
 	matches = append(matches, disabled...)
-	var out []ScheduleEntry
-	for _, path := range matches {
+	if len(matches) == 0 {
+		return nil, nil
+	}
+	out := make([]ScheduleEntry, len(matches))
+	forEachLaunchAgent(len(matches), func(i int) {
+		path := matches[i]
 		e, err := readPlistEntry(path)
 		if err != nil {
 			e = ScheduleEntry{
@@ -572,8 +590,8 @@ func collectLaunchAgents(dir string) ([]ScheduleEntry, error) {
 				Warnings: []string{"plist parse: " + err.Error()},
 			}
 		}
-		out = append(out, e)
-	}
+		out[i] = e
+	})
 	return out, nil
 }
 
@@ -905,7 +923,7 @@ func projectLaunchdRuntime(entries []ScheduleEntry) {
 		}
 		return authority.ExecuteLaunchdCommand(ctx, name, args...)
 	}
-	for i := range entries {
+	forEachLaunchAgent(len(entries), func(i int) {
 		e := &entries[i]
 		r := authority.ProbeLaunchdRuntime(ctx, env, e.Label)
 		state := &ScheduleRuntimeState{Domain: r.Domain, OverrideState: r.OverrideState, LoadedState: r.LoadedState, EffectiveEnablement: "unknown", Readiness: "unknown", Error: r.Error}
@@ -931,7 +949,7 @@ func projectLaunchdRuntime(entries []ScheduleEntry) {
 			}
 		}
 		e.Runtime = state
-	}
+	})
 }
 
 // ---------------- plist JSON helpers (darwin-only) ----------------

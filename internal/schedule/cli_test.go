@@ -3,6 +3,7 @@
 package schedule
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -201,5 +202,44 @@ func TestPrepareScheduleEntriesRedactsEnvValuesByDefault(t *testing.T) {
 	filtered := prepareScheduleEntries(in, "compound", false)
 	if len(filtered) != 1 || filtered[0].Label != "a" {
 		t.Errorf("namespace filter through the shared seam wrong: %d entries", len(filtered))
+	}
+}
+
+func TestLaunchAgentReadOrderAndWarnings(t *testing.T) {
+	dir := t.TempDir()
+	files := []string{"a.plist", "b.plist", "c.plist", "d.plist", "e.plist", "0.plist.disabled"}
+	for _, name := range files {
+		body := testPlistXML
+		if name == "b.plist" {
+			body = "<plist>"
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := collectLaunchAgents(dir)
+	if err != nil || len(rows) != len(files) {
+		t.Fatalf("got %d entries: %v", len(rows), err)
+	}
+	for i, name := range files {
+		row := rows[i]
+		if filepath.Base(row.Path) != name || (len(row.Warnings) != 0) != (name == "b.plist") || row.DisabledByExt != strings.HasSuffix(name, ".disabled") {
+			t.Fatalf("unexpected entry at %d: %+v", i, row)
+		}
+	}
+}
+
+func BenchmarkCollectLaunchAgents(b *testing.B) {
+	dir := b.TempDir()
+	for i := range 32 {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d.plist", i)), []byte(testPlistXML), 0600); err != nil {
+			b.Fatal(err)
+		}
+	}
+	for b.Loop() {
+		rows, err := collectLaunchAgents(dir)
+		if err != nil || len(rows) != 32 {
+			b.Fatalf("got %d entries: %v", len(rows), err)
+		}
 	}
 }
