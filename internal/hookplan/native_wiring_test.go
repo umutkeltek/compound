@@ -42,7 +42,7 @@ func TestScratchInstallThenRealInstallKeepsEachHookOnce(t *testing.T) {
 			n := 0
 			for _, group := range hooks[binding.Event].([]any) {
 				for _, hook := range group.(map[string]any)["hooks"].([]any) {
-					if _, _, ok := compoundHookInvocation(hook.(map[string]any)["command"].(string), runtimeHarnessName(name)); ok {
+					if _, _, target := compoundHookInvocation(hook.(map[string]any)["command"].(string)); target == runtimeHarnessName(name) {
 						n++
 					}
 				}
@@ -117,6 +117,9 @@ func (f driftFixture) check(harnessName, who string, fail bool, want ...string) 
 			continue
 		}
 		if fail && (exit != 1 || row.Status != harness.WiringFail) || !fail && row.Status == harness.WiringFail {
+			t.Fatalf("%s %s exit %d: %+v", harnessName, who, exit, row)
+		}
+		if !fail && harnessName == "claude-code" && (row.Status != harness.WiringPass || exit != 0) {
 			t.Fatalf("%s %s exit %d: %+v", harnessName, who, exit, row)
 		}
 		for _, s := range want {
@@ -204,8 +207,59 @@ func TestHarnessCheckNativeClaudeHooks(t *testing.T) {
 
 	t.Setenv("COMPOUND_HOME", f.homePath)
 	writePromptBriefingHome(t, f.homePath, "false")
+	f.check("claude-code", "default", false, "all required Compound hooks are present once")
+	editHooks(t, path, func(hooks map[string]any) {
+		groups := hooks["UserPromptSubmit"].([]any)
+		hooks["UserPromptSubmit"] = append(groups, groups[0])
+	})
+	f.check("claude-code", "default", true, "duplicate Compound UserPromptSubmit (2)")
 	editHooks(t, path, func(hooks map[string]any) { delete(hooks, "UserPromptSubmit") })
 	f.check("claude-code", "default", false)
+	editHooks(t, path, func(hooks map[string]any) {
+		hooks["Stop"] = []any{hookGroup("other-tool"), hookGroup(f.binary + " hook stop --live --harness claude_code")}
+	})
+	f.check("claude-code", "default", false)
+	editHooks(t, path, func(hooks map[string]any) {
+		hooks["Stop"] = append(hooks["Stop"].([]any), hookGroup(f.binary+" hook stop --live --harness claude_kimi"))
+	})
+	f.check("claude-code", "default", true, "duplicate Compound Stop (2)")
+}
+
+func TestHarnessCheckClaudeProviderHooks(t *testing.T) {
+	f := newDriftFixture(t)
+	provider := filepath.Join(f.base, launcherProviderProfileRel("kimi"), "settings.json")
+	writeJSONFile(t, provider, map[string]any{})
+	writeJSONFile(t, filepath.Join(f.base, ".claude.json"), map[string]any{"mcpServers": map[string]any{"compound": map[string]string{"command": "compound"}}})
+	if _, err := InstallHooks(f.base, f.binary, "global", []string{"claude-code", claudeZaiHarness, ProviderLanesHarness}, false); err != nil {
+		t.Fatal(err)
+	}
+	mixed := filepath.Join(f.base, ".switchback", "config", "claude", "mixed", "settings.json")
+	writeJSONFile(t, mixed, readJSON(t, provider))
+	for _, path := range []string{provider, filepath.Join(f.base, ConfigRel(claudeZaiHarness, "global")), mixed} {
+		name := filepath.Base(filepath.Dir(path))
+		t.Run(name, func(t *testing.T) {
+			f := f
+			f.t = t
+			clean := readJSON(t, path)
+			f.check("claude-code", name, false)
+			editHooks(t, path, func(hooks map[string]any) {
+				groups := hooks["SessionEnd"].([]any)
+				hooks["SessionEnd"] = append(groups, groups[0])
+			})
+			f.check("claude-code", name, true, "duplicate Compound SessionEnd (2)")
+			editHooks(t, path, func(hooks map[string]any) { delete(hooks, "SessionEnd") })
+			f.check("claude-code", name, true, "missing Compound SessionEnd")
+			writeJSONFile(t, path, clean)
+			editHooks(t, path, func(hooks map[string]any) {
+				group := hooks["SessionEnd"].([]any)[0].(map[string]any)
+				hook := group["hooks"].([]any)[0].(map[string]any)
+				hook["command"] = strings.Replace(hook["command"].(string), f.binary, "/scratch/compound-r3", 1)
+			})
+			f.check("claude-code", name, true, "runs /scratch/compound-r3, not the installed compound")
+			writeJSONFile(t, path, clean)
+			f.check("claude-code", name, false, "all required Compound hooks are present once")
+		})
+	}
 }
 
 func TestHarnessCheckCodexHooks(t *testing.T) {

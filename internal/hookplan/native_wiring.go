@@ -3,36 +3,30 @@ package hookplan
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"compound/internal/harness"
 )
 
-var compoundHookVerbEvents = map[string]string{
-	"session-start":       "SessionStart",
-	"user-prompt-submit":  "UserPromptSubmit",
-	"pre-tool-use":        "PreToolUse",
-	"post-tool-use":       "PostToolUse",
-	"session-end":         "SessionEnd",
-	"session-end-adapter": "SessionEnd",
-}
-
-func compoundHookInvocation(command, runtimeHarness string) (event, program string, ok bool) {
+func compoundHookInvocation(command string) (event, program, runtime string) {
 	words, parsed := HookCommandWords(command)
 	if !parsed {
 		words = strings.Fields(command)
 	}
 	for i := 1; i+4 < len(words); i++ {
-		if words[i] != "hook" || words[i+2] != "--live" || words[i+3] != "--harness" || words[i+4] != runtimeHarness {
+		if words[i] != "hook" || words[i+2] != "--live" || words[i+3] != "--harness" || words[i+4] == "" {
 			continue
 		}
-		if event, ok = compoundHookVerbEvents[words[i+1]]; ok {
-			return event, words[i-1], true
+		if event = ClaudeHookVerbEvent(words[i+1]); event != "" {
+			return event, words[i-1], words[i+4]
 		}
 	}
-	return "", "", false
+	return "", "", ""
 }
 
 func InstalledCompoundCandidates(userHome string) []string {
@@ -64,14 +58,21 @@ func IsInstalledCompound(program, userHome string) (installed, known bool) {
 	return false, known
 }
 
-func requiredNativeHookEvents(userHome, harnessLabel string) ([]string, error) {
+func requiredNativeHookEvents(userHome, runtime string) ([]string, error) {
+	harnessLabel := strings.ReplaceAll(runtime, "_", "-")
+	var events []string
+	if runtime == "" || (!isIsolatedProfileLane(harnessLabel) && harness.DefaultRegistry().ProviderLaneName(runtime)) {
+		for _, binding := range providerLaneBindings("compound", runtime) {
+			events = append(events, binding.Event)
+		}
+		return events, nil
+	}
 	homes := []string{filepath.Join(userHome, ".compound")}
 	if env := strings.TrimSpace(os.Getenv("COMPOUND_HOME")); env != "" {
 		if abs, err := filepath.Abs(env); err == nil && abs != homes[0] {
 			homes = append(homes, abs)
 		}
 	}
-	var events []string
 	for _, homePath := range homes {
 		bindings, _, err := compiledManagedHookBindings("compound", harnessLabel, "global", nil, homePath)
 		if err != nil {
@@ -87,9 +88,8 @@ func requiredNativeHookEvents(userHome, harnessLabel string) ([]string, error) {
 }
 
 func NativeHookDrift(userHome, harnessName, settingsPath string) string {
-	label := strings.ReplaceAll(strings.TrimSpace(harnessName), "_", "-")
-	runtime := runtimeHarnessName(label)
-	events, err := requiredNativeHookEvents(userHome, label)
+	runtime := strings.ReplaceAll(strings.TrimSpace(harnessName), "-", "_")
+	events, err := requiredNativeHookEvents(userHome, runtime)
 	if err != nil {
 		return "cannot determine the required Compound hooks: " + err.Error()
 	}
@@ -109,15 +109,19 @@ func NativeHookDrift(userHome, harnessName, settingsPath string) string {
 		return filepath.Base(settingsPath) + " unreadable: " + err.Error()
 	}
 	counts := map[string]int{}
+	present := map[string]bool{}
 	var foreign []string
 	for key, groups := range settings.Hooks {
 		for _, group := range groups {
 			for _, hook := range group.Hooks {
-				event, program, ok := compoundHookInvocation(hook.Command, runtime)
-				if hook.Type != "command" || !ok || event != key {
+				event, program, target := compoundHookInvocation(hook.Command)
+				if hook.Type != "command" || event == "" || event != key {
 					continue
 				}
 				counts[key]++
+				if runtime == "" || target == runtime {
+					present[key] = true
+				}
 				if installed, known := IsInstalledCompound(program, userHome); known && !installed && !slices.Contains(foreign, program) {
 					foreign = append(foreign, program)
 				}
@@ -126,10 +130,12 @@ func NativeHookDrift(userHome, harnessName, settingsPath string) string {
 	}
 	var problems []string
 	for _, event := range events {
-		switch n := counts[event]; {
-		case n == 0:
+		if !present[event] {
 			problems = append(problems, "missing Compound "+event)
-		case n > 1:
+		}
+	}
+	for _, event := range slices.Sorted(maps.Keys(counts)) {
+		if n := counts[event]; n > 1 {
 			problems = append(problems, fmt.Sprintf("duplicate Compound %s (%d)", event, n))
 		}
 	}

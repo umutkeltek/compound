@@ -292,31 +292,31 @@ func (c WiringCheck) claudeContextRow(w *Wiring, home ClaudeHome) WiringRow {
 	if wired {
 		missing = c.missingHookProgram(commands, w.Context.Marker)
 	}
-	switch {
-	case wired && missing == "":
-		if c.NativeHookDrift != nil && (home.Kind == ClaudeHomeDefault || home.Kind == ClaudeHomeNative) {
-			row.Found = c.NativeHookDrift(c.UserHome, "claude_code", path)
-			if row.Found == "" {
-				row.Status, row.Found = WiringPass, "all required Compound hooks are present once"
-				return row
-			}
-		} else {
-			row.Status, row.Found = WiringPass, "SessionStart runs the Compound hook"
-			return row
+	drift := ""
+	if err == nil && c.NativeHookDrift != nil {
+		hookHarness := "claude_code"
+		if home.Kind == ClaudeHomeLane {
+			hookHarness = home.HookHarness
 		}
-	case wired:
+		drift = c.NativeHookDrift(c.UserHome, hookHarness, path)
+	}
+	switch {
+	case drift != "":
+		row.Found = drift
+	case missing != "":
 		row.Found = "SessionStart runs " + missing + ", which is not an executable file"
+	case wired:
+		row.Status, row.Found = WiringPass, "SessionStart runs the Compound hook"
+		if c.NativeHookDrift != nil {
+			row.Found = "all required Compound hooks are present once"
+		}
+		return row
 	case err != nil && os.IsNotExist(err):
 		row.Found = "no settings.json"
 	case err != nil:
 		row.Found = "settings.json unreadable: " + err.Error()
 	default:
 		row.Found = "SessionStart does not run the Compound hook"
-		if c.NativeHookDrift != nil && (home.Kind == ClaudeHomeDefault || home.Kind == ClaudeHomeNative) {
-			if drift := c.NativeHookDrift(c.UserHome, "claude_code", path); drift != "" {
-				row.Found = drift
-			}
-		}
 	}
 	switch {
 	case home.Kind == ClaudeHomeDefault:
@@ -326,7 +326,7 @@ func (c WiringCheck) claudeContextRow(w *Wiring, home ClaudeHome) WiringRow {
 	case home.HookHarness != "":
 		install := firstNonEmptyString(home.HookInstall, strings.ReplaceAll(home.HookHarness, "_", "-"))
 		row.Status, row.Fix = WiringFail, "compound hook install --harness "+install
-	case missing != "":
+	case missing != "" || drift != "":
 		row.Status = WiringFail
 	default:
 		row.Status = WiringInfo
