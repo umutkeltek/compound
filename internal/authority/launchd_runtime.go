@@ -142,6 +142,9 @@ func launchdPrintedValue(v string) (string, error) {
 	}
 	return v, nil
 }
+func launchdIndent(raw string) string {
+	return raw[:len(raw)-len(strings.TrimLeft(raw, " \t"))]
+}
 func parseLaunchdService(body, domain, label string) (string, string, []string, error) {
 	lines := strings.Split(strings.TrimSpace(body), "\n")
 	if len(lines) < 2 || strings.TrimSpace(lines[0]) != domain+"/"+label+" = {" || strings.TrimSpace(lines[len(lines)-1]) != "}" {
@@ -149,21 +152,33 @@ func parseLaunchdService(body, domain, label string) (string, string, []string, 
 	}
 	path, program, serviceDomain := "", "", ""
 	var args []string
-	inArgs := false
+	inArgs, sawArgLine := false, false
+	argsIndent, elemIndent := "", ""
 	depth := 1
 	for _, raw := range lines[1 : len(lines)-1] {
 		line := strings.TrimSpace(raw)
 		if inArgs {
-			if line == "}" {
+			if !sawArgLine {
+				sawArgLine = true
+				elemIndent = launchdIndent(raw)
+			}
+			if line == "}" && (elemIndent == "" || raw == argsIndent+"}") {
 				inArgs = false
 				depth--
 				continue
 			}
-			v, err := launchdPrintedValue(line)
-			if err != nil {
-				return "", "", nil, err
+			if elemIndent == "" || strings.HasPrefix(raw, elemIndent) {
+				v, err := launchdPrintedValue(line)
+				if err != nil {
+					return "", "", nil, err
+				}
+				args = append(args, v)
+				continue
 			}
-			args = append(args, v)
+			if len(args) == 0 || strings.ContainsAny(raw, "\r\x00") {
+				return "", "", nil, fmt.Errorf("invalid service value")
+			}
+			args[len(args)-1] += "\n" + raw
 			continue
 		}
 		if depth == 1 {
@@ -173,6 +188,7 @@ func parseLaunchdService(body, domain, label string) (string, string, []string, 
 				}
 				args = []string{}
 				inArgs = true
+				argsIndent = launchdIndent(raw)
 				depth++
 				continue
 			}
