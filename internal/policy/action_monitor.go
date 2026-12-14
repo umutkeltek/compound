@@ -77,7 +77,8 @@ type ActionClassification struct {
 	NeedsDestination bool
 	// OperatorGated marks a shape whose hold no autonomy envelope may clear.
 	// See operator_gated_shell.go for the roster and why each entry is on it.
-	OperatorGated bool
+	OperatorGated   bool
+	WholeDiskSearch bool
 	// CapturesWorkInProgress marks a shape that commits, stages, stashes, or
 	// destroys working-tree changes. See wip_capture_shell.go.
 	CapturesWorkInProgress bool
@@ -261,6 +262,12 @@ func classifyToolAction(request ToolActionRequest, cfg Config) ActionClassificat
 		}
 	}
 	classification.DesktopSurface = classifyDesktopSurface(tool, request.Arguments)
+	switch {
+	case isPTYTool(tool):
+		classification.WholeDiskSearch = shellCommandSearchesWholeDisk(stringArgument(request.Arguments, "chars"))
+	case isShellTool(tool):
+		classification.WholeDiskSearch = shellCommandSearchesWholeDisk(stringArgument(request.Arguments, "command", "cmd"))
+	}
 	return classification
 }
 
@@ -335,6 +342,9 @@ func MonitorToolAction(request ToolActionRequest, cfg Config, now time.Time) Mon
 		} else {
 			constrain("hold", UnreadableCommandFloorReason)
 		}
+	}
+	if classification.WholeDiskSearch {
+		constrain("hold", WholeDiskSearchFloorReason)
 	}
 	if classification.NeedsSchema && strings.TrimSpace(request.ToolSchemaRevision) == "" {
 		constrain("hold", "missing tool schema revision fails closed")
