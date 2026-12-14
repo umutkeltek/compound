@@ -29,9 +29,11 @@ Usage:
   stale-drain.py schedule-doctor
 
 Exit codes (run): 0 drained (possibly no-op); 1 native sweep failed or the
-run itself broke; 2 sweep succeeded and nothing failed, but some work stays
+run itself broke; 20 sweep succeeded and nothing failed, but some work stays
 protected for proof or owner attention (the normal outcome schedule doctor may
-list as ok); 3 a close step was refused or failed for at least one landed item.
+list as ok; 20 because Python itself never exits 20, while 2 also means
+"cannot open script"); 3 a close step was refused or failed for at least one
+landed item, including a verifier that errored or was killed.
 """
 
 import ctypes
@@ -54,6 +56,7 @@ STEAL_REASON = ("scheduled stale-drain: lane went silent after landing; "
                 "tip covered by a green remote-verifier verdict; closing "
                 "completed to keep the queue honest")
 LABEL = "local.compound.stale-drain"
+PROTECTED_EXIT = 20
 
 
 def run_cmd(*args, home=None):
@@ -101,8 +104,10 @@ def close_landed(work, item, tip, home):
 
     rc, out = run_cmd("compound", "work", "verifier-verdict", work,
                       "--tip", tip, home=home)
-    if rc != 0 or "status=covered" not in out:
+    if rc == 1 and re.search(r"\bstatus=(?!covered\b)\S+", out):
         return "uncovered"
+    if rc != 0 or "status=covered" not in out:
+        return "verifier-error-%s" % rc
     ref = ""
     for line in out.splitlines():
         if "ref=verifier-verdict:" in line:
@@ -243,7 +248,7 @@ def drain_pass(threshold_hours, home, as_json):
         return 1
     if results["close_refused"]:
         return 3
-    return 2 if results["protected"] else 0
+    return PROTECTED_EXIT if results["protected"] else 0
 
 
 def plist_path():

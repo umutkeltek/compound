@@ -52,14 +52,14 @@ class StaleDrainTest(unittest.TestCase):
                 self.assertEqual(work, "work_safe")
                 return 0, self.item(work)
             if args[:3] == ("compound", "work", "verifier-verdict"):
-                return 0, "status=uncovered"
+                return 1, self.verdict(args[3], "not_verified")
             self.assertEqual(args[:3], ("compound", "work", "sweep-stale"))
             self.assertEqual(args[-2:], ("--only", "work_safe@" + GENERATION))
             self.assertEqual(args.count("--only"), 1)
             return 0, "sweep-stale applied reclaimed=1"
 
         result, report = self.run_drain(run_command)
-        self.assertEqual(result, 2)
+        self.assertEqual(result, 20)
         self.assertEqual(report["selected"], ["work_safe"])
         self.assertEqual(report["protected"], [
             ["work_uncovered", "uncovered"],
@@ -84,8 +84,8 @@ class StaleDrainTest(unittest.TestCase):
                 return 0, self.item(args[3], artifact_ids=["commit:" + "c" * 40])
             if args[:3] == ("compound", "work", "verifier-verdict"):
                 if args[3] == "work_uncovered":
-                    return 0, "status=uncovered"
-                return 0, "status=covered ref=verifier-verdict:fixture"
+                    return 1, self.verdict(args[3], "red_culprit")
+                return 0, self.verdict(args[3], "covered", "verifier-verdict:fixture")
             if args[:3] == ("compound", "work", "advance"):
                 return 0, "advanced"
             if args[:3] == ("compound", "work", "land-check"):
@@ -96,6 +96,34 @@ class StaleDrainTest(unittest.TestCase):
         self.assertEqual(result, 3)
         self.assertEqual(report["close_refused"], [["work_landed", "land-check-refused"]])
         self.assertEqual(report["protected"], [["work_uncovered", "uncovered"]])
+
+    def test_verifier_error_or_kill_is_a_refused_close_not_protected_work(self):
+        for verifier_rc, verifier_out in ((2, "error: verdicts unreadable"), (-9, ""),
+                                          (1, "error: fixture without a status line")):
+            def run_command(*args, home):
+                if "--dry-run" in args:
+                    return 0, self.plan("work_landed")
+                if args[:3] == ("compound", "work", "show"):
+                    return 0, self.item(args[3], artifact_ids=["commit:" + "d" * 40])
+                if args[:3] == ("compound", "work", "verifier-verdict"):
+                    return verifier_rc, verifier_out
+                self.fail("unexpected command %r" % (args,))
+
+            result, report = self.run_drain(run_command)
+            self.assertEqual(result, 3, verifier_rc)
+            self.assertEqual(report["close_refused"],
+                             [["work_landed", "verifier-error-%s" % verifier_rc]])
+            self.assertEqual(report["protected"], [])
+
+    def test_normal_protected_exit_is_one_python_never_uses(self):
+        module = runpy.run_path(str(Path(__file__).with_name("stale-drain.py")))
+        self.assertEqual(module["PROTECTED_EXIT"], 20)
+        self.assertNotIn(module["PROTECTED_EXIT"], (0, 1, 2, 3))
+
+    @staticmethod
+    def verdict(work_id, status, ref="-"):
+        return ("verifier-verdict %s status=%s tip=%s ref=%s attached=false\nreason: fixture"
+                % (work_id, status, "d" * 40, ref))
 
     @staticmethod
     def plan(*work_ids):
