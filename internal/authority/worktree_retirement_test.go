@@ -939,42 +939,21 @@ func retirementPlanRequest(f retirementGitFixture) WorktreeRetirementPlanRequest
 
 func newRetirementGitFixture(t *testing.T) retirementGitFixture {
 	t.Helper()
+	tpl := sharedRetirementGitTemplate(t)
 	root := t.TempDir()
-	repo := filepath.Join(root, "repo")
-	if err := os.MkdirAll(repo, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	retirementRunGit(t, repo, "init", "-b", "main")
-	retirementRunGit(t, repo, "config", "user.email", "test@example.invalid")
-	retirementRunGit(t, repo, "config", "user.name", "Compound Test")
-	if err := os.WriteFile(filepath.Join(repo, "seed.txt"), []byte("seed\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	retirementRunGit(t, repo, "add", "seed.txt")
-	retirementRunGit(t, repo, "commit", "-m", "seed")
-	candidateTip := retirementGitOutput(t, repo, "rev-parse", "HEAD")
-	candidateRef := "refs/heads/candidate"
-	retirementRunGit(t, repo, "branch", "candidate", candidateTip)
-	worktree := filepath.Join(root, "candidate-worktree")
-	retirementRunGit(t, repo, "worktree", "add", worktree, "candidate")
-	worktree, err := filepath.EvalSymlinks(worktree)
+	copyRetirementGitTemplate(t, tpl, root)
+	worktree, err := filepath.EvalSymlinks(filepath.Join(root, "candidate-worktree"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	repo, err = filepath.EvalSymlinks(repo)
+	repo, err := filepath.EvalSymlinks(filepath.Join(root, "repo"))
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	if err := os.WriteFile(filepath.Join(repo, "main.txt"), []byte("main\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	retirementRunGit(t, repo, "add", "main.txt")
-	retirementRunGit(t, repo, "commit", "-m", "main descendant")
-	mainTip := retirementGitOutput(t, repo, "rev-parse", "refs/heads/main")
-	retirementRunGit(t, repo, "update-ref", "refs/remotes/origin/main", mainTip)
+	retirementRunGit(t, repo, "update-index", "-q", "--refresh")
+	retirementRunGit(t, worktree, "update-index", "-q", "--refresh")
 	recoveryRef := writeRetirementRecoveryProof(t, filepath.Join(root, "recovery.bundle"), []byte("candidate recovery body"))
-	return retirementGitFixture{repo: repo, worktree: worktree, candidateRef: candidateRef, candidateTip: candidateTip, mainTip: mainTip, recoveryRef: recoveryRef}
+	return retirementGitFixture{repo: repo, worktree: worktree, candidateRef: "refs/heads/candidate", candidateTip: tpl.candidateTip, mainTip: tpl.mainTip, recoveryRef: recoveryRef}
 }
 
 func newDivergentRetirementGitFixture(t *testing.T, equivalent bool) retirementGitFixture {
