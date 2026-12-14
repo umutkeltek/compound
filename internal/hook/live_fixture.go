@@ -474,7 +474,8 @@ func resolveLiveCoordinationDelivery(homePath, harnessName, hookName string, in 
 		return nil, err
 	}
 	resolved, ok, err := store.ResolveCollaborationRecipient(work.CollaborationRecipientQuery{
-		Harness: harnessName, SessionID: sessionID, Cwd: in.Cwd,
+		CacheTerminalAttempts: trigger == hookplan.DeliveryTriggerBoundary,
+		Harness:               harnessName, SessionID: sessionID, Cwd: in.Cwd,
 	})
 	if err != nil {
 		return nil, err

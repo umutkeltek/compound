@@ -24,7 +24,8 @@ type CollaborationRecipientQuery struct {
 	// bridge. Only if normal resolution is absent, inspect prior delegate
 	// evidence before permitting that fallback. Ordinary hooks leave it false:
 	// the additional work-log snapshot is history-sized, not a hot-path lookup.
-	CheckPriorBindings bool
+	CheckPriorBindings    bool
+	CacheTerminalAttempts bool
 }
 
 // CollaborationRecipientResolution is the work owner's read model for one
@@ -85,7 +86,12 @@ func (s *Store) ResolveCollaborationRecipient(query CollaborationRecipientQuery)
 	}
 	// Runs inside every live PreToolUse hook: only live attempts can be a
 	// recipient, so terminal records are skipped before sidecar validation.
-	attempts, err := s.runAttempts().ListNonTerminalByStatus()
+	store := s.runAttempts()
+	list := store.ListNonTerminalByStatus
+	if query.CacheTerminalAttempts && !s.readOnly {
+		list = store.ListLiveForHook
+	}
+	attempts, err := list()
 	if err != nil {
 		return CollaborationRecipientResolution{}, false, err
 	}
