@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1235,22 +1234,15 @@ func scanEffectiveContracts(homePath string) (orientByHarness map[string]time.Ti
 	orientByHarness = map[string]time.Time{}
 	harnessByContract = map[string]string{}
 	base := filepath.Join(homePath, "contracts", "effective")
-	_ = filepath.WalkDir(base, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(d.Name(), ".json") {
-			return nil
-		}
-		data, rerr := os.ReadFile(path)
-		if rerr != nil {
-			return nil
-		}
-		var head struct {
-			SchemaVersion string `json:"schema_version"`
-			ID            string `json:"id"`
-			Harness       string `json:"harness"`
-			CreatedAt     string `json:"created_at"`
-		}
-		if json.Unmarshal(data, &head) != nil || (head.SchemaVersion != envelope.SVEffectiveContract && head.SchemaVersion != envelope.SVEffectiveContractV01) {
-			return nil
+	type header struct {
+		SchemaVersion string `json:"schema_version"`
+		ID            string `json:"id"`
+		Harness       string `json:"harness"`
+		CreatedAt     string `json:"created_at"`
+	}
+	doctor.WalkHistory(base, func(head header) {
+		if head.SchemaVersion != envelope.SVEffectiveContract && head.SchemaVersion != envelope.SVEffectiveContractV01 {
+			return
 		}
 		alias := surfacingHarnessAlias(head.Harness)
 		if id := strings.TrimSpace(head.ID); id != "" {
@@ -1258,12 +1250,11 @@ func scanEffectiveContracts(homePath string) (orientByHarness map[string]time.Ti
 		}
 		t, terr := time.Parse(time.RFC3339, strings.TrimSpace(head.CreatedAt))
 		if terr != nil {
-			return nil
+			return
 		}
 		if cur, ok := orientByHarness[alias]; !ok || t.After(cur) {
 			orientByHarness[alias] = t
 		}
-		return nil
 	})
 	return orientByHarness, harnessByContract
 }
@@ -1276,44 +1267,36 @@ func scanEffectiveContracts(homePath string) (orientByHarness map[string]time.Ti
 // never fatal.
 func lastPeersByHarness(homePath string, harnessByContract map[string]string) map[string]time.Time {
 	out := map[string]time.Time{}
-	_ = filepath.WalkDir(filepath.Join(homePath, "context", "packs"), func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(d.Name(), ".json") {
-			return nil
-		}
-		data, rerr := os.ReadFile(path)
-		if rerr != nil {
-			return nil
-		}
-		var head struct {
-			SchemaVersion string `json:"schema_version"`
-			CreatedAt     string `json:"created_at"`
-			IDs           struct {
-				ContractID string `json:"contract_id"`
-			} `json:"ids"`
-			Peers *struct {
-				ActiveLeases []json.RawMessage `json:"active_leases"`
-				Lanes        []json.RawMessage `json:"lanes"`
-			} `json:"peers"`
-		}
-		if json.Unmarshal(data, &head) != nil || head.SchemaVersion != envelope.SVContextPack {
-			return nil
+	type header struct {
+		SchemaVersion string `json:"schema_version"`
+		CreatedAt     string `json:"created_at"`
+		IDs           struct {
+			ContractID string `json:"contract_id"`
+		} `json:"ids"`
+		Peers *struct {
+			ActiveLeases []json.RawMessage `json:"active_leases"`
+			Lanes        []json.RawMessage `json:"lanes"`
+		} `json:"peers"`
+	}
+	doctor.WalkHistory(filepath.Join(homePath, "context", "packs"), func(head header) {
+		if head.SchemaVersion != envelope.SVContextPack {
+			return
 		}
 		// Recorded but empty peers is NOT evidence of a wired peers cell.
 		if head.Peers == nil || (len(head.Peers.ActiveLeases) == 0 && len(head.Peers.Lanes) == 0) {
-			return nil
+			return
 		}
 		alias, ok := harnessByContract[strings.TrimSpace(head.IDs.ContractID)]
 		if !ok || alias == "" {
-			return nil
+			return
 		}
 		t, terr := time.Parse(time.RFC3339, strings.TrimSpace(head.CreatedAt))
 		if terr != nil {
-			return nil
+			return
 		}
 		if cur, ok := out[alias]; !ok || t.After(cur) {
 			out[alias] = t
 		}
-		return nil
 	})
 	return out
 }
