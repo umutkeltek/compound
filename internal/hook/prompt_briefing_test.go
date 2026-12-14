@@ -309,6 +309,7 @@ func TestPromptBriefingTimeoutServesNothingAndReturns(t *testing.T) {
 }
 
 func TestPromptBriefingRealTimeoutBoundsTheHook(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("waits the real briefing time limit")
 	}

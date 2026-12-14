@@ -32,6 +32,9 @@ const (
 )
 
 func TestLiveUserPromptScaleStaysInsideNativeBudget(t *testing.T) {
+	if runIsolatedHookTest(t) {
+		return
+	}
 	homePath := t.TempDir()
 	seedPromptScaleMemory(t, homePath)
 	seedPromptScaleEntityHistory(t, homePath)

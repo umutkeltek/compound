@@ -29,6 +29,9 @@ import (
 //
 // Like the native-budget test it uses fixedNow so seeded timestamps stay deterministic.
 func TestLiveUserPromptScaleStaysInsideCPUTimeBudget(t *testing.T) {
+	if runIsolatedHookTest(t) {
+		return
+	}
 	homePath := t.TempDir()
 	seedPromptScaleMemory(t, homePath)
 	seedPromptScaleEntityHistory(t, homePath)

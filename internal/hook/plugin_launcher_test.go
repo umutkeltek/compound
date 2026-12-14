@@ -303,6 +303,7 @@ func TestLauncherHonorsTheOffMarkerItself(t *testing.T) {
 }
 
 func TestLauncherProbeHasItsOwnTimeLimit(t *testing.T) {
+	t.Parallel()
 	m := newLauncherMachine(t)
 	writeScript(t, filepath.Join(m.userHome, ".local", "bin", "compound"), "sleep 60\n")
 	start := time.Now()
@@ -411,6 +412,7 @@ func TestEveryPluginHookHasATimeLimit(t *testing.T) {
 }
 
 func TestLauncherStopsAHangingProgramWithinTheHooksLimit(t *testing.T) {
+	t.Parallel()
 	m := newLauncherMachine(t)
 	writeScript(t, filepath.Join(m.userHome, ".local", "bin", "compound"), "if [ \"$2\" = plugin-check ]; then exit 0; fi\nsleep 60\n")
 	for event, most := range map[string]time.Duration{"post-tool-use": 5 * time.Second, "session-start": 10 * time.Second} {

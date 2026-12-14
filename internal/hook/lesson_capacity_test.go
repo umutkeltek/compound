@@ -29,6 +29,9 @@ func fillCommand(i int) string {
 // A full index publishes the lessons that fit, newest first, instead of
 // nothing; it names the rest and warns before it fills.
 func TestFullIndexKeepsTheNewestLessonsAndReportsTheRest(t *testing.T) {
+	if runIsolatedHookTest(t) {
+		return
+	}
 	homePath, store := ledgerTestHome(t)
 	sawWarning := false
 	var ids []string
