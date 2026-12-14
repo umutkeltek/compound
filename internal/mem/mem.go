@@ -2811,9 +2811,9 @@ func (s *Store) loadClaimsAsOf(asOf int64) ([]Claim, error) {
 
 func (s *Store) loadClaimsRaw() ([]Claim, error) {
 	var out []Claim
-	err := readJSONL(s.claimsLog(), func(line []byte) error {
-		var c Claim
-		if err := json.Unmarshal(line, &c); err != nil {
+	err := readJSONLString(s.claimsLog(), func(line string) error {
+		c, err := decodeLedgerClaimLine(strings.Clone(line))
+		if err != nil {
 			return err
 		}
 		out = append(out, c)

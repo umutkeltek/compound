@@ -248,8 +248,8 @@ func readNodeVectors(dir string, dim int) (map[string][]float32, error) {
 	if err != nil {
 		return nil, err
 	}
-	var file nodeVectorFile
-	if err := json.Unmarshal(raw, &file); err != nil {
+	file, err := decodeNodeVectorFile(raw)
+	if err != nil {
 		return nil, err
 	}
 	if file.Vectors == nil {

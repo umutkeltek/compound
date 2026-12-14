@@ -81,7 +81,7 @@ func (s *Store) currentViewForTopic(topicToken string, includeLessons bool) (*Cu
 	if err != nil {
 		return nil, err
 	}
-	decodeClaims, decodeEdges := decodeCurrentViewRows[Claim], decodeCurrentViewEdges
+	decodeClaims, decodeEdges := decodeCurrentViewClaims, decodeCurrentViewEdges
 	var skipped []string
 	if includeLessons {
 		// The lesson compiler skips a malformed row and reports it: one bad
@@ -316,7 +316,7 @@ func readCurrentViewInput(path string) ([]byte, error) {
 	return raw, err
 }
 
-// decodeCurrentViewRowsSkipping decodes like decodeCurrentViewRows but skips a
+// decodeCurrentViewRowsSkipping decodes like decodeCurrentViewClaims but skips a
 // malformed row and records it. A file with rows of which none decodes is
 // unreadable, not empty: that stays an error, so a wholly corrupt ledger never
 // publishes an empty lesson index over the last good one.
@@ -343,22 +343,6 @@ func decodeCurrentViewRowsSkipping[T any](raw []byte, input string, skipped *[]s
 	}
 	if bad > 0 && len(out) == 0 {
 		return nil, fmt.Errorf("decode current-view %s: no readable row (%d malformed; first: %v)", input, bad, first)
-	}
-	return out, nil
-}
-
-func decodeCurrentViewRows[T any](raw []byte, input string) ([]T, error) {
-	lines := bytes.Split(raw, []byte{'\n'})
-	out := make([]T, 0, len(lines))
-	for index, line := range lines {
-		line = bytes.TrimSpace(line)
-		if len(line) == 0 {
-			continue
-		}
-		out = out[:len(out)+1]
-		if err := json.Unmarshal(line, &out[len(out)-1]); err != nil {
-			return nil, fmt.Errorf("decode current-view %s row %d: %w", input, index+1, err)
-		}
 	}
 	return out, nil
 }
