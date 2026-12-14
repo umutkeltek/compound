@@ -3,6 +3,7 @@ package harness
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,7 +16,8 @@ import (
 
 func writeClaudeLauncherAuthority(t *testing.T, home string) string {
 	t.Helper()
-	profile := filepath.Join(home, "claude-profile")
+	t.Setenv("HOME", home)
+	profile := filepath.Join(home, ".claude")
 	writePermissionFixture(t, home, filepath.Join(profile, "settings.json"), permissionFixture([]string{"Read"}))
 	return profile
 }
@@ -68,20 +70,33 @@ func TestClaudeCodeCommandIgnoresNonExecutableLauncher(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(binDir, routeevidence.ClaudeUnattendedLauncher), []byte("#!/bin/sh\n"), 0o644); err != nil {
 		t.Fatalf("write launcher: %v", err)
 	}
-	withPATH(t, binDir)
-	if got := routeevidence.ClaudeCodeLaunchCommand("claude"); got != "claude" {
+	t.Setenv("PATH", binDir)
+	if got := routeevidence.ClaudeCodeLaunch("claude").Command; got != "claude" {
 		t.Fatalf("claudeCodeCommand = %q, want claude", got)
+	}
+}
+
+func TestClaudeCodeLaunchPinsDirectClaudeBesideLauncher(t *testing.T) {
+	claudeDir := fakeBinaryPath(t, "claude", filepath.Join(t.TempDir(), "argv.log"), 0)
+	launcher := filepath.Join(claudeDir, routeevidence.ClaudeUnattendedLauncher)
+	if err := os.WriteFile(launcher, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatalf("write launcher: %v", err)
+	}
+	t.Setenv("PATH", claudeDir)
+	launch := routeevidence.ClaudeCodeLaunch("claude")
+	if launch.Command != launcher || launch.Executable != filepath.Join(claudeDir, "claude") {
+		t.Fatalf("launch = %+v, want launcher %q pinning %q", launch, launcher, filepath.Join(claudeDir, "claude"))
 	}
 }
 
 func TestClaudeCodeCommandKeepsClaudeWithoutLauncher(t *testing.T) {
 	binDir := fakeBinaryPath(t, "claude", filepath.Join(t.TempDir(), "argv.log"), 0)
 	t.Setenv("PATH", binDir)
-	if got := routeevidence.ClaudeCodeLaunchCommand("claude"); got != "claude" {
+	if got := routeevidence.ClaudeCodeLaunch("claude").Command; got != "claude" {
 		t.Fatalf("claudeCodeCommand = %q, want claude", got)
 	}
-	if got := routeevidence.ClaudeCodeLaunchCommand("other"); got != "other" {
-		t.Fatalf("routeevidence.ClaudeCodeLaunchCommand(other) = %q, want other", got)
+	if got := routeevidence.ClaudeCodeLaunch("other").Command; got != "other" {
+		t.Fatalf("routeevidence.ClaudeCodeLaunch(other).Command = %q, want other", got)
 	}
 }
 
@@ -195,16 +210,22 @@ func TestClaudeCodeReadinessAcceptsDelegateResolverCommand(t *testing.T) {
 	}
 }
 
-func TestClaudeCodeLauncherRunPinsPermissionTargetProfile(t *testing.T) {
+func TestClaudeCodeLauncherRunPinsCheckedProfileAndExecutable(t *testing.T) {
 	envLog := filepath.Join(t.TempDir(), "env.log")
 	t.Setenv("CLAUDE_SEAT_PROFILE", "/tmp/inherited-profile")
-	home, _ := claudeTupleLaneHome(t, "claude_code", "#!/bin/sh\nprintf 'profile=[%s]' \"$CLAUDE_SEAT_PROFILE\" > "+envLog+"\nexit 0\n")
+	t.Setenv("CLAUDE_SEAT_EXECUTABLE", "/tmp/inherited-claude")
+	t.Setenv("CLAUDE_UNATTENDED_GOVERNED", "0")
+	home, _ := claudeTupleLaneHome(t, "claude_code", "#!/bin/sh\nprintf 'profile=[%s] exe=[%s] governed=[%s]' \"$CLAUDE_SEAT_PROFILE\" \"$CLAUDE_SEAT_EXECUTABLE\" \"$CLAUDE_UNATTENDED_GOVERNED\" > "+envLog+"\nexit 0\n")
+	direct, err := exec.LookPath("claude")
+	if err != nil {
+		t.Fatal(err)
+	}
 	adapter, _ := NewAdapterRegistry(runattempt.Open(home)).AdapterByName("claude_code")
 	if _, err := adapter.Run(context.Background(), RunInput{
 		WorkID:    "work_seat_profile",
 		Workspace: home,
 		Prompt:    "execute the packet",
-		Env:       []string{"CLAUDE_SEAT_PROFILE=/tmp/caller-profile"},
+		Env:       []string{"CLAUDE_SEAT_PROFILE=/tmp/caller-profile", "CLAUDE_SEAT_EXECUTABLE=/tmp/caller-claude"},
 		Now:       time.Date(2026, 12, 14, 21, 0, 0, 0, time.UTC),
 	}); err != nil {
 		t.Fatalf("Run: %v", err)
@@ -213,7 +234,7 @@ func TestClaudeCodeLauncherRunPinsPermissionTargetProfile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read env log: %v", err)
 	}
-	if want := "profile=[" + filepath.Join(home, "claude-profile") + "]"; string(got) != want {
+	if want := "profile=[" + filepath.Join(home, ".claude") + "] exe=[" + direct + "] governed=[1]"; string(got) != want {
 		t.Fatalf("launcher saw %s, want %s", got, want)
 	}
 }
@@ -231,12 +252,77 @@ func TestClaudeCodeLauncherRefusesWithoutPermissionAuthority(t *testing.T) {
 		Prompt:    "execute the packet",
 		Now:       time.Date(2026, 12, 14, 21, 0, 0, 0, time.UTC),
 	})
-	if err == nil || !strings.Contains(err.Error(), "launcher profile") {
-		t.Fatalf("Run error = %v, want a launcher profile refusal", err)
+	if err == nil || !strings.Contains(err.Error(), "launcher environment") {
+		t.Fatalf("Run error = %v, want a launcher environment refusal", err)
 	}
 	for _, log := range []string{launcherLog, directLog} {
 		if _, statErr := os.Stat(log); !os.IsNotExist(statErr) {
 			t.Fatalf("%s exists; nothing may start without the profile authority", log)
 		}
+	}
+}
+
+func TestClaudeCodeLauncherRefusesUncheckedSettingsTarget(t *testing.T) {
+	launcherLog := filepath.Join(t.TempDir(), "launcher.log")
+	home, directLog := claudeTupleLaneHome(t, "claude_code", "#!/bin/sh\necho ran > "+launcherLog+"\nexit 0\n")
+	writePermissionFixture(t, home, filepath.Join(home, "elsewhere", "settings.json"), permissionFixture([]string{"Read"}))
+	adapter, _ := NewAdapterRegistry(runattempt.Open(home)).AdapterByName("claude_code")
+	_, err := adapter.Run(context.Background(), RunInput{
+		WorkID:    "work_unchecked_target",
+		Workspace: home,
+		Prompt:    "execute the packet",
+		Now:       time.Date(2026, 12, 14, 21, 0, 0, 0, time.UTC),
+	})
+	if err == nil || !strings.Contains(err.Error(), "not the settings file readiness checks") {
+		t.Fatalf("Run error = %v, want an unchecked settings refusal", err)
+	}
+	for _, log := range []string{launcherLog, directLog} {
+		if _, statErr := os.Stat(log); !os.IsNotExist(statErr) {
+			t.Fatalf("%s exists; nothing may start against an unchecked settings file", log)
+		}
+	}
+}
+
+func TestClaudeLauncherEnvironmentRefusesUnpinnedExecutable(t *testing.T) {
+	home := t.TempDir()
+	writeClaudeLauncherAuthority(t, home)
+	for _, executable := range []string{"", "claude", filepath.Join(home, "missing", "claude"), filepath.Join(home, "bin", "node")} {
+		if _, err := ClaudeLauncherEnvironment(home, executable); err == nil {
+			t.Fatalf("ClaudeLauncherEnvironment(%q) succeeded, want refusal", executable)
+		}
+	}
+}
+
+func TestClaudeLauncherEnvironmentAcceptsCheckedSettingsThroughLink(t *testing.T) {
+	compoundHome := t.TempDir()
+	profile := writeClaudeLauncherAuthority(t, compoundHome)
+	if err := os.MkdirAll(profile, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(profile, "settings.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	harnessHome := t.TempDir()
+	if err := os.Symlink(profile, filepath.Join(harnessHome, ".claude")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", harnessHome)
+	executable := filepath.Join(fakeBinaryPath(t, "claude", filepath.Join(t.TempDir(), "argv.log"), 0), "claude")
+	env, err := ClaudeLauncherEnvironment(compoundHome, executable)
+	if err != nil {
+		t.Fatalf("ClaudeLauncherEnvironment: %v", err)
+	}
+	want, err := filepath.EvalSymlinks(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env["CLAUDE_SEAT_PROFILE"] != want {
+		t.Fatalf("CLAUDE_SEAT_PROFILE = %q, want the real folder behind the checked link %q", env["CLAUDE_SEAT_PROFILE"], want)
+	}
+	if err := os.Remove(filepath.Join(profile, "settings.json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ClaudeLauncherEnvironment(compoundHome, executable); err == nil {
+		t.Fatal("a missing settings file behind a different path was accepted")
 	}
 }

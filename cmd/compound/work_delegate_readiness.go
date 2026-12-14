@@ -16,7 +16,7 @@ import (
 
 func init() {
 	work.DelegateHarnessReadiness = evaluateDelegateHarnessReadiness
-	work.DelegateLauncherProfile = harness.ClaudeLauncherProfile
+	work.DelegateLauncherEnvironment = harness.ClaudeLauncherEnvironment
 }
 
 var (

@@ -1,0 +1,127 @@
+package work
+
+import (
+	"errors"
+	"strings"
+	"testing"
+)
+
+type launcherEnvironmentFunc func(homePath, executable string) (map[string]string, error)
+
+func delegateThroughLauncher(t *testing.T, executable string, environment launcherEnvironmentFunc) (DelegateResult, *fakeSessionRunner) {
+	t.Helper()
+	installTestDelegateExecutionProfileHarnessTupleWithRouteKind(t, "fixture/model", "auto/build", "", "switchback")
+	fixtureResolver := DelegateHarnessResolver
+	originalReadiness := DelegateHarnessReadiness
+	originalCapacity := LaneCapacityGuard
+	originalEnvironment := DelegateLauncherEnvironment
+	t.Cleanup(func() {
+		DelegateHarnessResolver = fixtureResolver
+		DelegateHarnessReadiness = originalReadiness
+		LaneCapacityGuard = originalCapacity
+		DelegateLauncherEnvironment = originalEnvironment
+	})
+	DelegateHarnessResolver = func(req DelegateHarnessResolveRequest) (DelegateHarnessResolution, error) {
+		resolution, err := fixtureResolver(req)
+		resolution.LauncherExecutable = executable
+		return resolution, err
+	}
+	DelegateHarnessReadiness = func(DelegateHarnessReadinessRequest) (DelegateHarnessReadinessResult, error) {
+		return DelegateHarnessReadinessResult{Ready: true}, nil
+	}
+	LaneCapacityGuard = fakeGuard(false, false, "ready", "ok")
+	DelegateLauncherEnvironment = environment
+
+	store := newExperimentalDelegateStore(t)
+	workID := prepareClaimedWork(t, store, "codex", "", "")
+	runner := newFakeRunner()
+	result, err := store.Delegate(DelegateOptions{
+		WorkID:    workID,
+		Harness:   "claude_code",
+		Command:   "/opt/fixture/bin/" + delegateClaudeLauncher,
+		Workspace: t.TempDir(),
+		Now:       fixedNow,
+	}, runner)
+	if err != nil && !strings.Contains(err.Error(), "launcher environment") {
+		t.Fatal(err)
+	}
+	return result, runner
+}
+
+func fixtureLauncherEnvironment(home, executable string) (map[string]string, error) {
+	return map[string]string{
+		"CLAUDE_SEAT_PROFILE":        "/fixture/.claude",
+		"CLAUDE_SEAT_EXECUTABLE":     executable,
+		"CLAUDE_UNATTENDED_GOVERNED": "1",
+	}, nil
+}
+
+func TestDelegateLauncherBindsResolvedEnvironment(t *testing.T) {
+	var askedHome, askedExecutable string
+	result, runner := delegateThroughLauncher(t, "/opt/fixture/bin/claude", func(home, executable string) (map[string]string, error) {
+		askedHome, askedExecutable = home, executable
+		return fixtureLauncherEnvironment(home, executable)
+	})
+	if result.Status != "spawned" || len(runner.creates) != 1 {
+		t.Fatalf("launcher delegate did not spawn: %+v creates=%d", result, len(runner.creates))
+	}
+	if askedHome == "" || askedExecutable != "/opt/fixture/bin/claude" {
+		t.Fatalf("launcher environment asked home=%q executable=%q", askedHome, askedExecutable)
+	}
+	env := runner.creates[0].Environment
+	for key, want := range map[string]string{
+		"CLAUDE_SEAT_PROFILE":        "/fixture/.claude",
+		"CLAUDE_SEAT_EXECUTABLE":     "/opt/fixture/bin/claude",
+		"CLAUDE_UNATTENDED_GOVERNED": "1",
+	} {
+		if env[key] != want {
+			t.Fatalf("%s = %q, want %q", key, env[key], want)
+		}
+	}
+}
+
+func TestDelegateLauncherRefusesWithoutEnvironmentAuthority(t *testing.T) {
+	cases := map[string]struct {
+		executable  string
+		environment launcherEnvironmentFunc
+	}{
+		"not installed":        {"/opt/fixture/bin/claude", nil},
+		"load failure":         {"/opt/fixture/bin/claude", func(string, string) (map[string]string, error) { return nil, errors.New("authority unreadable") }},
+		"no pinned executable": {"", fixtureLauncherEnvironment},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			result, runner := delegateThroughLauncher(t, tc.executable, tc.environment)
+			if result.Refusal == nil || result.Refusal.Reason != "launcher_profile_unresolved" {
+				t.Fatalf("refusal = %+v, want launcher_profile_unresolved", result.Refusal)
+			}
+			if len(runner.creates) != 0 || result.RunAttemptID != "" {
+				t.Fatalf("launch started without the environment: creates=%d attempt=%q", len(runner.creates), result.RunAttemptID)
+			}
+		})
+	}
+}
+
+func TestDelegateLauncherRefusesWhenEnvironmentChangesBeforeSpawn(t *testing.T) {
+	calls := 0
+	result, runner := delegateThroughLauncher(t, "/opt/fixture/bin/claude", func(home, executable string) (map[string]string, error) {
+		calls++
+		env, err := fixtureLauncherEnvironment(home, executable)
+		if calls > 1 {
+			env["CLAUDE_SEAT_PROFILE"] = "/fixture/other-profile"
+		}
+		return env, err
+	})
+	if calls < 2 {
+		t.Fatalf("launcher environment was not revalidated before spawn (calls=%d)", calls)
+	}
+	if len(runner.creates) != 0 || result.Status == "spawned" {
+		t.Fatalf("spawned after the launcher environment changed: %+v creates=%d", result, len(runner.creates))
+	}
+}
+
+func TestDelegatePlainClaudeNeedsNoLauncherEnvironment(t *testing.T) {
+	if env, err := delegateLauncherEnvironment("/home", "/usr/local/bin/claude", ""); err != nil || env != nil {
+		t.Fatalf("plain claude env=%v err=%v, want none", env, err)
+	}
+}

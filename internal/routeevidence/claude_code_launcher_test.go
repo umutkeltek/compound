@@ -13,38 +13,39 @@ func writeExecutable(t *testing.T, path string, mode os.FileMode) {
 	}
 }
 
-func TestResolveLaneExecutableSwapsOnlyClaudeCode(t *testing.T) {
+func TestResolveLaneLaunchSwapsOnlyClaudeCode(t *testing.T) {
 	dir := t.TempDir()
 	writeExecutable(t, filepath.Join(dir, "claude"), 0o755)
 	writeExecutable(t, filepath.Join(dir, ClaudeUnattendedLauncher), 0o755)
 	writeExecutable(t, filepath.Join(dir, "cl"), 0o755)
 	t.Setenv("PATH", dir)
 	launcher := filepath.Join(dir, ClaudeUnattendedLauncher)
+	direct := filepath.Join(dir, "claude")
 	for _, harness := range []string{"claude_code", "claude-code"} {
-		got, err := ResolveLaneExecutable(harness, []string{"claude"})
-		if err != nil || got != launcher {
-			t.Fatalf("ResolveLaneExecutable(%q) = %q, %v; want %q", harness, got, err, launcher)
+		got, err := ResolveLaneLaunch(harness, []string{"claude"})
+		if err != nil || got != (LaneLaunch{Command: launcher, Executable: direct}) {
+			t.Fatalf("ResolveLaneLaunch(%q) = %+v, %v; want launcher %q pinning %q", harness, got, err, launcher, direct)
 		}
 	}
-	got, err := ResolveLaneExecutable("claude_minimax", []string{"claude"})
-	if err != nil || got != filepath.Join(dir, "claude") {
-		t.Fatalf("other harness = %q, %v; want the claude alias", got, err)
+	got, err := ResolveLaneLaunch("claude_minimax", []string{"claude"})
+	if err != nil || got != (LaneLaunch{Command: direct}) {
+		t.Fatalf("other harness = %+v, %v; want the claude alias", got, err)
 	}
-	got, err = ResolveLaneExecutable("claude_code", []string{"cl"})
-	if err != nil || got != filepath.Join(dir, "cl") {
-		t.Fatalf("claude_code with alias cl = %q, %v; want cl", got, err)
+	got, err = ResolveLaneLaunch("claude_code", []string{"cl"})
+	if err != nil || got != (LaneLaunch{Command: filepath.Join(dir, "cl")}) {
+		t.Fatalf("claude_code with alias cl = %+v, %v; want cl", got, err)
 	}
 }
 
-func TestClaudeCodeLaunchCommandNeedsExecutableSibling(t *testing.T) {
+func TestClaudeCodeLaunchNeedsExecutableSibling(t *testing.T) {
 	dir := t.TempDir()
 	direct := filepath.Join(dir, "claude")
 	writeExecutable(t, direct, 0o755)
-	if got := ClaudeCodeLaunchCommand(direct); got != direct {
+	if got := ClaudeCodeLaunch(direct).Command; got != direct {
 		t.Fatalf("without launcher = %q, want %q", got, direct)
 	}
 	writeExecutable(t, filepath.Join(dir, ClaudeUnattendedLauncher), 0o644)
-	if got := ClaudeCodeLaunchCommand(direct); got != direct {
+	if got := ClaudeCodeLaunch(direct).Command; got != direct {
 		t.Fatalf("non-executable launcher = %q, want %q", got, direct)
 	}
 }

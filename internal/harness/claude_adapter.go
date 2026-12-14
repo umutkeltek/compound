@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -101,8 +102,7 @@ func (a *ClaudeAdapter) Run(ctx context.Context, in RunInput) (RunOutput, error)
 	// know the binary path. The harnessName arg of runWithSubprocess
 	// controls RunAttempt.Harness and the error-message prefix; the
 	// RunInput.Command is what gets recorded on the RunAttempt as the
-	// actual command (we set it to "claude" so the audit says "command:
-	// claude" not "command: <whatever the caller passed>").
+	// actual command: the resolved launcher or claude executable.
 	in.Harness = a.Name()
 	if in.Command == "" {
 		in.Command = a.command
@@ -162,8 +162,9 @@ func (a *ClaudeAdapter) Preflight(_ context.Context, in RunInput) (RunInput, err
 
 func (a *ClaudeAdapter) resolveRunInput(in RunInput, suppressRefusalEvidence bool) (RunInput, error) {
 	if !a.tupleBacked {
-		in.Command = routeevidence.ClaudeCodeLaunchCommand(a.command)
-		return pinClaudeLauncherProfile(a.store.Home(), in)
+		launch := routeevidence.ClaudeCodeLaunch(a.command)
+		in.Command = launch.Command
+		return pinClaudeLauncherEnvironment(a.store.Home(), in, launch.Executable)
 	}
 	manifest, _, err := routeevidence.LoadModelCapabilitiesFromHome(a.store.Home())
 	if err != nil {
@@ -181,7 +182,7 @@ func (a *ClaudeAdapter) resolveRunInput(in RunInput, suppressRefusalEvidence boo
 	if normalize(tuple.Harness) != normalize(a.Name()) {
 		return RunInput{}, fmt.Errorf("%s adapter: launch profile %q belongs to harness %q", a.Name(), selector, tuple.Harness)
 	}
-	command, err := routeevidence.ResolveLaneExecutable(a.Name(), tuple.Aliases)
+	launch, err := routeevidence.ResolveLaneLaunch(a.Name(), tuple.Aliases)
 	if err != nil {
 		return RunInput{}, fmt.Errorf("%s adapter: %w", a.Name(), err)
 	}
@@ -214,13 +215,13 @@ func (a *ClaudeAdapter) resolveRunInput(in RunInput, suppressRefusalEvidence boo
 			return RunInput{}, fmt.Errorf("%s adapter: capacity %s: %s", a.Name(), decision.Capacity.State, message)
 		}
 	}
-	in.Command = command
+	in.Command = launch.Command
 	in.RequestedModelID = modelID
 	in.RequestedProviderRoute = tuple.ProviderRoute
 	if strings.TrimSpace(in.LaneID) == "" {
 		in.LaneID = a.Name()
 	}
-	return pinClaudeLauncherProfile(a.store.Home(), in)
+	return pinClaudeLauncherEnvironment(a.store.Home(), in, launch.Executable)
 }
 
 // claudeLaneExpectedMinutes rounds positive bounds up to whole minutes.
@@ -316,32 +317,75 @@ func (a *ClaudeAdapter) buildCmd(ctx context.Context, in RunInput) *exec.Cmd {
 	return cmd
 }
 
-func ClaudeLauncherProfile(homePath string) (string, error) {
+func ClaudeLauncherEnvironment(homePath, executable string) (map[string]string, error) {
 	policy, _, err := LoadPermissionAuthority(homePath, "claude_code")
 	if err != nil {
-		return "", err
+		return nil, err
 	}
+	userHome, err := os.UserHomeDir()
+	if err != nil {
+		return nil, fmt.Errorf("resolve harness home: %w", err)
+	}
+	checked := filepath.Join(userHome, ".claude", "settings.json")
 	target := filepath.Clean(strings.TrimSpace(policy.TargetPath))
-	if !filepath.IsAbs(target) {
-		return "", fmt.Errorf("claude_code permission target %q is not absolute", policy.TargetPath)
+	if !sameSettingsFile(target, checked) {
+		return nil, fmt.Errorf("claude_code permission target %q is not the settings file readiness checks (%q)", policy.TargetPath, checked)
 	}
-	return filepath.Dir(target), nil
+	if !filepath.IsAbs(executable) || filepath.Base(executable) != "claude" {
+		return nil, fmt.Errorf("claude executable %q is not an absolute claude path", executable)
+	}
+	info, err := os.Stat(executable)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+		return nil, fmt.Errorf("claude executable %q is not an executable file", executable)
+	}
+	profile := filepath.Dir(checked)
+	if link, err := os.Lstat(profile); err == nil && link.Mode()&os.ModeSymlink != 0 {
+		if profile, err = filepath.EvalSymlinks(profile); err != nil {
+			return nil, fmt.Errorf("resolve claude profile folder: %w", err)
+		}
+	}
+	return map[string]string{
+		"CLAUDE_SEAT_PROFILE":        profile,
+		"CLAUDE_SEAT_EXECUTABLE":     executable,
+		"CLAUDE_UNATTENDED_GOVERNED": "1",
+	}, nil
 }
 
-func pinClaudeLauncherProfile(homePath string, in RunInput) (RunInput, error) {
+func sameSettingsFile(target, checked string) bool {
+	if target == checked {
+		return true
+	}
+	targetInfo, err := os.Stat(target)
+	if err != nil {
+		return false
+	}
+	checkedInfo, err := os.Stat(checked)
+	return err == nil && os.SameFile(targetInfo, checkedInfo)
+}
+
+func pinClaudeLauncherEnvironment(homePath string, in RunInput, executable string) (RunInput, error) {
 	if filepath.Base(in.Command) != routeevidence.ClaudeUnattendedLauncher {
 		return in, nil
 	}
-	profile, err := ClaudeLauncherProfile(homePath)
+	pinned, err := ClaudeLauncherEnvironment(homePath, executable)
 	if err != nil {
-		return RunInput{}, fmt.Errorf("claude-unattended launcher profile: %w", err)
+		return RunInput{}, fmt.Errorf("claude-unattended launcher environment: %w", err)
 	}
-	env := make([]string, 0, len(in.Env)+1)
+	keys := make([]string, 0, len(pinned))
+	for key := range pinned {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	env := make([]string, 0, len(in.Env)+len(keys))
 	for _, entry := range in.Env {
-		if !strings.HasPrefix(entry, "CLAUDE_SEAT_PROFILE=") {
+		name, _, _ := strings.Cut(entry, "=")
+		if _, ok := pinned[name]; !ok {
 			env = append(env, entry)
 		}
 	}
-	in.Env = append(env, "CLAUDE_SEAT_PROFILE="+profile)
+	for _, key := range keys {
+		env = append(env, key+"="+pinned[key])
+	}
+	in.Env = env
 	return in, nil
 }

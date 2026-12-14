@@ -203,6 +203,7 @@ type DelegateHarnessResolveRequest struct {
 type DelegateHarnessResolution struct {
 	Harness                    string
 	Command                    string
+	LauncherExecutable         string
 	LaneID                     string
 	RequestedModelID           string
 	RequestedProviderRoute     string
@@ -222,20 +223,23 @@ var DelegateHarnessResolver DelegateHarnessResolverFunc
 
 const delegateClaudeLauncher = "claude-unattended"
 
-var DelegateLauncherProfile func(homePath string) (string, error)
+var DelegateLauncherEnvironment func(homePath, executable string) (map[string]string, error)
 
-func delegateLauncherEnvironment(homePath, command string) (map[string]string, error) {
+func delegateLauncherEnvironment(homePath, command, executable string) (map[string]string, error) {
 	if filepath.Base(command) != delegateClaudeLauncher {
 		return nil, nil
 	}
-	if DelegateLauncherProfile == nil {
-		return nil, errors.New("claude-unattended launcher profile authority is not installed")
+	if DelegateLauncherEnvironment == nil {
+		return nil, errors.New("claude-unattended launcher environment authority is not installed")
 	}
-	profile, err := DelegateLauncherProfile(homePath)
+	if strings.TrimSpace(executable) == "" {
+		return nil, errors.New("claude-unattended launcher has no lane-resolved claude executable")
+	}
+	environment, err := DelegateLauncherEnvironment(homePath, executable)
 	if err != nil {
-		return nil, fmt.Errorf("claude-unattended launcher profile: %w", err)
+		return nil, fmt.Errorf("claude-unattended launcher environment: %w", err)
 	}
-	return map[string]string{"CLAUDE_SEAT_PROFILE": profile}, nil
+	return environment, nil
 }
 
 // DelegateExecutionProfileIntent is the narrow selector DTO accepted by the
@@ -1677,7 +1681,7 @@ func (s *Store) Delegate(opts DelegateOptions, runner SessionRunner) (DelegateRe
 		command = launchProfile.ExecutablePath
 		out.LaunchProfile = cloneDelegateLaunchProfilePlan(launchProfile)
 	}
-	launcherEnvironment, launcherErr := delegateLauncherEnvironment(s.home, command)
+	launcherEnvironment, launcherErr := delegateLauncherEnvironment(s.home, command, resolution.LauncherExecutable)
 	if launcherErr != nil {
 		out.Refusal = &DelegateRefusal{
 			Reason:  "launcher_profile_unresolved",
@@ -2057,6 +2061,13 @@ func (s *Store) Delegate(opts DelegateOptions, runner SessionRunner) (DelegateRe
 		}
 		if !revalidatedReadiness.Ready {
 			return &delegateAuthorityChangedError{detail: "harness readiness is no longer satisfied"}
+		}
+		currentLauncherEnvironment, launcherErr := delegateLauncherEnvironment(s.home, command, resolution.LauncherExecutable)
+		if launcherErr != nil {
+			return &delegateAuthorityChangedError{detail: "launcher environment revalidation failed"}
+		}
+		if !reflect.DeepEqual(currentLauncherEnvironment, launcherEnvironment) {
+			return &delegateAuthorityChangedError{detail: "launcher environment changed"}
 		}
 		recheckCapacity := capacityRequest
 		// Revalidation is evidence-only: it must not emit a duplicate

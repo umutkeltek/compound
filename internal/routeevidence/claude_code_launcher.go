@@ -8,33 +8,42 @@ import (
 
 const ClaudeUnattendedLauncher = "claude-unattended"
 
-func ResolveLaneExecutable(harness string, aliases []string) (string, error) {
-	command, err := ResolveModelCapabilityExecutable(aliases)
-	if err != nil {
-		return "", err
-	}
-	if normalizeModelCapabilitySelector(harness) != "claude_code" {
-		return command, nil
-	}
-	return ClaudeCodeLaunchCommand(command), nil
+type LaneLaunch struct {
+	Command    string
+	Executable string
 }
 
-func ClaudeCodeLaunchCommand(command string) string {
+func ResolveLaneLaunch(harness string, aliases []string) (LaneLaunch, error) {
+	command, err := ResolveModelCapabilityExecutable(aliases)
+	if err != nil {
+		return LaneLaunch{}, err
+	}
+	if normalizeModelCapabilitySelector(harness) != "claude_code" {
+		return LaneLaunch{Command: command}, nil
+	}
+	return ClaudeCodeLaunch(command), nil
+}
+
+func ClaudeCodeLaunch(command string) LaneLaunch {
 	direct := command
 	if !filepath.IsAbs(direct) {
 		resolved, err := exec.LookPath(command)
 		if err != nil {
-			return command
+			return LaneLaunch{Command: command}
 		}
 		direct = resolved
 	}
-	if filepath.Base(direct) != "claude" {
-		return command
+	if !filepath.IsAbs(direct) || filepath.Base(direct) != "claude" || !executableFile(direct) {
+		return LaneLaunch{Command: command}
 	}
 	launcher := filepath.Join(filepath.Dir(direct), ClaudeUnattendedLauncher)
-	info, err := os.Stat(launcher)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
-		return command
+	if !executableFile(launcher) {
+		return LaneLaunch{Command: command}
 	}
-	return launcher
+	return LaneLaunch{Command: launcher, Executable: direct}
+}
+
+func executableFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0
 }

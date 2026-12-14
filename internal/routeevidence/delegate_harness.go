@@ -31,15 +31,18 @@ func resolveDelegateHarness(req work.DelegateHarnessResolveRequest) (work.Delega
 		)
 	}
 	command := strings.TrimSpace(req.CommandOverride)
+	launcherExecutable := ""
 	if command == "" {
-		command, err = ResolveLaneExecutable(tuple.Harness, tuple.Aliases)
+		launch, err := ResolveLaneLaunch(tuple.Harness, tuple.Aliases)
 		if err != nil {
 			return work.DelegateHarnessResolution{}, fmt.Errorf("Compound lane tuple %q: %w", modelID, err)
 		}
+		command, launcherExecutable = launch.Command, launch.Executable
 	}
 	resolution := work.DelegateHarnessResolution{
 		Harness:                    strings.TrimSpace(tuple.Harness),
 		Command:                    command,
+		LauncherExecutable:         launcherExecutable,
 		LaneID:                     strings.TrimSpace(tuple.Harness),
 		RequestedModelID:           modelID,
 		RequestedProviderRoute:     strings.TrimSpace(tuple.ProviderRoute),
