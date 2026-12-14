@@ -74,7 +74,9 @@ func TestWorktreeRetirementSettledReplayDoesNotReadmitRecoveryCapacity(t *testin
 	fixture := newRetirementGitFixture(t)
 	// Reproduce a pre-upgrade completed retirement whose correctly hashed
 	// recovery file was already too large for capture when effects settled.
-	file, err := os.Create(filepath.Join(t.TempDir(), "legacy-oversize.bundle"))
+	bundlePath := filepath.Join(t.TempDir(), "legacy-oversize.bundle")
+	retirementRunGit(t, fixture.repo, "bundle", "create", bundlePath, fixture.candidateRef)
+	file, err := os.OpenFile(bundlePath, os.O_RDWR, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

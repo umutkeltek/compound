@@ -1054,13 +1054,27 @@ func worktreeUnlandedCount(ctx context.Context, git WorktreeRetirementGit, root,
 	if err != nil {
 		return 0, 0, err
 	}
+	var landedCommits []string
 	for _, line := range strings.Split(out, "\n") {
 		switch {
 		case strings.HasPrefix(strings.TrimSpace(line), "+"):
 			unlanded++
 		case strings.HasPrefix(strings.TrimSpace(line), "-"):
 			landed++
+			fields := strings.Fields(line)
+			if len(fields) != 2 || !envelope.ValidFullGitObjectID(fields[1]) {
+				return 0, 0, fmt.Errorf("invalid git cherry line %q", line)
+			}
+			landedCommits = append(landedCommits, fields[1])
 		}
+	}
+	if len(landedCommits) > 0 {
+		inexact, inexactErr := worktreeInexactLandedCount(ctx, git, root, upstream, head, landedCommits)
+		if inexactErr != nil {
+			return 0, 0, inexactErr
+		}
+		landed -= inexact
+		unlanded += inexact
 	}
 	if unlanded == 0 {
 		// git cherry omits merge commits. Matching ordinary patches cannot

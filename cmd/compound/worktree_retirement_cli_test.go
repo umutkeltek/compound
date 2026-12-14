@@ -655,7 +655,7 @@ func newWorktreeRetirementCLIFixtureWithDeliveryCheckout(t *testing.T, homePath,
 	if _, err := store.Advance(owner.ID, work.AdvanceInput{To: "running", Actor: "codex:test"}, cliTestNow.Add(8*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	recoveryRef := writeWorktreeRetirementCLIRecoveryProof(t, filepath.Join(filepath.Dir(repo), "recovery.bundle"), []byte("candidate recovery body"))
+	recoveryRef := writeWorktreeRetirementCLIRecoveryBundle(t, repo, filepath.Join(filepath.Dir(repo), "recovery.bundle"), "refs/heads/candidate")
 	return worktreeRetirementCLIFixture{repo: repo, deliveryRoot: deliveryRoot, worktree: worktreePath, candidateRef: "refs/heads/candidate", candidateTip: candidate, ownerWorkID: owner.ID, sourceWorkID: source.ID, recoveryRef: recoveryRef}
 }
 
@@ -767,6 +767,17 @@ func completeSourceBoundProofForCLITest(
 	}, now.Add(2*time.Second)); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func writeWorktreeRetirementCLIRecoveryBundle(t *testing.T, repo, path string, refs ...string) string {
+	t.Helper()
+	runLandingCLIGit(t, repo, append([]string{"bundle", "create", path}, refs...)...)
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(body)
+	return "sha256-file:" + hex.EncodeToString(sum[:]) + ":" + path
 }
 
 func writeWorktreeRetirementCLIRecoveryProof(t *testing.T, path string, body []byte) string {

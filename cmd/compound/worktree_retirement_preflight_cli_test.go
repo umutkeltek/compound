@@ -100,8 +100,12 @@ func TestAuthorityWorktreeRetireCLIRechecksReviewedRecoveryInventory(t *testing.
 					RepoRoot: fixture.repo, WorktreePath: fixture.worktree, CandidateRef: fixture.candidateRef,
 					AuthorityRef: "refs/heads/main", PublicationRef: "refs/remotes/origin/main", OwnerProof: owner, SourceProof: source, RecoveryRefs: refs,
 				}, authority.WorktreeRetirementDependencies{Git: runner, Liveness: cliUnusedWorktreeLiveness{}, RecoveryInventoryPreflight: func(authority.WorktreeRetirementPlan) error { return nil }}, cliTestNow.Add(10*time.Minute))
-				if err != nil || !plan.Eligible {
-					t.Fatalf("legacy plan=%+v err=%v", plan, err)
+				if err != nil {
+					t.Fatal(err)
+				}
+				plan = recoveryPreflightCLIPreBundleRulePlan(plan)
+				if !plan.Eligible {
+					t.Fatalf("legacy plan=%+v", plan)
 				}
 				paths, err = authority.RecordWorktreeRetirementPlan(homePath, plan)
 				if err != nil {
@@ -159,6 +163,23 @@ func TestAuthorityWorktreeRetireCLIRechecksReviewedRecoveryInventory(t *testing.
 			assertRecoveryPreflightCLINoMutation(t, fixture, runner)
 		})
 	}
+}
+
+func recoveryPreflightCLIPreBundleRulePlan(plan authority.WorktreeRetirementPlan) authority.WorktreeRetirementPlan {
+	var kept []string
+	for _, reason := range plan.BlockReasons {
+		if !strings.HasPrefix(reason, "recovery_evidence_not_full_bundle_with_tip") {
+			kept = append(kept, reason)
+		}
+	}
+	plan.BlockReasons = kept
+	plan.Eligible = len(kept) == 0
+	if plan.Eligible {
+		plan.Status = "review_required"
+	}
+	plan.ID = authority.WorktreeRetirementPlanID(plan)
+	plan.PlanDigest = authority.WorktreeRetirementPlanDigest(plan)
+	return plan
 }
 
 func recoveryPreflightCLIPlanArgs(f worktreeRetirementCLIFixture, refs []string) []string {

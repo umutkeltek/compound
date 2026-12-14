@@ -1,6 +1,7 @@
 package authority
 
 import (
+	"bufio"
 	"compound/internal/authority/gitrepository"
 	"compound/internal/envelope"
 	"context"
@@ -334,6 +335,11 @@ func BuildWorktreeRetirementPlan(ctx context.Context, req WorktreeRetirementPlan
 	if !envelope.ValidFullGitObjectID(candidateTip) {
 		block("candidate_tip_missing")
 	} else {
+		if len(plan.RecoveryProofs) > 0 {
+			if err := verifyRetirementRecoveryBundles(ctx, deps.Git, root, plan.RecoveryProofs, candidateTip); err != nil {
+				block("recovery_evidence_not_full_bundle_with_tip: " + err.Error())
+			}
+		}
 		relation, relationErr := classifyRetirementCandidate(ctx, deps.Git, root, candidateTip, authorityTip, publicationTip)
 		if relationErr != nil {
 			return WorktreeRetirementPlan{}, relationErr
@@ -408,6 +414,69 @@ func retirementBundleContainsCandidate(ctx context.Context, git WorktreeRetireme
 		}
 	}
 	return false, nil
+}
+
+func verifyRetirementRecoveryBundles(ctx context.Context, git WorktreeRetirementGit, repo string, proofs []WorktreeRetirementRecoveryProof, tip string) error {
+	for _, proof := range proofs {
+		bundle, err := recoveryProofIsGitBundle(proof)
+		if err != nil {
+			return err
+		}
+		if !bundle {
+			return fmt.Errorf("%s is not a git bundle", proof.Path)
+		}
+		header, err := readRetirementBundleHeader(proof.Path)
+		if err != nil {
+			return err
+		}
+		holdsTip := false
+		for _, line := range header {
+			switch {
+			case strings.HasPrefix(line, "-"):
+				return fmt.Errorf("%s needs prerequisite commits; a full bundle is required", proof.Path)
+			case strings.HasPrefix(line, "@"):
+			default:
+				fields := strings.Fields(line)
+				if len(fields) >= 1 && fields[0] == tip {
+					holdsTip = true
+				}
+			}
+		}
+		if !holdsTip {
+			return fmt.Errorf("%s does not hold candidate tip %s as a head", proof.Path, tip)
+		}
+		if _, err := git.Run(ctx, repo, "bundle", "verify", "--quiet", proof.Path); err != nil {
+			return fmt.Errorf("verify recovery bundle %s: %w", proof.Path, err)
+		}
+	}
+	return nil
+}
+
+func readRetirementBundleHeader(path string) ([]string, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open recovery bundle %s: %w", path, err)
+	}
+	defer file.Close()
+	reader := bufio.NewReaderSize(file, 64*1024)
+	var lines []string
+	for first := true; ; first = false {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			return nil, fmt.Errorf("read recovery bundle header %s: %w", path, err)
+		}
+		line = strings.TrimSuffix(line, "\n")
+		if first {
+			continue
+		}
+		if line == "" {
+			return lines, nil
+		}
+		if len(lines) >= 100000 {
+			return nil, fmt.Errorf("recovery bundle header %s is too large", path)
+		}
+		lines = append(lines, line)
+	}
 }
 
 func recoveryProofIsGitBundle(proof WorktreeRetirementRecoveryProof) (bool, error) {

@@ -462,6 +462,10 @@ func TestWorktreeRetirementPlanAllowsPatchEquivalentAndRefusesUniqueCandidate(t 
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := newDivergentRetirementGitFixture(t, tc.equivalent)
+			if !tc.equivalent {
+				retirementRunGit(t, fixture.repo, "branch", "candidate-copy", fixture.candidateTip)
+				fixture.recoveryRef = writeRetirementRecoveryBundle(t, fixture.repo, filepath.Join(filepath.Dir(fixture.repo), "copy.bundle"), "refs/heads/candidate-copy")
+			}
 			plan, err := BuildWorktreeRetirementPlan(context.Background(), retirementPlanRequest(fixture), WorktreeRetirementDependencies{RecoveryInventoryPreflight: testRetirementRecoveryPreflight,
 				Git: ExecWorktreeRetirementGit{}, Liveness: staticRetirementLiveness{state: WorktreeLivenessUnused},
 			}, time.Date(2026, 7, 15, 7, 0, 0, 0, time.UTC))
@@ -721,7 +725,7 @@ func TestWorktreeRetirementPlanIDSealsCompleteCanonicalPayload(t *testing.T) {
 	}
 
 	secondPath := filepath.Join(filepath.Dir(fixture.repo), "second-recovery.bundle")
-	secondRef := writeRetirementRecoveryProof(t, secondPath, []byte("second recovery body"))
+	secondRef := writeRetirementRecoveryBundle(t, fixture.repo, secondPath, "refs/heads/candidate", "refs/heads/main")
 	secondReq := retirementPlanRequest(fixture)
 	secondReq.RecoveryRefs = []string{secondRef}
 	second, err := BuildWorktreeRetirementPlan(context.Background(), secondReq, WorktreeRetirementDependencies{RecoveryInventoryPreflight: testRetirementRecoveryPreflight,
@@ -956,7 +960,7 @@ func newRetirementGitFixtureAt(t *testing.T, root string) retirementGitFixture {
 	}
 	retirementRunGit(t, repo, "update-index", "-q", "--refresh")
 	retirementRunGit(t, worktree, "update-index", "-q", "--refresh")
-	recoveryRef := writeRetirementRecoveryProof(t, filepath.Join(root, "recovery.bundle"), []byte("candidate recovery body"))
+	recoveryRef := writeRetirementRecoveryBundle(t, repo, filepath.Join(root, "recovery.bundle"), "refs/heads/candidate")
 	return retirementGitFixture{repo: repo, worktree: worktree, candidateRef: "refs/heads/candidate", candidateTip: tpl.candidateTip, mainTip: tpl.mainTip, recoveryRef: recoveryRef}
 }
 
@@ -997,8 +1001,18 @@ func newDivergentRetirementGitFixture(t *testing.T, equivalent bool) retirementG
 	retirementRunGit(t, repo, "update-ref", "refs/remotes/origin/main", mainTip)
 	worktree, _ = filepath.EvalSymlinks(worktree)
 	repo, _ = filepath.EvalSymlinks(repo)
-	recoveryRef := writeRetirementRecoveryProof(t, filepath.Join(root, "recovery.bundle"), []byte("divergent candidate recovery body"))
+	recoveryRef := writeRetirementRecoveryBundle(t, repo, filepath.Join(root, "recovery.bundle"), "refs/heads/candidate")
 	return retirementGitFixture{repo: repo, worktree: worktree, candidateRef: "refs/heads/candidate", candidateTip: candidateTip, mainTip: mainTip, recoveryRef: recoveryRef}
+}
+
+func writeRetirementRecoveryBundle(t *testing.T, repo, path string, refs ...string) string {
+	t.Helper()
+	retirementRunGit(t, repo, append([]string{"bundle", "create", path}, refs...)...)
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return "sha256-file:" + digestRetirementHex(body) + ":" + path
 }
 
 func writeRetirementRecoveryProof(t *testing.T, path string, body []byte) string {
@@ -1138,5 +1152,6 @@ func newMergeOnlyRetirementGitFixture(t *testing.T) retirementGitFixture {
 	if _, err := os.Stat(filepath.Join(fixture.repo, "merge-only.txt")); !os.IsNotExist(err) {
 		t.Fatalf("main must lack merge-only content: %v", err)
 	}
+	fixture.recoveryRef = writeRetirementRecoveryBundle(t, fixture.repo, filepath.Join(filepath.Dir(fixture.repo), "merge-recovery.bundle"), "refs/heads/candidate")
 	return fixture
 }
