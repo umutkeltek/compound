@@ -1,7 +1,9 @@
 package hook
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +13,8 @@ import (
 	"compound/internal/home"
 	"compound/internal/mem"
 	"compound/internal/negatives"
+
+	"golang.org/x/sys/unix"
 )
 
 // DerivedCacheStaleAfter is how old a derived cache may get before PostToolUse
@@ -156,11 +160,11 @@ func refreshPostToolCaches(homePath string, live, forceUsage bool, now time.Time
 // A zero codeBuiltAt disables the binary comparison and leaves window-only staleness.
 func derivedCachesNeedRefresh(homePath string, codeBuiltAt, now time.Time) bool {
 	for _, rel := range []string{
-		"projections/capability-usage.json",
+		capgraph.CapabilityUsageRelPath,
 		"projections/memory-temperature.json",
 		"projections/negatives.json",
 	} {
-		stamp, ok := derivedCacheComputedAt(filepath.Join(homePath, filepath.FromSlash(rel)))
+		stamp, ok := derivedCacheComputedAt(homePath, rel, time.Now())
 		if !ok || now.UTC().Sub(stamp.UTC()) > DerivedCacheStaleAfter {
 			return true
 		}
@@ -171,11 +175,62 @@ func derivedCachesNeedRefresh(homePath string, codeBuiltAt, now time.Time) bool 
 	return false
 }
 
-func derivedCacheComputedAt(path string) (time.Time, bool) {
-	body, err := os.ReadFile(path)
+type usageStamp struct {
+	Stamp  string `json:"stamp"`
+	Digest string `json:"digest"`
+}
+
+func usageFileVersion(file *os.File, observed time.Time) string {
+	var st unix.Stat_t
+	if unix.Fstat(int(file.Fd()), &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Ino == 0 {
+		return ""
+	}
+	if observed.Sub(time.Unix(st.Ctim.Sec, st.Ctim.Nsec)) < 2*time.Second {
+		return ""
+	}
+	return fmt.Sprintf("usage-v2:%d:%d:%d:%v:%v:", st.Dev, st.Ino, st.Size, st.Mtim, st.Ctim)
+}
+
+func derivedCacheComputedAt(homePath, rel string, observed time.Time) (time.Time, bool) {
+	path := filepath.Join(homePath, filepath.FromSlash(rel))
+	if rel != capgraph.CapabilityUsageRelPath {
+		body, err := os.ReadFile(path)
+		if err != nil {
+			return time.Time{}, false
+		}
+		return parseCacheStamp(body)
+	}
+	file, err := os.Open(path)
 	if err != nil {
 		return time.Time{}, false
 	}
+	defer file.Close()
+	version := usageFileVersion(file, observed)
+	memo := filepath.Join(filepath.Dir(derivedCacheAttemptPath(homePath)), "usage-stamp.json")
+	var cached usageStamp
+	if raw, err := os.ReadFile(memo); err == nil && version != "" && json.Unmarshal(raw, &cached) == nil &&
+		cached.Digest == hashStr(version+cached.Stamp) {
+		if stamp, err := time.Parse(time.RFC3339, cached.Stamp); err == nil {
+			return stamp, true
+		}
+	}
+	var body bytes.Buffer
+	if info, err := file.Stat(); err == nil && info.Size() > 0 && info.Size() < 1<<30 {
+		body.Grow(int(info.Size()) + bytes.MinRead)
+	}
+	if _, err := body.ReadFrom(file); err != nil {
+		return time.Time{}, false
+	}
+	stamp, ok := parseCacheStamp(body.Bytes())
+	if ok && version != "" && version == usageFileVersion(file, observed) {
+		value := stamp.UTC().Format(time.RFC3339Nano)
+		raw, _ := json.Marshal(usageStamp{Stamp: value, Digest: hashStr(version + value)})
+		_ = home.WriteFileAtomic(memo, raw, 0o600)
+	}
+	return stamp, ok
+}
+
+func parseCacheStamp(body []byte) (time.Time, bool) {
 	var doc struct {
 		ComputedAt  string `json:"computed_at"`
 		GeneratedAt string `json:"generated_at"`

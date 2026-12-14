@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -319,5 +320,79 @@ func TestDerivedCachesRefreshWhenTheyPredateTheRunningBinary(t *testing.T) {
 	installedBefore := stamp.Add(-5 * time.Minute)
 	if derivedCachesNeedRefresh(home, installedBefore, now) {
 		t.Error("bodies newer than the running binary must not refresh; the guard has to be able to go quiet")
+	}
+}
+
+func TestUsageStampRechecksProjectionOnChange(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, usageRel)
+	memo := filepath.Join(filepath.Dir(derivedCacheAttemptPath(dir)), "usage-stamp.json")
+	now := time.Date(2026, 7, 26, 12, 0, 0, 123, time.UTC)
+	writeAllCacheBodies(t, dir, now.Format(time.RFC3339Nano))
+	observed := time.Now().Add(time.Minute)
+	check := func(want time.Time, valid bool) {
+		t.Helper()
+		got, ok := derivedCacheComputedAt(dir, usageRel, observed)
+		if ok != valid || !got.Equal(want) {
+			t.Fatalf("got %v, %v; want %v, %v", got, ok, want, valid)
+		}
+	}
+	check(now, true)
+	raw, err := os.ReadFile(memo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(now, true)
+	old := now.Add(-24 * time.Hour)
+	corrupt := strings.Replace(string(raw), now.Format(time.RFC3339Nano), old.Format(time.RFC3339Nano), 1)
+	if corrupt == string(raw) {
+		t.Fatal("missing cached timestamp")
+	}
+	if err := os.WriteFile(memo, []byte(corrupt), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(now, true)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	observed = info.ModTime()
+	writeCacheBody(t, dir, usageRel, "generated_at", old.Format(time.RFC3339Nano))
+	if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	check(old, true)
+	if !derivedCachesNeedRefresh(dir, time.Time{}, now) {
+		t.Fatal("stale body was accepted")
+	}
+	replacement := path + ".new"
+	if err := os.WriteFile(replacement, []byte(`{"generated_at":"2026-07-26T12:00:00Z"} broken`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, path); err != nil {
+		t.Fatal(err)
+	}
+	check(time.Time{}, false)
+}
+
+func BenchmarkDerivedCacheUsageStamp(b *testing.B) {
+	dir := b.TempDir()
+	path := filepath.Join(dir, usageRel)
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		b.Fatal(err)
+	}
+	body := []byte(`{"generated_at":"2026-07-26T12:00:00Z","entries":["` + strings.Repeat("x", 4<<20) + `"]}`)
+	if err := os.WriteFile(path, body, 0600); err != nil {
+		b.Fatal(err)
+	}
+	observed := time.Now().Add(time.Minute)
+	if _, ok := derivedCacheComputedAt(dir, usageRel, observed); !ok {
+		b.Fatal("missing timestamp")
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, ok := derivedCacheComputedAt(dir, usageRel, observed); !ok {
+			b.Fatal("missing timestamp")
+		}
 	}
 }
