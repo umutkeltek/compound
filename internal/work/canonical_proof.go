@@ -230,7 +230,7 @@ func resolveCanonicalProofPlanContext(
 			return CanonicalProofPlan{}, fmt.Errorf("canonical Compound proof inventory is empty")
 		}
 	default:
-		return CanonicalProofPlan{}, fmt.Errorf("unsupported canonical proof repository: tracked root %s, go.mod, or Cargo.toml plus Cargo.lock required; a repository without Go or Rust enrolls by committing %s with one of the profiles %s and its own test command", CanonicalConsumerContractPath, CanonicalConsumerContractPath, strings.Join(canonicalConsumerProfiles, ", "))
+		return CanonicalProofPlan{}, fmt.Errorf("unsupported canonical proof repository: tracked root %s, go.mod, or Cargo.toml plus Cargo.lock required; any other repository enrolls by committing %s that declares its own test command under one of the profiles %s (xcode_consumers_v1 for an Xcode app)", CanonicalConsumerContractPath, CanonicalConsumerContractPath, strings.Join(canonicalConsumerProfiles, ", "))
 	}
 	return cloneCanonicalProofPlan(plan), nil
 }
