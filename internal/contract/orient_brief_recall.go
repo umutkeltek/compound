@@ -172,28 +172,24 @@ func LoadOrientBriefRecallWith(homePath string, in Input, pack envelope.ContextP
 // loadOrientBriefRecall is LoadOrientBriefRecallWith with the note picker
 // request started for this brief (nil: no picker).
 func loadOrientBriefRecall(homePath string, in Input, pack envelope.ContextPack, now time.Time, view *mem.CurrentView, meaning *OrientBriefMeaning, picker *OrientBriefPicker, facets []string) OrientBriefRecall {
+	prepared := prepareBriefRecall(homePath, in, now, meaning, picker, facets)
+	return prepared.withMemory(homePath, pack, view)
+}
+
+type preparedBriefRecall struct {
+	recall OrientBriefRecall
+	query  map[string]bool
+	sem    briefSemantic
+}
+
+func prepareBriefRecall(homePath string, in Input, now time.Time, meaning *OrientBriefMeaning, picker *OrientBriefPicker, facets []string) preparedBriefRecall {
 	var out OrientBriefRecall
 	query := briefQueryTokens(in)
-	var claims []mem.Claim
-	if view != nil {
-		claims = view.Claims()
-	} else if strings.TrimSpace(homePath) != "" {
-		store, err := mem.OpenScan(homePath)
-		if err == nil {
-			claims, err = store.AllCurrent()
-		}
-		if err != nil {
-			out.Problems = append(out.Problems, "Memory store unreadable: "+err.Error())
-		}
-	}
 	sem := resolveBriefSemantic(homePath, meaning)
 	out.MeaningOff = sem.Off
-	out.Decisions, out.More = briefDecisions(pack.ActiveDecisions, claims, query, sem)
 	rules, more, problems := briefRules(homePath, query, sem)
 	out.Rules, out.More = rules, out.More+more
 	out.Problems = append(out.Problems, problems...)
-	lessons, more := briefLessons(claims, query, sem)
-	out.Lessons, out.More = lessons, out.More+more
 	notes := briefNotes(homePath, in, query, now, sem, picker)
 	out.NoteCorrections = applyBriefNoteValidity(homePath, in, query, sem, now, &notes)
 	out.Notes, out.More = notes.notes, out.More+notes.more
@@ -203,6 +199,27 @@ func loadOrientBriefRecall(homePath string, in Input, pack envelope.ContextPack,
 	out.Knowledge, out.KnowledgeMS, out.KnowledgeCandidates = knowledge.Hits, knowledge.Millis, knowledge.Candidates
 	out.KnowledgeProblems, out.KnowledgeTimedOut = boundProblems(knowledge.Problems), knowledge.TimedOut
 	out.KnowledgeTaskFacets = servedTaskFacets(knowledge.TaskFacets)
+	return preparedBriefRecall{out, query, sem}
+}
+
+func (p preparedBriefRecall) withMemory(homePath string, pack envelope.ContextPack, view *mem.CurrentView) OrientBriefRecall {
+	out := p.recall
+	var claims []mem.Claim
+	if view != nil {
+		claims = view.Claims()
+	} else if strings.TrimSpace(homePath) != "" {
+		store, err := mem.OpenScan(homePath)
+		if err == nil {
+			claims, err = store.AllCurrent()
+		}
+		if err != nil {
+			out.Problems = append([]string{"Memory store unreadable: " + err.Error()}, out.Problems...)
+		}
+	}
+	decisions, more := briefDecisions(pack.ActiveDecisions, claims, p.query, p.sem)
+	out.Decisions, out.More = decisions, out.More+more
+	lessons, more := briefLessons(claims, p.query, p.sem)
+	out.Lessons, out.More = lessons, out.More+more
 	return out
 }
 
