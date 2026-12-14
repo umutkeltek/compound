@@ -1191,6 +1191,7 @@ func governedClaudeGuardReservation(t *testing.T, homePath string) (string, stri
 }
 
 func TestGovernedClaudeStartGuardRejectsChangedAuthorityBeforeLaunch(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
 	homePath := initializedExecutionHome(t)
 	workID, policyID, actionIntentID := governedClaudeGuardReservation(t, homePath)
 	expected := governedClaudeReadyEvidenceFixture()
@@ -1369,6 +1370,7 @@ func TestGovernedClaudeLaneStartGuardRejectsChangedTupleInPlanMode(t *testing.T)
 }
 
 func TestGovernedClaudeStartGuardRejectsRevokedExecutionReservationBeforeLaunch(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
 	homePath := initializedExecutionHome(t)
 	workID, policyID, actionIntentID := governedClaudeGuardReservation(t, homePath)
 	store, err := work.Open(homePath)

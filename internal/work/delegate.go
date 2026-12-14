@@ -220,6 +220,24 @@ type DelegateHarnessResolverFunc func(DelegateHarnessResolveRequest) (DelegateHa
 // import cycle while keeping a single tuple resolver.
 var DelegateHarnessResolver DelegateHarnessResolverFunc
 
+const delegateClaudeLauncher = "claude-unattended"
+
+var DelegateLauncherProfile func(homePath string) (string, error)
+
+func delegateLauncherEnvironment(homePath, command string) (map[string]string, error) {
+	if filepath.Base(command) != delegateClaudeLauncher {
+		return nil, nil
+	}
+	if DelegateLauncherProfile == nil {
+		return nil, errors.New("claude-unattended launcher profile authority is not installed")
+	}
+	profile, err := DelegateLauncherProfile(homePath)
+	if err != nil {
+		return nil, fmt.Errorf("claude-unattended launcher profile: %w", err)
+	}
+	return map[string]string{"CLAUDE_SEAT_PROFILE": profile}, nil
+}
+
 // DelegateExecutionProfileIntent is the narrow selector DTO accepted by the
 // work orchestrator. routeevidence owns validation and semantic resolution;
 // this package intentionally does not import it.
@@ -1659,6 +1677,14 @@ func (s *Store) Delegate(opts DelegateOptions, runner SessionRunner) (DelegateRe
 		command = launchProfile.ExecutablePath
 		out.LaunchProfile = cloneDelegateLaunchProfilePlan(launchProfile)
 	}
+	launcherEnvironment, launcherErr := delegateLauncherEnvironment(s.home, command)
+	if launcherErr != nil {
+		out.Refusal = &DelegateRefusal{
+			Reason:  "launcher_profile_unresolved",
+			Message: launcherErr.Error(),
+		}
+		return out, nil
+	}
 
 	w, err := s.Get(out.WorkID)
 	if err != nil {
@@ -2184,6 +2210,9 @@ func (s *Store) Delegate(opts DelegateOptions, runner SessionRunner) (DelegateRe
 		"COMPOUND_WORK_ID":        out.WorkID,
 		"COMPOUND_RUN_ATTEMPT_ID": runAttemptID,
 	}
+	for key, value := range launcherEnvironment {
+		launchEnvironment[key] = value
+	}
 	binding := &DelegateBinding{
 		WorkID:                    out.WorkID,
 		Session:                   sessionName,
@@ -2225,7 +2254,7 @@ func (s *Store) Delegate(opts DelegateOptions, runner SessionRunner) (DelegateRe
 				activationArgs,
 				launchEnvironment,
 			)
-		} else if executionProfile != nil {
+		} else if executionProfile != nil || len(launcherEnvironment) > 0 {
 			err = errors.New("session runner cannot bind supervised launch environment")
 		} else {
 			err = runner.Create(sessionName, workspace, command, activationArgs)

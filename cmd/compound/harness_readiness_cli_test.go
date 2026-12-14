@@ -360,6 +360,7 @@ func TestHarnessReadinessRejectsTupleRotationWithoutWriting(t *testing.T) {
 }
 
 func TestReadOnlyLaunchReadinessPreservesRawClaudeNormalization(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
 	home := t.TempDir()
 	before := snapshotFiles(t, home)
 	if details := harness.ReadOnlyLaunchReadiness(home, harness.RunInput{

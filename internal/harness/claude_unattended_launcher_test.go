@@ -10,7 +10,15 @@ import (
 
 	"compound/internal/routeevidence"
 	"compound/internal/runattempt"
+	"compound/internal/work"
 )
+
+func writeClaudeLauncherAuthority(t *testing.T, home string) string {
+	t.Helper()
+	profile := filepath.Join(home, "claude-profile")
+	writePermissionFixture(t, home, filepath.Join(profile, "settings.json"), permissionFixture([]string{"Read"}))
+	return profile
+}
 
 func TestClaudeAdapterStartsThroughUnattendedLauncherBesideClaude(t *testing.T) {
 	directLog := filepath.Join(t.TempDir(), "direct.log")
@@ -24,6 +32,7 @@ func TestClaudeAdapterStartsThroughUnattendedLauncherBesideClaude(t *testing.T) 
 	withPATH(t, binDir)
 
 	home := t.TempDir()
+	writeClaudeLauncherAuthority(t, home)
 	out, err := NewClaudeAdapter(runattempt.Open(home)).Run(context.Background(), RunInput{
 		WorkID:    "work_claude_unattended",
 		Workspace: home,
@@ -86,6 +95,7 @@ func claudeTupleLaneHome(t *testing.T, lane, launcherScript string) (string, str
 	}
 	withPATH(t, binDir)
 	home := t.TempDir()
+	writeClaudeLauncherAuthority(t, home)
 	if err := os.MkdirAll(filepath.Join(home, "registries"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -160,31 +170,32 @@ func TestOtherClaudeTupleLaneKeepsItsAlias(t *testing.T) {
 	}
 }
 
-func TestClaudeCodeReadinessAcceptsSharedLauncherResolution(t *testing.T) {
+func TestClaudeCodeReadinessAcceptsDelegateResolverCommand(t *testing.T) {
 	home, _ := claudeTupleLaneHome(t, "claude_code", "#!/bin/sh\nexit 0\n")
-	command, err := routeevidence.ResolveLaneExecutable("claude-code", []string{"claude"})
+	now := time.Date(2026, 12, 14, 21, 0, 0, 0, time.UTC)
+	resolution, err := work.DelegateHarnessResolver(work.DelegateHarnessResolveRequest{HomePath: home, Harness: "claude_code", Now: now})
 	if err != nil {
-		t.Fatalf("ResolveLaneExecutable: %v", err)
+		t.Fatalf("DelegateHarnessResolver: %v", err)
 	}
-	if filepath.Base(command) != routeevidence.ClaudeUnattendedLauncher {
-		t.Fatalf("shared resolver command = %q, want the launcher", command)
+	if filepath.Base(resolution.Command) != routeevidence.ClaudeUnattendedLauncher {
+		t.Fatalf("delegate resolver command = %q, want the launcher", resolution.Command)
 	}
 	problems := ReadOnlyLaunchReadiness(home, RunInput{
 		WorkID:                 "work_readiness",
-		Harness:                "claude_code",
+		Harness:                resolution.Harness,
 		Workspace:              home,
-		Command:                command,
-		LaneID:                 "claude_code",
-		RequestedModelID:       "fixture-claude",
-		RequestedProviderRoute: "claude",
-		Now:                    time.Date(2026, 12, 14, 21, 0, 0, 0, time.UTC),
+		Command:                resolution.Command,
+		LaneID:                 resolution.LaneID,
+		RequestedModelID:       resolution.RequestedModelID,
+		RequestedProviderRoute: resolution.RequestedProviderRoute,
+		Now:                    now,
 	})
 	if len(problems) != 0 {
-		t.Fatalf("readiness refused the shared launcher resolution: %v", problems)
+		t.Fatalf("readiness refused the delegate resolver command: %v", problems)
 	}
 }
 
-func TestClaudeCodeLauncherRunClearsInheritedSeatProfile(t *testing.T) {
+func TestClaudeCodeLauncherRunPinsPermissionTargetProfile(t *testing.T) {
 	envLog := filepath.Join(t.TempDir(), "env.log")
 	t.Setenv("CLAUDE_SEAT_PROFILE", "/tmp/inherited-profile")
 	home, _ := claudeTupleLaneHome(t, "claude_code", "#!/bin/sh\nprintf 'profile=[%s]' \"$CLAUDE_SEAT_PROFILE\" > "+envLog+"\nexit 0\n")
@@ -193,6 +204,7 @@ func TestClaudeCodeLauncherRunClearsInheritedSeatProfile(t *testing.T) {
 		WorkID:    "work_seat_profile",
 		Workspace: home,
 		Prompt:    "execute the packet",
+		Env:       []string{"CLAUDE_SEAT_PROFILE=/tmp/caller-profile"},
 		Now:       time.Date(2026, 12, 14, 21, 0, 0, 0, time.UTC),
 	}); err != nil {
 		t.Fatalf("Run: %v", err)
@@ -201,7 +213,30 @@ func TestClaudeCodeLauncherRunClearsInheritedSeatProfile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read env log: %v", err)
 	}
-	if string(got) != "profile=[]" {
-		t.Fatalf("launcher saw %s, want an empty CLAUDE_SEAT_PROFILE", got)
+	if want := "profile=[" + filepath.Join(home, "claude-profile") + "]"; string(got) != want {
+		t.Fatalf("launcher saw %s, want %s", got, want)
+	}
+}
+
+func TestClaudeCodeLauncherRefusesWithoutPermissionAuthority(t *testing.T) {
+	launcherLog := filepath.Join(t.TempDir(), "launcher.log")
+	home, directLog := claudeTupleLaneHome(t, "claude_code", "#!/bin/sh\necho ran > "+launcherLog+"\nexit 0\n")
+	if err := os.Remove(PermissionAuthorityPath(home, "claude_code")); err != nil {
+		t.Fatal(err)
+	}
+	adapter, _ := NewAdapterRegistry(runattempt.Open(home)).AdapterByName("claude_code")
+	_, err := adapter.Run(context.Background(), RunInput{
+		WorkID:    "work_no_authority",
+		Workspace: home,
+		Prompt:    "execute the packet",
+		Now:       time.Date(2026, 12, 14, 21, 0, 0, 0, time.UTC),
+	})
+	if err == nil || !strings.Contains(err.Error(), "launcher profile") {
+		t.Fatalf("Run error = %v, want a launcher profile refusal", err)
+	}
+	for _, log := range []string{launcherLog, directLog} {
+		if _, statErr := os.Stat(log); !os.IsNotExist(statErr) {
+			t.Fatalf("%s exists; nothing may start without the profile authority", log)
+		}
 	}
 }

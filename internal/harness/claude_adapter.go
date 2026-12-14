@@ -163,7 +163,7 @@ func (a *ClaudeAdapter) Preflight(_ context.Context, in RunInput) (RunInput, err
 func (a *ClaudeAdapter) resolveRunInput(in RunInput, suppressRefusalEvidence bool) (RunInput, error) {
 	if !a.tupleBacked {
 		in.Command = routeevidence.ClaudeCodeLaunchCommand(a.command)
-		return in, nil
+		return pinClaudeLauncherProfile(a.store.Home(), in)
 	}
 	manifest, _, err := routeevidence.LoadModelCapabilitiesFromHome(a.store.Home())
 	if err != nil {
@@ -220,7 +220,7 @@ func (a *ClaudeAdapter) resolveRunInput(in RunInput, suppressRefusalEvidence boo
 	if strings.TrimSpace(in.LaneID) == "" {
 		in.LaneID = a.Name()
 	}
-	return in, nil
+	return pinClaudeLauncherProfile(a.store.Home(), in)
 }
 
 // claudeLaneExpectedMinutes rounds positive bounds up to whole minutes.
@@ -313,8 +313,35 @@ func (a *ClaudeAdapter) buildCmd(ctx context.Context, in RunInput) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, in.Command, args...)
 	cmd.Dir = in.Workspace
 	cmd.Env = append(os.Environ(), in.Env...)
-	if filepath.Base(in.Command) == routeevidence.ClaudeUnattendedLauncher {
-		cmd.Env = append(cmd.Env, "CLAUDE_SEAT_PROFILE=")
-	}
 	return cmd
+}
+
+func ClaudeLauncherProfile(homePath string) (string, error) {
+	policy, _, err := LoadPermissionAuthority(homePath, "claude_code")
+	if err != nil {
+		return "", err
+	}
+	target := filepath.Clean(strings.TrimSpace(policy.TargetPath))
+	if !filepath.IsAbs(target) {
+		return "", fmt.Errorf("claude_code permission target %q is not absolute", policy.TargetPath)
+	}
+	return filepath.Dir(target), nil
+}
+
+func pinClaudeLauncherProfile(homePath string, in RunInput) (RunInput, error) {
+	if filepath.Base(in.Command) != routeevidence.ClaudeUnattendedLauncher {
+		return in, nil
+	}
+	profile, err := ClaudeLauncherProfile(homePath)
+	if err != nil {
+		return RunInput{}, fmt.Errorf("claude-unattended launcher profile: %w", err)
+	}
+	env := make([]string, 0, len(in.Env)+1)
+	for _, entry := range in.Env {
+		if !strings.HasPrefix(entry, "CLAUDE_SEAT_PROFILE=") {
+			env = append(env, entry)
+		}
+	}
+	in.Env = append(env, "CLAUDE_SEAT_PROFILE="+profile)
+	return in, nil
 }
