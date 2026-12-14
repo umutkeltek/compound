@@ -15,6 +15,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -673,14 +674,33 @@ func LoadOperationalArchiveIndex(homePath string) ([]OperationalArchiveEntry, er
 	if len(data) > 0 && data[len(data)-1] != '\n' {
 		return nil, fmt.Errorf("operational archive index must end with newline")
 	}
-	active := map[string]OperationalArchiveEntry{}
-	for i, line := range strings.Split(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
+	lines := bytes.Count(data, []byte{'\n'})
+	slots := make(map[string]int, lines)
+	entries := make([]OperationalArchiveEntry, 0, lines)
+	removed := make([]bool, 0, lines)
+	activate := func(entry OperationalArchiveEntry) {
+		if slot, ok := slots[entry.ID]; ok {
+			entries[slot] = entry
+			return
+		}
+		slots[entry.ID] = len(entries)
+		entries = append(entries, entry)
+		removed = append(removed, false)
+	}
+	var entry OperationalArchiveEntry
+	for i, rest := 0, data; len(rest) > 0; i++ {
+		raw := rest
+		if cut := bytes.IndexByte(rest, '\n'); cut >= 0 {
+			raw, rest = rest[:cut], rest[cut+1:]
+		} else {
+			rest = nil
+		}
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) == 0 {
 			continue
 		}
-		var entry OperationalArchiveEntry
-		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+		line := string(trimmed)
+		if err := decodeOperationalArchiveIndexLine(line, &entry); err != nil {
 			return nil, fmt.Errorf("parse operational archive index line %d: %w", i+1, err)
 		}
 		if entry.SchemaVersion != OperationalArchiveSchemaVersion {
@@ -688,36 +708,42 @@ func LoadOperationalArchiveIndex(homePath string) ([]OperationalArchiveEntry, er
 		}
 		switch entry.Operation {
 		case "archived":
-			if prior, ok := active[entry.ID]; ok && prior.Operation == "archived" {
-				return nil, fmt.Errorf("operational archive index line %d has repeated active archived operation %s (prior path %s)", i+1, entry.ID, prior.OriginalPath)
+			if slot, ok := slots[entry.ID]; ok && entries[slot].Operation == "archived" {
+				return nil, fmt.Errorf("operational archive index line %d has repeated active archived operation %s (prior path %s)", i+1, entry.ID, entries[slot].OriginalPath)
 			}
-			active[entry.ID] = entry
+			activate(entry)
 		case "archived_pending":
 			// A pending entry is the journal marker written BEFORE the
 			// per-file move; a later "archived" or "archived_rolled_back"
 			// line for the same ID replaces it. Two pending entries for the
 			// same ID without an intervening terminal line indicate a
 			// double-write the journal cannot reconcile — fail closed.
-			if prior, ok := active[entry.ID]; ok && (prior.Operation == "archived_pending" || prior.Operation == "archived") {
-				return nil, fmt.Errorf("operational archive index line %d has repeated pending operation %s (prior line was %s)", i+1, entry.ID, prior.Operation)
+			if slot, ok := slots[entry.ID]; ok && (entries[slot].Operation == "archived_pending" || entries[slot].Operation == "archived") {
+				return nil, fmt.Errorf("operational archive index line %d has repeated pending operation %s (prior line was %s)", i+1, entry.ID, entries[slot].Operation)
 			}
-			active[entry.ID] = entry
+			activate(entry)
 		case "archived_rolled_back", "restored":
-			delete(active, entry.ID)
+			if slot, ok := slots[entry.ID]; ok {
+				removed[slot] = true
+				delete(slots, entry.ID)
+			}
 		default:
 			return nil, fmt.Errorf("operational archive index line %d has unknown operation %q", i+1, entry.Operation)
 		}
 	}
-	out := make([]OperationalArchiveEntry, 0, len(active))
-	for _, entry := range active {
-		out = append(out, entry)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Kind != out[j].Kind {
-			return out[i].Kind < out[j].Kind
+	order := make([]int32, 0, len(slots))
+	for slot := range entries {
+		if !removed[slot] {
+			order = append(order, int32(slot))
 		}
-		return out[i].OriginalPath < out[j].OriginalPath
+	}
+	slices.SortFunc(order, func(a, b int32) int {
+		return compareOperationalArchiveEntries(&entries[a], &entries[b])
 	})
+	out := make([]OperationalArchiveEntry, len(order))
+	for i, slot := range order {
+		out[i] = entries[slot]
+	}
 	return out, nil
 }
 

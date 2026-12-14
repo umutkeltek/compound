@@ -48,7 +48,7 @@ func ReadRootedRegularFile(homePath, path, kind string) ([]byte, error) {
 	if !opened.Mode().IsRegular() || !os.SameFile(leaf, opened) {
 		return nil, fmt.Errorf("%s file must be a stable regular file: %s", kind, displayPath)
 	}
-	return io.ReadAll(file)
+	return readAllPresized(file, opened.Size())
 }
 
 // RootedDirectoryExists reports whether an owned directory exists only when

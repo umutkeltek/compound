@@ -1034,8 +1034,13 @@ func skippedMalformedArtifact(err error, area string) (string, bool) {
 
 func archivedQueueItems(homePath, area string, entries []home.OperationalArchiveEntry) ([]QueueItem, []string, error) {
 	byOriginal := map[string]home.OperationalArchiveEntry{}
+	byDir := map[string][]home.OperationalArchiveEntry{}
 	for _, entry := range entries {
-		byOriginal[entry.OriginalPath] = entry
+		if entry.Kind == "review" {
+			byOriginal[entry.OriginalPath] = entry
+			dir := filepath.ToSlash(filepath.Dir(entry.OriginalPath))
+			byDir[dir] = append(byDir[dir], entry)
+		}
 	}
 	var out []QueueItem
 	var warnings []string
@@ -1056,7 +1061,8 @@ func archivedQueueItems(homePath, area string, entries []home.OperationalArchive
 			return nil, nil, err
 		}
 		item.Status = FirstNonEmpty(item.Status, entry.Status, "archived")
-		item.ExtraPaths = archivedReviewExtraPaths(entries, byOriginal, homePath, entry.OriginalPath)
+		group := byDir[filepath.ToSlash(filepath.Dir(entry.OriginalPath))]
+		item.ExtraPaths = archivedReviewExtraPaths(group, byOriginal, homePath, entry.OriginalPath)
 		out = append(out, item)
 	}
 	return out, warnings, nil
@@ -1097,8 +1103,8 @@ func attachArchivedReviewExtraPathsByDir(homePath string, items []QueueItem, ent
 	byOriginal := map[string]home.OperationalArchiveEntry{}
 	byDir := map[string][]home.OperationalArchiveEntry{}
 	for _, entry := range entries {
-		byOriginal[entry.OriginalPath] = entry
 		if entry.Kind == "review" {
+			byOriginal[entry.OriginalPath] = entry
 			dir := filepath.ToSlash(filepath.Dir(entry.OriginalPath))
 			byDir[dir] = append(byDir[dir], entry)
 		}
