@@ -220,8 +220,6 @@ class HelperAdmissionTests(unittest.TestCase):
         (self.home / "run_attempts" / (attempt["id"] + ".transcript")).write_text("fixture transcript\n")
 
     def wedged(self, **overrides):
-        # The native owner finished its harness attempt and died before its
-        # `running -> verifying` write: the attempt exists, the envelope lacks it.
         (self.home / "run_attempts").mkdir(exist_ok=True)
         record = dict(self.record("running"), policy_decision_id="pol_running", run_ids=["act_prior", "act_running"],
                       run_attempt_ids=["ratt_20261214T135529Z_4bcd75aa"])
@@ -240,8 +238,7 @@ class HelperAdmissionTests(unittest.TestCase):
 
     def test_tick_replays_a_dropped_finalization_then_resumes_the_normal_refresh(self):
         record, attempt = self.wedged()
-        # A newer attempt of another work under the same action id is not this reservation's.
-        self.write_attempt({"id": "ratt_20261214T140900Z_ffffffffffff", "work_id": "work_unrelated",
+        self.write_attempt({"id": "ratt_20261214T140900Z_ffffffff", "work_id": "work_unrelated",
                             "action_intent_id": "act_running", "origin": "harness_execution", "status": "succeeded"})
         commands = []
         with self.show_base(record), patch.object(service, "run", side_effect=self.advance_recorder(record, commands)):
@@ -275,7 +272,6 @@ class HelperAdmissionTests(unittest.TestCase):
         self.assertIn("refresh", commands[1][0])
 
     def test_settle_time_comes_from_the_launch_budget(self):
-        # The guard allows 1200 s for its lock wait and this launch, so a slow settle must not lengthen the tick.
         for recovery_only, clocks, expected in [(False, [0, 100, 109], 531), (True, [0, 100, 109], 231),
                                                 (True, [0, 100, 400], 60)]:
             record, _ = self.wedged()
@@ -292,7 +288,7 @@ class HelperAdmissionTests(unittest.TestCase):
             ("live", {"status": "running"}), ("pending", {"status": "pending"}), ("failed", {"status": "failed"}),
             ("abandoned", {"status": "abandoned"}), ("superseded", {"status": "superseded"}),
             ("claim origin", {"origin": "claim"}), ("another reservation", {"action_intent_id": "act_prior"}),
-            ("another work", {"work_id": "work_unrelated"}), ("unreadable id", {"id": "../escape"}),
+            ("another work", {"work_id": "work_unrelated"}),
         ]:
             record, _ = self.wedged(**change)
             with self.subTest(label), self.show_base(record), patch.object(service, "run") as run:
@@ -316,10 +312,40 @@ class HelperAdmissionTests(unittest.TestCase):
                         service.tick(self.binary, self.home, self.workspace)
                     run.assert_not_called()
 
+    def assert_settle_refused(self, record):
+        with self.show_base(record), patch.object(service, "run") as run:
+            with self.assertRaisesRegex(RuntimeError, "maintenance work is running"):
+                service.tick(self.binary, self.home, self.workspace)
+            run.assert_not_called()
+
+    def test_tick_refuses_unreadable_second_candidate(self):
+        record, _ = self.wedged()
+        (self.home / "run_attempts" / "ratt_20261214T140701Z_00000000.json").write_text("{")
+        self.assert_settle_refused(record)
+
+    def test_tick_refuses_mismatched_attempt_id(self):
+        record, attempt = self.wedged()
+        path = self.home / "run_attempts" / (attempt["id"] + ".json")
+        for wrong_id in ("ratt_20261214T140701Z_11111111", "../escape"):
+            with self.subTest(wrong_id):
+                path.write_text(json.dumps(dict(attempt, id=wrong_id)))
+                self.assert_settle_refused(record)
+
+    def test_tick_refuses_missing_action(self):
+        record, _ = self.wedged(action_intent_id=None)
+        record["run_ids"] = []
+        self.assert_settle_refused(record)
+
+    def test_tick_counts_other_attempts_in_the_same_second(self):
+        record, attempt = self.wedged()
+        record["run_attempt_ids"] = ["ratt_20261214T135529Z_ffffffff"]
+        self.write_attempt(dict(attempt, id="ratt_20261214T135529Z_00000000", status="running"))
+        self.assert_settle_refused(record)
+
     def test_running_work_is_refused_when_newer_attempts_exceed_the_bounded_scan(self):
         record, _ = self.wedged()
         for n in range(2):
-            self.write_attempt({"id": "ratt_20261214T14%02d00Z_ffffffffffff" % (10 + n), "work_id": "work_unrelated"})
+            self.write_attempt({"id": "ratt_20261214T14%02d00Z_ffffffff" % (10 + n), "work_id": "work_unrelated"})
         with patch.object(service, "MAX_SETTLE_SCAN", 2), self.show_base(record), patch.object(service, "run") as run:
             with self.assertRaisesRegex(RuntimeError, "maintenance work is running; no automatic takeover"):
                 service.tick(self.binary, self.home, self.workspace)
