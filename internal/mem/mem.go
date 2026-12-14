@@ -2260,25 +2260,35 @@ func (s *Store) CurrentClaim(entity, predicate string) (Claim, bool, error) {
 
 // currentClaim returns the current claim for entity+predicate as of asOf (0 = now), if any.
 func (s *Store) currentClaim(entity, predicate string, asOf int64) (Claim, bool, error) {
-	claims, err := s.loadClaimsAsOf(asOf)
+	claims, err := s.loadClaimsRaw()
 	if err != nil {
 		return Claim{}, false, err
 	}
-	if asOf == 0 {
-		asOf = s.maxSeq(claims)
+	cutoff := asOf
+	if cutoff == 0 {
+		cutoff = s.maxSeq(claims)
 	}
-	superseded, err := s.supersededAsOf(asOf)
+	superseded := map[string]bool{}
+	marks, err := s.readClaimReviewMarks(asOf, func(e Edge) {
+		if e.Kind == EdgeKindSupersedes && e.Seq <= cutoff {
+			superseded[e.To] = true
+		}
+	})
 	if err != nil {
 		return Claim{}, false, err
 	}
+	addClaimSupersessions(claims, cutoff, superseded)
 	var best Claim
 	found := false
 	for _, c := range claims {
-		if c.Entity == entity && c.Predicate == predicate && c.Seq <= asOf && !superseded[c.ID] {
+		if c.Entity == entity && c.Predicate == predicate && c.Seq <= cutoff && !superseded[c.ID] {
 			if !found || c.Seq > best.Seq {
 				best, found = c, true
 			}
 		}
+	}
+	if found {
+		best = withClaimReviewState(best, marks)
 	}
 	return best, found, nil
 }
@@ -2843,18 +2853,26 @@ func (s *Store) decorateClaimReviewStates(claims []Claim, asOf int64) ([]Claim, 
 	}
 	out := make([]Claim, len(claims))
 	for i, claim := range claims {
-		claim.State = ClaimStatePromoted
-		if mark, ok := marks[claim.ID]; ok {
-			claim.State = ClaimStateNeedsReview
-			claim.ReviewRefs = append([]string(nil), mark.Refs...)
-			claim.ConfidenceDelta = mark.ConfidenceDelta
-		}
-		out[i] = claim
+		out[i] = withClaimReviewState(claim, marks)
 	}
 	return out, nil
 }
 
+func withClaimReviewState(claim Claim, marks map[string]claimReviewMark) Claim {
+	claim.State = ClaimStatePromoted
+	if mark, ok := marks[claim.ID]; ok {
+		claim.State = ClaimStateNeedsReview
+		claim.ReviewRefs = append([]string(nil), mark.Refs...)
+		claim.ConfidenceDelta = mark.ConfidenceDelta
+	}
+	return claim
+}
+
 func (s *Store) claimReviewMarksAsOf(asOf int64) (map[string]claimReviewMark, error) {
+	return s.readClaimReviewMarks(asOf, nil)
+}
+
+func (s *Store) readClaimReviewMarks(asOf int64, visit func(Edge)) (map[string]claimReviewMark, error) {
 	type sourceState struct {
 		markSeq         int64
 		clearSeq        int64
@@ -2865,6 +2883,9 @@ func (s *Store) claimReviewMarksAsOf(asOf int64) (map[string]claimReviewMark, er
 		var e Edge
 		if err := json.Unmarshal(line, &e); err != nil {
 			return err
+		}
+		if visit != nil {
+			visit(e)
 		}
 		if e.Kind != EdgeKindNeedsReview && e.Kind != EdgeKindReviewCleared {
 			return nil
@@ -2968,12 +2989,16 @@ func (s *Store) supersededAsOf(asOf int64) (map[string]bool, error) {
 	if err != nil {
 		return nil, err
 	}
+	addClaimSupersessions(claims, asOf, out)
+	return out, nil
+}
+
+func addClaimSupersessions(claims []Claim, asOf int64, out map[string]bool) {
 	for _, c := range claims {
 		if c.Supersedes != "" && c.Seq <= asOf {
 			out[c.Supersedes] = true
 		}
 	}
-	return out, nil
 }
 
 func (s *Store) maxSeq(claims []Claim) int64 {
