@@ -81,7 +81,7 @@ func (s *Store) currentViewForTopic(topicToken string, includeLessons bool) (*Cu
 	if err != nil {
 		return nil, err
 	}
-	decodeClaims, decodeEdges := decodeCurrentViewRows[Claim], decodeCurrentViewRows[Edge]
+	decodeClaims, decodeEdges := decodeCurrentViewRows[Claim], decodeCurrentViewEdges
 	var skipped []string
 	if includeLessons {
 		// The lesson compiler skips a malformed row and reports it: one bad

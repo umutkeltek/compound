@@ -2879,9 +2879,9 @@ func (s *Store) readClaimReviewMarks(asOf int64, visit func(Edge)) (map[string]c
 		confidenceDelta float64
 	}
 	byClaim := map[string]map[string]*sourceState{}
-	err := readJSONL(s.edgesLog(), func(line []byte) error {
-		var e Edge
-		if err := json.Unmarshal(line, &e); err != nil {
+	err := readJSONLString(s.edgesLog(), func(line string) error {
+		e, err := decodeLedgerEdgeLine(line)
+		if err != nil {
 			return err
 		}
 		if visit != nil {
@@ -3153,6 +3153,10 @@ func terminateJSONLTail(path string) error {
 // it on the next append (repairJSONLTail). Any other unparseable line is
 // mid-file corruption and fails loud.
 func readJSONL(path string, fn func([]byte) error) error {
+	return readJSONLString(path, func(line string) error { return fn([]byte(line)) })
+}
+
+func readJSONLString(path string, fn func(string) error) error {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -3165,7 +3169,7 @@ func readJSONL(path string, fn func([]byte) error) error {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		if err := fn([]byte(line)); err != nil {
+		if err := fn(line); err != nil {
 			if i == len(lines)-1 && tornFinalLine(b) {
 				continue
 			}
