@@ -1670,6 +1670,9 @@ func cmdHook(args []string) {
 	if len(args) > 0 && args[0] == "lessons-index" {
 		os.Exit(hook.RunLessonsIndexCommand(args[1:], os.Stdout, os.Stderr))
 	}
+	if len(args) > 0 && args[0] == hook.DerivedCacheRefreshVerb {
+		os.Exit(hook.RunDerivedCacheRefreshCommand(args[1:], os.Stderr))
+	}
 	if len(args) > 0 && args[0] == "session-end-adapter" {
 		adapterArgs := args[1:]
 		if hasFlag(adapterArgs, "--live") {

@@ -3,10 +3,14 @@ package hook
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"compound/internal/capgraph"
@@ -62,8 +66,15 @@ const derivedCacheAttemptRetry = 30 * time.Minute
 // That is a per-replay tax buying nothing — the maintenance this performs is for a real
 // session, not for a reconstruction of one.
 func refreshDerivedCaches(homePath string, live bool, now time.Time) []string {
-	if !live || strings.TrimSpace(homePath) == "" {
+	if claimed, _ := claimStaleDerivedCaches(homePath, live, now); !claimed {
 		return nil
+	}
+	return buildDerivedCaches(homePath, now)
+}
+
+func claimStaleDerivedCaches(homePath string, live bool, now time.Time) (claimed, recorded bool) {
+	if !live || strings.TrimSpace(homePath) == "" {
+		return false, false
 	}
 	// Fail-open: if the running binary cannot be resolved, fall back to window-only
 	// staleness rather than refusing to refresh at all.
@@ -72,16 +83,16 @@ func refreshDerivedCaches(homePath string, live bool, now time.Time) []string {
 		codeBuiltAt = time.Time{}
 	}
 	if !derivedCachesNeedRefresh(homePath, codeBuiltAt, now) {
-		return nil
+		return false, false
 	}
 	// Claim the attempt BEFORE building. Concurrent lanes all fire PostToolUse, and
 	// while the writes are atomic (so a duplicate rebuild is harmless to readers),
 	// letting every lane rebuild simultaneously would burn ~0.8s of CPU per lane for
 	// one useful result.
-	if !claimDerivedCacheAttempt(homePath, now) {
-		return nil
-	}
+	return claimDerivedCacheAttempt(homePath, now)
+}
 
+func buildDerivedCaches(homePath string, now time.Time) []string {
 	refs := make([]string, 0, 2)
 	// Stage 1: capability-usage. Its output is stage 2's input.
 	usage, err := capgraph.BuildCapabilityUsage(homePath, capgraph.UsageBuildOptions{GeneratedAt: now})
@@ -120,6 +131,12 @@ func refreshDerivedCaches(homePath string, live bool, now time.Time) []string {
 // can reach capability-usage before the same hook invocation returns. Ordinary
 // tool calls keep the six-hour maintenance cadence.
 func refreshPostToolCaches(homePath string, live, forceUsage bool, now time.Time) {
+	if !forceUsage {
+		if claimed, recorded := claimStaleDerivedCaches(homePath, live, now); claimed && (!recorded || !derivedCacheRefreshDetached(homePath)) {
+			buildDerivedCaches(homePath, now)
+		}
+		return
+	}
 	refs := refreshDerivedCaches(homePath, live, now)
 	if !live || !forceUsage || strings.TrimSpace(homePath) == "" {
 		return
@@ -134,6 +151,56 @@ func refreshPostToolCaches(homePath string, live, forceUsage bool, now time.Time
 		return
 	}
 	_, _ = capgraph.WriteCapabilityUsage(homePath, usage)
+}
+
+const DerivedCacheRefreshVerb = "refresh-derived-caches"
+
+var startDerivedCacheRefresh = func(homePath string) error {
+	if sessionEndAdapterRunningUnderTest() {
+		return errors.New("a test binary has no hook command to start")
+	}
+	binary, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	cmd := derivedCacheRefreshCmd(binary, homePath)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
+}
+
+func derivedCacheRefreshCmd(binary, homePath string) *exec.Cmd {
+	cmd := exec.Command(binary, "hook", DerivedCacheRefreshVerb)
+	cmd.Dir = homePath
+	cmd.Env = append(os.Environ(), "COMPOUND_HOME="+homePath)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	return cmd
+}
+
+func derivedCacheRefreshDetached(homePath string) bool {
+	if _, err := os.Stat(filepath.Join(homePath, filepath.FromSlash(capgraph.CapabilityUsageRelPath))); err != nil {
+		return false
+	}
+	return startDerivedCacheRefresh(homePath) == nil
+}
+
+func RunDerivedCacheRefreshCommand(args []string, stderr io.Writer) int {
+	if len(args) != 0 {
+		fmt.Fprintln(stderr, "usage: compound hook "+DerivedCacheRefreshVerb)
+		return 2
+	}
+	homePath, err := home.Resolve("")
+	if err == nil {
+		err = home.RequireMutationCompatible(homePath)
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, "error:", err)
+		return 1
+	}
+	buildDerivedCaches(homePath, time.Now().UTC())
+	return 0
 }
 
 // derivedCachesNeedRefresh reports whether either stage is older than the window, OR
@@ -258,7 +325,7 @@ func derivedCacheAttemptPath(homePath string) string {
 // rebuild produces an identical valid body. What it prevents is the pathological case
 // — every lane on the machine rebuilding on every tool call — and the retry storm from
 // a build that fails every time.
-func claimDerivedCacheAttempt(homePath string, now time.Time) bool {
+func claimDerivedCacheAttempt(homePath string, now time.Time) (claimed, recorded bool) {
 	path := derivedCacheAttemptPath(homePath)
 	if body, err := os.ReadFile(path); err == nil {
 		var doc struct {
@@ -267,7 +334,7 @@ func claimDerivedCacheAttempt(homePath string, now time.Time) bool {
 		if json.Unmarshal(body, &doc) == nil {
 			if stamp, perr := time.Parse(time.RFC3339, strings.TrimSpace(doc.AttemptedAt)); perr == nil {
 				if now.UTC().Sub(stamp.UTC()) < derivedCacheAttemptRetry {
-					return false
+					return false, false
 				}
 			}
 		}
@@ -277,14 +344,13 @@ func claimDerivedCacheAttempt(homePath string, now time.Time) bool {
 		"attempted_at":   now.UTC().Format(time.RFC3339),
 	}, "", "  ")
 	if err != nil {
-		return false
+		return false, false
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return false
+		return false, false
 	}
 	// Best effort: if the marker cannot be written, still rebuild. A missing marker
 	// costs a possible duplicate rebuild; refusing to rebuild costs the staleness this
 	// exists to remove.
-	_ = os.WriteFile(path, body, 0o644)
-	return true
+	return true, os.WriteFile(path, body, 0o644) == nil
 }

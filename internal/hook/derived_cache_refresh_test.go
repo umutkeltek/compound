@@ -119,16 +119,23 @@ func TestClaimDerivedCacheAttemptThrottlesRetries(t *testing.T) {
 	home := t.TempDir()
 	now := time.Date(2026, 7, 26, 12, 0, 0, 0, time.UTC)
 
-	if !claimDerivedCacheAttempt(home, now) {
+	claim := func(home string, at time.Time) bool {
+		claimed, recorded := claimDerivedCacheAttempt(home, at)
+		if claimed && !recorded {
+			t.Fatal("a writable home must record the claim it grants")
+		}
+		return claimed
+	}
+	if !claim(home, now) {
 		t.Fatal("first attempt must be granted")
 	}
-	if claimDerivedCacheAttempt(home, now.Add(time.Minute)) {
+	if claim(home, now.Add(time.Minute)) {
 		t.Error("a second attempt inside the retry window must be refused")
 	}
-	if claimDerivedCacheAttempt(home, now.Add(derivedCacheAttemptRetry-time.Second)) {
+	if claim(home, now.Add(derivedCacheAttemptRetry-time.Second)) {
 		t.Error("still inside the retry window must be refused")
 	}
-	if !claimDerivedCacheAttempt(home, now.Add(derivedCacheAttemptRetry+time.Second)) {
+	if !claim(home, now.Add(derivedCacheAttemptRetry+time.Second)) {
 		t.Error("past the retry window the attempt must be granted again")
 	}
 
