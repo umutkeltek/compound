@@ -223,7 +223,7 @@ var DelegateHarnessResolver DelegateHarnessResolverFunc
 
 const delegateClaudeLauncher = "claude-unattended"
 
-var DelegateLauncherEnvironment func(homePath, executable string) (map[string]string, error)
+var DelegateLauncherEnvironment func(homePath, launcher, executable string) (map[string]string, error)
 
 func delegateLauncherEnvironment(homePath, command, executable string) (map[string]string, error) {
 	if filepath.Base(command) != delegateClaudeLauncher {
@@ -235,7 +235,7 @@ func delegateLauncherEnvironment(homePath, command, executable string) (map[stri
 	if strings.TrimSpace(executable) == "" {
 		return nil, errors.New("claude-unattended launcher has no lane-resolved claude executable")
 	}
-	environment, err := DelegateLauncherEnvironment(homePath, executable)
+	environment, err := DelegateLauncherEnvironment(homePath, command, executable)
 	if err != nil {
 		return nil, fmt.Errorf("claude-unattended launcher environment: %w", err)
 	}

@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-type launcherEnvironmentFunc func(homePath, executable string) (map[string]string, error)
+type launcherEnvironmentFunc func(homePath, launcher, executable string) (map[string]string, error)
 
 func delegateThroughLauncher(t *testing.T, executable string, environment launcherEnvironmentFunc) (DelegateResult, *fakeSessionRunner) {
 	t.Helper()
@@ -48,7 +48,7 @@ func delegateThroughLauncher(t *testing.T, executable string, environment launch
 	return result, runner
 }
 
-func fixtureLauncherEnvironment(home, executable string) (map[string]string, error) {
+func fixtureLauncherEnvironment(home, _, executable string) (map[string]string, error) {
 	return map[string]string{
 		"CLAUDE_SEAT_PROFILE":        "/fixture/.claude",
 		"CLAUDE_SEAT_EXECUTABLE":     executable,
@@ -57,16 +57,16 @@ func fixtureLauncherEnvironment(home, executable string) (map[string]string, err
 }
 
 func TestDelegateLauncherBindsResolvedEnvironment(t *testing.T) {
-	var askedHome, askedExecutable string
-	result, runner := delegateThroughLauncher(t, "/opt/fixture/bin/claude", func(home, executable string) (map[string]string, error) {
-		askedHome, askedExecutable = home, executable
-		return fixtureLauncherEnvironment(home, executable)
+	var askedHome, askedLauncher, askedExecutable string
+	result, runner := delegateThroughLauncher(t, "/opt/fixture/bin/claude", func(home, launcher, executable string) (map[string]string, error) {
+		askedHome, askedLauncher, askedExecutable = home, launcher, executable
+		return fixtureLauncherEnvironment(home, launcher, executable)
 	})
 	if result.Status != "spawned" || len(runner.creates) != 1 {
 		t.Fatalf("launcher delegate did not spawn: %+v creates=%d", result, len(runner.creates))
 	}
-	if askedHome == "" || askedExecutable != "/opt/fixture/bin/claude" {
-		t.Fatalf("launcher environment asked home=%q executable=%q", askedHome, askedExecutable)
+	if askedHome == "" || askedLauncher != "/opt/fixture/bin/"+delegateClaudeLauncher || askedExecutable != "/opt/fixture/bin/claude" {
+		t.Fatalf("launcher environment asked home=%q launcher=%q executable=%q", askedHome, askedLauncher, askedExecutable)
 	}
 	env := runner.creates[0].Environment
 	for key, want := range map[string]string{
@@ -85,8 +85,10 @@ func TestDelegateLauncherRefusesWithoutEnvironmentAuthority(t *testing.T) {
 		executable  string
 		environment launcherEnvironmentFunc
 	}{
-		"not installed":        {"/opt/fixture/bin/claude", nil},
-		"load failure":         {"/opt/fixture/bin/claude", func(string, string) (map[string]string, error) { return nil, errors.New("authority unreadable") }},
+		"not installed": {"/opt/fixture/bin/claude", nil},
+		"load failure": {"/opt/fixture/bin/claude", func(string, string, string) (map[string]string, error) {
+			return nil, errors.New("authority unreadable")
+		}},
 		"no pinned executable": {"", fixtureLauncherEnvironment},
 	}
 	for name, tc := range cases {
@@ -104,9 +106,9 @@ func TestDelegateLauncherRefusesWithoutEnvironmentAuthority(t *testing.T) {
 
 func TestDelegateLauncherRefusesWhenEnvironmentChangesBeforeSpawn(t *testing.T) {
 	calls := 0
-	result, runner := delegateThroughLauncher(t, "/opt/fixture/bin/claude", func(home, executable string) (map[string]string, error) {
+	result, runner := delegateThroughLauncher(t, "/opt/fixture/bin/claude", func(home, launcher, executable string) (map[string]string, error) {
 		calls++
-		env, err := fixtureLauncherEnvironment(home, executable)
+		env, err := fixtureLauncherEnvironment(home, launcher, executable)
 		if calls > 1 {
 			env["CLAUDE_SEAT_PROFILE"] = "/fixture/other-profile"
 		}

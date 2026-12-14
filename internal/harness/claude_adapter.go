@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
+	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -79,9 +81,10 @@ func (a *ClaudeAdapter) RevalidateGovernedRun(_ context.Context, in RunInput) (R
 	return a.resolveRunInput(in, true)
 }
 
-// Run drives the claude subprocess end-to-end. The RunInput.Command is
-// overridden to "claude" so the caller doesn't have to know the binary
-// path; Args[0] (or Prompt) is appended as the prompt text.
+// Run drives the claude subprocess end-to-end. An empty RunInput.Command
+// falls back to the adapter's resolved launcher or claude executable, so
+// the caller doesn't have to know the binary path; Args[0] (or Prompt) is
+// appended as the prompt text.
 //
 // The launch also pins a NATIVE session id: a fresh UUIDv4 allocated here,
 // placed on the argv as --session-id, and recorded in the copied per-run
@@ -112,6 +115,7 @@ func (a *ClaudeAdapter) Run(ctx context.Context, in RunInput) (RunOutput, error)
 		return RunOutput{}, err
 	}
 	in.nativeSessionID = sessionID
+	in = a.guardClaudeLauncherStart(in)
 	if in.ExecutionSelectionSnapshot != nil {
 		// COPY the snapshot: the caller's plan is not this launch's record.
 		// The copy states the truth this adapter can attest -- the session
@@ -317,7 +321,12 @@ func (a *ClaudeAdapter) buildCmd(ctx context.Context, in RunInput) *exec.Cmd {
 	return cmd
 }
 
-func ClaudeLauncherEnvironment(homePath, executable string) (map[string]string, error) {
+const claudeLauncherGovernedProtocol = "\nGOVERNED_PROTOCOL = 1\n"
+
+func ClaudeLauncherEnvironment(homePath, launcher, executable string) (map[string]string, error) {
+	if err := verifyClaudeLauncherProtocol(launcher); err != nil {
+		return nil, err
+	}
 	policy, _, err := LoadPermissionAuthority(homePath, "claude_code")
 	if err != nil {
 		return nil, err
@@ -351,6 +360,66 @@ func ClaudeLauncherEnvironment(homePath, executable string) (map[string]string, 
 	}, nil
 }
 
+func verifyClaudeLauncherProtocol(launcher string) error {
+	if !filepath.IsAbs(launcher) || filepath.Base(launcher) != routeevidence.ClaudeUnattendedLauncher {
+		return fmt.Errorf("claude-unattended launcher %q is not an absolute launcher path", launcher)
+	}
+	file, err := os.Open(launcher)
+	if err != nil {
+		return fmt.Errorf("read claude-unattended launcher: %w", err)
+	}
+	defer file.Close()
+	body, err := io.ReadAll(io.LimitReader(file, 1<<20))
+	if err != nil {
+		return fmt.Errorf("read claude-unattended launcher: %w", err)
+	}
+	if !strings.Contains(string(body), claudeLauncherGovernedProtocol) {
+		return fmt.Errorf("claude-unattended launcher %q does not support governed protocol 1", launcher)
+	}
+	return nil
+}
+
+func claudeLauncherPinnedEnvironment(env []string) map[string]string {
+	pinned := map[string]string{}
+	for _, entry := range env {
+		name, value, ok := strings.Cut(entry, "=")
+		switch name {
+		case "CLAUDE_SEAT_PROFILE", "CLAUDE_SEAT_EXECUTABLE", "CLAUDE_UNATTENDED_GOVERNED":
+			if ok {
+				pinned[name] = value
+			}
+		}
+	}
+	return pinned
+}
+
+func (a *ClaudeAdapter) guardClaudeLauncherStart(in RunInput) RunInput {
+	if filepath.Base(in.Command) != routeevidence.ClaudeUnattendedLauncher {
+		return in
+	}
+	homePath := a.store.Home()
+	launcher := in.Command
+	pinned := claudeLauncherPinnedEnvironment(in.Env)
+	prior := in.StartGuard
+	in.StartGuard = func(ctx context.Context, start func() error) error {
+		checkedStart := func() error {
+			current, err := ClaudeLauncherEnvironment(homePath, launcher, pinned["CLAUDE_SEAT_EXECUTABLE"])
+			if err != nil {
+				return fmt.Errorf("claude adapter: launcher environment revalidation failed before start: %w", err)
+			}
+			if !maps.Equal(current, pinned) {
+				return fmt.Errorf("claude adapter: launcher environment changed before start")
+			}
+			return start()
+		}
+		if prior != nil {
+			return prior(ctx, checkedStart)
+		}
+		return checkedStart()
+	}
+	return in
+}
+
 func sameSettingsFile(target, checked string) bool {
 	if target == checked {
 		return true
@@ -367,7 +436,7 @@ func pinClaudeLauncherEnvironment(homePath string, in RunInput, executable strin
 	if filepath.Base(in.Command) != routeevidence.ClaudeUnattendedLauncher {
 		return in, nil
 	}
-	pinned, err := ClaudeLauncherEnvironment(homePath, executable)
+	pinned, err := ClaudeLauncherEnvironment(homePath, in.Command, executable)
 	if err != nil {
 		return RunInput{}, fmt.Errorf("claude-unattended launcher environment: %w", err)
 	}
