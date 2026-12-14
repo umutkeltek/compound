@@ -2920,9 +2920,7 @@ func TestDelegateWorkspaceResolutionFailsClosed(t *testing.T) {
 	}
 
 	// Also prove the resolved workspace is never s.home itself when cwd succeeds.
-	origGetwd = delegateOsGetwd
 	delegateOsGetwd = func() (string, error) { return s.home, nil }
-	defer func() { delegateOsGetwd = origGetwd }()
 	res2, err := s.Delegate(DelegateOptions{
 		WorkID: wID, Harness: "claude", Actor: "codex", Command: "claude", Now: fixedNow,
 	}, runner)
