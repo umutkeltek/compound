@@ -54,6 +54,7 @@ func appendEfficiencyForeignHistory(t *testing.T, s *Store) {
 }
 
 func TestAdvanceAttachmentHistoryReadsDoNotScaleWithRetainedAttempts(t *testing.T) {
+	t.Parallel()
 	var baselineReads int64
 	for _, count := range []int{1, 24} {
 		t.Run(fmt.Sprintf("retained_%d", count), func(t *testing.T) {

@@ -188,6 +188,7 @@ func buildProofAdoptionContainedBase(t *testing.T, spec proofContainedBaseSpec) 
 // clean member diff: one original proof, an independent member adoption, and
 // independent landing and closure for both works.
 func TestProofAdoptionContainedBaseSharesOneCompleteProof(t *testing.T) {
+	t.Parallel()
 	f, _, err := buildProofAdoptionContainedBase(t, proofContainedBaseSpec{
 		memberFiles: map[string]string{"README.md": "member\n"},
 		headFiles:   map[string]string{"candidate.txt": "candidate\n"},
@@ -291,6 +292,7 @@ func TestProofAdoptionContainedBaseRejectsMemberWhitespaceInvisibleToProofRange(
 // incomparable history, a base that never reaches the reviewed head, an
 // absent object and an invalid object id.
 func TestProofAdoptionContainedBaseFailsClosedOnUnusableLineage(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		spec proofContainedBaseSpec
@@ -315,6 +317,7 @@ func TestProofAdoptionContainedBaseFailsClosedOnUnusableLineage(t *testing.T) {
 // branch never weakens the existing changed-contract, missing-review,
 // different-head or late-membership controls.
 func TestProofAdoptionContainedBaseRetainsRefusalControls(t *testing.T) {
+	t.Parallel()
 	t.Run("different-head", func(t *testing.T) {
 		f, _, err := buildProofAdoptionContainedBase(t, proofContainedBaseSpec{
 			memberFiles: map[string]string{"README.md": "member\n"},
@@ -426,6 +429,7 @@ func assertProofContainmentRefusedWithoutRecords(t *testing.T, f proofAdoptionFi
 // B certifies the whole member delivery while the landing still fast-forwards
 // from T. The proof report stays exact B/H: the target tip never relabels it.
 func TestProofAdoptionContainedBaseDiamondTargetInsideCertifiedHead(t *testing.T) {
+	t.Parallel()
 	repo, base := initLandingRepo(t)
 	// B -> M: the member's own delivery.
 	landingGit(t, repo, "switch", "-c", "member")

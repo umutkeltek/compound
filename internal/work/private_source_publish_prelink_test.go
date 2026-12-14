@@ -100,8 +100,9 @@ func interruptedPrelinkedPrivatePublisher(t *testing.T, boundary string) (*priva
 }
 
 func TestPrivateSourcePublisherPrelinkCompletionSurvivesInterruptionAndExpiredApproval(t *testing.T) {
+	parallelProcessGroup(t)
 	for _, boundary := range []string{"reservation_outcome", "pending", "receipt", "transition", "work", "event", "pending_clear"} {
-		t.Run(boundary, func(t *testing.T) {
+		runProcessCase(t, boundary, func(t *testing.T) {
 			p, request, baseline, in, authorizedAt := interruptedPrelinkedPrivatePublisher(t, boundary)
 			baselineRecord, err := p.f.store.events.Read(baseline.ID)
 			if err != nil {
@@ -173,8 +174,9 @@ func TestPrivateSourcePublisherOrdinaryHistoricalReplayKeepsGenericSemantics(t *
 }
 
 func TestPrivateSourcePublisherPrelinkRejectsDriftBeforeApprovalConsumptionAndPush(t *testing.T) {
+	parallelProcessGroup(t)
 	for _, drift := range []string{"work-preimage", "disappeared-action", "disappeared-action-and-policy", "duplicate", "foreign-action"} {
-		t.Run(drift, func(t *testing.T) {
+		runProcessCase(t, drift, func(t *testing.T) {
 			p, request, _ := prelinkedPrivatePublisher(t)
 			approval := approvePrelinkedPublicationTTL(t, p, request, 5*time.Minute)
 			w, err := p.f.store.Get(p.f.workID)
@@ -225,6 +227,9 @@ func TestPrivateSourcePublisherPrelinkRejectsDriftBeforeApprovalConsumptionAndPu
 }
 
 func TestPrivateSourcePublisherPrelinkCompletesAfterActualApprovalExpiry(t *testing.T) {
+	if runInTestProcess(t) {
+		return
+	}
 	p, request, _ := prelinkedPrivatePublisher(t)
 	approval := approvePrelinkedPublicationTTL(t, p, request, 10*time.Second)
 	previous := receiptedActionAfterWrite
@@ -272,8 +277,9 @@ func TestPrivateSourcePublisherPrelinkCompletesAfterActualApprovalExpiry(t *test
 }
 
 func TestPrivateSourcePublisherPrelinkAuthenticatesObservationAndSealedOutcome(t *testing.T) {
+	parallelProcessGroup(t)
 	for _, drift := range []string{"foreign-action", "foreign-source", "unconfirmed-remote", "unconfirmed-tracking", "foreign-destination", "observation-before-authorization", "unexpected-json-field", "summary", "before", "after", "extra-proof"} {
-		t.Run(drift, func(t *testing.T) {
+		runProcessCase(t, drift, func(t *testing.T) {
 			p, request, _, in, authorizedAt := interruptedPrelinkedPrivatePublisher(t, "reservation_outcome")
 			w, err := p.f.store.Get(p.f.workID)
 			if err != nil {
@@ -344,8 +350,9 @@ func TestPrivateSourcePublisherPrelinkRefusesCorruptObservationArtifact(t *testi
 }
 
 func TestPrivateSourcePublisherPrelinkRefusesWorkAndPolicyDrift(t *testing.T) {
+	parallelProcessGroup(t)
 	for _, drift := range []string{"work-preimage", "state", "duplicate", "foreign-action", "foreign-policy", "denied-policy", "replacement-policy", "later-event", "policy-postdates-authorization"} {
-		t.Run(drift, func(t *testing.T) {
+		runProcessCase(t, drift, func(t *testing.T) {
 			p, request, baseline, _, authorizedAt := interruptedPrelinkedPrivatePublisher(t, "reservation_outcome")
 			w, err := p.f.store.Get(p.f.workID)
 			if err != nil {

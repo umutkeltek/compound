@@ -3357,6 +3357,9 @@ func TestResumeProofResourceCompletionRearmsExactExpiredHolderWithoutNewReservat
 }
 
 func TestResumeProofResourceCompletionReconcilesCrashAfterExactRearm(t *testing.T) {
+	if runInTestProcess(t) {
+		return
+	}
 	s := newStore(t)
 	w := claimedProofWork(t, s, "reconcile exact rearm crash", proofActorAlpha, fixedNow)
 	acquired, err := reserveProofResourceWithLiveBarrier(t, s, w.ID, ProofResourceReserveInput{

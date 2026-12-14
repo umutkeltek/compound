@@ -185,6 +185,7 @@ func TestClosedWorkPresubmitHolderRecoveryReleasesWithAudit(t *testing.T) {
 }
 
 func TestClosedWorkPresubmitHolderRecoveryRefusals(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		want  string
@@ -557,6 +558,7 @@ func TestCloseGuardAndReleaseFinalizerInAnotherProcessBothFinish(t *testing.T) {
 }
 
 func TestCloseGuardBusySlotUsesRunAttemptIndex(t *testing.T) {
+	t.Parallel()
 	s, request, attemptID, _ := expiredFailedPresubmitFixture(t, true)
 	w, err := s.Get(request.WorkID)
 	if err != nil {

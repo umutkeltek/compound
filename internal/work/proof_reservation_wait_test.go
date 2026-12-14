@@ -79,6 +79,7 @@ func TestReserveProofResourceWhenFreeQueuesInsteadOfAbandoningAnAttempt(t *testi
 }
 
 func TestReserveProofResourceWhenFreeTimesOutWithoutMintingAnAttempt(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	now := time.Now().UTC()
 	w := claimedProofWork(t, s, "queued proof work", proofActorAlpha, now)
@@ -145,6 +146,7 @@ func TestReserveProofResourceWhenFreeWaitsOutAReservationInFlight(t *testing.T) 
 // A queued battery must stop on SIGTERM/Ctrl-C (its cancelled context) without
 // reserving; otherwise it takes the lease the moment it frees and records a run.
 func TestReserveProofResourceWhenFreeStopsWhenCancelled(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	now := time.Now().UTC()
 	w := claimedProofWork(t, s, "queued proof work", proofActorAlpha, now)

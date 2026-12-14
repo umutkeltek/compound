@@ -30,8 +30,9 @@ func (g *deadlineObservedGroup) kill() error {
 }
 
 func TestPresubmitGitLaunchDeadline(t *testing.T) {
+	parallelProcessGroup(t)
 	for _, mode := range []string{"slow-preparation-fast-git", "slow-git", "parent-deadline-during-preparation", "parent-cancel-during-preparation", "slow-running-checkpoint-fast-git", "slow-running-checkpoint", "group-open-error-keeps-committed-launch", "start-error-joins-capture"} {
-		t.Run(mode, func(t *testing.T) {
+		runProcessCase(t, mode, func(t *testing.T) {
 			s, request := nativePresubmitFixture(t)
 			request.Budget = time.Minute
 			complete := errors.New("source-read diagnostic completed")
@@ -223,6 +224,7 @@ func TestPresubmitGitLaunchDeadline(t *testing.T) {
 }
 
 func TestPresubmitGitLargeOutputDuringRunningCheckpoint(t *testing.T) {
+	t.Parallel()
 	s, request := nativePresubmitFixture(t)
 	request.Budget = time.Minute
 	complete := errors.New("large-output read diagnostic completed")

@@ -64,6 +64,7 @@ func TestAdvanceGrantExpiryEquality(t *testing.T) {
 }
 
 func TestAdvanceBlockedPastGrantExpiry(t *testing.T) {
+	t.Parallel()
 	for _, initial := range []string{"claimed", "verifying"} {
 		t.Run(initial, func(t *testing.T) {
 			s, w := reviewClockFixture(t, initial)

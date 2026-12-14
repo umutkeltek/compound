@@ -113,8 +113,9 @@ func (f *privateReleaseTagFixture) approve(t *testing.T, request PrivateReleaseT
 }
 
 func TestPrivateReleaseTagRequiresSeparateExactApprovalAndPublishesOnlyOneImmutableRef(t *testing.T) {
+	parallelProcessGroup(t)
 	for _, linked := range []bool{false, true} {
-		t.Run(fmt.Sprint(linked), func(t *testing.T) {
+		runProcessCase(t, fmt.Sprint(linked), func(t *testing.T) {
 			f := newPrivateReleaseTagFixture(t, linked)
 			s := f.publication.f.store
 			before := snapshotHome(t, s.home)
@@ -219,8 +220,9 @@ func TestPrivateReleaseTagRejectsMissingPublicationAndHonorsHistoricalCertificat
 }
 
 func TestPrivateReleaseTagRejectsFreshDestinationSourceAndRemoteDrift(t *testing.T) {
+	parallelProcessGroup(t)
 	for _, change := range []string{"public", "repository", "viewer", "push-url", "main", "offline", "extra-refs", "different-tag", "dirty-source", "receipt"} {
-		t.Run(change, func(t *testing.T) {
+		runProcessCase(t, change, func(t *testing.T) {
 			f := newPrivateReleaseTagFixture(t, false)
 			request := f.plan(t)
 			s := f.publication.f.store
@@ -284,8 +286,9 @@ func TestPrivateReleaseTagRejectsChangedActionAndUnsafeVersions(t *testing.T) {
 }
 
 func TestPrivateReleaseTagLostResponsesAndPendingRetriesNeverRepush(t *testing.T) {
+	parallelProcessGroup(t)
 	for _, condition := range []string{"lost-response", "failed-push", "concurrent-conflict", "visibility-drift"} {
-		t.Run(condition, func(t *testing.T) {
+		runProcessCase(t, condition, func(t *testing.T) {
 			f := newPrivateReleaseTagFixture(t, false)
 			request := f.plan(t)
 			f.approve(t, request)

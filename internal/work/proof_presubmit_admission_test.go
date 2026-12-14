@@ -388,6 +388,9 @@ func TestPresubmitNativeBudgetExpiryPreservesDeadlineIdentity(t *testing.T) {
 }
 
 func TestPresubmitNativeWaitExcludesOnlyQueueFromActiveBudget(t *testing.T) {
+	if runInTestProcess(t) {
+		return
+	}
 	s, request := nativePresubmitFixture(t)
 	backing, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -506,6 +509,7 @@ func TestPresubmitNativeWaitExcludesOnlyQueueFromActiveBudget(t *testing.T) {
 }
 
 func TestPresubmitNativeWaitingAuthorityDrift(t *testing.T) {
+	t.Parallel()
 	s, request := nativePresubmitFixture(t)
 	backing, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -669,6 +673,7 @@ func TestPresubmitNativeParentDeadlineWinsOverWait(t *testing.T) {
 }
 
 func TestPresubmitNativeDeadlineDuringCleanup(t *testing.T) {
+	t.Parallel()
 	s, request := nativePresubmitFixture(t)
 	request.Budget = 3 * time.Second
 	cleanupStartedBeforeExpiry := false

@@ -60,8 +60,9 @@ func TestRemoteProofRecoveredReceiptWireShapes(t *testing.T) {
 	}
 }
 func TestRemoteProofRecoveryFailsOriginalAndReleasesNativeResource(t *testing.T) {
+	parallelProcessGroup(t)
 	for _, journal := range []bool{true, false} {
-		t.Run(fmt.Sprintf("journal=%t", journal), func(t *testing.T) {
+		runProcessCase(t, fmt.Sprintf("journal=%t", journal), func(t *testing.T) {
 			s := coordinatedStoreFixture(t)
 			now := time.Now().UTC()
 			w := claimedProofWork(t, s, "remote interrupted fixture", proofActorAlpha, now)
@@ -326,6 +327,9 @@ func TestRemoteProofMigrationCompletionRequiresExactActiveRevision(t *testing.T)
 }
 
 func TestRemoteProofRecoveryRefusesLiveLocalBarrierThenFinalizes(t *testing.T) {
+	if runInTestProcess(t) {
+		return
+	}
 	s := coordinatedStoreFixture(t)
 	w := claimedProofWork(t, s, "remote live descendant", proofActorAlpha, time.Now())
 	local := capacitySystemProfile(t, false)

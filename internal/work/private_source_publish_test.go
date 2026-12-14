@@ -64,8 +64,9 @@ func privateSourceVerifiedReport(t *testing.T, f privateSourceFixture, mutate fu
 }
 
 func TestPrivateSourceNativeFinalizerRejectsTamperingAndAcceptsExactChain(t *testing.T) {
+	parallelProcessGroup(t)
 	for _, name := range []string{"legacy-schema", "missing-evidence", "missing-scan", "wrong-action", "wrong-review", "wrong-destination", "wrong-source", "public-substitution", "exact"} {
-		t.Run(name, func(t *testing.T) {
+		runProcessCase(t, name, func(t *testing.T) {
 			f := newPrivateSourceFixture(t, "public", true)
 			stubPrivateDestination(t, f.review.Destination)
 			result, err := privateSourceVerifiedReport(t, f, func(report map[string]any) {
@@ -199,8 +200,9 @@ func approvePrivatePublication(t *testing.T, p *privatePublisherFixture, request
 }
 
 func TestPrivateSourcePublisherBindsExactApprovalAndFixedNonForceCommit(t *testing.T) {
+	parallelProcessGroup(t)
 	for _, linked := range []bool{false, true} {
-		t.Run(fmt.Sprint(linked), func(t *testing.T) {
+		runProcessCase(t, fmt.Sprint(linked), func(t *testing.T) {
 			p := newPrivatePublisherFixture(t, linked)
 			request := p.plan(t)
 			if request.Action.MutationClass != "public" || request.Action.Capability != PrivateSourcePublishCapability {
@@ -233,8 +235,9 @@ func TestPrivateSourcePublisherBindsExactApprovalAndFixedNonForceCommit(t *testi
 }
 
 func TestPrivateSourcePublisherRefusesRequestSourceProofDestinationAndTransportDrift(t *testing.T) {
+	parallelProcessGroup(t)
 	for _, name := range []string{"request-ref", "request-proof", "remote-tip", "rewritten-transport", "dirty-source", "local-target", "live-visibility"} {
-		t.Run(name, func(t *testing.T) {
+		runProcessCase(t, name, func(t *testing.T) {
 			p := newPrivatePublisherFixture(t, false)
 			request := p.plan(t)
 			approvePrivatePublication(t, p, request)

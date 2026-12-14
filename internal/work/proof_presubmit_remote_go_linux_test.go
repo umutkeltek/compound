@@ -196,6 +196,7 @@ func (f presubmitRemoteGoScriptFixture) lockSlot(slot int) {
 }
 
 func TestPresubmitRemoteGoLinuxLifelineAndCleanup(t *testing.T) {
+	t.Parallel()
 	t.Run("lifeline", func(t *testing.T) {
 		f := newPresubmitRemoteGoScriptFixture(t)
 		output, code, pid := f.run("lifeline", f.tree, f.source, "block")

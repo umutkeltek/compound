@@ -250,6 +250,7 @@ func TestQuiescentProofRecoveryRefusalsPreserveState(t *testing.T) {
 }
 
 func TestQuiescentProofRecoveryRefusesInheritedLiveChild(t *testing.T) {
+	t.Parallel()
 	const helper = "COMPOUND_QUIESCENT_RECOVERY_CHILD"
 	if os.Getenv(helper) == "1" {
 		_, _ = io.Copy(io.Discard, os.Stdin)

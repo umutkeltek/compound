@@ -554,6 +554,9 @@ func TestPublicReviewFinalizationRechecksAuthorityExpiry(t *testing.T) {
 }
 
 func TestPublicReviewExpiredApprovalCLIRecoversOnlySealedCompletion(t *testing.T) {
+	if runInTestProcess(t) {
+		return
+	}
 	// The report is a synthetic historical fixture. The public CLI must recover
 	// its native sealed finalizer, never execute the fixture's Cargo gates.
 	at := time.Now().UTC().Add(-12 * time.Minute)

@@ -122,6 +122,7 @@ func (f proofAdoptionFixture) adopt(t *testing.T) envelope.WorkEnvelope {
 	return w
 }
 func TestProofAdoptionOneFullProofTwoIndependentLandChecksAndCloses(t *testing.T) {
+	t.Parallel()
 	f := newProofAdoptionFixture(t)
 	adopted := f.adopt(t)
 	beforeAttempts := append([]string(nil), adopted.RunAttemptIDs...)
@@ -171,6 +172,7 @@ func TestProofAdoptionOneFullProofTwoIndependentLandChecksAndCloses(t *testing.T
 	}
 }
 func TestProofAdoptionRejectsInvalidSourceOrMembership(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		change func(*testing.T, *proofAdoptionFixture)
@@ -409,6 +411,7 @@ func TestProofAdoptionFreshBaseAcceptsDifferentHistoricalCreationBases(t *testin
 	}
 }
 func TestProofAdoptionReviewEvidenceIsRequiredAndRevalidated(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"missing", "tampered", "unattached", "empty-membership"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newProofAdoptionFixture(t)
