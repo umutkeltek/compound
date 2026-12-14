@@ -39,6 +39,7 @@ const (
 	InitUsage = "usage: compound init [--harness claude-code|codex|opencode|oh-my-pi] [--plugin] [--check] [--base DIR] [--binary PATH]\n" +
 		"  sets Compound up for this user: creates the Compound home if it is missing, wires the hooks of every\n" +
 		"  supported harness found here (Claude Code, Codex, OpenCode, oh-my-pi), and checks that `compound` is on PATH.\n" +
+		"  Set --base DIR to select the harness profiles when COMPOUND_HOME differs from ~/.compound.\n" +
 		"  --check only reports; it changes nothing and exits 1 when something still needs `compound init`\n" +
 		"  or a wired harness reports that it did not load Compound (the same rows `compound harness check` prints).\n" +
 		"  --plugin leaves Claude Code to the Compound plugin and saves that choice: no direct Claude Code connection is\n" +
@@ -316,6 +317,7 @@ func RunInitCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "error: --harness must be one of %s\n%s\n", strings.Join(hookplan.SetupHarnessNames(), ", "), InitUsage)
 		return 2
 	}
+	implicitBase := strings.TrimSpace(o.base) == ""
 	if err := o.resolve(); err != nil {
 		fmt.Fprintln(stderr, "error:", err)
 		return 2
@@ -326,6 +328,10 @@ func RunInitCommand(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintln(stderr, "error:", err)
 		return 1
+	}
+	if implicitBase && !o.check && !*viaPlugin && homePath != filepath.Join(o.base, ".compound") {
+		fmt.Fprintf(stderr, "error: COMPOUND_HOME selects %s but init would write harness profiles under %s. Pass --base DIR explicitly or use --check to inspect only.\n", homePath, o.base)
+		return 2
 	}
 	homeState := "ready"
 	if _, err := home.LoadManifest(homePath); errors.Is(err, fs.ErrNotExist) && o.check {

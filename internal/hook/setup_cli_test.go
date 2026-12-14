@@ -3,6 +3,7 @@ package hook
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,7 +28,7 @@ func newSetupMachine(t *testing.T) setupMachine {
 	t.Helper()
 	root := t.TempDir()
 	m := setupMachine{
-		compoundHome: filepath.Join(root, "compound-home"),
+		compoundHome: filepath.Join(root, "user", ".compound"),
 		userHome:     filepath.Join(root, "user"),
 		bin:          filepath.Join(root, "bin"),
 	}
@@ -359,5 +360,33 @@ func TestUninstallIsolatedOhMyPiProfile(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(m.userHome, hookplan.OmpShimRelPath)); err != nil {
 			t.Fatal("default profile changed", err)
 		}
+	}
+}
+
+func TestInitCustomHomeRequiresExplicitBaseBeforeWriting(t *testing.T) {
+	m := newSetupMachine(t)
+	m.withClaude(t)
+	m.withCommand(t, "codex")
+	scratch := t.TempDir()
+	t.Setenv("COMPOUND_HOME", filepath.Join(scratch, "store"))
+	before := snapshotTree(t, m.userHome)
+	var out, stderr bytes.Buffer
+	if code := RunInitCommand(nil, &out, &stderr); code != 2 || !strings.Contains(stderr.String(), "--base") {
+		t.Fatalf("implicit base exit %d: %s%s", code, out.String(), stderr.String())
+	}
+	if len(snapshotTree(t, scratch)) != 0 || !maps.Equal(before, snapshotTree(t, m.userHome)) {
+		t.Fatal("refused init changed files")
+	}
+	if code, _, errOut := m.run(t, initCmd, "--check"); code != 1 {
+		t.Fatalf("check exit %d: %s", code, errOut)
+	}
+	if code, _, errOut := m.run(t, initCmd, "--base", scratch); code != 0 {
+		t.Fatalf("explicit base exit %d: %s", code, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(scratch, ".codex", "hooks.json")); err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(before, snapshotTree(t, m.userHome)) {
+		t.Fatal("isolated init changed user profiles")
 	}
 }

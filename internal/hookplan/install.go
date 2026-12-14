@@ -1327,6 +1327,15 @@ func reconcileHookEventGroups(
 	// existing entry explicitly set one (timeout > 0); a zero valued
 	// already-installed binding is a deliberate "no override" and is
 	// preserved as such — adopting 0 would be a no-op anyway.
+	owned := func(hook any) bool {
+		if event == "SessionEnd" && desired != nil {
+			fields, _ := hook.(map[string]any)
+			if fields["command"] == desired.Command {
+				return true
+			}
+		}
+		return hookIsCompoundEvent(hook, event)
+	}
 	adoptedTimeout := 0
 	for _, group := range groups {
 		entry, ok := group.(map[string]any)
@@ -1341,7 +1350,7 @@ func reconcileHookEventGroups(
 		}
 		groupHasCompound := false
 		for _, hook := range inner {
-			if hookIsCompoundEvent(hook, event) {
+			if owned(hook) {
 				groupHasCompound = true
 				break
 			}
@@ -1349,7 +1358,7 @@ func reconcileHookEventGroups(
 		kept := make([]any, 0, len(inner))
 		removedFromGroup := 0
 		for _, hook := range inner {
-			if hookIsCompoundEvent(hook, event) {
+			if owned(hook) {
 				removed++
 				removedFromGroup++
 				continue
@@ -1358,7 +1367,7 @@ func reconcileHookEventGroups(
 		}
 		if adoptedTimeout == 0 && groupHasCompound {
 			for _, hook := range inner {
-				if hookIsCompoundEvent(hook, event) {
+				if owned(hook) {
 					if fields, ok := hook.(map[string]any); ok {
 						adoptedTimeout = positiveTimeoutSeconds(fields["timeout"])
 					}

@@ -113,7 +113,8 @@ type WiringCheck struct {
 	RetryDelay time.Duration
 	// PreToolState is the hook plan's reader of a home's Compound pre-tool
 	// hook (HookPlan.PreToolState); nil leaves it "not read".
-	PreToolState func(settingsPath string) string
+	PreToolState          func(settingsPath string) string
+	NativeClaudeHookDrift func(userHome, settingsPath string) string
 	// Executable reports whether a hook command's first word is a program that
 	// can run; nil looks it up the way a shell would (exec.LookPath).
 	Executable func(word string) bool
@@ -293,8 +294,16 @@ func (c WiringCheck) claudeContextRow(w *Wiring, home ClaudeHome) WiringRow {
 	}
 	switch {
 	case wired && missing == "":
-		row.Status, row.Found = WiringPass, "SessionStart runs the Compound hook"
-		return row
+		if c.NativeClaudeHookDrift != nil && (home.Kind == ClaudeHomeDefault || home.Kind == ClaudeHomeNative) {
+			row.Found = c.NativeClaudeHookDrift(c.UserHome, path)
+			if row.Found == "" {
+				row.Status, row.Found = WiringPass, "all required Compound hooks are present once"
+				return row
+			}
+		} else {
+			row.Status, row.Found = WiringPass, "SessionStart runs the Compound hook"
+			return row
+		}
 	case wired:
 		row.Found = "SessionStart runs " + missing + ", which is not an executable file"
 	case err != nil && os.IsNotExist(err):
@@ -826,9 +835,9 @@ func firstLine(s string) string {
 }
 
 // runWiringCheck is the `compound harness check` verb behind RunWiringCommand.
-func runWiringCheck(reg Registry, only string, homes []ClaudeHome, userHome string, preToolState func(string) string, asJSON bool, stdout, stderr io.Writer) int {
+func runWiringCheck(reg Registry, only string, homes []ClaudeHome, userHome string, plan HookPlan, asJSON bool, stdout, stderr io.Writer) int {
 	rows, err := CheckWiring(WiringCheck{
-		Registry: reg, UserHome: userHome, Homes: homes, Only: only, PreToolState: preToolState,
+		Registry: reg, UserHome: userHome, Homes: homes, Only: only, PreToolState: plan.PreToolState, NativeClaudeHookDrift: plan.NativeClaudeHookDrift,
 		Probe:         ExecWiringProbe(WiringProbeTimeout, userHome),
 		SkillAdapters: RenderedSkillAdapterPaths(),
 	})
