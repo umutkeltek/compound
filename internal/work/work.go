@@ -1027,7 +1027,7 @@ func (s *Store) archivedWorks() ([]envelope.WorkEnvelope, []string, error) {
 }
 
 func (s *Store) archivedWorkPath(workID string) (string, bool) {
-	entries, err := home.LoadOperationalArchiveIndex(s.home)
+	entries, err := home.LoadOperationalArchiveIndexMentioning(s.home, filepath.ToSlash(filepath.Join("work", "work", workID+".json")))
 	if err != nil {
 		return "", false
 	}

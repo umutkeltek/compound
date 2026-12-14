@@ -676,7 +676,44 @@ type operationalArchiveIndexSlot struct {
 	removed      bool
 }
 
-func loadOperationalArchiveIndex(homePath, kind string, filtered bool) ([]OperationalArchiveEntry, bool, error) {
+func LoadOperationalArchiveIndexMentioning(homePath, value string) ([]OperationalArchiveEntry, error) {
+	data, present, err := readOperationalArchiveIndex(homePath)
+	if err != nil || !present {
+		return nil, err
+	}
+	if archiveIndexPlainValue(value) && bytes.IndexByte(data, '\\') < 0 && !archiveIndexContains(data, []byte(`"`+value+`"`)) {
+		return nil, nil
+	}
+	entries, _, err := parseOperationalArchiveIndex(data, "", false)
+	return entries, err
+}
+
+func archiveIndexContains(data, pattern []byte) bool {
+	tail := pattern[max(0, len(pattern)-24):]
+	head := pattern[:len(pattern)-len(tail)]
+	for offset := 0; ; {
+		at := bytes.Index(data[offset:], tail)
+		if at < 0 {
+			return false
+		}
+		at += offset
+		if at >= len(head) && bytes.Equal(data[at-len(head):at], head) {
+			return true
+		}
+		offset = at + 1
+	}
+}
+
+func archiveIndexPlainValue(value string) bool {
+	for i := 0; i < len(value); i++ {
+		if c := value[i]; c < 0x20 || c > 0x7e || c == '"' || c == '\\' {
+			return false
+		}
+	}
+	return true
+}
+
+func readOperationalArchiveIndex(homePath string) ([]byte, bool, error) {
 	homePath, err := filepath.Abs(expandUser(homePath))
 	if err != nil {
 		return nil, false, err
@@ -688,6 +725,18 @@ func loadOperationalArchiveIndex(homePath, kind string, filtered bool) ([]Operat
 		}
 		return nil, false, err
 	}
+	return data, true, nil
+}
+
+func loadOperationalArchiveIndex(homePath, kind string, filtered bool) ([]OperationalArchiveEntry, bool, error) {
+	data, present, err := readOperationalArchiveIndex(homePath)
+	if err != nil || !present {
+		return nil, false, err
+	}
+	return parseOperationalArchiveIndex(data, kind, filtered)
+}
+
+func parseOperationalArchiveIndex(data []byte, kind string, filtered bool) ([]OperationalArchiveEntry, bool, error) {
 	if len(data) > 0 && data[len(data)-1] != '\n' {
 		return nil, false, fmt.Errorf("operational archive index must end with newline")
 	}
