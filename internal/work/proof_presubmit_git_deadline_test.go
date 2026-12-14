@@ -224,11 +224,14 @@ func TestPresubmitGitLaunchDeadline(t *testing.T) {
 }
 
 func TestPresubmitGitLargeOutputDuringRunningCheckpoint(t *testing.T) {
-	t.Parallel()
 	s, request := nativePresubmitFixture(t)
 	request.Budget = time.Minute
 	complete := errors.New("large-output read diagnostic completed")
 	expected := bytes.Repeat([]byte("native-git-output\n"), 65536)
+	source := filepath.Join(t.TempDir(), "large-output.txt")
+	if err := os.WriteFile(source, expected, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	var child *exec.Cmd
 	var captured []byte
 	var rawPath string
@@ -245,7 +248,7 @@ func TestPresubmitGitLargeOutputDuringRunningCheckpoint(t *testing.T) {
 		ctx = gitrepository.ContextWithCommandFactory(ctx, func(commandCtx context.Context, _ string, _ ...string) *exec.Cmd {
 			// This real child produces more than a pipe can hold and exits. It
 			// probes capture backpressure without fabricating source identity.
-			child = exec.CommandContext(commandCtx, os.Args[0], "-test.run=^TestPresubmitGitLargeOutputHelper$", "--", "native-large-output")
+			child = exec.CommandContext(commandCtx, "cat", source)
 			return child
 		})
 		var err error
@@ -266,15 +269,4 @@ func TestPresubmitGitLargeOutputDuringRunningCheckpoint(t *testing.T) {
 	if !result.Quiescent || !result.Released || result.ContainmentUncertain {
 		t.Fatalf("large-output cleanup not proven: %+v", result)
 	}
-}
-
-func TestPresubmitGitLargeOutputHelper(t *testing.T) {
-	if len(os.Args) == 0 || os.Args[len(os.Args)-1] != "native-large-output" {
-		return
-	}
-	body := bytes.Repeat([]byte("native-git-output\n"), 65536)
-	if n, err := os.Stdout.Write(body); err != nil || n != len(body) {
-		os.Exit(2)
-	}
-	os.Exit(0)
 }

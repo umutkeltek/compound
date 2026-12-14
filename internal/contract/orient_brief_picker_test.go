@@ -974,21 +974,30 @@ func TestNotePickerOffWhenNoPartAnswers(t *testing.T) {
 }
 
 func TestNotePickerSendsThePartsAtTheSameTime(t *testing.T) {
+	var firstMu sync.Mutex
+	var first time.Time
 	server := &pickerServer{part: func(names []string, w http.ResponseWriter, r *http.Request) {
-		time.Sleep(300 * time.Millisecond)
+		firstMu.Lock()
+		if first.IsZero() {
+			first = time.Now()
+		}
+		firstMu.Unlock()
+		time.Sleep(time.Second)
 		answerPick(w, `{"pick":[{"file":"`+names[0]+`","score":9}]}`)
 	}}
 	srv := httptest.NewServer(http.HandlerFunc(server.handler))
 	defer srv.Close()
-	home := pickerPartsHome(t, srv.URL, 3000, 120)
-	started := time.Now()
+	home := pickerPartsHome(t, srv.URL, 8000, 120)
 	files, notice, _ := pickNotes(t, home)
-	elapsed := time.Since(started)
+	answered := time.Now()
 	if got := strings.Join(files, ","); got != "note-000.md,note-040.md,note-080.md" || notice != "" {
 		t.Fatalf("every part answered: %s, notice %q", got, notice)
 	}
-	if elapsed >= 700*time.Millisecond {
-		t.Fatalf("three parts that each take 300 ms took %s: they were not sent at once", elapsed)
+	firstMu.Lock()
+	elapsed := answered.Sub(first)
+	firstMu.Unlock()
+	if elapsed >= 2*time.Second {
+		t.Fatalf("three parts that each take 1 s took %s from the first send: they were not sent at once", elapsed)
 	}
 	server.mu.Lock()
 	defer server.mu.Unlock()
