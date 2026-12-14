@@ -176,6 +176,7 @@ func compoundCommandRegistry() map[string]compoundCommand {
 			withSubcommandAdmission("search", policy.FirstPartyCommandRead).
 			withSubcommandAdmission("changes", policy.FirstPartyCommandRead).
 			withSubcommandFlagAdmission("note-validity", "show", policy.FirstPartyCommandRead).
+			withSubcommandFlagAdmission("note-validity", "mark", policy.FirstPartyCommandGoverned).withSubcommandFlagAdmission("note-validity", "undo", policy.FirstPartyCommandGoverned).
 			withSubcommandAdmission("note-use", policy.FirstPartyCommandRead).
 			withSubcommandAdmission("lesson", policy.FirstPartyCommandGoverned).
 			withSubcommandAdmission("promote-driver", policy.FirstPartyCommandRead).

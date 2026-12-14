@@ -1648,10 +1648,14 @@ initialization and send the advertised revision in
 `server/discover` and `tools/list` responses include bounded cache hints. Stateless describes the transport
 lifecycle, not the tool's write effects.
 
-The closed tool set is `compound_finding_record` and `compound_orient_recall`. The former persists one private,
+The closed tool set is `compound_finding_record`, `compound_orient_recall`, `compound_note_validity_record` and the tool-door tools. The former persists one private,
 operational finding (including its evidence refs) under `COMPOUND_HOME/observed/findings`; it never writes memory
 authority. The latter persists a sealed EffectiveContract, its `latest.json` projection, and a ContextPack through
-the existing orient materializer; it is not read-only or idempotent. Tool results use the portable text-content
+the existing orient materializer; it is not read-only or idempotent. `compound_note_validity_record` appends one
+checked verdict (`mark`) or its `undo` to the note-validity ledger through the same functions as
+`compound memory note-validity mark|undo`, so the record lands where the CLI's would; the note file is never edited
+and the ack returns the ledger relative to `COMPOUND_HOME` when it lives there. The shell `mark` and `undo` are
+governed commands, so an `--enforce` lane passes them through policy like `memory lesson`. Tool results use the portable text-content
 `CallToolResult` shape shared by the advertised revisions. Inputs, summaries, and refs are bounded; returned
 artifact refs are relative to `COMPOUND_HOME`; errors expose stable codes rather than internal text or paths. The
 transport creates no Claim, candidate, promotion, adjudication path, or second memory authority.

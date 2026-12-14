@@ -330,8 +330,8 @@ func TestMCPTransportToolsListReturnsEveryDoorTool(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing tools array: %+v", res)
 	}
-	if len(tools) != 5 {
-		t.Fatalf("tools/list returned %d tools, want exactly 5", len(tools))
+	if len(tools) != 6 {
+		t.Fatalf("tools/list returned %d tools, want exactly 6", len(tools))
 	}
 	names := map[string]bool{}
 	for _, raw := range tools {
@@ -348,7 +348,7 @@ func TestMCPTransportToolsListReturnsEveryDoorTool(t *testing.T) {
 	if !names[mcpFindingToolName] {
 		t.Fatalf("missing tool %q in %v", mcpFindingToolName, names)
 	}
-	for _, name := range []string{mcpOrientToolName, tooldoor.MCPFindToolName, tooldoor.MCPRunToolName, tooldoor.MCPCallToolName} {
+	for _, name := range []string{mcpOrientToolName, contract.NoteVerdictToolName, tooldoor.MCPFindToolName, tooldoor.MCPRunToolName, tooldoor.MCPCallToolName} {
 		if !names[name] {
 			t.Fatalf("missing tool %q in %v", name, names)
 		}
@@ -413,7 +413,7 @@ func TestMCPTransportModern_ToolsListStatelessWithCachingHints(t *testing.T) {
 		t.Fatalf("resultType = %v, want complete", result["resultType"])
 	}
 	tools, ok := result["tools"].([]interface{})
-	want := []string{mcpFindingToolName, mcpOrientToolName, tooldoor.MCPFindToolName, tooldoor.MCPCallToolName, tooldoor.MCPRunToolName}
+	want := []string{mcpFindingToolName, mcpOrientToolName, contract.NoteVerdictToolName, tooldoor.MCPFindToolName, tooldoor.MCPCallToolName, tooldoor.MCPRunToolName}
 	if !ok || len(tools) != len(want) {
 		t.Fatalf("tools = %v, want exactly %d descriptors", result["tools"], len(want))
 	}

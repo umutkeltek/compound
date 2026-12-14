@@ -92,21 +92,11 @@ func runNoteMarkCLI(homePath string, args []string, stdout, stderr io.Writer) in
 	if problem != "" {
 		return cliRefuse(stderr, problem, noteValidityMarkUsage)
 	}
-	cfg, err := LoadMemoryNotesConfig(homePath)
-	if err != nil {
-		fmt.Fprintln(stderr, "error:", err)
-		return 1
-	}
-	dir, err := NoteValidityLedgerDir(homePath, cfg.Validity, f.values["--ledger"])
-	if err != nil {
-		fmt.Fprintln(stderr, "error:", err)
-		return 1
-	}
 	var targets []string
 	if raw := strings.TrimSpace(f.values["--replaced-by"]); raw != "" {
 		targets = strings.Split(raw, ",")
 	}
-	rec, err := MarkNoteVerdict(dir, NoteMark{
+	rec, dir, err := MarkNoteVerdictInHome(homePath, f.values["--ledger"], NoteMark{
 		Note: f.pos[0], Status: strings.TrimSpace(f.values["--status"]), NowTrue: f.values["--now-true"],
 		ReplacedBy: targets, Since: f.values["--since"], By: f.values["--by"], Evidence: f.values["--evidence"],
 	}, time.Now())
@@ -116,4 +106,33 @@ func runNoteMarkCLI(homePath string, args []string, stdout, stderr io.Writer) in
 	}
 	fmt.Fprintf(stdout, "marked %s as %s, checked by %s (record %s in %s)\n", rec.Note, rec.Status, rec.By, rec.ID, dir)
 	return 0
+}
+
+func MarkNoteVerdictInHome(homePath, ledgerOverride string, mark NoteMark, now time.Time) (NoteValidityRecord, string, error) {
+	if mark.Since != "" && validNoteDate(mark.Since) == "" {
+		return NoteValidityRecord{}, "", errors.New("--since must be a date like 2026-01-31")
+	}
+	dir, err := noteValidityHomeLedger(homePath, ledgerOverride)
+	if err != nil {
+		return NoteValidityRecord{}, "", err
+	}
+	rec, err := MarkNoteVerdict(dir, mark, now)
+	return rec, dir, err
+}
+
+func UndoNoteVerdictInHome(homePath, ledgerOverride, note, by, reason string, now time.Time) (NoteValidityRecord, string, error) {
+	dir, err := noteValidityHomeLedger(homePath, ledgerOverride)
+	if err != nil {
+		return NoteValidityRecord{}, "", err
+	}
+	rec, err := UndoNoteVerdict(dir, note, by, reason, now)
+	return rec, dir, err
+}
+
+func noteValidityHomeLedger(homePath, override string) (string, error) {
+	cfg, err := LoadMemoryNotesConfig(homePath)
+	if err != nil {
+		return "", err
+	}
+	return NoteValidityLedgerDir(homePath, cfg.Validity, override)
 }

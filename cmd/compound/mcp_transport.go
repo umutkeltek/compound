@@ -110,11 +110,12 @@ var (
 // exposes. Unknown names return -32001 (toolUnavailable) so a misconfigured
 // host fails closed rather than racing against a wildcard.
 var toolSet = map[string]struct{}{
-	mcpFindingToolName:       {},
-	mcpOrientToolName:        {},
-	tooldoor.MCPFindToolName: {},
-	tooldoor.MCPRunToolName:  {},
-	tooldoor.MCPCallToolName: {},
+	mcpFindingToolName:           {},
+	mcpOrientToolName:            {},
+	contract.NoteVerdictToolName: {},
+	tooldoor.MCPFindToolName:     {},
+	tooldoor.MCPRunToolName:      {},
+	tooldoor.MCPCallToolName:     {},
 }
 
 // ioIn/ioOut are test seams for newline-delimited framing. Production wires
@@ -654,6 +655,7 @@ func mcpToolDescriptors() []mcpToolDescriptor {
 	tools := []mcpToolDescriptor{
 		mcpFindingRecordDescriptor(),
 		mcpOrientRecallDescriptor(),
+		{Name: contract.NoteVerdictToolName, Description: contract.NoteVerdictToolDescription, InputSchema: contract.NoteVerdictToolSchema()},
 	}
 	for _, door := range tooldoor.MCPDescriptors() {
 		tools = append(tools, mcpToolDescriptor{Name: door.Name, Description: door.Description, InputSchema: door.InputSchema})
@@ -690,6 +692,9 @@ func mcpHandleToolsCall(rawParams json.RawMessage) interface{} {
 		return mcpCallFindingRecord(params.Arguments)
 	case mcpOrientToolName:
 		return mcpCallOrientRecall(params.Arguments)
+	case contract.NoteVerdictToolName:
+		text, isError := contract.CallNoteVerdictTool(params.Arguments)
+		return mcpToolCallResult{IsError: isError, Content: []mcpToolContent{{Type: "text", Text: text}}}
 	case tooldoor.MCPFindToolName, tooldoor.MCPRunToolName, tooldoor.MCPCallToolName:
 		return mcpCallToolDoor(params.Name, params.Arguments)
 	default:
@@ -708,17 +713,7 @@ func mcpHandleModernToolsCall(rawParams json.RawMessage) interface{} {
 	if _, ok := toolSet[params.Name]; !ok {
 		return &jsonRPCError{Code: rpcInvalidParams, Message: "invalid tools/call params"}
 	}
-	var rawResult interface{}
-	switch params.Name {
-	case mcpFindingToolName:
-		rawResult = mcpCallFindingRecord(params.Arguments)
-	case mcpOrientToolName:
-		rawResult = mcpCallOrientRecall(params.Arguments)
-	case tooldoor.MCPFindToolName, tooldoor.MCPRunToolName, tooldoor.MCPCallToolName:
-		rawResult = mcpCallToolDoor(params.Name, params.Arguments)
-	default:
-		return &jsonRPCError{Code: rpcInternalError, Message: "internal error"}
-	}
+	rawResult := mcpHandleToolsCall(rawParams)
 	result, ok := rawResult.(mcpToolCallResult)
 	if !ok {
 		return &jsonRPCError{Code: rpcInternalError, Message: "internal error"}

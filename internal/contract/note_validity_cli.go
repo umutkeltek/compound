@@ -329,17 +329,7 @@ func runNoteUndoCLI(homePath string, args []string, stdout, stderr io.Writer) in
 	if problem != "" {
 		return cliRefuse(stderr, problem, noteValidityUndoUsage)
 	}
-	cfg, err := LoadMemoryNotesConfig(homePath)
-	if err != nil {
-		fmt.Fprintln(stderr, "error:", err)
-		return 1
-	}
-	dir, err := NoteValidityLedgerDir(homePath, cfg.Validity, f.values["--ledger"])
-	if err != nil {
-		fmt.Fprintln(stderr, "error:", err)
-		return 1
-	}
-	rec, err := UndoNoteVerdict(dir, f.pos[0], f.values["--by"], f.values["--reason"], time.Now())
+	rec, dir, err := UndoNoteVerdictInHome(homePath, f.values["--ledger"], f.pos[0], f.values["--by"], f.values["--reason"], time.Now())
 	if err != nil {
 		fmt.Fprintln(stderr, "error:", err)
 		return 1
