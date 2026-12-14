@@ -362,7 +362,32 @@ func TestPostCompletionRepairCompletedExactSourceReoccurrenceCreatesNewLifecycle
 	}
 }
 
+func TestPostCompletionRepairFixtureCopiesAreIndependent(t *testing.T) {
+	t.Parallel()
+	first := postCompletionRepairFixture(t)
+	second := postCompletionRepairFixture(t)
+	paths := []string{
+		filepath.Join(postCompletionRepairFixtureSource(t), eventsDirName),
+		first.rootPath(),
+		second.rootPath(),
+	}
+	var seen []os.FileInfo
+	for _, root := range paths {
+		info, err := os.Stat(filepath.Join(root, "rec_absent.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, other := range seen {
+			if os.SameFile(info, other) {
+				t.Fatal("repair fixtures share a writable record")
+			}
+		}
+		seen = append(seen, info)
+	}
+}
+
 func TestPostCompletionRepairReplayPreservesSealedResultIntegrity(t *testing.T) {
+	t.Parallel()
 	store := postCompletionRepairFixture(t)
 	planned, err := store.CreatePostCompletionRepairPlan(repairNow)
 	if err != nil {
@@ -406,6 +431,7 @@ func TestPostCompletionRepairReplayPreservesSealedResultIntegrity(t *testing.T) 
 }
 
 func TestPostCompletionRepairRefusesResultAndProofBeforeLatestAuthorization(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("fsync-heavy: skipped in -short mode")
 	}
@@ -468,6 +494,7 @@ func TestPostCompletionRepairRefusesResultAndProofBeforeLatestAuthorization(t *t
 }
 
 func TestPostCompletionRepairProofRejectsCausalBackdating(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("fsync-heavy: skipped in -short mode")
 	}
@@ -524,6 +551,7 @@ func TestPostCompletionRepairProofRejectsCausalBackdating(t *testing.T) {
 }
 
 func TestPostCompletionRepairProofRejectsBackdatedReceiptAndTransitionBeforeMutation(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("fsync-heavy: skipped in -short mode")
 	}
@@ -729,6 +757,7 @@ func TestPostCompletionRepairPhysicalResultExactRecurrenceAdvancesAfterProof(t *
 }
 
 func TestPostCompletionRepairRejectsExactByteSymlinkBeforeMutation(t *testing.T) {
+	t.Parallel()
 	store := postCompletionRepairFixture(t)
 	planned, err := store.CreatePostCompletionRepairPlan(repairNow)
 	if err != nil {
@@ -858,6 +887,7 @@ func TestPostCompletionRepairRejectsExactByteSymlinkSwappedBeforeAtomicClaim(t *
 }
 
 func TestPostCompletionRepairRejectsMatchingArchiveSymlinkBeforeApply(t *testing.T) {
+	t.Parallel()
 	store := postCompletionRepairFixture(t)
 	planned, err := store.CreatePostCompletionRepairPlan(repairNow)
 	if err != nil {
@@ -911,6 +941,7 @@ func TestPostCompletionRepairRejectsMatchingArchiveSymlinkBeforeApply(t *testing
 }
 
 func TestPostCompletionRepairRejectsMatchingArchiveSymlinkDuringReplayAndProof(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("fsync-heavy: skipped in -short mode")
 	}
@@ -979,6 +1010,7 @@ func TestPostCompletionRepairRejectsMatchingArchiveSymlinkDuringReplayAndProof(t
 }
 
 func TestPostCompletionRepairSupersessionRejectsSymlinkedPendingControlArtifactBeforeMutation(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		dangling bool
@@ -1062,6 +1094,7 @@ func TestPostCompletionRepairSupersessionRejectsSymlinkedPendingControlArtifactB
 }
 
 func TestPostCompletionRepairSupersessionRejectsSymlinkedQuarantineDirectoriesBeforeMutation(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("fsync-heavy: skipped in -short mode")
 	}
@@ -1171,6 +1204,7 @@ func TestPostCompletionRepairSupersessionRejectsSymlinkedQuarantineDirectoriesBe
 }
 
 func TestPostCompletionRepairApplyRejectsSymlinkedQuarantineDirectoryBeforeExternalMutation(t *testing.T) {
+	t.Parallel()
 	for _, level := range []string{"root", "plan"} {
 		t.Run(level, func(t *testing.T) {
 			store := postCompletionRepairFixture(t)
@@ -1223,6 +1257,7 @@ func TestPostCompletionRepairApplyRejectsSymlinkedQuarantineDirectoryBeforeExter
 }
 
 func TestPostCompletionRepairClaimDirectoryCreationRejectsSymlinkCustody(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		level    string
@@ -1285,6 +1320,7 @@ func TestPostCompletionRepairClaimDirectoryCreationRejectsSymlinkCustody(t *test
 }
 
 func TestPostCompletionRepairSupersessionFinalizationRejectsExactByteSymlink(t *testing.T) {
+	t.Parallel()
 	store := postCompletionRepairFixture(t)
 	oldPlan, err := store.CreatePostCompletionRepairPlan(repairNow)
 	if err != nil {
@@ -1350,6 +1386,7 @@ func TestPostCompletionRepairSupersessionFinalizationRejectsExactByteSymlink(t *
 }
 
 func TestPostCompletionRepairRejectsSymlinkedAuthorityAndImmutableArtifacts(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("fsync-heavy: skipped in -short mode")
 	}
@@ -1426,6 +1463,7 @@ func TestPostCompletionRepairRejectsSymlinkedAuthorityAndImmutableArtifacts(t *t
 }
 
 func TestPostCompletionRepairRejectsSymlinkedProgressJournal(t *testing.T) {
+	t.Parallel()
 	store := postCompletionRepairFixture(t)
 	planned, err := store.CreatePostCompletionRepairPlan(repairNow)
 	if err != nil {
@@ -1474,6 +1512,7 @@ func TestPostCompletionRepairRejectsSymlinkedProgressJournal(t *testing.T) {
 }
 
 func TestPostCompletionRepairVerifyRejectsSymlinkedInProgressQuarantineClaim(t *testing.T) {
+	t.Parallel()
 	store := postCompletionRepairFixture(t)
 	planned, err := store.CreatePostCompletionRepairPlan(repairNow)
 	if err != nil {
@@ -1577,6 +1616,7 @@ func TestPostCompletionRepairRejectsDanglingRecurrenceBeforeReplayOrProof(t *tes
 }
 
 func TestPostCompletionRepairFinalPreflightTreatsDanglingLooseSymlinkAsPresent(t *testing.T) {
+	t.Parallel()
 	store := postCompletionRepairFixture(t)
 	planned, err := store.CreatePostCompletionRepairPlan(repairNow)
 	if err != nil {
@@ -1600,6 +1640,7 @@ func TestPostCompletionRepairFinalPreflightTreatsDanglingLooseSymlinkAsPresent(t
 }
 
 func TestPostCompletionRepairDriftFailsBeforeArchiveOrSegmentMutation(t *testing.T) {
+	t.Parallel()
 	store := postCompletionRepairFixture(t)
 	created, err := store.CreatePostCompletionRepairPlan(repairNow)
 	if err != nil {
@@ -1631,6 +1672,7 @@ func TestPostCompletionRepairDriftFailsBeforeArchiveOrSegmentMutation(t *testing
 }
 
 func TestPostCompletionRepairInterruptedAppendResumesTrackedAndReplayIsNoOp(t *testing.T) {
+	t.Parallel()
 	store := postCompletionRepairFixture(t)
 	created, err := store.CreatePostCompletionRepairPlan(repairNow)
 	if err != nil {
@@ -1690,6 +1732,7 @@ func TestPostCompletionRepairInterruptedAppendResumesTrackedAndReplayIsNoOp(t *t
 }
 
 func TestPostCompletionRepairFrameVerificationFailureKeepsLooseAndRetryUsesReservedFrame(t *testing.T) {
+	t.Parallel()
 	store := postCompletionRepairFixture(t)
 	created, err := store.CreatePostCompletionRepairPlan(repairNow)
 	if err != nil {
@@ -1732,6 +1775,7 @@ func TestPostCompletionRepairFrameVerificationFailureKeepsLooseAndRetryUsesReser
 }
 
 func TestPostCompletionRepairDayRolloverUsesCurrentSegmentAndPreservesBindings(t *testing.T) {
+	t.Parallel()
 	beforeRollover := time.Date(2026, 7, 17, 23, 59, 0, 0, time.UTC)
 	afterRollover := beforeRollover.Add(2 * time.Minute)
 	current := beforeRollover
@@ -1824,6 +1868,7 @@ func TestPostCompletionRepairDayRolloverUsesCurrentSegmentAndPreservesBindings(t
 }
 
 func TestPostCompletionRepairQuiescenceRefusesWritesDuringObservationAndAfterReview(t *testing.T) {
+	t.Parallel()
 	t.Run("retired compatibility stream active", func(t *testing.T) {
 		store := postCompletionRepairFixture(t)
 		if err := os.WriteFile(filepath.Join(store.engine.eventsDir, hookEventsStreamName), []byte("late\n"), 0o644); err != nil {
@@ -1884,6 +1929,7 @@ func TestPostCompletionRepairQuiescenceRefusesWritesDuringObservationAndAfterRev
 }
 
 func TestPostCompletionRepairRechecksWriterFenceBeforeEachPhysicalMutation(t *testing.T) {
+	t.Parallel()
 	store := postCompletionRepairFixture(t)
 	planned, err := store.CreatePostCompletionRepairPlan(repairNow)
 	if err != nil {
@@ -1915,6 +1961,7 @@ func TestPostCompletionRepairRechecksWriterFenceBeforeEachPhysicalMutation(t *te
 }
 
 func TestPostCompletionRepairSourceRetirementDoesNotDeleteAtomicReplacement(t *testing.T) {
+	t.Parallel()
 	store := postCompletionRepairFixture(t)
 	planned, err := store.CreatePostCompletionRepairPlan(repairNow)
 	if err != nil {
@@ -1989,6 +2036,7 @@ func TestPostCompletionRepairSourceRetirementDoesNotDeleteAtomicReplacement(t *t
 }
 
 func TestPostCompletionRepairSourceSealRejectsUnrelatedLooseDriftAfterAtomicClaim(t *testing.T) {
+	t.Parallel()
 	store := postCompletionRepairFixture(t)
 	planned, err := store.CreatePostCompletionRepairPlan(repairNow)
 	if err != nil {
@@ -2033,6 +2081,7 @@ func TestPostCompletionRepairSourceSealRejectsUnrelatedLooseDriftAfterAtomicClai
 }
 
 func TestPostCompletionRepairResumesAtomicClaimBeforeClaimedJournal(t *testing.T) {
+	t.Parallel()
 	store := postCompletionRepairFixture(t)
 	planned, err := store.CreatePostCompletionRepairPlan(repairNow)
 	if err != nil {
@@ -2096,6 +2145,7 @@ func TestPostCompletionRepairResumesAtomicClaimBeforeClaimedJournal(t *testing.T
 }
 
 func TestPostCompletionRepairAuthorityCallbackFencesEveryPhysicalMutation(t *testing.T) {
+	t.Parallel()
 	store := postCompletionRepairFixture(t)
 	planned, err := store.CreatePostCompletionRepairPlan(repairNow)
 	if err != nil {
@@ -2127,6 +2177,7 @@ func TestPostCompletionRepairAuthorityCallbackFencesEveryPhysicalMutation(t *tes
 }
 
 func TestPostCompletionRepairClaimCleanupPreservesAtomicReplacementAfterFinalAuthority(t *testing.T) {
+	t.Parallel()
 	store := postCompletionRepairFixture(t)
 	planned, err := store.CreatePostCompletionRepairPlan(repairNow)
 	if err != nil {
@@ -2209,6 +2260,7 @@ func TestPostCompletionRepairClaimCleanupPreservesAtomicReplacementAfterFinalAut
 }
 
 func TestPostCompletionRepairRequiresCurrentAuthorityBeforeAnyPhysicalMutation(t *testing.T) {
+	t.Parallel()
 	store := postCompletionRepairFixture(t)
 	planned, err := store.CreatePostCompletionRepairPlan(repairNow)
 	if err != nil {
@@ -2248,6 +2300,7 @@ func TestPostCompletionRepairRequiresCurrentAuthorityBeforeAnyPhysicalMutation(t
 }
 
 func TestPostCompletionRepairSealedFinalizationRequiresResultToBeOnlyMissingRootArtifact(t *testing.T) {
+	t.Parallel()
 	store := postCompletionRepairFixture(t)
 	planned, err := store.CreatePostCompletionRepairPlan(repairNow)
 	if err != nil {
@@ -2301,6 +2354,7 @@ func TestPostCompletionRepairSealedFinalizationRequiresResultToBeOnlyMissingRoot
 }
 
 func TestPostCompletionRepairResultRemainsPendingUntilWorkProofFinalizes(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("fsync-heavy: skipped in -short mode")
 	}
@@ -2352,6 +2406,7 @@ func TestPostCompletionRepairResultRemainsPendingUntilWorkProofFinalizes(t *test
 }
 
 func TestPostCompletionRepairMissingProgressJournalOnlyRecoversProofBackedCleanup(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("fsync-heavy: skipped in -short mode")
 	}
@@ -2479,6 +2534,7 @@ func TestPostCompletionRepairMissingProgressJournalOnlyRecoversProofBackedCleanu
 }
 
 func TestPostCompletionRepairVerifyFailsIfIndexedResultDisappears(t *testing.T) {
+	t.Parallel()
 	store := postCompletionRepairFixture(t)
 	created, err := store.CreatePostCompletionRepairPlan(repairNow)
 	if err != nil {
@@ -2503,6 +2559,7 @@ func TestPostCompletionRepairVerifyFailsIfIndexedResultDisappears(t *testing.T) 
 }
 
 func TestPostCompletionRepairRootRejectsProofDeletionAndOrphanArtifacts(t *testing.T) {
+	t.Parallel()
 	t.Run("proof deletion", func(t *testing.T) {
 		store := postCompletionRepairFixture(t)
 		created, err := store.CreatePostCompletionRepairPlan(repairNow)
@@ -2551,6 +2608,7 @@ func TestPostCompletionRepairRootRejectsProofDeletionAndOrphanArtifacts(t *testi
 }
 
 func TestPostCompletionRepairVerifyRejectsUnownedQuarantineInventory(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("fsync-heavy: skipped in -short mode")
 	}
@@ -2637,6 +2695,7 @@ func TestPostCompletionRepairConflictOnlyHistoryCannotCountToZeroWhenRepairDirec
 }
 
 func TestPostCompletionRepairImmutablePlanCannotBeRecomputedAndReblessed(t *testing.T) {
+	t.Parallel()
 	store := postCompletionRepairFixture(t)
 	planned, err := store.CreatePostCompletionRepairPlan(repairNow)
 	if err != nil {
@@ -2747,6 +2806,7 @@ func TestPostCompletionRepairConcurrentApplySerializesRootAndPhysicalMutation(t 
 }
 
 func TestPostCompletionRepairApplyUsesOneLinearSourceCensus(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("fsync-heavy: skipped in -short mode")
 	}
@@ -2822,6 +2882,7 @@ func TestPostCompletionRepairAppendLockDoesNotBlockNormalWriterDuringArchiveWork
 }
 
 func TestPostCompletionRepairResumesExactReservedTornFrame(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("fsync-heavy: skipped in -short mode")
 	}
@@ -2861,6 +2922,7 @@ func TestPostCompletionRepairResumesExactReservedTornFrame(t *testing.T) {
 }
 
 func TestPostCompletionRepairResumesOnlyExactTornPhaseJournalAppend(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		foreign bool
@@ -2920,6 +2982,7 @@ func TestPostCompletionRepairResumesOnlyExactTornPhaseJournalAppend(t *testing.T
 }
 
 func TestPostCompletionRepairResumesOnlyExactTornReauthorizationJournalAppend(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		foreign bool
@@ -3146,6 +3209,7 @@ func TestPostCompletionRepairRecoversTornPhaseBeforePolicyAdvance(t *testing.T) 
 }
 
 func TestPostCompletionRepairRecoversTornReauthorizationBeforeNewerPolicy(t *testing.T) {
+	t.Parallel()
 	store := postCompletionRepairFixture(t)
 	planned, err := store.CreatePostCompletionRepairPlan(repairNow)
 	if err != nil {
@@ -3183,6 +3247,7 @@ func TestPostCompletionRepairRecoversTornReauthorizationBeforeNewerPolicy(t *tes
 }
 
 func TestPostCompletionRepairTornJournalPrefixClassifierCoversEveryByteBoundary(t *testing.T) {
+	t.Parallel()
 	store := postCompletionRepairFixture(t)
 	planned, err := store.CreatePostCompletionRepairPlan(repairNow)
 	if err != nil {
@@ -3282,6 +3347,7 @@ func TestPostCompletionRepairTornJournalRefusesCrossCandidatePrefixAmbiguity(t *
 }
 
 func TestPostCompletionRepairRefusesReservedTornFrameWithLaterBytes(t *testing.T) {
+	t.Parallel()
 	store := postCompletionRepairFixture(t)
 	planned, err := store.CreatePostCompletionRepairPlan(repairNow)
 	if err != nil {
@@ -3316,6 +3382,7 @@ func TestPostCompletionRepairRefusesReservedTornFrameWithLaterBytes(t *testing.T
 }
 
 func TestPostCompletionRepairProgressUsesAppendOnlyJournalWithoutSnapshotOrRootRewrite(t *testing.T) {
+	t.Parallel()
 	store := postCompletionRepairFixture(t)
 	planned, err := store.CreatePostCompletionRepairPlan(repairNow)
 	if err != nil {
@@ -3387,6 +3454,7 @@ func TestPostCompletionRepairProgressUsesAppendOnlyJournalWithoutSnapshotOrRootR
 }
 
 func TestPostCompletionRepairRefusesValidPrefixJournalTruncation(t *testing.T) {
+	t.Parallel()
 	store := postCompletionRepairFixture(t)
 	planned, err := store.CreatePostCompletionRepairPlan(repairNow)
 	if err != nil {
@@ -3432,6 +3500,7 @@ func TestPostCompletionRepairRefusesValidPrefixJournalTruncation(t *testing.T) {
 }
 
 func TestPostCompletionRepairRefusesAuthorizationOnlySuffixTruncation(t *testing.T) {
+	t.Parallel()
 	store := postCompletionRepairFixture(t)
 	planned, err := store.CreatePostCompletionRepairPlan(repairNow)
 	if err != nil {
@@ -3469,6 +3538,7 @@ func TestPostCompletionRepairRefusesAuthorizationOnlySuffixTruncation(t *testing
 }
 
 func TestPostCompletionRepairFinalizationCleansReauthorizedProgressExactly(t *testing.T) {
+	t.Parallel()
 	store := postCompletionRepairFixture(t)
 	planned, err := store.CreatePostCompletionRepairPlan(repairNow)
 	if err != nil {
@@ -3509,6 +3579,7 @@ func TestPostCompletionRepairFinalizationCleansReauthorizedProgressExactly(t *te
 }
 
 func TestPostCompletionRepairRejectsOversizedReauthorizationBeforeJournalMutation(t *testing.T) {
+	t.Parallel()
 	store := postCompletionRepairFixture(t)
 	planned, err := store.CreatePostCompletionRepairPlan(repairNow)
 	if err != nil {
@@ -3546,6 +3617,7 @@ func TestPostCompletionRepairSealedJSONComparisonIsSemanticAndNumberExact(t *tes
 }
 
 func TestPostCompletionRepairResumesRootWrittenBeforeAnchor(t *testing.T) {
+	t.Parallel()
 	store := postCompletionRepairFixture(t)
 	planned, err := store.CreatePostCompletionRepairPlan(repairNow)
 	if err != nil {
@@ -3578,6 +3650,7 @@ func TestPostCompletionRepairResumesRootWrittenBeforeAnchor(t *testing.T) {
 }
 
 func TestPostCompletionRepairVerifyRejectsIndexedPlanReviewWithoutExecution(t *testing.T) {
+	t.Parallel()
 	store := postCompletionRepairFixture(t)
 	planned, err := store.CreatePostCompletionRepairPlan(repairNow)
 	if err != nil {
@@ -3600,6 +3673,7 @@ func TestPostCompletionRepairVerifyRejectsIndexedPlanReviewWithoutExecution(t *t
 }
 
 func TestPostCompletionRepairZeroProgressSupersessionPreservesHistoryAndAllowsBroaderPlan(t *testing.T) {
+	t.Parallel()
 	store := postCompletionRepairFixture(t)
 	oldPlan, err := store.CreatePostCompletionRepairPlan(repairNow)
 	if err != nil {
@@ -3657,6 +3731,7 @@ func TestPostCompletionRepairZeroProgressSupersessionPreservesHistoryAndAllowsBr
 }
 
 func TestPostCompletionRepairSupersessionRejectsCausalBackdating(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("fsync-heavy: skipped in -short mode")
 	}
@@ -3704,6 +3779,7 @@ func TestPostCompletionRepairSupersessionRejectsCausalBackdating(t *testing.T) {
 }
 
 func TestPostCompletionRepairSupersessionProofRejectsCausalBackdating(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("fsync-heavy: skipped in -short mode")
 	}
@@ -3770,6 +3846,7 @@ func TestPostCompletionRepairSupersessionProofRejectsCausalBackdating(t *testing
 }
 
 func TestPostCompletionRepairSupersessionProofRejectsBackdatedReceiptAndTransitionBeforeMutation(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name            string
 		receiptDelta    time.Duration
@@ -3836,6 +3913,7 @@ func TestPostCompletionRepairSupersessionProofRejectsBackdatedReceiptAndTransiti
 }
 
 func TestPostCompletionRepairSupersessionProofRequiresSuccessorAndTerminalReceiptRefs(t *testing.T) {
+	t.Parallel()
 	for _, omitted := range []string{"successor", "terminal"} {
 		t.Run("missing "+omitted, func(t *testing.T) {
 			store := postCompletionRepairFixture(t)
@@ -3983,6 +4061,7 @@ func postCompletionRepairSupersessionRootGapFixture(t *testing.T) (*Store, PostC
 }
 
 func TestPostCompletionRepairSupersessionRefusesAfterProgressBoundary(t *testing.T) {
+	t.Parallel()
 	store := postCompletionRepairFixture(t)
 	oldPlan, err := store.CreatePostCompletionRepairPlan(repairNow)
 	if err != nil {
@@ -4012,6 +4091,7 @@ func TestPostCompletionRepairSupersessionRefusesAfterProgressBoundary(t *testing
 }
 
 func TestPostCompletionRepairSupersessionRefusesUnownedQuarantineClaimAtZeroProgress(t *testing.T) {
+	t.Parallel()
 	store := postCompletionRepairFixture(t)
 	oldPlan, err := store.CreatePostCompletionRepairPlan(repairNow)
 	if err != nil {
@@ -4048,6 +4128,7 @@ func TestPostCompletionRepairSupersessionRefusesUnownedQuarantineClaimAtZeroProg
 }
 
 func TestPostCompletionRepairSupersessionRefusesRootedTerminalLifecycleWhenBodiesAreMissing(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		kind string
 		id   string
@@ -4101,6 +4182,7 @@ func TestPostCompletionRepairSupersessionRefusesRootedTerminalLifecycleWhenBodie
 }
 
 func TestPostCompletionRepairApplyRefusesRootedSupersededPlanBeforeProgressOrMutation(t *testing.T) {
+	t.Parallel()
 	store := postCompletionRepairFixture(t)
 	oldPlan, err := store.CreatePostCompletionRepairPlan(repairNow)
 	if err != nil {
