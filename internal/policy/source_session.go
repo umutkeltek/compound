@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -41,6 +43,10 @@ type sourceSessionState struct {
 // and content hashes are retained here.
 type SessionSourceStore struct {
 	homePath string
+
+	validatedMu   sync.Mutex
+	validatedKey  string
+	validatedBody []byte
 }
 
 func NewSessionSourceStore(homePath string) *SessionSourceStore {
@@ -163,12 +169,29 @@ func (s *SessionSourceStore) loadState(sessionID string) (sourceSessionState, er
 	if state.SchemaVersion != SourceSessionStateSchema || state.SessionKey != sessionSourceKey(sessionID) {
 		return sourceSessionState{}, fmt.Errorf("source lineage state identity mismatch")
 	}
+	if s.alreadyValidated(state.SessionKey, body) {
+		return state, nil
+	}
 	for i := range state.Sources {
 		if err := state.Sources[i].Validate(); err != nil {
 			return sourceSessionState{}, fmt.Errorf("source lineage state source %d: %w", i, err)
 		}
 	}
+	s.rememberValidated(state.SessionKey, body)
 	return state, nil
+}
+
+func (s *SessionSourceStore) alreadyValidated(key string, body []byte) bool {
+	s.validatedMu.Lock()
+	defer s.validatedMu.Unlock()
+	return s.validatedBody != nil && s.validatedKey == key && bytes.Equal(s.validatedBody, body)
+}
+
+func (s *SessionSourceStore) rememberValidated(key string, body []byte) {
+	s.validatedMu.Lock()
+	defer s.validatedMu.Unlock()
+	s.validatedKey = key
+	s.validatedBody = body
 }
 
 func (s *SessionSourceStore) writeState(sessionID string, state sourceSessionState) error {
