@@ -17,6 +17,7 @@ func TestSourceInstallerRestoresEnabledArtifactSet(t *testing.T) {
 	for _, fail := range []string{"breadth_build", "breadth_probe", "helper_validation", "home_doctor", "refresh_preflight", "home_init", "runtime_doctor", "refresh", "rename:compound-breadth-engine", "rename:compound-memory-service", "rename:os", "rename:heartbeat-promote-stage.sh", "rename:compound-autonomy-heartbeat.sh", "rename:attention-letter.py", "term"} {
 		for _, prior := range []bool{false, true} {
 			t.Run(fail+map[bool]string{false: "/fresh", true: "/upgrade"}[prior], func(t *testing.T) {
+				t.Parallel()
 				f := sourceInstallFixture(t)
 				before := map[string][]byte{}
 				for _, path := range f.targets {
