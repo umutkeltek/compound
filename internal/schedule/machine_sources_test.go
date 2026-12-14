@@ -395,6 +395,43 @@ func fixtureEntry(t *testing.T, file, label string) ScheduleEntry {
 	return e
 }
 
+func TestNeverRanIsAProblemOnlyForJobsThatStartOnLoad(t *testing.T) {
+	p := readLaunchctlFixture(t, "launchctl-print-never-ran.txt")
+	cases := []struct {
+		plist, want string
+		problem     bool
+	}{
+		{"plist-runatload-keepalive.plist", issueNeverRan, true},
+		{"plist-calendar.plist", issueWaitingFirstRun, false},
+		{"plist-interval.plist", issueWaitingFirstRun, false},
+	}
+	for _, c := range cases {
+		e, err := readPlistEntry(filepath.Join("testdata", c.plist))
+		if err != nil {
+			t.Fatal(err)
+		}
+		issue := launchdNeverRanIssue(e, p)
+		if issue == nil || issue.Code != c.want {
+			t.Errorf("%s: got %+v, want %s", c.plist, issue, c.want)
+			continue
+		}
+		if scheduleProblemCodes[issue.Code] != c.problem {
+			t.Errorf("%s: problem = %v, want %v", c.plist, scheduleProblemCodes[issue.Code], c.problem)
+		}
+		if ran := launchdNeverRanIssue(e, readLaunchctlFixture(t, "launchctl-print-signal-stopped.txt")); ran != nil {
+			t.Errorf("%s: a job that has run must not read as never run: %+v", c.plist, ran)
+		}
+	}
+	onlyLoad := ScheduleEntry{RunAtLoad: true}
+	if issue := launchdNeverRanIssue(onlyLoad, p); issue == nil || issue.Code != issueNeverRan {
+		t.Errorf("RunAtLoad alone must count: %+v", issue)
+	}
+	onlyAlive := ScheduleEntry{KeepAlive: true}
+	if issue := launchdNeverRanIssue(onlyAlive, p); issue == nil || issue.Code != issueNeverRan {
+		t.Errorf("KeepAlive alone must count: %+v", issue)
+	}
+}
+
 func TestSignalIsNeverANormalExit(t *testing.T) {
 	roster := &backgroundRoster{Schema: backgroundRosterSchema, Items: []backgroundRosterItem{
 		{Source: "user", Label: "killed", Expected: "on", OkExits: []int{0, 15}},

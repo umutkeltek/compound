@@ -42,6 +42,7 @@ const (
 	issueNormalExit       = "normal-exit"
 	issueNeverRan         = "never-ran"
 	issueOnDemandNotRun   = "on-demand-not-run"
+	issueWaitingFirstRun  = "waiting-first-run"
 )
 
 // scheduleProblemCodes are findings that need a decision. Every other code is
@@ -124,6 +125,17 @@ func launchdFailureDetail(p launchdProcessState) string {
 		return ""
 	}
 	return fmt.Sprintf("last exit code %s (state: %s)", p.LastExit, p.State)
+}
+
+func launchdNeverRanIssue(e ScheduleEntry, p launchdProcessState) *scheduleIssue {
+	detail := launchdNeverRanDetail(p)
+	if detail == "" {
+		return nil
+	}
+	if e.RunAtLoad || e.KeepAlive {
+		return &scheduleIssue{Code: issueNeverRan, Detail: detail + "; it starts on load or stays running, so it should have run"}
+	}
+	return &scheduleIssue{Code: issueWaitingFirstRun, Detail: detail + "; it runs on a timer, and launchd forgets runs on a reload, so its next time may not have come yet"}
 }
 
 func launchdNeverRanDetail(p launchdProcessState) string {

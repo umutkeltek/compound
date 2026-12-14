@@ -950,8 +950,8 @@ func projectLaunchdRuntime(entries []ScheduleEntry) {
 			if detail := launchdFailureDetail(process); detail != "" {
 				e.Issues = append(e.Issues, scheduleIssue{Code: issueFailing, Detail: detail})
 			}
-			if detail := launchdNeverRanDetail(process); detail != "" {
-				e.Issues = append(e.Issues, scheduleIssue{Code: issueNeverRan, Detail: detail})
+			if issue := launchdNeverRanIssue(*e, process); issue != nil {
+				e.Issues = append(e.Issues, *issue)
 			}
 		}
 		e.Runtime = state
