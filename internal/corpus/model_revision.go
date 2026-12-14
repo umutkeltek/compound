@@ -18,17 +18,6 @@ import (
 var ErrModelChanged = fmt.Errorf("%w: model_changed", ErrEmbedderMismatch)
 var ErrModelMissing = errors.New("model_missing")
 
-// ModelDigest pins model weights without changing the historical embedding
-// identity or index directory. Legacy vectors can only be bound prospectively.
-// model_digest_binding=prospective does not attest the weights that produced old
-// cached vectors. Only an explicit rebuild replaces them with guarded requests.
-// Pinned writes use the existing immutable vector shards, including one-time
-// legacy migration without re-embedding. Queries validate the exact loaded
-// identity and manifest, then consume only the shard map from that manifest.
-// Before/after inventory checks detect observed model swaps, not an atomic or
-// cryptographic attestation of provider internals (including a swap back between
-// the two checks). Metadata belongs to the existing operator config and index;
-// no new service, registry or recovery authority is introduced.
 func normalizeModelDigest(value string) (string, error) {
 	value = strings.ToLower(strings.TrimSpace(value))
 	if value == "" {
@@ -123,14 +112,11 @@ func checkIndexModelDigest(dir string, lane LaneConfig, manifest Manifest, rebui
 	}
 	identity, err := readIdentity(dir)
 	if err != nil && !os.IsNotExist(err) {
-		// A genuinely absent unbound legacy identity is handled by the existing
-		// index/probe path. A configured pin may not masquerade as a bound query.
 		return err
 	}
 	return validateIndexModelDigest(lane, identity, manifest, query)
 }
 
-// Validate the exact metadata whose immutable shards the reader will consume.
 func validateIndexModelDigest(lane LaneConfig, identity IdentityFile, manifest Manifest, query bool) error {
 	expected := lane.Embedder.ModelDigest
 	if identity.ModelDigest != manifest.ModelDigest || (manifest.ModelDigest != "" && identity.ModelDigestBinding != manifest.ModelDigestBinding) {

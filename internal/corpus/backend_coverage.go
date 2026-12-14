@@ -8,8 +8,6 @@ import (
 	"time"
 )
 
-// IndexingHealth is a cheap projection of the last refresh attempt. It never
-// opens source bodies, manifests or vectors, and never changes backend readiness.
 type IndexingHealth struct {
 	recheckAge          bool
 	LastAttemptAt       string `json:"last_attempt_at,omitempty"`
@@ -72,8 +70,6 @@ func indexingHealth(homePath string, lanes []LaneConfig, now time.Time) (string,
 					IngestionLagBasis: "time_since_last_successful_index", IngestionLagStatus: "unknown", CostStatus: "unknown"}
 			}
 		}
-		// Lane identity and the meaning of age are owned by this projection rather
-		// than mutable report bytes. Missing timestamps stay unknown rather than zero.
 		check.Lane = lane.Lane
 		check.IngestionLagBasis = "time_since_last_successful_index"
 		check.IngestionLagStatus = "unknown"

@@ -13,8 +13,6 @@ import (
 	"compound/internal/sourceobs"
 )
 
-// RefreshTimeout is the native refresh deadline and the age beyond which an
-// unfinished attempt cannot be reported as still refreshing.
 const RefreshTimeout = 4 * time.Minute
 
 type SourceConfig struct {
@@ -76,13 +74,6 @@ type RefreshReport struct {
 	Sources []Coverage `json:"sources"`
 }
 
-// hardRefreshStatuses are lane outcomes where a refresh could not do its job:
-// the configuration is invalid, nothing could be captured, the captured bodies
-// could not be indexed, the status could not be written, or the run was cut
-// short. Every other non-ok lane status (capture_incomplete from refused
-// symlinks, sources deleted after capture, oversized or deferred files;
-// backfilling; empty) means the lane captured and indexed everything it is
-// allowed to, and the report carries that limit in the open.
 var hardRefreshStatuses = map[string]bool{
 	"invalid_config":       true,
 	"capture_failed":       true,
@@ -93,11 +84,6 @@ var hardRefreshStatuses = map[string]bool{
 	"interrupted":          true,
 }
 
-// Failed reports whether a scheduled refresh must exit non-zero: a lane hit a
-// hard failure, or no lane is configured. A degraded report whose lanes are
-// only partial captures is a successful run with visible limits, not a failed
-// one; treating it as failed made every unattended cycle red in a home where a
-// source root holds a symlink or a transcript was deleted after capture.
 func (r RefreshReport) Failed() bool {
 	if r.Status == "not_configured" {
 		return true
@@ -114,9 +100,6 @@ func refreshPath(homePath string, lane LaneConfig) string {
 	return filepath.Join(filepath.Dir(IndexDir(homePath, lane)), "refresh.json")
 }
 
-// readRefreshCoverage preserves the last observed coverage while distinguishing
-// an unfinished attempt whose native deadline passed. This is a read-only
-// projection: a killed writer cannot finalize its own receipt.
 func readRefreshCoverage(homePath string, lane LaneConfig, now time.Time) (Coverage, error) {
 	var c Coverage
 	if err := readJSONFile(refreshPath(homePath, lane), &c); err != nil {
@@ -149,9 +132,6 @@ func refreshAttemptActive(lastAttempt string, now time.Time) bool {
 	return err == nil && !started.After(now) && now.Sub(started) < RefreshTimeout
 }
 
-// refreshLanesByAge gives skipped and newly configured sources their turn after
-// a bounded pass. Failed sources win ties with completed sources from the same
-// pass; older unattempted sources still retain their turn. The caller's order is unchanged.
 func refreshLanesByAge(homePath string, lanes []LaneConfig, now time.Time) []LaneConfig {
 	ordered := append([]LaneConfig(nil), lanes...)
 	checked := make(map[string]time.Time, len(lanes))
@@ -194,12 +174,8 @@ func Refresh(ctx context.Context, homePath string, lanes []LaneConfig, factory E
 			c.CheckedAt = ""
 			report.Status = "degraded"
 			report.Sources = append(report.Sources, c)
-			// This source was not attempted. Keep its previous receipt and age
-			// instead of marking skipped work freshly checked.
 			continue
 		} else {
-			// Retain observed coverage while recording the attempt before any
-			// expensive capture. A crash cannot monopolize the next pass.
 			path := refreshPath(homePath, lane)
 			var prior Coverage
 			if err := readJSONFile(path, &prior); err != nil {
@@ -303,8 +279,6 @@ func Refresh(ctx context.Context, homePath string, lanes []LaneConfig, factory E
 							c.Error = err.Error()
 						} else {
 							indexed, err := Index(ctx, homePath, valid, embedder, IndexOptions{Incremental: true})
-							// Costs and partial progress are observed even when preparation,
-							// a later provider batch, or publication fails.
 							c.ShardCompaction = indexed.ShardCompaction
 							c.BodyBytesRead = indexed.BodyBytesRead
 							c.VectorBytesRead = indexed.IndexBytesRead
@@ -384,8 +358,6 @@ func (s SourceConfig) validate() error {
 	}
 }
 
-// RefreshDue is read-only and cheap enough for a post-tool hook. Errors do not
-// authorize work. A stopped or failed refresh remains visibly stale.
 func RefreshDue(hp string, now time.Time, changedSource ...string) (bool, error) {
 	var source string
 	if len(changedSource) > 0 {
@@ -395,9 +367,6 @@ func RefreshDue(hp string, now time.Time, changedSource ...string) (bool, error)
 	return due, err
 }
 
-// RefreshTrigger reports both general readiness and a change to an exact
-// terminal source since its last non-failed coverage. One failed or overdue
-// lane can make a normal refresh due but cannot qualify another source for handoff.
 func RefreshTrigger(hp string, now time.Time, source string) (due, terminalChanged bool, err error) {
 	raw, err := os.ReadFile(filepath.Join(hp, "config", "memory-engine.yaml"))
 	if os.IsNotExist(err) {

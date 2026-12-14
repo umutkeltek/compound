@@ -117,10 +117,6 @@ func TestCorpusChunkTextIndexOutOfRange(t *testing.T) {
 	}
 }
 
-// TestCorpusChunkTextStaleIndexIsRefused covers the drift the file_hash gate cannot
-// see: the source is byte-identical, but the index was written by a different chunk
-// schema. Re-chunking with today's chunker would then hand back text for an ordinal
-// that was never embedded under that ordinal — a plausible-looking wrong answer.
 func TestCorpusChunkTextStaleIndexIsRefused(t *testing.T) {
 	fixture := seedCorpusTextFixture(t, "public", "User: synthetic stable source text.")
 	dir := IndexDir(fixture.homePath, fixture.lane)
@@ -152,8 +148,6 @@ type corpusTextFixture struct {
 	chunks     []Chunk
 }
 
-// corpusFixtureOpts carries the manifest fields a fixture wants to vary. Title
-// resolution reads page_slug/source_ref/privacy, so those must be settable per test.
 type corpusFixtureOpts struct {
 	privacy  string
 	pageSlug string
@@ -249,11 +243,6 @@ func corpusHitTextFields(t *testing.T, hit QueryHit) (text, status string, hasTe
 	return text, status, hasText
 }
 
-// TestCorpusMissingSourceDegradesOneHit guards a regression this feature could reintroduce.
-// Items are body_policy=source_in_place: the body lives OUTSIDE COMPOUND_HOME and can be
-// moved or deleted without the index knowing. Resolving text must therefore degrade the
-// single affected hit, never abort the search — before this guard, one deleted file made
-// the whole query return an error and the lane became unsearchable.
 func TestCorpusMissingSourceDegradesOneHit(t *testing.T) {
 	fixture := seedCorpusTextFixture(t, "public", "User: synthetic matched source text.")
 	if err := os.Remove(fixture.sourcePath); err != nil {

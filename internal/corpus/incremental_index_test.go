@@ -144,7 +144,7 @@ func TestIncrementalCrashResumesOnlyMissingEmbeddings(t *testing.T) {
 	if e.embedded != r.TotalChunks-64 {
 		t.Fatalf("replayed embeddings=%d total=%d", e.embedded, r.TotalChunks)
 	}
-	if r.BodyBytesRead == 0 { /* Cached pending chunks are read only when necessary. */
+	if r.BodyBytesRead == 0 {
 	}
 }
 func TestIncrementalReconciliationMatchesFullRebuild(t *testing.T) {

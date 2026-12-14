@@ -281,9 +281,6 @@ func prepareIndexContext(ctx context.Context, homePath string, lane LaneConfig) 
 		if lane.Generation != "" && strings.TrimSpace(item.CorpusGeneration) != lane.Generation {
 			continue
 		}
-		// The shared current-item predicate is deliberately before body access:
-		// rebuilds and incremental indexing have the same zero-read/zero-embedder
-		// refusal boundary as query and body resolution.
 		if err := validateCurrentItemAccess(lane, item); err != nil {
 			return preparedIndex{}, fmt.Errorf("corpus index: %w", err)
 		}
@@ -367,10 +364,6 @@ func readItemBody(homePath string, item sourceobs.SourceManifestItem) (string, e
 	if err != nil {
 		return "", fmt.Errorf("read manifest item %s: %w", item.ID, err)
 	}
-	// Indexing must surface missing/corrupt/wrong-size bodies as a hard error
-	// rather than a per-hit refusal: the embedder cannot chunk empty bytes,
-	// and a silent skip would leave a partial index behind. The corpus query
-	// path keeps using readItemBodyBytes' refusal statuses directly.
 	if status != ChunkTextOK {
 		switch item.BodyPolicy {
 		case "owned_snapshot":
@@ -464,8 +457,6 @@ func readVectors(dir string) (VectorFile, error) {
 	return readVectorsSnapshot(dir, manifest)
 }
 
-// The caller owns either the writer lease or a short snapshot-reader lease.
-// Never sample another mutable manifest after selecting the generation.
 func readVectorsSnapshot(dir string, manifest Manifest) (VectorFile, error) {
 	if manifest.VectorShards != nil {
 		return readShardedVectors(dir, manifest)
@@ -576,16 +567,6 @@ func normalizeVector(vec []float32) ([]float32, error) {
 	return out, nil
 }
 
-// laneIsPrivateLocal reports whether the configured lane posture is a
-// private-lane + local-embedder pair. It composes the existing
-// ProviderIsLocal helper (loopback host check) with the lane's privacy
-// string so no new config authority is introduced — the gate re-uses the
-// same predicate the lane-validator already relies on for private lanes.
-//
-// A "private" lane string is necessary but not sufficient — the embedder
-// must also resolve to a loopback/local provider so the bytes never leave
-// the host. This is the same posture ValidateLaneConfig requires for any
-// privacy=private lane to load at all.
 func laneIsPrivateLocal(lane LaneConfig) bool {
 	if !strings.EqualFold(strings.TrimSpace(lane.Privacy), "private") {
 		return false

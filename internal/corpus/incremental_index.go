@@ -20,13 +20,8 @@ import (
 	"compound/internal/sourceobs"
 )
 
-// The manifest is the commit point. Immutable hash-addressed vector shards are
-// published first; interrupted writes cannot change an already visible index.
-// Legacy vectors.json stays available for rollback and is migrated only once.
 const vectorShardMagic = "CMPVEC01"
 
-// Injectable only at the filesystem durability boundary: a failed directory
-// sync must prevent a manifest from acknowledging new vector storage.
 var syncCorpusDirectory = func(path string) error {
 	f, err := os.Open(path)
 	if err != nil {
@@ -83,8 +78,6 @@ func lockCorpusIndex(ctx context.Context, dir string) (func(), error) {
 }
 
 func preparationKey(item sourceobs.SourceManifestItem) string {
-	// Include every input used by body resolution and the embedding prefix.
-	// Source paths themselves are provenance; only their title affects embedding.
 	meta := struct {
 		Hash, Ref, Policy, Kind, Title, Entities string
 		Bytes                                    int64
@@ -110,8 +103,6 @@ func prepareIncremental(ctx context.Context, hp string, lane LaneConfig, old Man
 		old.EmbedderIdentity == lane.Embedder.Identity() && old.GenerationLabel == generation
 	if compatible {
 		for _, item := range old.Items {
-			// Empty normalized transcripts must be explicitly attested; a legacy
-			// missing chunk record is not an ingestion checkpoint.
 			if len(item.Chunks) > 0 || old.EmptyItems[item.ID] {
 				cache[preparationKey(item)] = item
 			}
@@ -134,7 +125,6 @@ func prepareIncremental(ctx context.Context, hp string, lane LaneConfig, old Man
 
 		key := preparationKey(item)
 		prior, reuse := cache[key]
-		// In-place bodies are mutable and have no immutable custody identity.
 		if item.BodyPolicy != "owned_snapshot" {
 			reuse = false
 		}
@@ -240,8 +230,6 @@ func indexIncremental(ctx context.Context, hp string, lane LaneConfig, embedder 
 		report.ReusedItems = stats.ReusedItems
 		report.WallMilliseconds = time.Since(started).Milliseconds()
 	}
-	// Metadata inventory is reconciled on every pass. No vector or body reads
-	// and no index writes are needed when the committed generation is complete.
 	var progress ProgressFile
 	if !opts.Rebuild && old.ModelDigest == prepared.manifest.ModelDigest && old.ModelDigestBinding == binding && old.VectorShards != nil && old.VectorPending == 0 && old.VectorError == "" && reflect.DeepEqual(old.Items, prepared.manifest.Items) &&
 		(len(old.EmptyItems) == 0 && len(prepared.manifest.EmptyItems) == 0 || reflect.DeepEqual(old.EmptyItems, prepared.manifest.EmptyItems)) && old.Chunk == lane.Chunk &&
@@ -257,8 +245,6 @@ func indexIncremental(ctx context.Context, hp string, lane LaneConfig, embedder 
 		finish()
 		return report, nil
 	}
-	// Each shard has at most 1/256 of the vector hash space. Only changed
-	// shards are replaced, and duplicates address the same semantic vector.
 	shards := map[string]map[string][]float32{}
 	refs := map[string]string{}
 	for k, v := range old.VectorShards {
@@ -344,8 +330,6 @@ func indexIncremental(ctx context.Context, hp string, lane LaneConfig, embedder 
 			continue
 		}
 		seen[chunk.ChunkHash] = true
-		// Cached metadata can come from an interrupted legacy partial build.
-		// Rehydrate only that item's body when its vector is actually missing.
 		if chunk.EmbedText == "" {
 			for _, item := range prepared.manifest.Items {
 				if item.ID == chunk.ItemID {
@@ -394,7 +378,6 @@ func indexIncremental(ctx context.Context, hp string, lane LaneConfig, embedder 
 		}
 		prepared.manifest.VectorPending = len(prepared.chunks) - len(current)
 		prepared.manifest.VectorError = errText
-		// identity is configuration, manifest atomically commits the shard set.
 		for _, entry := range []struct {
 			name  string
 			value any
@@ -634,8 +617,6 @@ var readShardForSnapshot = readVectorShard
 
 func readShardedVectors(dir string, manifest Manifest) (VectorFile, error) {
 	byHash := map[string][]float32{}
-	// The embedder's identity includes dimensions, but the manifest also
-	// carries the explicit embedding record on each item.
 	dims := 0
 	for _, item := range manifest.Items {
 		if item.Embedding != nil {

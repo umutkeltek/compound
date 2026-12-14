@@ -10,8 +10,6 @@ import (
 
 const configuredEmbedBatch = 32
 
-// Ingestion includes cold model load and long document batches. The caller's
-// earlier deadline still bounds every request; interactive breadth keeps its own default.
 const configuredEmbedTimeout = 60 * time.Second
 
 type configuredEmbedder struct {

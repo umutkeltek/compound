@@ -169,7 +169,6 @@ func TestRefreshPreparationFailurePreservesReadCosts(t *testing.T) {
 }
 
 func TestTranscriptForeignMetadataIsDecodedOnlyByItsRecordFamily(t *testing.T) {
-	// Metadata shapes are intentionally unlike the native SQL projection header.
 	lines := []string{
 		`{"type":"system","subtype":"api_error","level":"error","error":{"type":"synthetic"},"retryInMs":1000,"retryAttempt":1,"maxRetries":3,"source":"request_retry","timestamp":"2026-01-01T00:00:00Z"}`,
 		`{"type":"user","timestamp":1234,"context":{"counter":1},"source":"cli","message":{"role":"user","content":"Cedar family-specific message"}}`,

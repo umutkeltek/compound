@@ -2,7 +2,6 @@ package corpus
 
 import "context"
 
-// Resolve only selected evidence, rechecking current privacy after ranking.
 func hydrateRecallEvidence(ctx context.Context, homePath string, lanes []LaneConfig, opts QueryOptions, r *RecallReport) {
 	type laneView struct {
 		lane     LaneConfig

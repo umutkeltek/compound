@@ -12,9 +12,6 @@ import (
 const shardReaderProtocol = "compound.corpus.shard-reader.v1"
 const shardAccessLockName = ".shard-access.lock"
 
-// The writer's long refresh lease serializes producers. This independent gate
-// protects only manifest-to-shard loading and short collection, so queries can
-// keep reading the committed generation while a provider call is in flight.
 func ensureShardAccessGate(dir string) error {
 	path := filepath.Join(dir, shardAccessLockName)
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
@@ -40,9 +37,6 @@ func validateShardGate(path string, f *os.File) error {
 	return nil
 }
 
-// Read-only consumers never create a lock. An absent gate is a legacy layout:
-// compaction must remain disabled until a disabled writer has initialized the
-// gate and all old/unleased consumers have been reloaded and independently read back.
 func acquireShardRead(ctx context.Context, dir string) (func(), error) {
 	if err := checkIndexFolderReachable(dir); err != nil {
 		return nil, err
@@ -80,8 +74,6 @@ func acquireShardRead(ctx context.Context, dir string) (func(), error) {
 	}
 }
 
-// Collection never waits behind readers. A busy read is retained debt, not an
-// invitation to unlink a path that the sampled manifest still needs.
 func tryShardCollection(dir string) (func(), bool, error) {
 	path := filepath.Join(dir, shardAccessLockName)
 	f, err := os.OpenFile(path, os.O_RDWR|syscall.O_NOFOLLOW, 0)

@@ -184,7 +184,6 @@ func TestBackendReadinessDistinguishesResponseTimeoutFromConnectionRefusal(t *te
 					t.Errorf("unexpected request %s", r.URL.Path)
 				}
 				close(arrived)
-				// A real accepted request whose server never sends a response header.
 				<-r.Context().Done()
 			}))
 			t.Cleanup(srv.Close)

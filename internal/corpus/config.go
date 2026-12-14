@@ -39,18 +39,6 @@ type LaneConfig struct {
 	Embedder     EmbedderConfig `json:"embedder" yaml:"embedder"`
 	Chunk        ChunkConfig    `json:"chunk" yaml:"chunk"`
 
-	// SourceInPlacePrivacyGate is an explicit opt-in that tightens the
-	// corpus resolver's body_policy=source_in_place seam in step with the
-	// owned_snapshot gate. Default false preserves the documented legacy
-	// behavior (BuildSourceManifest defaults source_in_place items to
-	// privacy=private while published quickstarts run public lanes — that
-	// contract is older than this gate). When true, a privacy=private
-	// source_in_place item is refused before any body read or embedder
-	// call unless the lane posture is private + local/loopback embedder,
-	// mirroring the owned_snapshot predicate. Public items and
-	// non-private lanes remain unaffected. There is no caller-side
-	// override: closing the seam is one shape — refuse, never
-	// widen.
 	SourceInPlacePrivacyGate bool `json:"source_in_place_privacy_gate,omitempty" yaml:"source_in_place_privacy_gate,omitempty"`
 }
 
@@ -176,21 +164,10 @@ func ValidateLaneConfig(lane LaneConfig) (LaneConfig, error) {
 	return lane, nil
 }
 
-// SourceInPlacePrivacyGateEnabled reports whether the optional
-// body_policy=source_in_place privacy gate is engaged for a lane. The
-// check exists so callers (and tests) can phrase intent without poking
-// the struct field directly — keeps the off-by-default contract visible
-// at every seam.
 func SourceInPlacePrivacyGateEnabled(lane LaneConfig) bool {
 	return lane.SourceInPlacePrivacyGate
 }
 
-// validateCurrentItemAccess is the single item-level privacy decision used by
-// indexing, querying an existing index, and body resolution. owned_snapshot is
-// always governed. source_in_place is governed only after the lane's explicit
-// compatibility gate is enabled; omission/false preserves legacy behavior.
-// Governed malformed labels fail closed, and private bodies require the same
-// private + local/loopback lane posture at every access point.
 func validateCurrentItemAccess(lane LaneConfig, item sourceobs.SourceManifestItem) error {
 	policy := strings.ToLower(strings.TrimSpace(item.BodyPolicy))
 	governed := policy == "owned_snapshot" || (policy == "source_in_place" && SourceInPlacePrivacyGateEnabled(lane))
@@ -211,10 +188,6 @@ func validateCurrentItemAccess(lane LaneConfig, item sourceobs.SourceManifestIte
 	}
 }
 
-// itemAccessIsGoverned reports whether absence from the current source
-// manifest must itself fail closed. It uses the indexed item only to identify
-// a seam whose current privacy must remain verifiable; the access decision is
-// always made from the current item when one exists.
 func itemAccessIsGoverned(lane LaneConfig, item sourceobs.SourceManifestItem) bool {
 	policy := strings.ToLower(strings.TrimSpace(item.BodyPolicy))
 	return policy == "owned_snapshot" || (policy == "source_in_place" && SourceInPlacePrivacyGateEnabled(lane))

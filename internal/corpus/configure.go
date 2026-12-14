@@ -8,8 +8,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Configure merges an explicit approved-source inventory into the existing
-// engine configuration. Call through governed execution, as for corpus index.
 func Configure(homePath, input string) error {
 	if input == "" {
 		return fmt.Errorf("--file with approved corpus_lanes is required")

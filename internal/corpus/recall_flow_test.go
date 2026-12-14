@@ -55,8 +55,6 @@ func TestRecallFlowCaptureCorrectionRestartAndCoverage(t *testing.T) {
 	if len(history.Evidence) != 2 {
 		t.Fatalf("history: %+v", history)
 	}
-	// A new reader must use owned snapshots after loss of the original file,
-	// while refresh reports loss instead of claiming up-to-date coverage.
 	if err := os.RemoveAll(root); err != nil {
 		t.Fatal(err)
 	}

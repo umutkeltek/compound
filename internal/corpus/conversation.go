@@ -10,8 +10,6 @@ import (
 	"strings"
 )
 
-// conversationText is a derived retrieval view, never a replacement for custody.
-// Keep speaker/time attribution; exclude reasoning, system prompts and tool payloads.
 func conversationText(format, body string) (string, error) {
 	return conversationTextContext(context.Background(), format, body)
 }
@@ -165,8 +163,6 @@ func conversationTextContext(ctx context.Context, format, body string) (string, 
 	return out.String(), nil
 }
 
-// Metadata belongs to its native record family. A foreign context/source shape
-// must not make an otherwise valid visible message unreadable.
 func conversationTimestamp(raw json.RawMessage) (string, error) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return "", nil
@@ -182,9 +178,6 @@ func conversationTimestamp(raw json.RawMessage) (string, error) {
 	return "", fmt.Errorf("timestamp must be a string or number")
 }
 
-// The native adapter declares custody views in stable SQLite provenance. Keep
-// their owned source bodies outside the retrieval cache; normalization remains
-// empty if a caller explicitly inspects one through ChunkItem.
 func custodyOnlyConversationItem(item sourceobs.SourceManifestItem) bool {
 	if item.SourceKind != "codex-history_transcript_v1" {
 		return false

@@ -20,8 +20,6 @@ func (s SourceConfig) approvedRoots(ctx context.Context) ([]string, error) {
 		deadline, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(deadline, s.RootsCommand[0], s.RootsCommand[1:]...)
-		// This explicitly approved inventory command supplies paths only; bodies
-		// still pass the source snapshot, symlink, privacy and custody boundaries.
 		var output limitedInventory
 		cmd.Stdout = &output
 		cmd.WaitDelay = 250 * time.Millisecond
@@ -50,8 +48,6 @@ func (s SourceConfig) approvedRoots(ctx context.Context) ([]string, error) {
 		if st, err := os.Lstat(root); err != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
 			return nil, fmt.Errorf("approved source root unavailable or linked: %s", root)
 		}
-		// A root nested under another would observe the same path twice using
-		// different source namespaces. Refuse ambiguity rather than duplicate it.
 		for _, other := range out {
 			rel, e := filepath.Rel(other, root)
 			back, b := filepath.Rel(root, other)

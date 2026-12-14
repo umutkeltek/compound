@@ -42,7 +42,6 @@ func TestIndexingHealthReportsCoverageCostAgeAndUnknownsWithoutIndexReads(t *tes
 			if err := os.WriteFile(refreshPath(hp, lane), body, 0600); err != nil {
 				t.Fatal(err)
 			}
-			// Invalid vector/manifest bytes cannot affect this metadata-only projection.
 			_ = os.WriteFile(filepath.Join(dir, "vectors.json"), []byte("not vectors"), 0600)
 			_ = os.WriteFile(filepath.Join(dir, "manifest.json"), []byte("not a manifest"), 0600)
 			status, checks := indexingHealth(hp, []LaneConfig{lane}, now)

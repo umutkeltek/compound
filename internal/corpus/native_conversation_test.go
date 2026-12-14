@@ -277,8 +277,6 @@ INSERT INTO messages(id,session_id,role,content,timestamp) VALUES(1,'mirror-sess
 	if first.Failed() || first.Sources[0].NewEmbeddedChunks == 0 {
 		t.Fatalf("first source: %+v", first)
 	}
-	// An explicitly approved second account/archive copy has the same native
-	// IDs/text but a distinct database namespace, even with a different name.
 	lane.Source = &SourceConfig{Root: b, Format: "hermes", Database: "archive.db"}
 	second := Refresh(context.Background(), hp, []LaneConfig{lane}, factory, time.Now())
 	if second.Failed() || second.Sources[0].NewEmbeddedChunks != 0 {

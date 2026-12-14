@@ -17,8 +17,6 @@ import (
 	"time"
 )
 
-// BackendHealth is a read-only readiness probe. Recovery belongs to the admitted
-// memory-service child, never to search or embedder construction.
 type BackendHealth struct {
 	IndexingRecheck bool             `json:"indexing_recheck,omitempty"`
 	IndexingStatus  string           `json:"indexing_status"`
@@ -91,8 +89,6 @@ func checkBackend(ctx context.Context, base string, cfg EmbedderConfig) BackendC
 		check.Detail = "Ollama inventory requires a loopback HTTP endpoint"
 		return check
 	}
-	// Readiness and service ownership are independent. Generic local APIs,
-	// including HTTPS with ordinary certificate verification, are probeable.
 	check.RecoveryEligible = loopbackHTTP && u.Port() == "11434" &&
 		(strings.EqualFold(cfg.Provider, "ollama") || cfg.BaseURL == "")
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -103,9 +99,6 @@ func checkBackend(ctx context.Context, base string, cfg EmbedderConfig) BackendC
 		if err != nil {
 			return 0, false, err
 		}
-		// An accepted connection that stalls before sending headers is unhealthy,
-		// whereas a failed dial is unavailable. HTTP status alone cannot tell them
-		// apart. Trace callbacks may run on transport goroutines.
 		var connected atomic.Bool
 		req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
 			GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
@@ -135,8 +128,6 @@ func checkBackend(ctx context.Context, base string, cfg EmbedderConfig) BackendC
 	origin := u.Scheme + "://" + u.Host
 	status, connected, err := request(http.MethodGet, origin+"/api/tags", nil, &tags)
 	if err != nil && !requireInventory && (status == http.StatusNotFound || status == http.StatusMethodNotAllowed || status == http.StatusNotImplemented || status == http.StatusOK) {
-		// A generic OpenAI-compatible local server need not implement Ollama's
-		// inventory. Unsupported inventory never attests a restart owner.
 		check.RecoveryEligible = false
 	} else {
 		if err != nil {

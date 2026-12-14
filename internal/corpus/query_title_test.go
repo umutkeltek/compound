@@ -7,12 +7,6 @@ import (
 	"testing"
 )
 
-// TestChunkTitleNeverLeaksLocalPath pins the title rule directly. Chunk text is
-// privacy-gated at ResolveChunkText, but the title travels the same surfaces
-// (`memory search --json`, the console, ContextPack materialization) and was
-// falling back to the raw source_ref — a full local path — whenever an item had no
-// page_slug. A private basename is itself sensitive, so private items get an opaque
-// label rather than a trimmed path.
 func TestChunkTitleNeverLeaksLocalPath(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -78,9 +72,6 @@ func TestChunkTitleNeverLeaksLocalPath(t *testing.T) {
 	}
 }
 
-// TestQueryHitTitleDoesNotLeakPrivateSourcePath proves the rule end-to-end through
-// Query: a private item with no page_slug must not put any part of its local path in
-// the hit title, and the text gate must stay closed at the same time.
 func TestQueryHitTitleDoesNotLeakPrivateSourcePath(t *testing.T) {
 	fixture := seedCorpusTextFixtureWith(t, corpusFixtureOpts{
 		privacy:  "private",
@@ -111,8 +102,6 @@ func TestQueryHitTitleDoesNotLeakPrivateSourcePath(t *testing.T) {
 	}
 }
 
-// TestQueryHitTitleUsesBasenameForPublicItems keeps public items legible without
-// shipping the directory tree they were indexed from.
 func TestQueryHitTitleUsesBasenameForPublicItems(t *testing.T) {
 	fixture := seedCorpusTextFixtureWith(t, corpusFixtureOpts{
 		privacy:  "public",
@@ -134,7 +123,6 @@ func TestQueryHitTitleUsesBasenameForPublicItems(t *testing.T) {
 	}
 }
 
-// TestQueryHitTitlePrefersPageSlug is the regression guard for the common case.
 func TestQueryHitTitlePrefersPageSlug(t *testing.T) {
 	fixture := seedCorpusTextFixture(t, "public", "User: synthetic slugged source text.")
 

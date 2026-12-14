@@ -12,9 +12,6 @@ import (
 	"time"
 )
 
-// This is configuration, not an attestation that old readers are gone. Enabling
-// requires the existing Work Action/Receipt and RuntimeBinding/native readback
-// path plus an independent consumer census. Unknown/old readers keep it false.
 type ShardCompactionConfig struct {
 	Enabled bool `json:"enabled,omitempty" yaml:"enabled,omitempty"`
 }
@@ -43,9 +40,6 @@ const (
 	shardCompactTimeBudget = 3 * time.Second
 )
 
-// Called only by the existing index writer, after successful complete durable
-// publication (including unchanged complete generations). No source body,
-// manifest, vectors.json rollback file, or vector entry is removed.
 var shardCompactionNow = time.Now
 var readShardForCompaction = readVectorShard
 

@@ -23,25 +23,16 @@ type QueryReport struct {
 }
 
 type QueryHit struct {
-	ItemID     string  `json:"item_id"`
-	ChunkID    string  `json:"chunk_id"`
-	SourceKind string  `json:"source_kind,omitempty"`
-	Title      string  `json:"title,omitempty"`
-	Score      float64 `json:"score"`
-	Text       string  `json:"text,omitempty"`
-	TextStatus string  `json:"text_status"`
-	// Neighbors are the chunks adjacent to this hit inside the same item,
-	// populated only when QueryOptions.NeighborRadius > 0. They hang off the
-	// hit (not in QueryReport.Hits) because they were never ranked against
-	// the query — splicing them into the ranked list would let a downstream
-	// consumer sort context against results. The intent is the chunk before
-	// and after, not new answers.
-	Neighbors []QueryNeighbor `json:"neighbors,omitempty"`
+	ItemID     string          `json:"item_id"`
+	ChunkID    string          `json:"chunk_id"`
+	SourceKind string          `json:"source_kind,omitempty"`
+	Title      string          `json:"title,omitempty"`
+	Score      float64         `json:"score"`
+	Text       string          `json:"text,omitempty"`
+	TextStatus string          `json:"text_status"`
+	Neighbors  []QueryNeighbor `json:"neighbors,omitempty"`
 }
 
-// QueryNeighbor is an adjacent chunk attached to a hit as context. There is
-// deliberately NO Score field: a neighbor was not ranked, and any placeholder
-// score invites sorting context against results.
 type QueryNeighbor struct {
 	ChunkID    string `json:"chunk_id"`
 	Ordinal    int    `json:"ordinal"`
@@ -49,25 +40,14 @@ type QueryNeighbor struct {
 	TextStatus string `json:"text_status"`
 }
 
-// MaxNeighborRadius bounds context expansion. At radius r a k-hit query asks
-// for up to k*(2r+1) chunks; an unbounded radius turns one query into a
-// whole-corpus read.
 const MaxNeighborRadius = 5
 
 type QueryOptions struct {
 	IncludeText    bool
 	IncludeHistory bool
-	// NeighborRadius expands each hit with up to this many chunks on each
-	// side, within the same item. 0 (the zero value) disables expansion, so
-	// every caller predating this option is byte-identical. A negative radius
-	// is REJECTED, not clamped — clamping would silently turn a caller's bug
-	// into "expansion is off", which looks exactly like success.
 	NeighborRadius int
 }
 
-// validate returns an error when opts carries an out-of-range NeighborRadius.
-// Extracted so the validation contract is unit-testable without spinning up
-// the full query machinery.
 func (opts QueryOptions) validate() error {
 	if opts.NeighborRadius < 0 {
 		return fmt.Errorf("corpus query: neighbor radius %d is negative", opts.NeighborRadius)
@@ -78,8 +58,6 @@ func (opts QueryOptions) validate() error {
 	return nil
 }
 
-// runCorpusEngineQuery is the narrow engine-call seam used to prove privacy
-// preflight happens before both ProtocolEngine.Query and its embedder work.
 var runCorpusEngineQuery = func(engine *mem.ProtocolEngine, text string, k int) ([]mem.Hit, error) {
 	return engine.Query(text, mem.GateAll, nil, k)
 }
@@ -92,8 +70,6 @@ func QueryWithOptions(ctx context.Context, homePath string, lane LaneConfig, emb
 	return queryWithOptions(ctx, homePath, lane, embedder, text, k, opts, true)
 }
 
-// Rank-only queries retain the privacy preflight and defer body reads until
-// the cross-source caller selects the evidence it will return.
 func queryWithOptions(ctx context.Context, homePath string, lane LaneConfig, embedder Embedder, text string, k int, opts QueryOptions, resolveText bool) (QueryReport, error) {
 	if err := ctx.Err(); err != nil {
 		return QueryReport{}, err
@@ -122,8 +98,6 @@ func queryWithOptions(ctx context.Context, homePath string, lane LaneConfig, emb
 	engine := mem.NewProtocolEngine(transport, lane.Embedder.Identity())
 	defer engine.Close()
 	hits, err := runCorpusEngineQuery(engine, text, k)
-	// The generic capability probe collapses transport failures. Preserve the
-	// exact model refusal recorded by this transport instead of reporting outage.
 	if err != nil && transport.modelErr != nil {
 		err = transport.modelErr
 	}
@@ -133,16 +107,6 @@ func queryWithOptions(ctx context.Context, homePath string, lane LaneConfig, emb
 	if err != nil {
 		return QueryReport{}, err
 	}
-	// Metadata (and therefore QueryHit.Title) is derived from the manifest
-	// returned by validateQueryItemAccess, NOT from a fresh read of the
-	// indexed manifest on disk. The indexed privacy snapshot is stale by
-	// definition once the current SourceManifest is allowed to reclassify
-	// an item; re-reading the indexed manifest would render chunkTitle against
-	// the stale indexed privacy and could publish a private basename on a hit
-	// whose body the same query correctly suppresses. The validated
-	// manifest already carries current privacy propagated across every
-	// governed item, so deriving meta here keeps title and body text in
-	// lock-step on the same privacy decision.
 	meta := metaFromManifest(manifest)
 	report := QueryReport{
 		SchemaVersion:    ManifestSchemaVersion,
@@ -192,14 +156,6 @@ func resolveQueryHitText(ctx context.Context, homePath string, manifest Manifest
 	return hit, nil
 }
 
-// expandNeighbors returns the chunks adjacent to anchorChunkID within its
-// item, dropping any neighbor whose chunk resolves to a non-OK status.
-// "Dropped, not degraded" is the rule — a withheld or stale neighbor is part
-// of what the gate hides, so a private-bodies-fetch flag carrying a
-// suppressed neighbor would leak the existence of an item the caller is
-// supposed not to know about. Cross-item bleed is closed by construction:
-// candidate ordinals live inside anchorItem's slice and the chunk id is
-// rebuilt from the same item id, so expansion cannot address another item.
 func expandNeighbors(homePath string, manifest Manifest, lane LaneConfig, includeText bool, anchorChunkID string, radius int) ([]QueryNeighbor, error) {
 	itemID, ordinals, err := neighborOrdinalsFor(manifest, anchorChunkID, radius)
 	if err != nil || len(ordinals) == 0 {
@@ -225,14 +181,6 @@ func expandNeighbors(homePath string, manifest Manifest, lane LaneConfig, includ
 	return out, nil
 }
 
-// neighborOrdinalsFor returns the ordinals adjacent to anchorChunkID within
-// its item, after clamping the radius against the item's chunk count. The
-// anchor's own ordinal is excluded. Item boundaries are the only clamp
-// sources, so an expansion cannot address another item: the chunk id is
-// rebuilt from the same item id as the anchor.
-//
-// Extracted from expandNeighbors so the bounding/clamping logic is
-// unit-testable without spinning up ResolveChunkText's body chunker.
 func neighborOrdinalsFor(manifest Manifest, anchorChunkID string, radius int) (itemID string, ordinals []int, err error) {
 	itemID, anchorOrdinal, err := splitChunkID(anchorChunkID)
 	if err != nil {
@@ -266,39 +214,10 @@ func neighborOrdinalsFor(manifest Manifest, anchorChunkID string, radius int) (i
 	return itemID, ordinals, nil
 }
 
-// buildChunkID assembles a chunk id from item id and ordinal. The shape is
-// the inverse of splitChunkID in chunk.go — same "<item_id>#<ordinal>" form
-// that ResolveChunkText accepts.
 func buildChunkID(itemID string, ordinal int) string {
 	return itemID + "#" + strconv.Itoa(ordinal)
 }
 
-// validateQueryItemAccess refreshes item privacy from the current source
-// manifest before constructing/calling the query engine. This prevents an
-// index built while the source_in_place gate was off (or before a privacy
-// change) from becoming a bypass after the gate is enabled. Only index
-// metadata and source-manifest metadata are read here; source body bytes and
-// the query embedder remain behind the decision.
-//
-// The returned manifest carries the current privacy classification on every
-// item so that the downstream body-resolution seam (ResolveChunkText) sees
-// the authority's current stance, not the indexed snapshot. Body policy stays
-// sourced from the indexed item — a current body-policy edit cannot disguise a
-// legacy indexed source_in_place body and bypass its newly enabled gate.
-//
-// Projection-integrity guard: before the indexed privacy label is overwritten
-// by the current authority, every governed indexed item must already carry a
-// well-formed privacy value (public/private). A corrupted or replaced
-// projection cannot be widened back into a valid read posture just because
-// the current authority is benign — the fail-closed check runs on the input
-// the resolver would otherwise observe.
-//
-// Legacy default-off compatibility: the current SourceManifest is loaded only
-// when at least one indexed item is governed (owned_snapshot, or source_in_place
-// with the explicit gate enabled). A lane whose every indexed item is
-// source_in_place with gate=false never consults the canonical manifest, so a
-// published quickstart running a public lane does not gain a new dependency on
-// a current SourceManifest being present at query time.
 func validateQueryItemAccess(homePath string, lane LaneConfig) (Manifest, error) {
 	dir := IndexDir(homePath, lane)
 	if err := checkIndexFolderReachable(dir); err != nil {
@@ -308,17 +227,12 @@ func validateQueryItemAccess(homePath string, lane LaneConfig) (Manifest, error)
 	if err != nil {
 		return Manifest{}, err
 	}
-	// Indexed-projection well-formedness check runs first: it is independent of
-	// whether the current SourceManifest is reachable, and it prevents a
-	// malformed projection from being silently corrected by a benign current
-	// authority before the body read posture is decided.
 	for _, indexedItem := range indexed.Items {
 		if !itemAccessIsGoverned(lane, indexedItem) {
 			continue
 		}
 		switch strings.ToLower(strings.TrimSpace(indexedItem.Privacy)) {
 		case "public", "private":
-			// well-formed
 		default:
 			return Manifest{}, fmt.Errorf("%s item %q has malformed privacy field (must be public or private, got %q)", indexedItem.BodyPolicy, indexedItem.ID, strings.TrimSpace(indexedItem.Privacy))
 		}
@@ -350,27 +264,14 @@ func validateQueryItemAccess(homePath string, lane LaneConfig) (Manifest, error)
 			}
 			continue
 		}
-		// A governed sibling can require loading current authority for the
-		// whole lane. That must not silently opt a legacy, gate-off
-		// source_in_place item into current-privacy semantics: preserving
-		// its indexed label is the documented default-off contract.
 		if !governed {
 			continue
 		}
 		accessItem := currentItem
-		// The indexed body policy identifies the bytes this query could resolve;
-		// only mutable privacy metadata comes from the current authority item.
-		// A current body-policy edit therefore cannot disguise a legacy indexed
-		// source_in_place body and bypass its newly enabled gate.
 		accessItem.BodyPolicy = indexedItem.BodyPolicy
 		if err := validateCurrentItemAccess(lane, accessItem); err != nil {
 			return Manifest{}, fmt.Errorf("corpus query: %w", err)
 		}
-		// Propagate the current privacy classification into the manifest that
-		// downstream body resolution will read. Indexed privacy can be stale;
-		// the body's read posture must reflect the authority's current
-		// stance, so an index-public item reclassified to private suppresses
-		// body text (and never reads source bytes) on the very next query.
 		indexed.Items[i].Privacy = currentItem.Privacy
 		indexed.Items[i].VersionState = currentItem.VersionState
 		indexed.Items[i].SupersededBy = currentItem.SupersededBy
@@ -556,20 +457,10 @@ type chunkInfo struct {
 }
 
 const (
-	// privateChunkTitle stands in for a private item that has no page_slug. Even the
-	// basename of a private file can name a client, product, or person, so the label
-	// is opaque; the hit still carries item_id for identification.
-	privateChunkTitle = "(private source)"
-	// untitledChunkTitle covers a source_ref with no usable base ("", ".", "/").
+	privateChunkTitle  = "(private source)"
 	untitledChunkTitle = "(untitled source)"
 )
 
-// chunkTitle picks the title a hit carries out through `memory search --json`, the
-// console, and ContextPack materialization. Chunk text is privacy-gated in
-// ResolveChunkText; the title travels the same surfaces and must be gated too — it
-// previously fell back to the raw source_ref, publishing a full local path even while
-// the text beside it was correctly suppressed. The decision reads the manifest's
-// privacy field rather than inspecting the shape of the path string.
 func chunkTitle(pageSlug, sourceRef, privacy string) string {
 	if title := strings.TrimSpace(pageSlug); title != "" {
 		return title
@@ -584,10 +475,6 @@ func chunkTitle(pageSlug, sourceRef, privacy string) string {
 	return base
 }
 
-// metaFromManifest projects a Manifest into per-chunk metadata.
-// QueryWithOptions uses this directly off the validateQueryItemAccess result
-// so chunkTitle sees the current privacy classification rather than the stale
-// indexed privacy snapshot.
 func metaFromManifest(manifest Manifest) map[string]chunkInfo {
 	out := map[string]chunkInfo{}
 	for _, item := range manifest.Items {

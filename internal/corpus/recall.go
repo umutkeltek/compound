@@ -23,8 +23,7 @@ type Evidence struct {
 	SnapshotTime string `json:"snapshot_time"`
 	VersionState string `json:"version_state"`
 	SupersededBy string `json:"superseded_by,omitempty"`
-	// FileHash is a deduplication key, not source text or a source path.
-	FileHash string `json:"file_hash"`
+	FileHash     string `json:"file_hash"`
 }
 type RecallReport struct {
 	SchemaVersion   string         `json:"schema_version"`
@@ -37,9 +36,6 @@ type RecallReport struct {
 	Coverage        []Coverage     `json:"coverage"`
 }
 
-// Search is the common explicit-recall consumer. It neither captures nor promotes.
-// Ranks from distinct embedding identities are interleaved; scores from unlike models are never
-// compared. A hit is evidence to inspect, never proof the question is answered.
 func Search(ctx context.Context, homePath string, lanes []LaneConfig, factory EmbedderFactory, query string, k int, opts QueryOptions) RecallReport {
 	r := RecallReport{SchemaVersion: "compound.recall.v0.1", Query: query, Status: "ok",
 		EvidenceMeaning: "retrieval candidates; source statements are not adjudicated current facts",
@@ -169,8 +165,6 @@ func Search(ctx context.Context, homePath string, lanes []LaneConfig, factory Em
 			return group[i].ChunkID < group[j].ChunkID
 		})
 	}
-	// One best chunk per distinct body keeps duplicate exports and long sessions
-	// from consuming every slot. Requested adjacent context remains attached.
 	seen := map[string]bool{}
 	for rank := 0; len(r.Evidence) < k; rank++ {
 		found := false

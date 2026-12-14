@@ -6,9 +6,6 @@ import (
 	"compound/internal/sourceobs"
 )
 
-// TestQueryWithOptionsRadiusZeroIsByteIdenticalDefault pins the off-by-default
-// invariant. NeighborRadius=0 must not populate QueryHit.Neighbors at all —
-// the omitempty JSON tag carries that through to wire format.
 func TestQueryWithOptionsRadiusZeroIsByteIdenticalDefault(t *testing.T) {
 	hit := QueryHit{ItemID: "i", ChunkID: "i#0"}
 	if hit.Neighbors != nil {
@@ -16,27 +13,18 @@ func TestQueryWithOptionsRadiusZeroIsByteIdenticalDefault(t *testing.T) {
 	}
 }
 
-// TestQueryOptionsNegativeRadiusIsRejected — clamping to 0 would silently
-// turn a caller's bug into "expansion is off", which looks exactly like
-// success. The right move is to refuse and let the caller see the bug.
 func TestQueryOptionsNegativeRadiusIsRejected(t *testing.T) {
 	if err := (QueryOptions{NeighborRadius: -1}).validate(); err == nil {
 		t.Fatalf("expected negative radius to be rejected")
 	}
 }
 
-// TestQueryOptionsRadiusBeyondMaxIsRejected — the cap is the only thing that
-// keeps a single query from becoming a whole-corpus read. A radius above the
-// cap is refused, not clamped.
 func TestQueryOptionsRadiusBeyondMaxIsRejected(t *testing.T) {
 	if err := (QueryOptions{NeighborRadius: MaxNeighborRadius + 1}).validate(); err == nil {
 		t.Fatalf("expected radius above max to be rejected")
 	}
 }
 
-// TestQueryOptionsRadiusZeroAndCapAccept — radius 0 (the default) and radius
-// equal to the cap must validate cleanly. Off-by-default is the load-bearing
-// rule, so we name it.
 func TestQueryOptionsRadiusZeroAndCapAccept(t *testing.T) {
 	for _, r := range []int{0, 1, MaxNeighborRadius} {
 		if err := (QueryOptions{NeighborRadius: r}).validate(); err != nil {
@@ -45,8 +33,6 @@ func TestQueryOptionsRadiusZeroAndCapAccept(t *testing.T) {
 	}
 }
 
-// TestNeighborOrdinalsMidAnchor — anchor at ordinal 2 of a 5-chunk item with
-// radius 5 returns ordinals [0,1,3,4] (anchor excluded, no out-of-bounds).
 func TestNeighborOrdinalsMidAnchor(t *testing.T) {
 	manifest := fixtureManifestWithChunks("item", 5)
 	_, ordinals, err := neighborOrdinalsFor(manifest, "item#2", 5)
@@ -59,8 +45,6 @@ func TestNeighborOrdinalsMidAnchor(t *testing.T) {
 	}
 }
 
-// TestNeighborOrdinalsLowAnchor — anchor at 0 with radius 5 → expected
-// [1,2,3,4]. The low clamp cuts any negative ordinal.
 func TestNeighborOrdinalsLowAnchor(t *testing.T) {
 	manifest := fixtureManifestWithChunks("edge", 5)
 	_, ordinals, err := neighborOrdinalsFor(manifest, "edge#0", 5)
@@ -73,8 +57,6 @@ func TestNeighborOrdinalsLowAnchor(t *testing.T) {
 	}
 }
 
-// TestNeighborOrdinalsHighAnchor — anchor at last ordinal (4) with radius 5
-// → expected [0,1,2,3]. The high clamp cuts anything past chunkCount-1.
 func TestNeighborOrdinalsHighAnchor(t *testing.T) {
 	manifest := fixtureManifestWithChunks("edge", 5)
 	_, ordinals, err := neighborOrdinalsFor(manifest, "edge#4", 5)
@@ -87,9 +69,6 @@ func TestNeighborOrdinalsHighAnchor(t *testing.T) {
 	}
 }
 
-// TestNeighborOrdinalsItemNotInManifest — anchor for an item that does not
-// appear in the manifest returns no ordinals and no error. Expansion against
-// an unknown chunk id is a no-op rather than a hard fail.
 func TestNeighborOrdinalsItemNotInManifest(t *testing.T) {
 	manifest := fixtureManifestWithChunks("present", 3)
 	_, ordinals, err := neighborOrdinalsFor(manifest, "absent#1", 2)
@@ -101,10 +80,6 @@ func TestNeighborOrdinalsItemNotInManifest(t *testing.T) {
 	}
 }
 
-// TestBuildChunkIDIsInverseOfSplit proves the construction round-trips
-// through the existing chunk-id parser — same shape, same fields, same
-// failure modes. If this diverges, every chunk id ResolveChunkText gets is
-// malformed and the resolver silently degrades to a per-item rejection.
 func TestBuildChunkIDIsInverseOfSplit(t *testing.T) {
 	for _, tt := range []struct{ id string }{
 		{"paper#0"}, {"book.pdf#7"}, {"dir/sub#99"},
@@ -119,10 +94,6 @@ func TestBuildChunkIDIsInverseOfSplit(t *testing.T) {
 	}
 }
 
-// fixtureManifestWithChunks returns a Manifest with one item whose
-// SourceManifestItem.Chunks ordinal list runs 0..n-1. Body bytes are not
-// required: this fixture exists to drive the bounding/clamping test for
-// neighborOrdinalsFor without invoking the live chunker.
 func fixtureManifestWithChunks(itemID string, n int) Manifest {
 	item := sourceobs.SourceManifestItem{ID: itemID}
 	for i := 0; i < n; i++ {

@@ -2,11 +2,6 @@ package corpus
 
 import "testing"
 
-// A scheduled refresh is judged by Failed(), not by the headline status: a
-// refused symlink or a source deleted after capture leaves a lane
-// capture_incomplete and the report degraded, yet the lane captured and indexed
-// everything it may, so the run succeeded. Only hard lane failures (or no lanes
-// at all) make the run fail.
 func TestRefreshReportFailedDistinguishesPartialCaptureFromHardFailure(t *testing.T) {
 	cases := []struct {
 		name   string

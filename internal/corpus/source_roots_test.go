@@ -108,10 +108,6 @@ func TestRootInventoryDescendantCannotHoldRefreshPipeOpen(t *testing.T) {
 	fixture := t.TempDir()
 	script := filepath.Join(fixture, "inventory.sh")
 	pidFile := filepath.Join(fixture, "descendant.pid")
-	// WaitDelay bounds the caller, but the intentionally inherited-pipe fixture
-	// must also observe its own bounded child exit before returning to a runner.
-	// Signal 0 is read-only; no process is terminated and a recycled PID can
-	// only make this cleanup fail closed, never signal unrelated work.
 	t.Cleanup(func() {
 		raw, err := os.ReadFile(pidFile)
 		if os.IsNotExist(err) {

@@ -315,7 +315,6 @@ func TestShardSnapshotReaderDefersCollectorAndDoesNotWaitForWriterInference(t *t
 	if r.ReclaimedFiles != 2 {
 		t.Fatalf("quiescent collector did not finish: %+v", r)
 	}
-	// The long writer/inference lease must not exclude snapshot queries.
 	unlock, err = lockCorpusIndex(context.Background(), dir)
 	if err != nil {
 		t.Fatal(err)

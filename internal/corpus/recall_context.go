@@ -9,7 +9,6 @@ import (
 
 const recallTextBudget = 16000
 
-// CurrentClaim is a bounded view of an adjudicated claim, not a rewritten Claim.
 type CurrentClaim struct {
 	ID               string   `json:"id"`
 	Entity           string   `json:"entity"`
@@ -51,7 +50,6 @@ func recallExcerpt(text string, budget int, terms []string) (string, bool) {
 	if budget <= 0 {
 		return "", len(runes) > 0
 	}
-	// Center a truncated excerpt on a specific query term when possible.
 	start := 0
 	lower := strings.ToLower(text)
 	for _, term := range terms {
@@ -83,7 +81,6 @@ func boundRecallContext(r *RecallReport, terms []string) {
 	}
 	for i := range r.Evidence {
 		hit := &r.Evidence[i]
-		// Reserve an anchor excerpt for every selected evidence item.
 		slots := len(r.Evidence) - i
 		anchorBudget := remaining
 		if slots > 1 {
@@ -96,7 +93,6 @@ func boundRecallContext(r *RecallReport, terms []string) {
 		}
 		for n := range hit.Neighbors {
 			neighbor := &hit.Neighbors[n]
-			// Neighbor context cannot consume the anchor reservations for later hits.
 			allowance := remaining
 			if slots > 1 {
 				allowance = remaining - (slots-1)*1000
