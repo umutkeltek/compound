@@ -97,7 +97,8 @@ func TestInstallerUsesExplicitPublicRepositoryIdentity(t *testing.T) {
 }
 
 func TestInstallerSupportsExactlyPublishedPlatformMatrix(t *testing.T) {
-	dist, _ := buildInstallerFixture(t)
+	t.Parallel()
+	dist, _ := sharedInstallerFixture(t)
 	for _, test := range []struct {
 		name       string
 		unameOS    string
@@ -114,6 +115,7 @@ func TestInstallerSupportsExactlyPublishedPlatformMatrix(t *testing.T) {
 		{name: "arm64 Linux", unameOS: "Linux", unameArch: "aarch64", asset: "linux_amd64"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			fakeBin := t.TempDir()
 			writeExecutable(t, filepath.Join(fakeBin, "lockf"), "#!/bin/sh\n[ \"$#\" -eq 4 ] && [ \"$1\" = -s ] && [ \"$2\" = -t ] && [ \"$3\" = 0 ] && [ \"$4\" = 9 ]\n")
 			writeExecutable(t, filepath.Join(fakeBin, "flock"), "#!/bin/sh\n[ \"$#\" -eq 2 ] && [ \"$1\" = -n ] && [ \"$2\" = 9 ]\n")
@@ -231,6 +233,7 @@ func TestOfflineInstallerRejectsUnstableManifestVersion(t *testing.T) {
 }
 
 func TestOfflineInstallerPersistsPrivatePreparedTransactionBeforeMutation(t *testing.T) {
+	t.Parallel()
 	dist, tarball := buildInstallerFixture(t)
 	installDir := t.TempDir()
 	compoundPath := filepath.Join(installDir, "compound")
@@ -310,7 +313,8 @@ func TestOfflineInstallerPersistsPrivatePreparedTransactionBeforeMutation(t *tes
 }
 
 func TestOfflineInstallerRejectsMalformedOrForeignPreparedJournalWithoutMutation(t *testing.T) {
-	dist, tarball := buildInstallerFixture(t)
+	t.Parallel()
+	dist, tarball := sharedInstallerFixture(t)
 	for _, test := range []struct {
 		name   string
 		mutate func(*testing.T, interruptedInstallState)
@@ -478,6 +482,7 @@ func TestOfflineInstallerRejectsMalformedOrForeignPreparedJournalWithoutMutation
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			state := interruptPreparedInstall(t, dist, tarball)
 			test.mutate(t, state)
 			before := snapshotInstallTree(t, state.installDir)
@@ -495,6 +500,7 @@ func TestOfflineInstallerRejectsMalformedOrForeignPreparedJournalWithoutMutation
 }
 
 func TestOfflineInstallerRejectsForeignTargetTypeWithoutMutation(t *testing.T) {
+	t.Parallel()
 	dist, tarball := buildInstallerFixture(t)
 	state := interruptPreparedInstall(t, dist, tarball)
 	foreign := filepath.Join(t.TempDir(), "foreign-compound")
@@ -526,6 +532,7 @@ func TestOfflineInstallerRejectsForeignTargetTypeWithoutMutation(t *testing.T) {
 }
 
 func TestOfflineInstallerCommittedRestartCompletesExactNewPairFromRetainedBytes(t *testing.T) {
+	t.Parallel()
 	dist, tarball := buildInstallerFixture(t)
 	state := interruptInstallAt(t, dist, tarball, "after_commit")
 	compoundNew := filepath.Join(state.transactionDir, "compound.new")
@@ -551,6 +558,7 @@ func TestOfflineInstallerCommittedRestartCompletesExactNewPairFromRetainedBytes(
 }
 
 func TestOfflineInstallerCommittedRestartRefusesChangedTarget(t *testing.T) {
+	t.Parallel()
 	dist, tarball := buildInstallerFixture(t)
 	state := interruptInstallAt(t, dist, tarball, "after_commit")
 	previousCompound := filepath.Join(state.transactionDir, "compound.previous")
@@ -578,6 +586,7 @@ func TestOfflineInstallerCommittedRestartRefusesChangedTarget(t *testing.T) {
 }
 
 func TestOfflineInstallerRejectsJournalNextBesideCommittedAuthority(t *testing.T) {
+	t.Parallel()
 	dist, tarball := buildInstallerFixture(t)
 	state := interruptInstallAt(t, dist, tarball, "after_commit")
 	journalNext := filepath.Join(state.transactionDir, "journal.next")
@@ -655,7 +664,8 @@ func TestOfflineInstallerCannotBypassLiveKernelLockWithForgedMarker(t *testing.T
 }
 
 func TestOfflineInstallerPreservesJournalOnSyncFailure(t *testing.T) {
-	dist, tarball := buildInstallerFixture(t)
+	t.Parallel()
+	dist, tarball := sharedInstallerFixture(t)
 	for _, test := range []struct {
 		phase         string
 		wantRecovered string
@@ -665,6 +675,7 @@ func TestOfflineInstallerPreservesJournalOnSyncFailure(t *testing.T) {
 		{phase: "committed", wantRecovered: "new"},
 	} {
 		t.Run(test.phase, func(t *testing.T) {
+			t.Parallel()
 			installDir := t.TempDir()
 			home := t.TempDir()
 			compoundPath := filepath.Join(installDir, "compound")
@@ -716,6 +727,7 @@ func TestOfflineInstallerPreservesJournalOnSyncFailure(t *testing.T) {
 }
 
 func TestOfflineInstallerPreservesPreparedAuthorityWhenScratchCleanupSyncFails(t *testing.T) {
+	t.Parallel()
 	dist, tarball := buildInstallerFixture(t)
 	state := interruptInstallAt(t, dist, tarball, "after_compound_publish_copy")
 	fakeBin := installSyncFailureShim(t)
@@ -1132,6 +1144,7 @@ func TestInstallerDeclaresKernelLockAndDurabilityBarriersForBothPlatforms(t *tes
 }
 
 func TestOfflineInstallerRollsBackBothBinariesAfterFirstRenameFailure(t *testing.T) {
+	t.Parallel()
 	dist, tarball := buildInstallerFixture(t)
 	installDir := t.TempDir()
 	compoundPath := filepath.Join(installDir, "compound")
@@ -1157,6 +1170,7 @@ func TestOfflineInstallerRollsBackBothBinariesAfterFirstRenameFailure(t *testing
 }
 
 func TestOfflineInstallerPreservesRecoveryTransactionWhenRollbackRestoreFails(t *testing.T) {
+	t.Parallel()
 	dist, tarball := buildInstallerFixture(t)
 	installDir := t.TempDir()
 	compoundPath := filepath.Join(installDir, "compound")
@@ -1190,7 +1204,8 @@ func TestOfflineInstallerPreservesRecoveryTransactionWhenRollbackRestoreFails(t 
 }
 
 func TestOfflineInstallerRecoversEveryInterruptedPairPublicationBoundary(t *testing.T) {
-	dist, tarball := buildInstallerFixture(t)
+	t.Parallel()
+	dist, tarball := sharedInstallerFixture(t)
 	installer := filepath.Join(dist, "install-release.sh")
 	for _, test := range []struct {
 		boundary           string
@@ -1210,6 +1225,7 @@ func TestOfflineInstallerRecoversEveryInterruptedPairPublicationBoundary(t *test
 		{boundary: "after_committed", hasRecoveryState: true, committedOnRestart: true},
 	} {
 		t.Run(test.boundary, func(t *testing.T) {
+			t.Parallel()
 			installDir := t.TempDir()
 			home := t.TempDir()
 			compoundPath := filepath.Join(installDir, "compound")
@@ -1277,6 +1293,7 @@ func TestOfflineInstallerRecoversEveryInterruptedPairPublicationBoundary(t *test
 }
 
 func TestOfflineInstallerRecoversPartialCommittedJournalStage(t *testing.T) {
+	t.Parallel()
 	dist, tarball := buildInstallerFixture(t)
 	installer := filepath.Join(dist, "install-release.sh")
 	installDir := t.TempDir()
@@ -1330,7 +1347,8 @@ func TestOfflineInstallerRecoversPartialCommittedJournalStage(t *testing.T) {
 }
 
 func TestOfflineInstallerRecoversPreVerificationPublicationScratch(t *testing.T) {
-	dist, tarball := buildInstallerFixture(t)
+	t.Parallel()
+	dist, tarball := sharedInstallerFixture(t)
 	installer := filepath.Join(dist, "install-release.sh")
 	for _, test := range []struct {
 		name        string
@@ -1341,6 +1359,7 @@ func TestOfflineInstallerRecoversPreVerificationPublicationScratch(t *testing.T)
 		{name: "breadth", crashPoint: "after_breadth_publish_copy", scratchName: "compound-breadth-engine.publish"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			installDir := t.TempDir()
 			home := t.TempDir()
 			compoundPath := filepath.Join(installDir, "compound")
@@ -1385,7 +1404,8 @@ func TestOfflineInstallerRecoversPreVerificationPublicationScratch(t *testing.T)
 }
 
 func TestOfflineInstallerRecoversPreVerificationRestoreScratch(t *testing.T) {
-	dist, tarball := buildInstallerFixture(t)
+	t.Parallel()
+	dist, tarball := sharedInstallerFixture(t)
 	installer := filepath.Join(dist, "install-release.sh")
 	for _, test := range []struct {
 		name          string
@@ -1407,6 +1427,7 @@ func TestOfflineInstallerRecoversPreVerificationRestoreScratch(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			installDir := t.TempDir()
 			home := t.TempDir()
 			compoundPath := filepath.Join(installDir, "compound")
@@ -1457,6 +1478,7 @@ func TestOfflineInstallerRecoversPreVerificationRestoreScratch(t *testing.T) {
 }
 
 func TestOfflineInstallerRecoversEveryExpectedTransactionNamespaceBoundary(t *testing.T) {
+	t.Parallel()
 	for _, crashPoint := range []string{
 		"after_prepared_staged",
 		"after_committed_staged",
@@ -1469,6 +1491,7 @@ func TestOfflineInstallerRecoversEveryExpectedTransactionNamespaceBoundary(t *te
 		"cleanup_after_transaction_dir",
 	} {
 		t.Run(crashPoint, func(t *testing.T) {
+			t.Parallel()
 			dist, tarball := buildInstallerFixture(t)
 			installDir := t.TempDir()
 			home := t.TempDir()
@@ -1600,6 +1623,7 @@ func TestOfflineInstallerReparsesPreparedJournalAfterRecoveryMutation(t *testing
 }
 
 func TestOfflineInstallerRefusesRecoveryWhenPublishedTargetIdentityChanged(t *testing.T) {
+	t.Parallel()
 	dist, tarball := buildInstallerFixture(t)
 	installer := filepath.Join(dist, "install-release.sh")
 	installDir := t.TempDir()
@@ -1636,6 +1660,7 @@ func TestOfflineInstallerRefusesRecoveryWhenPublishedTargetIdentityChanged(t *te
 }
 
 func TestOfflineInstallerAcceptsExactVerifiedRelease(t *testing.T) {
+	t.Parallel()
 	dist, tarball := buildInstallerFixture(t)
 	installDir := t.TempDir()
 	output, err := runReleaseInstaller(filepath.Join(dist, "install-release.sh"), tarball, installDir, t.TempDir(), nil)
@@ -1651,6 +1676,14 @@ func TestOfflineInstallerAcceptsExactVerifiedRelease(t *testing.T) {
 			t.Fatalf("installed %s mode = %v, want executable regular file", name, info.Mode())
 		}
 	}
+}
+
+func sharedInstallerFixture(t *testing.T) (string, string) {
+	t.Helper()
+	dist, tarball := buildInstallerFixture(t)
+	before := snapshotInstallTree(t, dist)
+	t.Cleanup(func() { assertInstallTreeSnapshot(t, dist, before) })
+	return dist, tarball
 }
 
 func buildInstallerFixture(t *testing.T) (string, string) {
@@ -2071,6 +2104,7 @@ func assertFileBody(t *testing.T, path, want string) {
 }
 
 func TestOfflineInstallerSummaryHidesHomeCheckAndNamesInitFirst(t *testing.T) {
+	t.Parallel()
 	for _, onPath := range []bool{false, true} {
 		dist, tarball := buildInstallerFixture(t)
 		installDir := t.TempDir()
