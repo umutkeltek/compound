@@ -238,8 +238,6 @@ func TestSourceMarkerRetirementRejectsChangedWorkGeneration(t *testing.T) {
 	}
 }
 
-// These fixtures build the pre-repair immutable protocol through native stores.
-// They never change production validation, edit ledger bytes or launch a process.
 func sourceMarkerHistoricalRecoveryPlan(t *testing.T, v *SourceMarkerRetirer, original SourceMarkerRetirementPlanResult, failed SourceMarkerRetirementResult, now time.Time) SourceMarkerRetirementPlanResult {
 	t.Helper()
 	if SourceMarkerRetirementProgramSHA256() != sourceMarkerLegacyProgramSHA256 {

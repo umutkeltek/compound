@@ -497,8 +497,6 @@ func TestCredentialVerificationNativeOwnerMalformedAttemptAuthorityNeverConsumes
 	f.approve(t, p)
 	attemptTime, _ := time.Parse("20060102t150405z", f.request.AttemptID[:16])
 	id := runattempt.MintDeterministic("credential-verify:"+f.request.AttemptID, attemptTime)
-	// Temp-home compatibility marker only; this is an intentional corruption
-	// falsifier. It never touches the operator's native authority.
 	dir := filepath.Join(f.home, "run_attempts")
 	if e := os.MkdirAll(dir, 0700); e != nil {
 		t.Fatal(e)
@@ -763,8 +761,6 @@ func TestCredentialVerificationOwnerStopsChildAfterCommittedEvidenceFailure(t *t
 	id := runattempt.MintDeterministic("credential-verify:"+f.request.AttemptID, at)
 	mockStarted := false
 	f.transport.atStart = func() error {
-		// Block only the forthcoming native committed disposition in synthetic
-		// storage. No real subprocess, SSH, credential or configuration is used.
 		path := filepath.Join(f.home, "run_attempts", "launch", id+".committed.json")
 		if err := os.Mkdir(path, 0700); err != nil {
 			return err

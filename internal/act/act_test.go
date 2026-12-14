@@ -19,23 +19,6 @@ import (
 	"compound/internal/policy"
 )
 
-// These tests drive compound's ONE generic governed outbound-write wrapper against
-// two SCRATCH configs (never a live config): one shaped like a switchback egress
-// alias, one like a headroom config key. The same envelope governs both — only
-// Target.Path/Target.ID differ — so proving the switchback shape and re-proving the
-// headroom shape demonstrates outbound generality at zero schema cost. Every proof
-// mutates only a mktemp file; nothing under a real operator home is touched.
-
-// SEAL NOTE (structural proof — the guarantee is a compile error, not a runtime check):
-// Adapter.write is unexported, so an external package — e.g. `package act_test` — is
-// structurally UNABLE to call an adapter's write to mutate a config without a
-// PolicyDecision. Both `act.NewConfigKeyAdapter().write(target, b)` and
-// `act.ConfigKeyAdapter{}.write(target, b)` FAIL TO COMPILE ("write undefined (cannot
-// refer to unexported method)"). That compile failure IS the by-construction seal:
-// Execute — which refuses without an allowing PolicyDecision for the exact intent — is
-// the only reachable path to a write. The tests below only ever mutate through Execute,
-// obtaining the adapter via NewConfigKeyAdapter() exactly as an external caller must.
-
 func fixedNow() time.Time { return time.Date(2026, 7, 14, 9, 0, 0, 0, time.UTC) }
 
 func sha256Hex(s string) string {
@@ -43,9 +26,6 @@ func sha256Hex(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// mkIntent builds a valid repoint ActionIntent for a config-key write. It depends
-// only on the exported envelope contract, so the test pins the PUBLIC shape of a
-// governed outbound write, not any wrapper internal.
 func mkIntent(t *testing.T, workID, capability, path, key string, now time.Time) envelope.ActionIntent {
 	t.Helper()
 	sum := sha256Hex(strings.Join([]string{workID, capability, path, key}, "|"))
@@ -78,9 +58,6 @@ func mkIntent(t *testing.T, workID, capability, path, key string, now time.Time)
 	return ai
 }
 
-// grantConfig returns the built-in policy plus ONE StandingGrant scoped to this
-// intent's capability, external_side_effect class, easy reversibility ceiling,
-// local blast radius, and exact target path — the D3 "set the envelope" shape.
 func grantConfig(ai envelope.ActionIntent) policy.Config {
 	cfg := policy.DefaultConfig()
 	cfg.StandingGrants = append(cfg.StandingGrants, policy.StandingGrant{
@@ -121,8 +98,6 @@ func mustRead(t *testing.T, adapter Adapter, target envelope.ActionTarget) strin
 	return string(v)
 }
 
-// Assertion 1: gate by construction — no valid allowing PolicyDecision => error,
-// and the scratch config is byte-identical (Write was never called).
 func TestExecuteRefusesWithoutPolicyDecision(t *testing.T) {
 	now := fixedNow()
 	path := scratch(t, "switchback.yaml", "egress:\n  auto/judge: providerA\n")
@@ -143,8 +118,6 @@ func TestExecuteRefusesWithoutPolicyDecision(t *testing.T) {
 	}
 }
 
-// A decision minted for a DIFFERENT intent must not authorize this one. This test
-// fails if the gate ignores action_intent_id (i.e. if depth is wrong).
 func TestExecuteRefusesMismatchedDecision(t *testing.T) {
 	now := fixedNow()
 	path := scratch(t, "switchback.yaml", "egress:\n  auto/judge: providerA\n")
@@ -168,7 +141,6 @@ func TestExecuteRefusesMismatchedDecision(t *testing.T) {
 	}
 }
 
-// Assertion 2: ungranted external_side_effect => hold => refuse, scratch unchanged.
 func TestExecuteRefusesUngranted(t *testing.T) {
 	now := fixedNow()
 	path := scratch(t, "switchback.yaml", "egress:\n  auto/judge: providerA\n")
@@ -222,10 +194,6 @@ func TestExecuteRejectsRevertIntentOnForwardPath(t *testing.T) {
 	}
 }
 
-// runGovernedRoundTrip exercises assertions 3 + 4 against one scratch config:
-// granted forward write flips A->B and emits a valid outward_delta receipt, then a
-// revert built from the pre-image restores A with its own valid outward_delta
-// receipt.
 func runGovernedRoundTrip(t *testing.T, path, key, from, to string) {
 	t.Helper()
 	now := fixedNow()
@@ -234,7 +202,6 @@ func runGovernedRoundTrip(t *testing.T, path, key, from, to string) {
 	ai := mkIntent(t, "work_"+key, "outbound.config_key.write", path, key, now)
 	cfg := grantConfig(ai)
 
-	// Assertion 3: granted => allow_with_obligations => write applies.
 	pd := policy.Evaluate(ai, cfg, now)
 	if !policy.Allowed(pd) {
 		t.Fatalf("granted decision must allow, got %s (%v)", pd.Outcome, pd.Reasons)
@@ -266,7 +233,6 @@ func runGovernedRoundTrip(t *testing.T, path, key, from, to string) {
 	}
 	assertProof(t, res, from, to)
 
-	// Assertion 4: revert round-trips from the pre-image artifact.
 	later := now.Add(time.Second)
 	revert := RevertIntent(ai, res, later)
 	if revert.ID == ai.ID {
@@ -329,12 +295,6 @@ func containsRef(refs []string, want string) bool {
 	return false
 }
 
-// Assertion 6 (canonical persistence): a governed write does not merely RETURN its receipt and
-// transition in memory — it RECORDS them to the home's canonical event store
-// (home/events/<id>.json), so a caller's ledger receipt_id/transition_id resolve to real
-// envelope files and the event readers (executorlens, eventsource, capgraph, distiller) can see
-// the governed action. This fails if Execute leaves the receipt/transition as a dangling
-// in-memory reference — the exact P1 the external audit flagged.
 func TestExecutePersistsReceiptAndTransitionToEvents(t *testing.T) {
 	now := fixedNow()
 	home := t.TempDir()
@@ -391,7 +351,6 @@ func TestExecutePersistsReceiptAndTransitionToEvents(t *testing.T) {
 		}
 	}
 
-	// The recorded receipt round-trips through its real validator — a faithful envelope, not a stub.
 	recRecord, err := events.Read(res.Receipt.ID)
 	if err != nil {
 		t.Fatalf("read recorded receipt: %v", err)
@@ -406,23 +365,16 @@ func TestExecutePersistsReceiptAndTransitionToEvents(t *testing.T) {
 	}
 }
 
-// Assertion 3+4, first consumer: switchback-shaped egress alias, string value.
 func TestGovernedWriteSwitchbackShape(t *testing.T) {
 	path := scratch(t, "switchback.yaml", "egress:\n  auto/judge: providerA\n")
 	runGovernedRoundTrip(t, path, "egress.auto/judge", "providerA", "providerB")
 }
 
-// Assertion 5, second consumer: headroom-shaped config key, SAME envelope, only
-// Target.Path/Target.ID differ; the value flips true->false and back.
 func TestGovernedWriteHeadroomShape(t *testing.T) {
 	path := scratch(t, "headroom.yaml", "memory:\n  inject: true\n")
 	runGovernedRoundTrip(t, path, "memory.inject", "true", "false")
 }
 
-// wedgeEventStore makes the home's canonical event store (home/events) unwritable by planting a
-// regular FILE where the events directory must be — so MkdirAll (and thus any envelope record or
-// the preflight probe) fails. It simulates the persistence failure that partial-failure hardening
-// must never let escape as an unreceipted mutation.
 func wedgeEventStore(t *testing.T, home string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(home, "events"), []byte("not a directory"), 0o644); err != nil {
@@ -430,9 +382,6 @@ func wedgeEventStore(t *testing.T, home string) {
 	}
 }
 
-// F1 (preflight abort): when the canonical event store is unwritable, Execute must fail BEFORE it
-// mutates the target — the target stays byte-identical. This converts the common post-write
-// persistence failure into a pre-write abort, so no unreceipted mutation is reachable.
 func TestExecutePreflightAbortsWhenEventStoreUnwritable(t *testing.T) {
 	now := fixedNow()
 	home := t.TempDir()
@@ -462,10 +411,6 @@ func TestExecutePreflightAbortsWhenEventStoreUnwritable(t *testing.T) {
 	}
 }
 
-// F2 (post-write rollback): a persistence failure AFTER a successful write must roll the target
-// back to the captured pre-image value, name the rollback + pre-image ref in the returned error,
-// and leave NO dangling receipt/transition under events/. recordEnvelopeFn is swapped to force the
-// persistence failure the real filesystem will not produce once preflight passes.
 func TestExecuteRollsBackWhenRecordFails(t *testing.T) {
 	now := fixedNow()
 	home := t.TempDir()
@@ -491,12 +436,9 @@ func TestExecuteRollsBackWhenRecordFails(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected an error when record persistence fails after the write")
 	}
-	// The target VALUE is restored byte-exact to the captured pre-image ("providerA").
 	if got := mustRead(t, adapter, ai.Target); got != "providerA" {
 		t.Fatalf("target not rolled back to the pre-image value: got %q want %q", got, "providerA")
 	}
-	// The pre-image ref (content address of "providerA") must be named in the error, alongside the
-	// fact that a rollback happened.
 	preRef, perr := store.Put([]byte("providerA"))
 	if perr != nil {
 		t.Fatalf("compute pre-image ref: %v", perr)
@@ -507,7 +449,6 @@ func TestExecuteRollsBackWhenRecordFails(t *testing.T) {
 	if !strings.Contains(err.Error(), preRef) {
 		t.Fatalf("error must name the pre-image ref %q, got: %v", preRef, err)
 	}
-	// No dangling receipt/transition envelope file was left under events/.
 	entries, _ := os.ReadDir(filepath.Join(home, "events"))
 	for _, e := range entries {
 		if strings.HasSuffix(e.Name(), ".json") {
@@ -516,9 +457,6 @@ func TestExecuteRollsBackWhenRecordFails(t *testing.T) {
 	}
 }
 
-// failingRollbackAdapter succeeds on the forward write but FAILS on the second write (the
-// rollback), reaching the F3 recovery-finding path. ReadCurrent returns a stable value so pre/post
-// capture and receipt/transition validation succeed up to the (swapped) persistence step.
 type failingRollbackAdapter struct{ writes int }
 
 func (a *failingRollbackAdapter) ReadCurrent(envelope.ActionTarget) ([]byte, error) {
@@ -533,9 +471,6 @@ func (a *failingRollbackAdapter) write(envelope.ActionTarget, []byte) error {
 	return nil
 }
 
-// F3 (durable marker): when persistence fails AND rollback also fails, Execute records a durable
-// act-recovery finding (pre-image ref in EvidenceRefs, ProducedBy internal/act) and returns an
-// error naming that finding id — the unreceipted-and-unreverted mutation is never swallowed.
 func TestExecuteRecordsRecoveryFindingWhenRollbackFails(t *testing.T) {
 	now := fixedNow()
 	home := t.TempDir()

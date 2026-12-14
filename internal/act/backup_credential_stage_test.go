@@ -206,12 +206,6 @@ func TestBackupCredentialStageProgramSyntheticFences(t *testing.T) {
 	runSyntheticProgramSuite(t, "backup_credential_stage_program_test.py")
 }
 
-// runSyntheticProgramSuite runs a synthetic Python suite under the inherited
-// TMPDIR and again under a TMPDIR whose group is not the caller's egid. BSD
-// filesystems (macOS) always give a new entry its parent directory's group,
-// so a verifier TMPDIR under root:wheel /private/tmp made every fixture file
-// gid 0; Linux does the same under a setgid directory. Owner fences in the
-// synthetic suites must hold on both hosts, not only where TMPDIR is egid's.
 func runSyntheticProgramSuite(t *testing.T, script string) {
 	t.Helper()
 	run := func(label string, env []string) {
@@ -229,9 +223,6 @@ func runSyntheticProgramSuite(t *testing.T, script string) {
 	run(fmt.Sprintf("foreign-group TMPDIR (gid %d, egid %d)", gid, os.Getegid()), append(os.Environ(), "TMPDIR="+foreign))
 }
 
-// foreignGroupTempDir returns a private setgid directory owned by a group
-// other than the caller's egid, so entries created inside inherit that group
-// on BSD and Linux alike.
 func foreignGroupTempDir(t *testing.T) (string, int, bool) {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "foreign-group")
@@ -380,8 +371,6 @@ func backupDescriptorFIFOTest(t *testing.T, mode string) {
 	if e = unix.Mkfifo(path, 0600); e != nil {
 		t.Fatal(e)
 	}
-	// The swap is complete before the real opened-descriptor seam is called.
-	// No writer exists; removing O_NONBLOCK deterministically hangs the child.
 	if mode == "source" {
 		fd, e := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 		if e != nil {

@@ -11,8 +11,6 @@ import (
 	"strings"
 )
 
-// installationAcceptance consumes real native accepted proof. No environment,
-// capture or credential body is opened; referenced artifacts are typed metadata.
 func (v *SourceMarkerRetirer) installationAcceptance(r policy.SourceMarkerRetirementRequest) error {
 	bad := sourceMarkerRetirementError("accepted_installation_required")
 	attempts := runattempt.Open(v.home)

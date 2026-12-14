@@ -15,9 +15,6 @@ import (
 
 const credentialPasswordAlignmentFenceSchema = "compound.credential_password_alignment_fence.v0.1"
 
-// This immutable native launch-intent event is not an outcome. It is published
-// under admission before OS start and must be read back by the launch guard.
-// Its scoped prefix avoids enumerating unrelated or historical RunAttempts.
 type credentialPasswordAlignmentFence struct {
 	envelope.Header
 	AttemptID                string                                    `json:"run_attempt_id"`
@@ -59,8 +56,6 @@ func credentialPasswordAlignmentReadFence(h, id string) (credentialPasswordAlign
 	return f, a, nil
 }
 
-// The target installer receives only safe native-derived acceptances. It never
-// opens the remote private SCRAM pre/postimages.
 type credentialPasswordAlignmentAcceptance struct {
 	ActionID          string `json:"action_intent_id"`
 	OriginalActionID  string `json:"original_action_intent_id"`
@@ -169,8 +164,6 @@ func (v *CredentialPasswordAligner) alignmentAttempts(path, destination, skipAct
 	}
 	scan := v.fenceScan
 	if scan == nil {
-		// Enumeration returns the complete ID set without decoding unrelated
-		// history. Each ID is still freshly read and validated below.
 		scan = func(eventstore.ScanOptions) (eventstore.ScanPage, error) {
 			names, err := events.EnumerateIDs("cpaf_", false)
 			if err != nil {
@@ -187,9 +180,6 @@ func (v *CredentialPasswordAligner) alignmentAttempts(path, destination, skipAct
 	if e != nil {
 		return nil, credentialPasswordAlignError("attempt_fence_unavailable")
 	}
-	// Only discovery is optimized. A cursor is never authority for a fence
-	// or attempt: every known ID is read and validated below on every check.
-	// Union even non-resumed pages; a stale cursor may re-serve a superset.
 	ids := make(map[string]struct{}, len(v.fenceIDs)+len(page.Entries))
 	for id := range v.fenceIDs {
 		ids[id] = struct{}{}
@@ -204,8 +194,6 @@ func (v *CredentialPasswordAligner) alignmentAttempts(path, destination, skipAct
 	sort.Strings(ordered)
 	var matching []credentialPasswordAlignmentFencedAttempt
 	for _, id := range ordered {
-		// Never take the current attempt's lock from inside CommitLaunch's
-		// callback. The guard separately rechecks its immutable fence bytes.
 		if skipAction != "" {
 			var peek credentialPasswordAlignmentFence
 			if v.event(id, &peek) != nil {
@@ -247,9 +235,6 @@ func (v *CredentialPasswordAligner) priorAlignmentFence(r policy.CredentialPassw
 	return nil
 }
 
-// Recovery operations share one derived Work. Their immutable predecessor chain
-// is minted under native admission; neither wall clocks nor invented Work
-// RunAttempt forward links determine which recovery came last.
 func credentialPasswordAlignmentLatestRecovery(h, origin string, all []credentialPasswordAlignmentFencedAttempt) (*credentialPasswordAlignmentFencedAttempt, error) {
 	chain, e := credentialPasswordAlignmentRecoveryChain(origin, all)
 	if e != nil {

@@ -16,8 +16,6 @@ import (
 	"compound/internal/work"
 )
 
-// BackupCredentialRecoveryOrigin names actual immutable native proof. It never
-// supplies a replacement decision, observation or credential projection.
 type BackupCredentialRecoveryOrigin struct {
 	PlanRef       string `json:"plan_ref"`
 	WorkID        string `json:"work_id"`
@@ -79,8 +77,6 @@ func (v *BackupCredentialStager) planAuthority(r policy.BackupCredentialStageReq
 	return v.recoveryAuthority(r, *origin, workID)
 }
 
-// PlanRecovery first repairs only interrupted local native finalization. Remote
-// recovery still requires a fresh exact approval on a separate claimed Work.
 func (v *BackupCredentialStager) PlanRecovery(originalPlan, operation, workID, actor string) (BackupCredentialStagePlanResult, error) {
 	var out BackupCredentialStagePlanResult
 	if operation != "reconcile" {
@@ -142,8 +138,6 @@ func (v *BackupCredentialStager) PlanRecovery(originalPlan, operation, workID, a
 
 func (v *BackupCredentialStager) recoveryAuthority(request policy.BackupCredentialStageRequest, origin BackupCredentialRecoveryOrigin, recoveryWork string) error {
 	p, ai, err := v.loadPlan(origin.PlanRef, "")
-	// The immutable plan carries the actor. Loading through an arbitrary actor
-	// is forbidden, so recover that public metadata before exact plan validation.
 	if err != nil {
 		store, e := NewArtifactStore(v.home)
 		if e != nil {
@@ -198,11 +192,6 @@ func (v *BackupCredentialStager) clearRecoveredOriginal(origin BackupCredentialR
 	return nil
 }
 
-// The sole production function is native owner finalization. Package tests can
-// inject its persistence failure; neither request nor CLI selects an alternative.
-// This descriptor-held lock is coordination, never outcome evidence. Its file
-// stays in place so a second inode cannot admit a concurrent owner. A crash
-// releases the lock; all outcome authority remains in the native receipt chain.
 func (v *BackupCredentialStager) executionLock(actionID string) (func(), error) {
 	dir := filepath.Join(v.home, "locks", "backup-credential-stage-owner")
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -224,8 +213,6 @@ var backupCredentialCompleteAttempt = func(homePath, id string, status string, o
 	return err
 }
 
-// Exact retry resumes local proof publication only. It never re-enters transport
-// or reuses the already consumed approval for another external operation.
 func (v *BackupCredentialStager) resumeFinalization(p BackupCredentialStagePlan, ai envelope.ActionIntent, cleanup context.Context) (out BackupCredentialStageResult, handled bool, err error) {
 	s, e := work.Open(v.home)
 	if e != nil {

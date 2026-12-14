@@ -19,9 +19,6 @@ import (
 	"compound/internal/runattempt"
 )
 
-// This explicit fixture door is test-only. No production request, CLI option or
-// transport can select it. It launches the exact embedded programs through the
-// same native owner admission callback, with real Linux PG17/libpq and Docker.
 type alignmentLinuxFixture struct{ container string }
 
 type alignmentLinuxMetadata struct {
@@ -122,8 +119,6 @@ func (f alignmentLinuxInstallerTransport) Start(ctx context.Context, r policy.Ru
 func (f alignmentLinuxAlignTransport) Start(ctx context.Context, r policy.CredentialPasswordAlignmentRequest, action string, deadline time.Time, guard credentialPasswordAlignAdmissionGuard) (credentialPasswordAlignChild, error) {
 	program := credentialPasswordAlignmentProgram()
 	if f.crashCommit {
-		// Test-only process death after writing COMMIT but before consuming an
-		// acknowledgement. No production program/CLI/request has a crash knob.
 		at := strings.LastIndex(program, "if __name__ == \"__main__\":")
 		program = program[:at] + "\ndef fixture_commit_without_ack(self):\n    self.child.stdin.write(b'COMMIT;\\n')\n    self.child.stdin.flush()\n    os._exit(99)\nAlignmentSession.commit=fixture_commit_without_ack\nsys.exit(alignment_main())\n"
 	} else if f.crashBoundary != "" {
@@ -132,9 +127,6 @@ func (f alignmentLinuxAlignTransport) Start(ctx context.Context, r policy.Creden
 	return f.start(ctx, program, CredentialPasswordAlignmentProgramSHA256(), map[string]any{"request": r, "action_intent_id": action, "original_action_intent_id": credentialPasswordAlignOriginalAction(r, action), "issued_ns": strconv.FormatInt(time.Now().UnixNano(), 10), "deadline_ns": strconv.FormatInt(deadline.UnixNano(), 10)}, guard)
 }
 
-// This fault transport exists only in the test binary. It kills the real native
-// helper and its actual psql process tree, bypassing Python finally/close and
-// their explicit ROLLBACK. No production program, request or CLI gains a knob.
 func alignmentFixturePrecommitKillProgram(program, action, boundary string) string {
 	at := strings.LastIndex(program, "if __name__ == \"__main__\":")
 	shim := "\nfixture_boundary=" + strconv.Quote(boundary) + "\nfixture_action=" + strconv.Quote(action) + "\n" + `
@@ -272,8 +264,6 @@ func TestCredentialPasswordAlignmentActualLinuxOwnerThenUnchangedVerifier(t *tes
 func commercialAlignmentFixture(t *testing.T, linux alignmentLinuxFixture) *alignmentFixture {
 	t.Helper()
 	prefix := "fixture-seven-" + strconv.FormatInt(time.Now().UnixNano(), 16)
-	// Select the target before its first genuine capture qualification. The
-	// unchanged owner freezes it; no caller-written replacement is admitted.
 	return nativeAlignmentProfileFixture(t, linux, func(profile *policy.RuntimeConfigInstallProfile) {
 		profile.WebAPIBase = "http://" + prefix + "-api:9000"
 		profile.Containers = nil
@@ -375,8 +365,6 @@ func testCredentialAlignmentThenUnchangedVerifier(t *testing.T, linux alignmentL
 	if e != nil || len(accepted) != 1 || accepted[0].ActionID != p.Plan.ActionIntentID {
 		t.Fatal("genuine unchanged verification failed to consume completed repair proof", e)
 	}
-	// Consume the same real repair/qualification proof through the actual native
-	// four-file installer, with the source capture fixture owned by this test.
 	i := f.installer
 	convert := func(from, to any) {
 		raw, _ := json.Marshal(from)

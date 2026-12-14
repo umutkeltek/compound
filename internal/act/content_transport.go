@@ -14,9 +14,6 @@ import (
 	"compound/internal/envelope"
 )
 
-// ContentTransportContract is opt-in at the enrolled executable. The protocol
-// has two operations: schedule creates idempotently; observe only reads that
-// exact attempt. Generic executable transports never gain a read door.
 const ContentTransportContract = "compound.content_transport.v0.2"
 
 type ContentTransportBinding struct {
@@ -74,8 +71,6 @@ func PinContentTransport(homePath, name string) (ContentTransportBinding, error)
 	if err != nil {
 		return ContentTransportBinding{}, err
 	}
-	// Decode the exact hashed bytes and validate them again, so the digest and
-	// resolved executable cannot come from different config generations.
 	cfg = execTransportConfig{}
 	if err := json.Unmarshal(config, &cfg); err != nil {
 		return ContentTransportBinding{}, err
@@ -116,7 +111,6 @@ func CheckContentTransport(homePath string, want ContentTransportBinding) error 
 	return nil
 }
 
-// NewContentTransportAdapter retains the one policy-gated mutation owner.
 func NewContentTransportAdapter(homePath string, binding ContentTransportBinding, request []byte, admission func() error) Adapter {
 	return &ExecTransportAdapter{Name: binding.Name, Home: homePath, contentBinding: &binding, requestDigest: ContentTransportDigest(request), admissionCheck: admission}
 }
@@ -138,9 +132,6 @@ func (a *ExecTransportAdapter) validateIntent(_ string, ai envelope.ActionIntent
 	return nil
 }
 
-// ObserveContentTransport is the explicit read operation of the pinned v0.2
-// contract, not an arbitrary executable request relabeled read by a caller.
-// A failed/truncated response is never returned as a complete observation.
 func ObserveContentTransport(homePath string, original ContentTransportRequest) ([]byte, error) {
 	if original.SchemaVersion != ContentTransportContract || original.PostType != "schedule" || original.AttemptID == "" || original.IdempotencyKey != original.AttemptID || original.Transport != original.Binding.Name {
 		return nil, fmt.Errorf("observation requires the exact original typed schedule request")

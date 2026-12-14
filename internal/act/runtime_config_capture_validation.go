@@ -89,8 +89,6 @@ type runtimeSourceContainer struct {
 	ComposeService *string `json:"compose_service"`
 }
 
-// The source protocol has five explicit roles; nullable ownership is meaningful.
-// Container names come from the protocol prefix, never from observed labels.
 func runtimeCaptureContainerNames(prefix string) map[string]string {
 	return map[string]string{"api": prefix + "-api", "worker": prefix + "-worker", "provider-sync": prefix + "-provider-sync", "web": prefix + "-web", "tunnel": prefix + "-cloudflared"}
 }
@@ -148,9 +146,6 @@ func runtimeCaptureSHA(s string) bool {
 	return err == nil && len(b) == 32 && hex.EncodeToString(b) == s
 }
 
-// Source receiver canonicalization is sorted compact JSON, without HTML
-// escaping. Its closed metadata protocol is ASCII; refuse other strings rather
-// than silently invent a different hash. json.Number preserves nanoseconds.
 func runtimeCaptureCanonical(v any) ([]byte, error) {
 	var b bytes.Buffer
 	e := json.NewEncoder(&b)
@@ -186,8 +181,6 @@ func runtimeCaptureCanonicalRaw(raw []byte) ([]byte, error) {
 	return runtimeCaptureCanonical(v)
 }
 
-// RawMessage fields carry source stat objects, not JSON arrays. Their closed
-// field contract is checked by runtimeSourceStat after this presence check.
 func runtimeCaptureRequiredFields(raw json.RawMessage, t reflect.Type) bool {
 	if t == reflect.TypeOf(json.RawMessage{}) {
 		return json.Valid(raw) && !bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
@@ -335,8 +328,6 @@ func (v *RuntimeConfigInstaller) validateCaptureQualification(r RuntimeCaptureQu
 			return out, bad
 		}
 	}
-	// These exact pins were already authorized in the original native action.
-	// The new approval qualifies their retained output; it never executes code.
 	for _, pin := range []string{"ReceiverSHA256 " + r.Receiver.SHA256 + ";", "samplerSHA256 " + r.Sampler.SHA256 + ";"} {
 		if strings.Count(sourceAI.Action, pin) != 1 {
 			return out, bad

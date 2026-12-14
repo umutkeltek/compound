@@ -27,8 +27,6 @@ func TestCredentialPasswordAlignmentStartupDoesNotRepeatColdFenceScan(t *testing
 		t.Fatal(err)
 	}
 
-	// A separate owner mirrors the two CLI processes. A cold history read costs
-	// 45s of the real owner's unchanged 80s work budget; incremental reads are fast.
 	owner, err := NewCredentialPasswordAligner(f.owner.home)
 	if err != nil {
 		t.Fatal(err)
@@ -97,8 +95,6 @@ func TestCredentialPasswordAlignmentIncrementalDiscoveryRechecksKnownAndNewFence
 			if err := check(); err != nil {
 				t.Fatal(err)
 			}
-			// Deliberately bypass the writer in a disposable fixture: malformed attempts
-			// cannot be created through its normal API. A cached discovery must reread it.
 			path := filepath.Join(f.owner.home, "run_attempts", result.RunAttemptID+".json")
 			original, err := os.ReadFile(path)
 			if err != nil {
@@ -107,7 +103,6 @@ func TestCredentialPasswordAlignmentIncrementalDiscoveryRechecksKnownAndNewFence
 			if err := os.WriteFile(path, []byte("{}"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			// Losing an ID from discovery must not hide a damaged known attempt.
 			owner.fenceScan = func(eventstore.ScanOptions) (eventstore.ScanPage, error) {
 				return eventstore.ScanPage{}, nil
 			}
@@ -122,7 +117,6 @@ func TestCredentialPasswordAlignmentIncrementalDiscoveryRechecksKnownAndNewFence
 			if err := check(); err != nil {
 				t.Fatal("stale cursor must safely rescan:", err)
 			}
-			// A newly appended malformed fence must also be found after a warm scan.
 			const id = "cpaf_0123456789ab"
 			if err := recordEnvelope(f.owner.home, id, map[string]string{"schema_version": credentialPasswordAlignmentFenceSchema, "id": id, "created_at": time.Now().UTC().Format(time.RFC3339Nano)}); err != nil {
 				t.Fatal(err)
@@ -140,8 +134,6 @@ func TestRuntimeConfigInstallerSharesNativeFenceDiscovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	transport, ok := owner.transport.(runtimeConfigInstallNativeTransport)
-	// Wiring is load-bearing: a separate reader in Start repeats the cold history
-	// scan even when the installer's earlier checks use an incremental reader.
 	if !ok || owner.alignment == nil || transport.alignment != owner.alignment {
 		t.Fatal("native transport does not share the installer's fence discovery")
 	}

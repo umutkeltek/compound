@@ -59,8 +59,6 @@ func TestExecTransportLocalRecordFailureNeverReposts(t *testing.T) {
 func TestExecTransportTruncatedResponseCannotCertifyPublication(t *testing.T) {
 	homePath := t.TempDir()
 	script := filepath.Join(homePath, "oversize-transport")
-	// A complete JSON prefix followed by padding and trailing junk must not
-	// become valid publication evidence merely because the buffer is bounded.
 	response := `{"id":"synthetic-post","status":"published"}` + strings.Repeat(" ", maxExecTransportOutput) + "junk"
 	if err := os.WriteFile(script, []byte("#!/bin/sh\ncat >/dev/null\nprintf '%s' '"+response+"'\n"), 0700); err != nil {
 		t.Fatal(err)

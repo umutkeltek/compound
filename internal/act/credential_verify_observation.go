@@ -13,8 +13,6 @@ import (
 
 const credentialVerifyObservationSchema = "compound.credential_verification_observation.v0.1"
 
-// Only this closed observation may cross the remote boundary or enter artifacts.
-// Passwords, DSNs, password lengths/hashes and native diagnostics have no field.
 type CredentialVerificationObservation struct {
 	SchemaVersion             string                      `json:"schema_version"`
 	RequestSHA256             string                      `json:"request_sha256"`
@@ -105,8 +103,6 @@ func decodeCredentialVerificationObservation(raw []byte, r policy.CredentialVeri
 	return o, nil
 }
 
-// False, null and zero are meaningful protocol facts; absence is not evidence
-// of those facts. Require the full closed shape before validating values.
 func credentialVerifyRequiredFields(raw json.RawMessage, t reflect.Type) bool {
 	if t.Kind() == reflect.Pointer {
 		if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {

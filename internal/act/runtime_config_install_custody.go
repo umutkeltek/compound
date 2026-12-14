@@ -24,10 +24,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// RuntimeConfigCaptureQualification is a metadata artifact produced by a real
-// source qualification action. Its completed Work/Receipt/Transition must bind
-// this exact artifact and the original capture Action/Policy. It cannot create
-// source acceptance by presenting an unrelated successful Receipt.
 type RuntimeConfigCaptureQualification struct {
 	SchemaVersion     string                              `json:"schema_version"`
 	WorkID            string                              `json:"work_id"`
@@ -204,9 +200,6 @@ func (v *RuntimeConfigInstaller) captureAuthority(r policy.RuntimeConfigInstallR
 	if sourceAI.Validate() != nil || sourcePD.Validate() != nil || sourcePD.ActionIntentID != sourceAI.ID || !policy.Allowed(sourcePD) || !slices.Contains(rec.ProofRefs, sourceAI.ID) || !slices.Contains(rec.ProofRefs, sourcePD.ID) {
 		return runtimeConfigInstallError("source_capture_chain")
 	}
-	// These are frozen metadata bodies only; never store the private capture as
-	// an artifact. The parent qualification verifies receiver semantics once;
-	// this owner rechecks every metadata binding and the exact private bytes.
 	var originalAttempt struct {
 		SchemaVersion string `json:"schema_version"`
 		State         string `json:"state"`
@@ -236,8 +229,6 @@ func (v *RuntimeConfigInstaller) captureAuthority(r policy.RuntimeConfigInstallR
 		return runtimeConfigInstallError("source_result")
 	}
 	delete(rawStat, "name")
-	// Source metadata used integral nanoseconds; the request retains decimal
-	// strings to avoid float conversion. Normalize without a float round-trip.
 	for _, key := range []string{"mtime_ns", "ctime_ns"} {
 		var n json.Number
 		if json.Unmarshal(rawStat[key], &n) == nil {
@@ -264,7 +255,6 @@ func (v *RuntimeConfigInstaller) captureAuthority(r policy.RuntimeConfigInstallR
 	if e != nil {
 		return e
 	}
-	// The frozen artifact has exactly the profile fields except self-reference.
 	expected := r.Profile
 	expected.Ref = ""
 	expected.SHA256 = ""
@@ -293,8 +283,6 @@ func runtimeConfigLocalStat(info os.FileInfo, raw []byte) (policy.RuntimeConfigI
 	return policy.RuntimeConfigInstallStat{Device: uint64(st.Dev), Inode: st.Ino, Bytes: info.Size(), MtimeNS: strconv.FormatInt(info.ModTime().UnixNano(), 10), CtimeNS: ctime, Mode: fmt.Sprintf("%04o", info.Mode().Perm()), UID: st.Uid, GID: st.Gid, Links: uint64(st.Nlink), SHA256: runtimeConfigBytesHash(raw)}, nil
 }
 
-// runtimeConfigReadCapture opens every parent descriptor without following a
-// symlink. The same anchored chain is re-opened and compared after bounded read.
 func runtimeConfigReadCapture(c policy.RuntimeConfigInstallCapture) ([]byte, error) {
 	bad := runtimeConfigInstallError("capture_custody")
 	open := func() (int, []string, error) {
@@ -421,8 +409,6 @@ func runtimeConfigDotenvValue(value string) bool {
 	return true
 }
 
-// RuntimeConfigCaptureQualificationDigest excludes the two backreferences to
-// the action/decision that attest this manifest, avoiding circular digests.
 func RuntimeConfigCaptureQualificationDigest(q RuntimeConfigCaptureQualification) string {
 	q.Action = policy.RuntimeConfigInstallProofRef{}
 	q.Policy = policy.RuntimeConfigInstallProofRef{}

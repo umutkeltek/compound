@@ -21,8 +21,6 @@ const runtimeCaptureRequestSchema = "compound.runtime_capture_qualification_requ
 const runtimeCapturePlanSchema = "compound.runtime_capture_qualification_plan.v0.1"
 const runtimeCaptureCapability = "runtime.capture_qualification.exact"
 
-// Inputs are references and nonsecret profile metadata. The private capture is
-// read only by the closed owner; its bytes and selected values are never stored.
 type RuntimeCaptureFile struct {
 	Path   string `json:"path"`
 	SHA256 string `json:"sha256"`
@@ -95,8 +93,6 @@ func (v *RuntimeConfigInstaller) captureQualificationPolicy(ai envelope.ActionIn
 			return cfg, envelope.PolicyDecision{}, runtimeConfigInstallError("autonomy_halted")
 		}
 	}
-	// Evaluate every read path under the existing generic floors. The typed door
-	// never removes a forbidden path or overrides a security-floor decision.
 	for _, path := range r.paths() {
 		probe := ai
 		probe.Target.Path = path
@@ -118,8 +114,6 @@ func (v *RuntimeConfigInstaller) PlanCaptureQualification(r RuntimeCaptureQualif
 	if err != nil {
 		return out, err
 	}
-	// Check floors before reading protected input. The final action below binds
-	// the computed projection digest as well as every caller-supplied hash.
 	probe := runtimeCaptureIntent(r, RuntimeConfigCaptureQualification{SourceInputSHA256: runtimeConfigInstallHash(r)}, w, actor, v.now().UTC())
 	if _, _, err = v.captureQualificationPolicy(probe, r, v.now().UTC()); err != nil {
 		return out, err
@@ -178,9 +172,6 @@ func (v *RuntimeConfigInstaller) loadCaptureQualificationPlan(ref, actor string)
 	return p, ai, nil
 }
 
-// QualifyCapture performs only local qualification. Native exact approval is
-// consumed before acceptance artifacts are written; no supplied booleans can
-// stand in for the owner's source and custody checks.
 func (v *RuntimeConfigInstaller) QualifyCapture(planRef, actor string) (RuntimeCaptureQualificationResult, error) {
 	var out RuntimeCaptureQualificationResult
 	p, ai, err := v.loadCaptureQualificationPlan(planRef, actor)
@@ -241,8 +232,6 @@ func (v *RuntimeConfigInstaller) QualifyCapture(planRef, actor string) (RuntimeC
 		return out, runtimeConfigInstallError("qualification_consumption")
 	}
 	out.ApprovalConsumed = true
-	// Recheck after admission too; failures retain consumed authority and never
-	// close a qualification Work successfully.
 	again, err := v.validateCaptureQualification(p.Request, p.WorkID)
 	if err != nil || !reflect.DeepEqual(again.qualification, validated.qualification) {
 		return out, runtimeConfigInstallError("qualification_drift")

@@ -167,7 +167,6 @@ func TestCredentialPasswordAlignmentAdmissionAndStartRaces(t *testing.T) {
 				}
 			case "start_fence":
 				f.transport.stage = func() {
-					// A malformed own fence must be rejected before OS start.
 					r, _ := runattempt.Open(f.owner.home).List()
 					for _, a := range r {
 						if a.ActionIntentID == p.Plan.ActionIntentID {

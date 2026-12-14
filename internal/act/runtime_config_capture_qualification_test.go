@@ -67,19 +67,12 @@ func captureFixtureSourceStat(t *testing.T, path string) map[string]any {
 	raw, _ := json.Marshal(st)
 	var m map[string]any
 	json.Unmarshal(raw, &m)
-	// Do not round-trip nanoseconds through float64.
 	m["mtime_ns"], _ = strconv.ParseInt(st.MtimeNS, 10, 64)
 	m["ctime_ns"], _ = strconv.ParseInt(st.CtimeNS, 10, 64)
 	m["name"] = filepath.Base(path)
 	return m
 }
 
-// captureFixtureRoot returns a fresh private folder for the capture fixture. Never the package folder: a run
-// cut short by a gate's time budget skips cleanup, and leftovers in the source tree tripped the public
-// redaction scan (find_c82f5a5feb63). The test temp root is used when every folder above it passes the
-// capture custody rule (runtimeConfigReadCapture: owned by root or this user, no group or other write).
-// Linux /tmp (1777) fails that rule while macOS per-user temp roots pass it, so on such a host the fixture
-// moves to a private folder under the user cache folder, removed at cleanup.
 func captureFixtureRoot(t *testing.T) string {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
@@ -208,7 +201,6 @@ func newCaptureQualifierFixtureChanges(t *testing.T, h string, now time.Time, pr
 		if service == "tunnel" {
 			name = "fixture-cloudflared"
 		}
-		// These identities have the native sampler's complete closed shape.
 		i := map[string]any{"id": strings.Repeat("f", 64), "image_id": "sha256:" + strings.Repeat("a", 64), "name": name, "started_at": "2026-10-17T12:00:00.000Z", "running": true, "restart_count": 0, "compose_project": nil, "compose_service": nil, "compose_files": []string{}, "compose_working_dir": nil, "oci_version": nil, "oci_revision": nil}
 		if c, ok := containers[name].(map[string]any); ok {
 			for k, v := range c {
@@ -400,8 +392,6 @@ func TestRuntimeCaptureQualificationResumesNativeVerifyingState(t *testing.T) {
 	if _, err = s.Advance(p.WorkID, work.AdvanceInput{To: "verifying", Actor: "fixture", ArtifactID: ref}, f.now); err != nil {
 		t.Fatal(err)
 	}
-	// This is the persisted state after metadata publication and Advance, before
-	// Close completes. Only the real producer may complete its terminal proof.
 	result, err := f.owner.QualifyCapture(planned.PlanRef, "fixture")
 	if err != nil || result.State != "qualified" || !result.ApprovalConsumed {
 		t.Fatalf("resume failed: %+v %v", result, err)
@@ -504,8 +494,6 @@ func TestRuntimeCaptureQualificationAcceptsStructuredSourceContainers(t *testing
 	}
 }
 
-// The Linux verifier's temp root sits under /tmp (1777). A shared, world-writable TMPDIR recreates that on
-// any host: the fixture must still qualify, and the custody rule itself must still refuse that folder.
 func TestRuntimeCaptureQualificationFixtureSurvivesWorldWritableTempRoot(t *testing.T) {
 	c := newCredentialFixture(t)
 	base, err := filepath.EvalSymlinks(t.TempDir())

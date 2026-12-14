@@ -41,9 +41,6 @@ type PaddleSandboxNotificationPlan struct {
 	ToEvents      []string                          `json:"to_events"`
 }
 
-// PaddleSandboxNotificationAdapter only changes callback URL and the additive
-// recovery-event union. Its private mutation methods are reachable via Execute.
-// No raw provider response, key, or secret is retained in artifact images.
 type PaddleSandboxNotificationAdapter struct {
 	client         *http.Client
 	apiKey         string
@@ -57,9 +54,6 @@ type PaddleSandboxNotificationAdapter struct {
 	revertHome     string
 }
 
-// SetAdmissionCheck supplies the owning CLI's fresh work/lease/halt check.
-// It is called after the final provider read and before a new mutation, never
-// instead of the PolicyDecision gate. Automatic compensation is not a new action.
 func (a *PaddleSandboxNotificationAdapter) SetAdmissionCheck(check func() error) {
 	a.admissionCheck = check
 }
@@ -123,8 +117,6 @@ func (p PaddleSandboxNotificationPlan) IsNoOp() bool {
 	return sandboxSnapshotsEqual(p.Before, sandboxDesired(p))
 }
 
-// The generic gate binds decision to intent. This adapter additionally binds
-// the actual bytes, capability, schema and provider target to that intent.
 func (a *PaddleSandboxNotificationAdapter) validateIntent(homePath string, ai envelope.ActionIntent, pd envelope.PolicyDecision, body []byte) error {
 	if a.used {
 		return fmt.Errorf("paddle sandbox: adapter supports only one execution")
@@ -246,7 +238,6 @@ func validateSandboxPlan(p PaddleSandboxNotificationPlan) error {
 	return nil
 }
 
-// Plan is a bounded read. It neither records authority nor sends a PATCH.
 func (a *PaddleSandboxNotificationAdapter) Plan(settingID, toURL string) (PaddleSandboxNotificationPlan, error) {
 	if err := a.validateID(settingID); err != nil {
 		return PaddleSandboxNotificationPlan{}, err
@@ -286,9 +277,6 @@ func BuildPaddleSandboxNotificationIntent(p PaddleSandboxNotificationPlan, workI
 	return ai, ai.Validate()
 }
 
-// snapshot hashes every untouched provider field, including the secret, as one
-// opaque preservation fingerprint. Neither a secret nor a secret-only hash is
-// returned. New provider fields are protected by default, not silently ignored.
 func (a *PaddleSandboxNotificationAdapter) snapshot(id string) (PaddleSandboxNotificationSnapshot, error) {
 	if err := a.validateID(id); err != nil {
 		return PaddleSandboxNotificationSnapshot{}, err
@@ -342,8 +330,6 @@ func (a *PaddleSandboxNotificationAdapter) snapshot(id string) (PaddleSandboxNot
 	events = slices.Compact(events)
 	delete(response.Data, "destination")
 	delete(response.Data, "subscribed_events")
-	// Decode the preserved object once before hashing so whitespace and key order
-	// in a provider's JSON cannot manufacture drift.
 	encoded, _ := json.Marshal(response.Data)
 	var canonical any
 	decoder := json.NewDecoder(bytes.NewReader(encoded))
@@ -402,9 +388,6 @@ type paddleSandboxRevertPlan struct {
 	Restore       PaddleSandboxNotificationSnapshot `json:"restore"`
 }
 
-// BuildPaddleSandboxNotificationRevertIntent proposes a sealed fresh intent.
-// It grants no restore authority: AuthorizeRevert must verify durable provenance,
-// and ExecuteRevert separately requires a matching allowing PolicyDecision.
 func BuildPaddleSandboxNotificationRevertIntent(original envelope.ActionIntent, result Result, now time.Time) (envelope.ActionIntent, []byte, error) {
 	var before, after PaddleSandboxNotificationSnapshot
 	if err := decodeSandboxBody(result.PreImage, &before); err != nil {
@@ -427,9 +410,6 @@ func BuildPaddleSandboxNotificationRevertIntent(original envelope.ActionIntent, 
 	return ai, body, ai.Validate()
 }
 
-// AuthorizeRevert binds this one-shot adapter to a completed original action's
-// canonical Receipt/Transition and content-addressed images in the execution home.
-// Caller-constructed Result bytes, or even a fresh policy grant, are not provenance.
 func (a *PaddleSandboxNotificationAdapter) AuthorizeRevert(store *ArtifactStore, original envelope.ActionIntent, result Result) error {
 	if a.used || store == nil {
 		return fmt.Errorf("paddle sandbox: fresh adapter and artifact store required")
@@ -595,8 +575,6 @@ func (a *PaddleSandboxNotificationAdapter) applyPlanned(before, desired PaddleSa
 		return err
 	}
 	if err := a.patch(desired); err != nil {
-		// Never retry an uncertain PATCH. One GET can prove it succeeded, prove
-		// it did not apply, or send the uncertainty into Execute's recovery path.
 		observed, readErr := a.snapshot(before.ID)
 		if readErr == nil && sandboxSnapshotsEqual(observed, desired) {
 			return nil

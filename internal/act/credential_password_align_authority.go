@@ -72,9 +72,6 @@ func (v *CredentialPasswordAligner) failureAuthority(r policy.CredentialPassword
 		return bad("work_store")
 	}
 	originalWork, e := w.Get(f.WorkID)
-	// The existing verifier predates RequiredAttemptCompletion's forward-link
-	// invariant. Its immutable reverse proof binds this exact Work, Action,
-	// Receipt and Transition above; never invent a later forward-link repair.
 	if e != nil || originalWork.ID != a.WorkID {
 		return bad("original_work")
 	}

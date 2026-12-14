@@ -50,7 +50,6 @@ func backupCredentialStageMatch(info os.FileInfo, want policy.RuntimeConfigInsta
 	return e == nil && actual == want
 }
 func backupCredentialStageSourceMetadata(r policy.BackupCredentialStageRequest) error {
-	// No content is opened here. Planning only inspects exact custody metadata.
 	root, e := os.Lstat(r.SourceDirectory)
 	if e != nil || !root.IsDir() || root.Mode()&(os.ModeSymlink|os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 || !backupCredentialStageMatch(root, r.SourceDirectoryStat) || r.SourceDirectoryStat.UID != uint32(os.Geteuid()) {
 		return backupCredentialStageError("source_directory")

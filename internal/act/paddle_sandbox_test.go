@@ -199,8 +199,6 @@ func TestPaddleSandboxNotificationDriftStopsBeforePatch(t *testing.T) {
 }
 
 func TestPaddleSandboxNotificationRejectsUnsafeInputsBeforeNetwork(t *testing.T) {
-	// Build synthetic userinfo structurally: preserve the invalid URL case without
-	// embedding a credential-shaped URL in a public source fixture.
 	credentialedCallback := &url.URL{
 		Scheme: "https", Host: "sandbox.shop.invalid", Path: "/webhooks/paddle",
 		User: url.UserPassword("synthetic-user", "synthetic-password"),
@@ -426,7 +424,6 @@ func TestPaddleSandboxNotificationFreshProcessRevert(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Rehydrate images from durable artifacts; no adapter in-memory state crosses.
 	out.PreImage, err = store.Get(out.PreImageRef)
 	if err != nil {
 		t.Fatal(err)
@@ -451,7 +448,6 @@ func TestPaddleSandboxNotificationFreshProcessRevert(t *testing.T) {
 	if string(restored.PostImage) != string(out.PreImage) || len(f.patches) != 2 {
 		t.Fatalf("fresh revert failed: post=%s PATCHes=%d", restored.PostImage, len(f.patches))
 	}
-	// Replaying with a fresh adapter must not invent a changed=true receipt.
 	fresh = NewPaddleSandboxNotificationAdapter(sandboxTestKey)
 	fresh.client = a.client
 	if err := fresh.AuthorizeRevert(store, ai, out); err != nil {
@@ -488,7 +484,7 @@ func TestPaddleSandboxNotificationUnboundForgedRevertRefusesBeforeProvider(t *te
 	ai, body, err := BuildPaddleSandboxNotificationRevertIntent(original, forged, time.Now())
 	if err != nil {
 		return
-	} // A builder refusal is also safe.
+	}
 	store, err := NewArtifactStore(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

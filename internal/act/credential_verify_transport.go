@@ -34,7 +34,6 @@ func CredentialVerificationProgramSHA256() string {
 	return hex.EncodeToString(sum[:])
 }
 
-// The owner holds native admission while invoking the exact fixed OS start.
 type credentialVerifyAdmissionGuard func(start func() error) error
 type credentialVerifyNativeTransport struct{}
 
@@ -69,8 +68,6 @@ func trustedCredentialTransportFile(path string, private bool) (os.FileInfo, err
 	return info, nil
 }
 
-// Only canonical lowercase literal DNS names are admitted. OpenSSH's patterns,
-// hashes, negation, host lists, ports and markers are outside this grammar.
 func credentialVerifyLiteralHost(host string) bool {
 	if len(host) == 0 || len(host) > 253 {
 		return false
@@ -108,8 +105,6 @@ func credentialVerifyPositiveMPInt(raw []byte) (*big.Int, bool) {
 	return n, n.Sign() > 0
 }
 
-// Parse the complete supported public-key wire format, including unrelated
-// literal rows. A valid type prefix alone is not a valid host key.
 func credentialVerifyPublicHostKey(kind string, key []byte) bool {
 	if len(key) > 16*1024 {
 		return false
@@ -204,7 +199,6 @@ func credentialVerifyTransportPreflight(r policy.CredentialVerificationRequest) 
 	if err != nil || known.Size() > 1024*1024 {
 		return nil, credentialVerifyError("transport_custody")
 	}
-	// SSH alone owns private-key bytes. Only the public known-hosts file is read.
 	fd, err := os.OpenFile(r.SSH.KnownHostsFile, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return nil, credentialVerifyError("transport_custody")
@@ -243,7 +237,6 @@ func credentialVerifySameTransportMetadata(a, b os.FileInfo) bool {
 	if !xok || !yok || x.Uid != y.Uid || x.Gid != y.Gid || x.Nlink != y.Nlink {
 		return false
 	}
-	// Darwin and Linux expose the same exact ctime with different field names.
 	for _, name := range []string{"Ctim", "Ctimespec"} {
 		cx, cy := reflect.ValueOf(x).Elem().FieldByName(name), reflect.ValueOf(y).Elem().FieldByName(name)
 		if cx.IsValid() && cy.IsValid() {
@@ -258,7 +251,6 @@ func credentialVerifyShellQuote(s string) string {
 }
 
 func credentialVerifySSHArgs(r policy.CredentialVerificationRequest) []string {
-	// No ambient config, proxy, agent, remote command or credential argv.
 	command := "/usr/bin/sudo -n -- /usr/bin/python3 -I -B -c " + credentialVerifyShellQuote(credentialVerificationProgram) + " " + credentialVerifyShellQuote(CredentialVerificationProgramSHA256())
 	return []string{"-F", "/dev/null", "-T", "-p", "22", "-l", r.SSH.User, "-i", r.SSH.IdentityFile,
 		"-o", "HostName=" + r.Resource.Address, "-o", "HostKeyAlias=" + r.SSH.Alias,
@@ -326,8 +318,6 @@ func (t credentialVerifyNativeTransport) Start(ctx context.Context, r policy.Cre
 	cmd.Stdin = bytes.NewReader(payload)
 	child := &credentialVerifyNativeChild{cmd: cmd, done: make(chan struct{})}
 	cmd.Stdout = &child.stdout
-	// Only a finite singleton marker can become failed-only metadata. Raw remote
-	// diagnostics never become an error message, observation, or artifact.
 	cmd.Stderr = &child.stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = time.Second
@@ -342,8 +332,6 @@ func (t credentialVerifyNativeTransport) Start(ctx context.Context, r policy.Cre
 		return err
 	}
 	started := false
-	// The owner admits this exact start callback while holding native admission.
-	// Reap immediately after successful Start, including later evidence failure.
 	err = guard(func() error {
 		if err := recheck(); err != nil {
 			return err

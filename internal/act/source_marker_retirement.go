@@ -57,8 +57,6 @@ type SourceMarkerRetirementResult struct {
 	ServiceActivated     bool   `json:"service_activated"`
 }
 
-// Transport injection is package-private and only tests replace it. Neither a
-// request nor a CLI flag can choose a program, transport, callback or validator.
 type sourceMarkerRetirementTransport interface {
 	Start(context.Context, policy.SourceMarkerRetirementRequest, map[string]string, string, time.Time, sourceMarkerRetirementAdmissionGuard) (sourceMarkerRetirementChild, error)
 }
@@ -123,8 +121,6 @@ func sourceMarkerRetirementIntent(r policy.SourceMarkerRetirementRequest, workID
 	return ai
 }
 
-// Plan records a real non-allowing native action/decision and creates only the
-// existing exact approval plan. It never inspects credentials or opens SSH.
 func (v *SourceMarkerRetirer) Plan(r policy.SourceMarkerRetirementRequest, workID, actor string) (SourceMarkerRetirementPlanResult, error) {
 	return v.plan(r, workID, actor, "retire", nil)
 }
@@ -177,9 +173,6 @@ func (v *SourceMarkerRetirer) plan(r policy.SourceMarkerRetirementRequest, workI
 	return out, nil
 }
 
-// Historical recovery plans omitted only the transport pin. Validate a copy of
-// that exact legacy shape; the immutable bytes and intent remain unchanged and
-// are authenticated by loadPlan. Fresh execution still requires a current pin.
 func sourceMarkerPlanRequiredFields(raw json.RawMessage, p SourceMarkerRetirementPlan) bool {
 	if credentialVerifyRequiredFields(raw, reflect.TypeOf(p)) {
 		return true
@@ -293,8 +286,6 @@ func (v *SourceMarkerRetirer) current(p SourceMarkerRetirementPlan, ai envelope.
 	return cfg, pd, nil
 }
 
-// Execute takes only an immutable native plan reference, never an allowing
-// decision supplied by the caller. Full current approval authority is re-read.
 type sourceMarkerRetirementReservation struct {
 	input        work.ReceiptedActionInput
 	authorizedAt time.Time
@@ -330,9 +321,6 @@ func (v *SourceMarkerRetirer) Execute(ctx context.Context, planRef, actor string
 		return v.finish(out, p, ai, pd, outcome, obs, code, reserved, outer)
 	}
 	attempts := runattempt.Open(v.home)
-	// Approval consumption and deterministic attempt mint share native admission.
-	// The work owner then reserves its own lifecycle blocker under the same lock;
-	// a fresh compare check deliberately fails if anything changed in between.
 	e = home.WithAutonomyAdmissionLock(v.home, func() error {
 		cfg, base, e := v.current(p, ai, p.WorkSHA256)
 		if e != nil {
@@ -414,9 +402,6 @@ func (v *SourceMarkerRetirer) Execute(ctx context.Context, planRef, actor string
 		return finish("failed", nil, "action_reservation")
 	}
 	reserved = &sourceMarkerRetirementReservation{input: pending, authorizedAt: authorizedAt}
-	// Exact-approval planning already published this metadata-only ActionIntent;
-	// the native reauthorization API deliberately refuses published actions.
-	// Read the work owner's validated reservation under native admission instead.
 	guard := func(start func() error) error {
 		if start == nil {
 			return sourceMarkerRetirementError("launch_callback")
@@ -429,13 +414,11 @@ func (v *SourceMarkerRetirer) Execute(ctx context.Context, planRef, actor string
 			if e := authorize(); e != nil {
 				return e
 			}
-			// Lock order is native autonomy, work/attempt admission, exact OS
-			// Start. Release after its immediate durable disposition, never Wait.
 			_, e = attempts.CommitLaunch(attempt.ID, v.now().UTC(), func() error {
 				if e := authorize(); e != nil {
 					return e
 				}
-				reserved.launched = true // attempted OS start is conservative until native evidence proves no effect
+				reserved.launched = true
 				e := start()
 				if e != nil {
 					reserved.launched = false
@@ -449,8 +432,6 @@ func (v *SourceMarkerRetirer) Execute(ctx context.Context, planRef, actor string
 	defer clear(selected)
 	child, e := v.transport.Start(workCtx, p.Request, selected, p.Operation, started.Add(50*time.Second), guard)
 	if e != nil {
-		// Start may have succeeded before native committed-evidence persistence
-		// failed. The transport preserves that child so cleanup is unconditional.
 		if child != nil {
 			_ = child.Stop(outer)
 		}
@@ -493,8 +474,6 @@ func (v *SourceMarkerRetirer) finish(out SourceMarkerRetirementResult, p SourceM
 	if uncertain || (reserved != nil && attempt.Launch != nil && (attempt.Launch.CommittedAt != nil || attempt.Launch.StartErrorAt == nil)) {
 		out.State = "recovery_required"
 	}
-	// Persistence failure leaves the reservation and nonterminal attempt intact.
-	// Recovery planning can finish this exact local outcome before a new launch.
 	if cleanup.Err() != nil {
 		return out, sourceMarkerRetirementError("cleanup_deadline")
 	}

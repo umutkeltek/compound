@@ -37,7 +37,6 @@ func RuntimeConfigInstallProgramSHA256() string {
 	return hex.EncodeToString(sum[:])
 }
 
-// The owner holds native admission while invoking the exact fixed OS start.
 type runtimeConfigInstallAdmissionGuard func(start func() error) error
 type runtimeConfigInstallNativeTransport struct {
 	home      string
@@ -216,8 +215,6 @@ func runtimeConfigInstallTransportPreflight(r policy.RuntimeConfigInstallRequest
 	}, nil
 }
 
-// An expected regular path may be replaced after lstat. Open nonblocking and
-// validate the actual descriptor before reading so FIFOs cannot hold admission.
 func runtimeConfigInstallReadTransportFile(path string, expected os.FileInfo) ([]byte, error) {
 	fail := func() ([]byte, error) { return nil, runtimeConfigInstallError("transport_custody") }
 	fd, e := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)

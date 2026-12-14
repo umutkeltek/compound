@@ -40,7 +40,6 @@ func TestCredentialVerificationTransportAcceptsOnlyOneFiniteFailureMarker(t *tes
 			done := make(chan struct{})
 			close(done)
 			child := &credentialVerifyNativeChild{done: done, failed: tc.failed}
-			// A failed process cannot offer even an otherwise valid-looking observation.
 			child.stdout.data = []byte(`{"schema_version":"compound.credential_verification_observation.v0.1"}`)
 			for _, chunk := range tc.chunks {
 				if n, err := child.stderr.Write([]byte(chunk)); err != nil || n != len(chunk) {

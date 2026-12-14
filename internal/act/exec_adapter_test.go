@@ -98,7 +98,6 @@ func runExecTransport(t *testing.T, homePath string, argv []string) error {
 	return err
 }
 
-// F1: Execute must reject a held post before the adapter can run its transport.
 func TestExecTransportExecuteHoldNeverRuns(t *testing.T) {
 	homePath := t.TempDir()
 	_, marker := writeSpyTransport(t, homePath)
@@ -121,7 +120,6 @@ func TestExecTransportExecuteHoldNeverRuns(t *testing.T) {
 	}
 }
 
-// F4: a missing or malformed named config must fail closed before exec and receipt minting.
 func TestExecTransportInvalidConfigFailsClosed(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -169,9 +167,6 @@ func TestExecTransportInvalidConfigFailsClosed(t *testing.T) {
 	}
 }
 
-// F7: a transport config cannot name an arbitrary executable, a shell interpreter,
-// a relative/traversal path, or contain shell metacharacters in arguments. The load
-// fails closed before the process is spawned.
 func TestExecTransportArgvValidationFailsClosed(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -209,13 +204,9 @@ func TestExecTransportArgvValidationFailsClosed(t *testing.T) {
 	}
 }
 
-// F8: error messages surface a bounded, redacted summary of transport output; the
-// full combined stdout/stderr is not echoed to the caller.
 func TestExecTransportFailureRedactsLongOutput(t *testing.T) {
 	homePath := t.TempDir()
 	script := filepath.Join(homePath, "leaky-transport.sh")
-	// Emit a long, distinctive failure message. The old code would echo the entire
-	// string in the error; the new code must cap it and mark the remainder redacted.
 	prefix := "fixture transport exploded "
 	tail := strings.Repeat("A", 2000)
 	scriptBody := "#!/bin/sh\ncat >/dev/null\nprintf '%s' '" + prefix + tail + "' >&2\nexit 7\n"
@@ -286,7 +277,6 @@ func TestExecTransportCapturesSuccessfulOutputAsPostImage(t *testing.T) {
 	}
 }
 
-// F6: transport failures surface bounded combined output and mint no Receipt or post image.
 func TestExecTransportExitFailureIncludesOutputWithoutReceipt(t *testing.T) {
 	homePath := t.TempDir()
 	script := filepath.Join(homePath, "failing-transport.sh")
@@ -294,8 +284,6 @@ func TestExecTransportExitFailureIncludesOutputWithoutReceipt(t *testing.T) {
 	if err := os.WriteFile(script, []byte(scriptBody), 0o755); err != nil {
 		t.Fatalf("write failing transport: %v", err)
 	}
-	// Generous budget: the spy exits immediately, so the deadline exists only as a
-	// safety net — a tight budget races shell startup under full-battery load.
 	writeTransportConfig(t, homePath, "fixture", []string{script}, 30)
 	store, err := NewArtifactStore(homePath)
 	if err != nil {
@@ -329,8 +317,6 @@ func TestExecTransportExitFailureIncludesOutputWithoutReceipt(t *testing.T) {
 func TestExecTransportTimeoutIncludesPartialOutputWithoutReceipt(t *testing.T) {
 	homePath := t.TempDir()
 	script := filepath.Join(homePath, "slow-transport.sh")
-	// 5s budget for shell startup + printf vs a 60s hang: the deadline deterministically
-	// wins AND the partial output deterministically lands, even under full-battery load.
 	scriptBody := "#!/bin/sh\nprintf 'transport started\\n' >&2\nexec sleep 60\n"
 	if err := os.WriteFile(script, []byte(scriptBody), 0o755); err != nil {
 		t.Fatalf("write slow transport: %v", err)

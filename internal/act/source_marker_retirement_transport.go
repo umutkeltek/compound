@@ -27,7 +27,6 @@ func (sourceMarkerRetirementNativeTransport) Start(ctx context.Context, r policy
 	if guard == nil {
 		return nil, sourceMarkerRetirementError("native_guard_required")
 	}
-	// Reuse only the bounded SSH custody reader, never backup admission/effects.
 	ssh := policy.BackupCredentialStageRequest{Resource: r.Resource, SSH: r.SSH}
 	recheck, e := backupCredentialStageTransportPins(ssh)
 	if e != nil {

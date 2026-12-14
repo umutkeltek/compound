@@ -54,8 +54,6 @@ type CredentialVerificationResult struct {
 	MigrationAccepted         bool   `json:"migration_accepted"`
 }
 
-// Transport injection is package-private and only tests replace it. Neither a
-// request nor a CLI flag can choose a program, transport, callback or validator.
 type credentialVerifyTransport interface {
 	Start(context.Context, policy.CredentialVerificationRequest, time.Time, credentialVerifyAdmissionGuard) (credentialVerifyChild, error)
 }
@@ -140,8 +138,6 @@ func credentialVerificationIntent(r policy.CredentialVerificationRequest, workID
 	return ai
 }
 
-// Plan records a real non-allowing native action/decision and creates only the
-// existing exact approval plan. It never inspects credentials or opens SSH.
 func (v *CredentialVerifier) Plan(r policy.CredentialVerificationRequest, workID, actor string) (CredentialVerificationPlanResult, error) {
 	var out CredentialVerificationPlanResult
 	now := v.now().UTC()
@@ -279,8 +275,6 @@ func (v *CredentialVerifier) current(p CredentialVerificationPlan, ai envelope.A
 	return cfg, pd, nil
 }
 
-// Execute takes only an immutable native plan reference, never an allowing
-// decision supplied by the caller. Full current approval authority is re-read.
 type credentialVerifyReservation struct {
 	input        work.ReceiptedActionInput
 	authorizedAt time.Time
@@ -304,9 +298,6 @@ func (v *CredentialVerifier) Execute(ctx context.Context, planRef, actor string)
 		return v.finish(out, p, ai, pd, outcome, obs, code, failureStage, reserved, outer)
 	}
 	attempts := runattempt.Open(v.home)
-	// Approval consumption and deterministic attempt mint share native admission.
-	// The work owner then reserves its own lifecycle blocker under the same lock;
-	// a fresh compare check deliberately fails if anything changed in between.
 	e = home.WithAutonomyAdmissionLock(v.home, func() error {
 		cfg, base, e := v.current(p, ai, p.WorkSHA256)
 		if e != nil {
@@ -376,9 +367,6 @@ func (v *CredentialVerifier) Execute(ctx context.Context, planRef, actor string)
 		return finish("failed", nil, "action_reservation")
 	}
 	reserved = &credentialVerifyReservation{input: pending, authorizedAt: authorizedAt}
-	// Exact-approval planning already published this metadata-only ActionIntent;
-	// the native reauthorization API deliberately refuses published actions.
-	// Read the work owner's validated reservation under native admission instead.
 	guard := func(start func() error) error {
 		if start == nil {
 			return credentialVerifyError("launch_callback")
@@ -391,8 +379,6 @@ func (v *CredentialVerifier) Execute(ctx context.Context, planRef, actor string)
 			if e := authorize(); e != nil {
 				return e
 			}
-			// Lock order is native autonomy, work/attempt admission, exact OS
-			// Start. Release after its immediate durable disposition, never Wait.
 			_, e = attempts.CommitLaunch(attempt.ID, v.now().UTC(), func() error {
 				if e := authorize(); e != nil {
 					return e
@@ -404,8 +390,6 @@ func (v *CredentialVerifier) Execute(ctx context.Context, planRef, actor string)
 	}
 	child, e := v.transport.Start(workCtx, p.Request, started.Add(50*time.Second), guard)
 	if e != nil {
-		// Start may have succeeded before native committed-evidence persistence
-		// failed. The transport preserves that child so cleanup is unconditional.
 		if child != nil {
 			_ = child.Stop(outer)
 		}
@@ -438,8 +422,6 @@ func (v *CredentialVerifier) Execute(ctx context.Context, planRef, actor string)
 
 func (v *CredentialVerifier) finish(out CredentialVerificationResult, p CredentialVerificationPlan, ai envelope.ActionIntent, pd envelope.PolicyDecision, outcome string, obs *CredentialVerificationObservation, code, failureStage string, reserved *credentialVerifyReservation, cleanup context.Context) (CredentialVerificationResult, error) {
 	out.State = "failed"
-	// Never run the failed work deadline through this writer. The outer context
-	// retains the original ten-second cleanup reserve.
 	if cleanup.Err() != nil {
 		_, _ = runattempt.Open(v.home).CompleteWithReason(out.RunAttemptID, runattempt.StatusFailed, "credential_verification_cleanup_deadline", v.now().UTC())
 		return out, credentialVerifyError("cleanup_deadline")

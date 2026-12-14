@@ -12,15 +12,6 @@ import (
 	"compound/internal/policy"
 )
 
-// These tests pin the FileArtifactAdapter's absent-file pre-image semantics (F11).
-// A rollback of a CREATION must DELETE the target (restore "no file"), not leave an
-// empty file. A rollback of a MODIFICATION must restore the exact prior bytes. Both
-// go through the governed Execute seam exactly as an external caller must — the
-// adapter's write stays unexported and unreachable outside package act.
-
-// mkFileIntent builds a valid file-artifact write ActionIntent. Only Target.Path is
-// load-bearing for FileArtifactAdapter; the class is external_side_effect so the
-// grant-envelope shape mirrors act_test.go's config-key intents.
 func mkFileIntent(t *testing.T, workID, path string, now time.Time) envelope.ActionIntent {
 	t.Helper()
 	sum := sha256Hex(strings.Join([]string{workID, "file", path}, "|"))
@@ -66,10 +57,6 @@ func fileGrant(ai envelope.ActionIntent) policy.Config {
 	return cfg
 }
 
-// T6a (F11, afterWriteFailure path): a persistence failure AFTER a successful CREATE
-// write must roll the target back to its absent pre-image — DELETING the file, not
-// leaving empty bytes. recordEnvelopeFn is forced to fail so the post-write rollback
-// path is reached.
 func TestFileArtifactCreateRollbackRemovesFile(t *testing.T) {
 	now := fixedNow()
 	home := t.TempDir()
@@ -103,9 +90,6 @@ func TestFileArtifactCreateRollbackRemovesFile(t *testing.T) {
 	}
 }
 
-// T6b (F11, RevertIntent path): a governed create, then a RevertIntent-driven revert
-// (the same forward Execute path a real revert uses) must DELETE the created file,
-// because its recorded pre-image is "file absent".
 func TestFileArtifactCreateThenRevertRemovesFile(t *testing.T) {
 	now := fixedNow()
 	home := t.TempDir()
@@ -148,8 +132,6 @@ func TestFileArtifactCreateThenRevertRemovesFile(t *testing.T) {
 	}
 }
 
-// T7 (F11 regression guard): modifying an EXISTING file then reverting must restore
-// the exact prior bytes — the pre-image exists=true path must not delete.
 func TestFileArtifactModifyThenRevertRestoresBytes(t *testing.T) {
 	now := fixedNow()
 	home := t.TempDir()
@@ -204,9 +186,6 @@ func TestFileArtifactModifyThenRevertRestoresBytes(t *testing.T) {
 	}
 }
 
-// Legacy read compatibility: a byte-only pre-image (no exists marker), such as an old
-// receipt's stored bytes, must be treated as exists=true — restoring it writes those
-// bytes back rather than deleting the target.
 func TestFileArtifactLegacyByteOnlyPreImageTreatedAsExists(t *testing.T) {
 	now := fixedNow()
 	home := t.TempDir()
@@ -222,8 +201,6 @@ func TestFileArtifactLegacyByteOnlyPreImageTreatedAsExists(t *testing.T) {
 	ai := mkFileIntent(t, "work_legacy", path, now)
 	cfg := fileGrant(ai)
 	pd := policy.Evaluate(ai, cfg, now)
-	// A legacy pre-image is raw bytes with no exists marker; restoring it must write
-	// those bytes, not delete.
 	if _, err := Execute(store, adapter, ai, pd, []byte("legacy-restored"), now); err != nil {
 		t.Fatalf("write legacy-shaped bytes failed: %v", err)
 	}

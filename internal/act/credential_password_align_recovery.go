@@ -48,8 +48,6 @@ var credentialPasswordAlignCompleteAttempt = func(homePath, id string, status st
 	return err
 }
 
-// Exact retry resumes local proof publication only. It never re-enters transport
-// or reuses the already consumed approval for another external operation.
 func (v *CredentialPasswordAligner) resumeFinalization(p CredentialPasswordAlignmentPlan, ai envelope.ActionIntent, cleanup context.Context) (out CredentialPasswordAlignmentResult, handled bool, err error) {
 	s, e := work.Open(v.home)
 	if e != nil {
@@ -63,9 +61,6 @@ func (v *CredentialPasswordAligner) resumeFinalization(p CredentialPasswordAlign
 		if len(p.Request.AttemptID) < 16 {
 			return out, true, credentialPasswordAlignError("attempt_binding")
 		}
-		// A completed proof may have cleared its own reservation immediately
-		// before a crash. Finish only local original-reservation reconciliation;
-		// never re-enter transport or reuse the consumed grant.
 		at, parseErr := time.Parse("20060102t150405z", p.Request.AttemptID[:16])
 		if parseErr == nil {
 			id := runattempt.MintDeterministic("credential-password-align:"+p.Request.AttemptID, at)

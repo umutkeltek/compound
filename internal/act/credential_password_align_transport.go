@@ -105,8 +105,6 @@ func (t credentialPasswordAlignNativeTransport) Start(ctx context.Context, r pol
 	cmd.Stdin = bytes.NewReader(payload)
 	child := &credentialPasswordAlignNativeChild{&credentialVerifyNativeChild{cmd: cmd, done: make(chan struct{})}}
 	cmd.Stdout = &child.stdout
-	// Only a finite singleton marker can become failed-only metadata. Raw remote
-	// diagnostics never become an error message, observation, or artifact.
 	cmd.Stderr = &child.stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = time.Second
@@ -121,8 +119,6 @@ func (t credentialPasswordAlignNativeTransport) Start(ctx context.Context, r pol
 		return err
 	}
 	started := false
-	// The owner admits this exact start callback while holding native admission.
-	// Reap immediately after successful Start, including later evidence failure.
 	err = guard(func() error {
 		if err := recheck(); err != nil {
 			return err

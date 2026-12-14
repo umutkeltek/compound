@@ -12,24 +12,14 @@ import (
 	"compound/internal/policy"
 )
 
-// These tests drive the TWO governed remote-outbound adapters (a DNS host->target
-// record on a router, an NPM vhost block on an apps host) through the SAME Execute
-// gate the config-key repoint uses. Every op runs through a fakeRemoteRunner that
-// records the command sequence and simulates a remote file IN MEMORY: no test ever
-// opens a real ssh/network connection (that would be a defect), and nothing touches a
-// real operator home — only t.TempDir() artifact/event stores.
-
-// fakeRemoteRunner is the injected transport. It records every RemoteOp (so a test can
-// assert the exact command sequence) and simulates one remote file per path in memory.
-// Failure knobs let a test force the post-write / rollback hazard paths deterministically.
 type fakeRemoteRunner struct {
 	files map[string][]byte
 	ops   []RemoteOp
 
-	applied            bool // set once an apply op has been seen
-	failReadAfterApply bool // read ops after an apply fail (post-image read hazard)
-	failApply          bool // apply op fails (pre-mutation write hazard)
-	failRestore        bool // restore op fails (rollback hazard -> recovery finding)
+	applied            bool
+	failReadAfterApply bool
+	failApply          bool
+	failRestore        bool
 }
 
 func newFakeRunner() *fakeRemoteRunner { return &fakeRemoteRunner{files: map[string][]byte{}} }
@@ -82,8 +72,6 @@ func testEndpoint() RemoteEndpoint {
 	return RemoteEndpoint{User: "root", Host: "example-router.invalid", Port: 22}
 }
 
-// mkRemoteIntent builds a valid external_side_effect / easy / local ActionIntent for a
-// remote additive write. It depends only on the exported envelope contract.
 func mkRemoteIntent(t *testing.T, workID, capability, kind, path, id string) envelope.ActionIntent {
 	t.Helper()
 	ai := envelope.ActionIntent{
@@ -128,9 +116,6 @@ func remoteGrantConfig(ai envelope.ActionIntent) policy.Config {
 	return cfg
 }
 
-// F2-core: a granted DNS-record act rides the SAME Execute gate: it reads the pre-image,
-// refuses to open a real connection (fake runner), appends exactly one additive record,
-// re-reads the post-image, and records a resolvable receipt + transition with pre/post refs.
 func TestDNSRecordGovernedAppend(t *testing.T) {
 	now := fixedNow()
 	home := t.TempDir()
@@ -152,7 +137,6 @@ func TestDNSRecordGovernedAppend(t *testing.T) {
 		t.Fatalf("governed dns write failed: %v", err)
 	}
 
-	// The additive record landed in the simulated remote file, exactly once.
 	got := string(runner.files[path])
 	if !strings.Contains(got, "address=/example-host.invalid/test-address.invalid") {
 		t.Fatalf("dns record not appended: %q", got)
@@ -160,7 +144,6 @@ func TestDNSRecordGovernedAppend(t *testing.T) {
 	if runner.countKind(RemoteOpApply) != 1 {
 		t.Fatalf("want exactly one apply op, got %d (%v)", runner.countKind(RemoteOpApply), runner.opKinds())
 	}
-	// The command sequence is read (pre-image) ... apply ... read (post-image); no restore.
 	kinds := runner.opKinds()
 	firstApply := indexOf(kinds, RemoteOpApply)
 	if firstApply < 0 || indexOf(kinds[:firstApply], RemoteOpRead) < 0 {
@@ -174,13 +157,11 @@ func TestDNSRecordGovernedAppend(t *testing.T) {
 			t.Fatalf("no restore should run on the success path, got %v", kinds)
 		}
 	}
-	// The apply op carries the exact remote command (legible in receipts / audit).
 	applyCmd := runner.ops[firstApply].Command
 	if !strings.Contains(applyCmd, path) || !strings.Contains(applyCmd, "address=/example-host.invalid/test-address.invalid") {
 		t.Fatalf("apply command missing path or record: %q", applyCmd)
 	}
 
-	// Receipt + transition persisted to the canonical event store with pre/post refs.
 	if res.PreImageRef == "" || res.PostImageRef == "" {
 		t.Fatalf("missing pre/post refs: %+v", res)
 	}
@@ -198,8 +179,6 @@ func TestDNSRecordGovernedAppend(t *testing.T) {
 	}
 }
 
-// F5-core: the SAME governance seal on the vhost grammar — only the rendered block and
-// reload command differ, proving remote-outbound generality at zero governance cost.
 func TestVhostGovernedAppend(t *testing.T) {
 	now := fixedNow()
 	home := t.TempDir()
@@ -236,8 +215,6 @@ func TestVhostGovernedAppend(t *testing.T) {
 	}
 }
 
-// F3: an intent with an empty RollbackPlan is refused by the existing gate BEFORE the
-// adapter is ever touched — the fake runner records ZERO ops (target byte-identical).
 func TestRemoteAdapterEmptyRollbackPlanRefused(t *testing.T) {
 	now := fixedNow()
 	store, err := NewArtifactStore(t.TempDir())
@@ -248,7 +225,7 @@ func TestRemoteAdapterEmptyRollbackPlanRefused(t *testing.T) {
 	path := "/etc/dnsmasq.d/compound.conf"
 	adapter := NewDNSRecordAdapter(runner, testEndpoint(), path, "")
 	ai := mkRemoteIntent(t, "work_norollback", "outbound.dns_record.write", "dns_record", path, "example-host.invalid")
-	ai.RollbackPlan = "" // strip the plan the gate requires
+	ai.RollbackPlan = ""
 	pd := policy.Evaluate(ai, remoteGrantConfig(ai), now)
 
 	if _, err := Execute(store, adapter, ai, pd, DNSRecordForwardValue("example-host.invalid", "test-address.invalid"), now); err == nil {
@@ -259,9 +236,6 @@ func TestRemoteAdapterEmptyRollbackPlanRefused(t *testing.T) {
 	}
 }
 
-// Idempotency (OPEN decision 3 = refuse-as-conflict): when the record already exists
-// remotely, the additive-only adapter refuses BEFORE any apply — no silent no-op that
-// would mask drift, and no dishonest changed=true receipt.
 func TestRemoteAdapterAlreadyExistsConflict(t *testing.T) {
 	now := fixedNow()
 	store, err := NewArtifactStore(t.TempDir())
@@ -270,7 +244,6 @@ func TestRemoteAdapterAlreadyExistsConflict(t *testing.T) {
 	}
 	runner := newFakeRunner()
 	path := "/etc/dnsmasq.d/compound.conf"
-	// The record for this host is already present on the remote.
 	runner.files[path] = []byte("address=/example-host.invalid/legacy-address.invalid\n")
 	adapter := NewDNSRecordAdapter(runner, testEndpoint(), path, "")
 	ai := mkRemoteIntent(t, "work_conflict", "outbound.dns_record.write", "dns_record", path, "example-host.invalid")
@@ -286,16 +259,11 @@ func TestRemoteAdapterAlreadyExistsConflict(t *testing.T) {
 	if runner.countKind(RemoteOpApply) != 0 {
 		t.Fatalf("no apply may run on a conflict; got %v", runner.opKinds())
 	}
-	// The remote file is byte-identical to before.
 	if string(runner.files[path]) != "address=/example-host.invalid/legacy-address.invalid\n" {
 		t.Fatalf("remote file mutated on a refused conflict: %q", runner.files[path])
 	}
 }
 
-// F6: a post-write failure (fake fails the post-image read) triggers best-effort rollback;
-// when the rollback ALSO fails, Execute records a durable act-recovery finding (pre-image
-// ref in EvidenceRefs, ProducedBy internal/act) and names it in the error — the
-// unreceipted-and-unreverted mutation is never swallowed. Mirrors act_test.go:509.
 func TestRemoteAdapterRollbackFindingOnWriteFailure(t *testing.T) {
 	now := fixedNow()
 	home := t.TempDir()
@@ -304,8 +272,8 @@ func TestRemoteAdapterRollbackFindingOnWriteFailure(t *testing.T) {
 		t.Fatalf("artifact store: %v", err)
 	}
 	runner := newFakeRunner()
-	runner.failReadAfterApply = true // the post-image read fails after a successful apply
-	runner.failRestore = true        // ...and the rollback restore fails too
+	runner.failReadAfterApply = true
+	runner.failRestore = true
 	path := "/etc/dnsmasq.d/compound.conf"
 	adapter := NewDNSRecordAdapter(runner, testEndpoint(), path, "")
 	ai := mkRemoteIntent(t, "work_recovery", "outbound.dns_record.write", "dns_record", path, "example-host.invalid")
@@ -331,9 +299,6 @@ func TestRemoteAdapterRollbackFindingOnWriteFailure(t *testing.T) {
 	}
 }
 
-// A governed revert restores the exact pre-image bytes over the same target: Execute a
-// forward append, then invoke ExecuteRevert's distinct restore path with the captured
-// pre-image and prove the remote file returns to its prior content.
 func TestRemoteAdapterRevertRestoresPreImage(t *testing.T) {
 	now := fixedNow()
 	store, err := NewArtifactStore(t.TempDir())
@@ -356,7 +321,6 @@ func TestRemoteAdapterRevertRestoresPreImage(t *testing.T) {
 		t.Fatal("forward write did not change the remote file")
 	}
 
-	// ExecuteRevert restores the captured pre-image bytes through the same governed adapter.
 	pre, err := store.Get(res.PreImageRef)
 	if err != nil {
 		t.Fatalf("get pre-image: %v", err)
@@ -371,17 +335,6 @@ func TestRemoteAdapterRevertRestoresPreImage(t *testing.T) {
 	}
 }
 
-// TestRemoteAdapterRestoreDelimiterNeverCollidesWithContent is the E6
-// falsifier: restore() historically built its heredoc with a STATIC
-// delimiter ("COMPOUND_RESTORE_EOF") over unsanitized remote file content. A
-// captured pre-image containing that literal line — attacker-controlled or
-// merely unlucky drift on the remote host — closes the heredoc early and
-// hands everything after it to the remote shell as commands: a command
-// injection surface in the governed DNS/vhost rollback path (landed
-// cbe7ca28). This proves the terminator restore() actually emits can never
-// collide with a line inside the content it wraps, whatever that terminator
-// is — it does not hardcode the historical delimiter value, so it keeps
-// falsifying after the fix randomizes it per invocation.
 func TestRemoteAdapterRestoreDelimiterNeverCollidesWithContent(t *testing.T) {
 	now := fixedNow()
 	store, err := NewArtifactStore(t.TempDir())
@@ -397,9 +350,6 @@ func TestRemoteAdapterRestoreDelimiterNeverCollidesWithContent(t *testing.T) {
 		t.Fatalf("granted decision must allow, got %s", pd.Outcome)
 	}
 
-	// A captured pre-image whose content contains, as its own line, the exact
-	// literal string restore() historically used as its heredoc terminator,
-	// followed by an injected command it would hand to the remote shell.
 	malicious := []byte("address=/existing.invalid/legacy-address.invalid\n" +
 		"COMPOUND_RESTORE_EOF\n" +
 		"rm -rf / #injected-by-preimage\n")
@@ -428,10 +378,6 @@ func TestRemoteAdapterRestoreDelimiterNeverCollidesWithContent(t *testing.T) {
 	}
 }
 
-// heredocTerminator extracts the delimiter word restore() actually chose from
-// a `cat > 'path' <<'DELIM'\n...` command, so the test asserts a general
-// safety property (whatever delimiter is chosen never collides with content)
-// instead of asserting against a hardcoded value.
 func heredocTerminator(t *testing.T, cmd string) string {
 	t.Helper()
 	const marker = "<<'"

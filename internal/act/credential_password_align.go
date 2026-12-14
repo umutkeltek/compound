@@ -57,8 +57,6 @@ type CredentialPasswordAlignmentResult struct {
 	MigrationAccepted         bool   `json:"migration_accepted"`
 }
 
-// Transport injection is package-private and only tests replace it. Neither a
-// request nor a CLI flag can choose a program, transport, callback or validator.
 type credentialPasswordAlignTransport interface {
 	Start(context.Context, policy.CredentialPasswordAlignmentRequest, string, time.Time, credentialPasswordAlignAdmissionGuard) (credentialPasswordAlignChild, error)
 }
@@ -68,10 +66,9 @@ type credentialPasswordAlignChild interface {
 }
 
 type CredentialPasswordAligner struct {
-	home      string
-	now       func() time.Time
-	transport credentialPasswordAlignTransport
-	// Package-private scan seam; no request or CLI can select it.
+	home        string
+	now         func() time.Time
+	transport   credentialPasswordAlignTransport
 	fenceScan   func(eventstore.ScanOptions) (eventstore.ScanPage, error)
 	fenceCursor string
 	fenceIDs    map[string]struct{}
@@ -129,8 +126,6 @@ func credentialPasswordAlignmentIntent(r policy.CredentialPasswordAlignmentReque
 	return ai
 }
 
-// Plan records a real non-allowing native action/decision and creates only the
-// existing exact approval plan. It never inspects credentials or opens SSH.
 func (v *CredentialPasswordAligner) Plan(r policy.CredentialPasswordAlignmentRequest, workID, actor string) (CredentialPasswordAlignmentPlanResult, error) {
 	var out CredentialPasswordAlignmentPlanResult
 	now := v.now().UTC()
@@ -286,8 +281,6 @@ func (v *CredentialPasswordAligner) current(p CredentialPasswordAlignmentPlan, a
 	return cfg, pd, nil
 }
 
-// Execute takes only an immutable native plan reference, never an allowing
-// decision supplied by the caller. Full current approval authority is re-read.
 type credentialPasswordAlignReservation struct {
 	input        work.ReceiptedActionInput
 	authorizedAt time.Time
@@ -321,9 +314,6 @@ func (v *CredentialPasswordAligner) Execute(ctx context.Context, planRef, actor 
 		return v.finish(out, p, ai, pd, outcome, obs, code, reserved, outer)
 	}
 	attempts := runattempt.Open(v.home)
-	// Approval consumption and deterministic attempt mint share native admission.
-	// The work owner then reserves its own lifecycle blocker under the same lock;
-	// a fresh compare check deliberately fails if anything changed in between.
 	e = home.WithAutonomyAdmissionLock(v.home, func() error {
 		cfg, base, e := v.current(p, ai, p.WorkSHA256)
 		if e != nil {
@@ -418,9 +408,6 @@ func (v *CredentialPasswordAligner) Execute(ctx context.Context, planRef, actor 
 		return finish("failed", nil, "action_reservation")
 	}
 	reserved = &credentialPasswordAlignReservation{input: pending, authorizedAt: authorizedAt}
-	// Exact-approval planning already published this metadata-only ActionIntent;
-	// the native reauthorization API deliberately refuses published actions.
-	// Read the work owner's validated reservation under native admission instead.
 	guard := func(start func() error) error {
 		if start == nil {
 			return credentialPasswordAlignError("launch_callback")
@@ -433,8 +420,6 @@ func (v *CredentialPasswordAligner) Execute(ctx context.Context, planRef, actor 
 			if e := authorize(); e != nil {
 				return e
 			}
-			// Lock order is native autonomy, work/attempt admission, exact OS
-			// Start. Release after its immediate durable disposition, never Wait.
 			_, e = attempts.CommitLaunch(attempt.ID, v.now().UTC(), func() error {
 				if e := authorize(); e != nil {
 					return e
@@ -446,8 +431,6 @@ func (v *CredentialPasswordAligner) Execute(ctx context.Context, planRef, actor 
 	}
 	child, e := v.transport.Start(workCtx, p.Request, ai.ID, started.Add(80*time.Second), guard)
 	if e != nil {
-		// Start may have succeeded before native committed-evidence persistence
-		// failed. The transport preserves that child so cleanup is unconditional.
 		if child != nil {
 			_ = child.Stop(outer)
 		}
@@ -492,8 +475,6 @@ func (v *CredentialPasswordAligner) finish(out CredentialPasswordAlignmentResult
 	if uncertain || (p.Request.Operation != "inspect" && reserved != nil && attempt.Launch != nil && (attempt.Launch.CommittedAt != nil || attempt.Launch.StartErrorAt == nil)) {
 		out.State = "recovery_required"
 	}
-	// Persistence failure leaves the reservation and nonterminal attempt intact.
-	// Recovery planning can finish this exact local outcome before a new launch.
 	if cleanup.Err() != nil {
 		return out, credentialPasswordAlignError("cleanup_deadline")
 	}
