@@ -408,20 +408,19 @@ func List(homePath, filter string) ([]Finding, error) {
 		return nil, err
 	}
 	needle := strings.ToLower(strings.TrimSpace(filter))
-	var out []Finding
+	var names []string
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
-			continue
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") {
+			names = append(names, e.Name())
 		}
-		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
-		if err != nil {
-			return nil, err
+	}
+	decoded := readFindingFiles(dir, names)
+	var out []Finding
+	for _, d := range decoded {
+		if d.err != nil {
+			return nil, d.err
 		}
-		var f Finding
-		if err := json.Unmarshal(b, &f); err != nil {
-			return nil, err
-		}
-		applyClassificationDefaults(&f)
+		f := d.finding
 		if needle != "" && !strings.Contains(strings.ToLower(f.Topic), needle) && !strings.Contains(strings.ToLower(f.Body), needle) {
 			continue
 		}

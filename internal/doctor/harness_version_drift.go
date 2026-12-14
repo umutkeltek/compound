@@ -5,6 +5,7 @@ import (
 	"io"
 	"sort"
 	"strings"
+	"sync"
 
 	"compound/internal/harness"
 )
@@ -72,13 +73,18 @@ func ComputeHarnessVersionDriftWithRunner(
 	// the contract here so a future change to Names() can't silently reorder
 	// the operator-visible signal.
 	sort.Strings(names)
-	for _, name := range names {
+	observedAll := make([]string, len(names))
+	if observedFn != nil {
+		var probes sync.WaitGroup
+		for i, name := range names {
+			probes.Go(func() { observedAll[i] = strings.TrimSpace(observedFn(name)) })
+		}
+		probes.Wait()
+	}
+	for i, name := range names {
 		h, _ := reg.Get(name)
 		expected := strings.TrimSpace(h.ExpectedVersion)
-		var observed string
-		if observedFn != nil {
-			observed = strings.TrimSpace(observedFn(name))
-		}
+		observed := observedAll[i]
 		row := HarnessVersionDrift{
 			Harness:  name,
 			Expected: expected,

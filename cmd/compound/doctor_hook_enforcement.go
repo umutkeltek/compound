@@ -49,7 +49,7 @@ import (
 
 // hookEnforcementProbeTimeout bounds each probe. Doctor is a routine command; a hook binary that
 // cannot answer a single fixture within this budget is reported, not waited for.
-const hookEnforcementProbeTimeout = 5 * time.Second
+var hookEnforcementProbeTimeout = 5 * time.Second
 
 const (
 	hookPostureObservationOnly = hookplan.HookPostureObservationOnly
@@ -208,9 +208,9 @@ func probeHookPostureRun(binaryPath string, installedArgs []string, posture stri
 	cmd := exec.CommandContext(ctx, binaryPath, args...)
 	cmd.Dir = sandbox
 	cmd.Env = append(hook.DoctorProbeEnvironment(homePath), extraEnv...)
-	cmd.Stdin = bytes.NewReader(input)
+	cmd.Stdin, cmd.WaitDelay = bytes.NewReader(input), hookEnforcementProbeTimeout
 	out, runErr := cmd.Output()
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || errors.Is(runErr, exec.ErrWaitDelay) {
 		return fmt.Sprintf("%s probe timed out after %s", hookPostureLabel(posture), hookEnforcementProbeTimeout)
 	}
 	exitCode := 0

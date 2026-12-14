@@ -335,12 +335,17 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	var attemptScan sync.WaitGroup
 	attemptScan.Go(func() { runAttempts, runAttemptsErr = runattempt.Open(homePath).List() })
 
+	var sections sync.WaitGroup
 	// 1b) Hook enforcement — the check above proves the config names Compound's command; this
 	// proves the binary behind that command still refuses a mutation. A wired-but-no-op gate is
 	// the failure mode with no other signal anywhere.
-	rep.HookEnforcement, rep.HookEnforcementFailing = buildHookEnforcementRows(rep.Hooks)
-
-	var sections sync.WaitGroup
+	sections.Go(func() { rep.HookEnforcement, rep.HookEnforcementFailing = buildHookEnforcementRows(rep.Hooks) })
+	// 9) Harness version drift — installed binary version vs ExpectedVersion
+	// per registered harness. Rows + count stay non-failing named SIGNALS in
+	// the report body; under the exit-code contract a non-zero DriftCount is
+	// also counted as a problem (exit 1), because a harness running a
+	// different binary than the registry pinned is actionable, not advisory.
+	sections.Go(func() { rep.HarnessVersionDrift = doctor.ComputeHarnessVersionDrift(harness.DefaultRegistry()) })
 	// 6) Surfacing coverage — read-only lanes/harnesses × communication-surfaces matrix.
 	sections.Go(func() {
 		rep.Surfacing, rep.SurfacingNote, rep.SurfacingInjection = buildSurfacingCoverage(homePath, rep.Hooks, time.Now())
@@ -539,12 +544,6 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 			Note:     "not checked here: this compares a build with a Compound source checkout, and this folder is not one",
 		}
 	}
-	// 9) Harness version drift — installed binary version vs ExpectedVersion
-	// per registered harness. Rows + count stay non-failing named SIGNALS in
-	// the report body; under the exit-code contract a non-zero DriftCount is
-	// also counted as a problem (exit 1), because a harness running a
-	// different binary than the registry pinned is actionable, not advisory.
-	rep.HarnessVersionDrift = doctor.ComputeHarnessVersionDrift(harness.DefaultRegistry())
 
 	// Doctor exit-code contract (packet work_3da5d3c76707): a doctor that
 	// finds a real, actionable problem exits 1, prints a final
@@ -1120,9 +1119,15 @@ func buildSurfacingCoverage(homePath string, hooks []doctorHook, now time.Time) 
 	for _, h := range hooks {
 		guardByHarness[surfacingHarnessAlias(h.Harness)] = hookplan.GuardStatus(h.Status)
 	}
-	orientByHarness, harnessByContract := scanEffectiveContracts(homePath)
-	peersByHarness := lastPeersByHarness(homePath, harnessByContract)
-	inj := injectionGlobalSummary(homePath, now)
+	var orientByHarness, peersByContract map[string]time.Time
+	var harnessByContract map[string]string
+	var inj surfacingInjection
+	var scans sync.WaitGroup
+	scans.Go(func() { orientByHarness, harnessByContract = scanEffectiveContracts(homePath) })
+	scans.Go(func() { peersByContract = lastPeersByContract(homePath) })
+	scans.Go(func() { inj = injectionGlobalSummary(homePath, now) })
+	scans.Wait()
+	peersByHarness := doctor.LatestByAlias(peersByContract, harnessByContract)
 
 	var rows []surfacingRow
 	note := ""
@@ -1268,13 +1273,13 @@ func scanEffectiveContracts(homePath string) (orientByHarness map[string]time.Ti
 	return orientByHarness, harnessByContract
 }
 
-// lastPeersByHarness returns the most recent orient time per aliased harness for which a RECORDED
-// ContextPack carried a non-empty peers section. A recorded pack carries no harness of its own, so
-// its harness is resolved through its effective-contract link (ids.contract_id) against
+// lastPeersByContract returns the most recent orient time per effective-contract id for which a
+// RECORDED ContextPack carried a non-empty peers section. A recorded pack carries no harness of its
+// own, so the caller resolves each contract id (ids.contract_id) to a harness through
 // harnessByContract, built by the shared contracts/effective walk (scanEffectiveContracts).
 // Reading these artifacts directly keeps doctor read-only; a torn or foreign file is skipped,
 // never fatal.
-func lastPeersByHarness(homePath string, harnessByContract map[string]string) map[string]time.Time {
+func lastPeersByContract(homePath string) map[string]time.Time {
 	out := map[string]time.Time{}
 	type header struct {
 		SchemaVersion string `json:"schema_version"`
@@ -1295,16 +1300,13 @@ func lastPeersByHarness(homePath string, harnessByContract map[string]string) ma
 		if head.Peers == nil || (len(head.Peers.ActiveLeases) == 0 && len(head.Peers.Lanes) == 0) {
 			return
 		}
-		alias, ok := harnessByContract[strings.TrimSpace(head.IDs.ContractID)]
-		if !ok || alias == "" {
-			return
-		}
+		id := strings.TrimSpace(head.IDs.ContractID)
 		t, terr := time.Parse(time.RFC3339, strings.TrimSpace(head.CreatedAt))
 		if terr != nil {
 			return
 		}
-		if cur, ok := out[alias]; !ok || t.After(cur) {
-			out[alias] = t
+		if cur, ok := out[id]; !ok || t.After(cur) {
+			out[id] = t
 		}
 	})
 	return out
