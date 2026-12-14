@@ -8,25 +8,18 @@ import (
 	"time"
 )
 
-// StoreReportsSchemaVersion is the contract version of `compound product
-// reports`.
 const StoreReportsSchemaVersion = "compound.store_reports.v0.1"
 
 const storeReportsBoundary = "read-only view of store report captures under the Compound home: collectors write them; this reads, checks and shows them; evidence, not truth; writes nothing"
 
-// StoreReportsOptions tunes the view. Now and AsOf are injected so tests never
-// depend on the wall clock.
 type StoreReportsOptions struct {
 	ProductID string
 	Now       time.Time
 	AsOf      time.Time
 	Days      int
-	// Check reads raw report files and runs every exactness check.
-	Check bool
+	Check     bool
 }
 
-// GrowthAppReports is the store report summary growth carries per app: how
-// many catalog reports are in each coverage state, and the fast checks.
 type GrowthAppReports struct {
 	Fresh         int                    `json:"fresh"`
 	Gaps          int                    `json:"gaps"`
@@ -38,7 +31,6 @@ type GrowthAppReports struct {
 	Command       string                 `json:"command"`
 }
 
-// StoreReportsApp is one product's store report coverage.
 type StoreReportsApp struct {
 	ProductID string                `json:"product_id"`
 	Name      string                `json:"name"`
@@ -47,14 +39,12 @@ type StoreReportsApp struct {
 	Reports   []StoreReportCoverage `json:"reports"`
 }
 
-// StoreReportReach is how many apps one captured report covers.
 type StoreReportReach struct {
 	ReportID     string `json:"report_id"`
 	AppsWithRows int    `json:"apps_with_rows"`
 	LinkedApps   int    `json:"linked_apps"`
 }
 
-// StoreReportsPortfolio is the account-wide view.
 type StoreReportsPortfolio struct {
 	ReportsCaptured    int                               `json:"reports_captured"`
 	ReportsNotCaptured int                               `json:"reports_not_captured"`
@@ -64,7 +54,6 @@ type StoreReportsPortfolio struct {
 	Checks             map[string]StoreReportCheckCounts `json:"checks"`
 }
 
-// StoreReports is the `compound product reports` model.
 type StoreReports struct {
 	SchemaVersion string                 `json:"schema_version"`
 	GeneratedAt   string                 `json:"generated_at"`
@@ -84,9 +73,6 @@ func storeReportsCommand(productID string) string {
 	return "compound product reports --product " + productID + " --check"
 }
 
-// BuildStoreReports reads the store report captures and, with Check, the raw
-// report files, and says per product and report what is present, missing or
-// not final yet, and whether the sources agree. It reads only.
 func BuildStoreReports(homePath string, opts StoreReportsOptions) (StoreReports, error) {
 	gopts := normalizeGrowthOptions(GrowthOptions{ProductID: opts.ProductID, Now: opts.Now, AsOf: opts.AsOf})
 	if opts.Days == 0 {
@@ -193,9 +179,6 @@ func storeReportSummary(covs []StoreReportCoverage, checks StoreReportCheckCount
 	return sum
 }
 
-// appReportCounts is growth's per-app store report summary, from the fast
-// path only: coverage from file names and the two series, and the days_final
-// check; the raw checks are not run inside growth.
 func (w *growthWorld) appReportCounts(g *growthGroup, productID string) GrowthAppReports {
 	ids := linkedAppIDs(w.identity, g)
 	var covs []StoreReportCoverage
@@ -209,7 +192,6 @@ func (w *growthWorld) appReportCounts(g *growthGroup, productID string) GrowthAp
 	return storeReportSummary(covs, counts, productID)
 }
 
-// fastChecks runs the fast check once per world.
 func (w *growthWorld) fastChecks() []StoreReportCheck {
 	if w.fast == nil {
 		w.fast, _ = runStoreReportChecks("", w.stores, newStoreWindow(w.stores.asOf, storeReportsDefaultDays), false, func(string) string { return "" })
@@ -217,8 +199,6 @@ func (w *growthWorld) fastChecks() []StoreReportCheck {
 	return w.fast
 }
 
-// identitySection lists every app id the captures hold with the product it
-// belongs to, and products that look like store apps but have no app id.
 func (w *growthWorld) identitySection(s *storeReportScan) StoreReportIdentity {
 	out := StoreReportIdentity{Apps: []StoreAppLink{}, AppsWithoutProduct: []string{}, Conflicts: []string{}, ProductsWithoutApp: []string{}}
 	ids := map[string]bool{}
@@ -314,7 +294,6 @@ func (w *growthWorld) portfolio(s *storeReportScan, checks []StoreReportCheck, d
 	return p
 }
 
-// Validate checks the model's shape before it is printed.
 func (m StoreReports) Validate() error {
 	if m.SchemaVersion != StoreReportsSchemaVersion {
 		return fmt.Errorf("schema_version = %q", m.SchemaVersion)
@@ -339,8 +318,6 @@ func (m StoreReports) Validate() error {
 	return nil
 }
 
-// RenderStoreReportsText prints the view in plain lines: failures first, then
-// a few lines per app.
 func RenderStoreReportsText(w io.Writer, m StoreReports) {
 	fmt.Fprintf(w, "# store reports (as of %s, %d-day window)\n", m.AsOf, m.Days)
 	fmt.Fprintf(w, "catalog: %d reports, %d captured", m.Catalog.Reports, m.Catalog.Captured)

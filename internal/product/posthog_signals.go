@@ -8,15 +8,6 @@ import (
 	"strings"
 )
 
-// PostHog is the distribution loop's own measurement source: a distribution post
-// is minted as a hypothesis waiting on a PostHog metric (default posthog_signups),
-// and this adapter turns a raw PostHog report export into the ProductSignal shape
-// the loop already consumes — so the loop closes from a real export, not hand-fed
-// YAML. It mirrors the Google report adapters, but where those record a single
-// snapshot, PostHog carries a genuine before -> after delta across the two latest
-// dates in the report, which is exactly the movement the distribution hypothesis
-// is waiting to confirm.
-
 type PostHogReportSignalOptions struct {
 	ProductID string
 	Project   string
@@ -89,11 +80,6 @@ func adaptPostHogReportSignals(doc posthogReportDocument, opts PostHogReportSign
 	return docs, nil
 }
 
-// posthogBeforeAfter collapses the report rows into a single before -> after
-// movement: after is the metric on the latest date, before is the metric on the
-// date immediately preceding it. With a single date there is no prior baseline,
-// so the signal degrades to a snapshot (before == after) rather than implying a
-// movement that was never measured.
 func posthogBeforeAfter(rows []posthogReportRow, metric string) (before, after float64, prevDate, latestDate string, err error) {
 	if len(rows) == 0 {
 		return 0, 0, "", "", fmt.Errorf("PostHog report rows required")
@@ -140,8 +126,6 @@ func posthogMetricValue(row posthogReportRow, metric, date string) (float64, err
 	}
 }
 
-// posthogAggregate sums a date's rows for count metrics and averages them for the
-// rate metric, so multiple rows on one date collapse sensibly.
 func posthogAggregate(values []float64, metric string) float64 {
 	var sum float64
 	for _, v := range values {

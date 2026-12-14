@@ -7,8 +7,6 @@ import (
 	"testing"
 )
 
-// The shipped catalog loads, and every report family the store publishes is
-// listed, including the ones nobody captures yet, so "not captured" shows.
 func TestStoreReportCatalogEmbeddedListsCapturedAndUncaptured(t *testing.T) {
 	cat, err := loadEmbeddedStoreReportCatalog()
 	if err != nil {
@@ -134,8 +132,6 @@ func writeStoreReportOverlay(t *testing.T, home, body string) {
 	}
 }
 
-// An overlay adds a second store's report and changes one field of a shipped
-// row; a broken overlay serves the shipped catalog and says why.
 func TestStoreReportCatalogOverlayAddsAndBrokenOverlayFallsBack(t *testing.T) {
 	home := t.TempDir()
 	embedded, err := loadEmbeddedStoreReportCatalog()

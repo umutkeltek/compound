@@ -9,15 +9,6 @@ import (
 	"compound/internal/mem"
 )
 
-// TryPostHogSignal handles `product signal --posthog-report <json>`. It is
-// the distribution loop's measurement ingest: a raw PostHog report export becomes
-// ProductSignals (with a real before -> after delta) that join the actuator-minted
-// distribution hypotheses and close the loop. Mirrors the Google report path.
-//
-// The command body lives with its organ (matching lanematrix.Run / schedule.Run)
-// so cmd/compound stays a thin dispatch layer under its ratcheting size budget.
-// usage is passed in rather than owned here because productUsage() covers every
-// `compound product ...` verb, not just this one.
 func TryPostHogSignal(args []string, homePath string, store *mem.Store, usage string) bool {
 	if !hasPostHogReportFlag(args) {
 		return false

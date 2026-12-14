@@ -23,12 +23,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// A platform_change signal is an external fact about a platform surface (a new
-// device form factor, an SDK requirement, a store rule) with a date and its
-// sources. Unlike a metric signal it names no product: intake finds every
-// product on the surface and turns the signal into, per product, one proposed
-// Form and one proposed work plan, plus one shared work plan for the machine
-// prerequisites. Nothing executes; routing admits and assigns the work.
 const (
 	PlatformChangeKind          = "platform_change"
 	PlatformIntakeSchemaVersion = "compound.product_platform_intake.v0.1"
@@ -41,7 +35,6 @@ const (
 
 var platformDate = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 
-// PlatformChangeDocument is a `kind: platform_change` signal document.
 type PlatformChangeDocument struct {
 	SchemaVersion string            `json:"schema_version" yaml:"schema_version"`
 	Kind          string            `json:"kind" yaml:"kind"`
@@ -55,15 +48,11 @@ type PlatformChangeDocument struct {
 	Prerequisites []string          `json:"prerequisites,omitempty" yaml:"prerequisites,omitempty"`
 }
 
-// PlatformSource is one cited source: where the claim was read.
 type PlatformSource struct {
 	URL   string `json:"url" yaml:"url"`
 	Claim string `json:"claim" yaml:"claim"`
 }
 
-// PlatformFormDelta is the Form the signal implies for every product on its
-// surface: the stage it changes, the goal, the parameters, and the acceptance
-// lines a QA lane can check.
 type PlatformFormDelta struct {
 	Stage      string            `json:"stage" yaml:"stage"`
 	Goal       string            `json:"goal" yaml:"goal"`
@@ -71,7 +60,6 @@ type PlatformFormDelta struct {
 	Acceptance []string          `json:"acceptance" yaml:"acceptance"`
 }
 
-// PlatformIntakeReport is the intake plan (dry run) or what intake recorded.
 type PlatformIntakeReport struct {
 	SchemaVersion string                  `json:"schema_version"`
 	Mode          string                  `json:"mode"`
@@ -87,7 +75,6 @@ type PlatformIntakeReport struct {
 	Counts        PlatformIntakeCounts    `json:"counts"`
 }
 
-// PlatformIntakeProduct is one product on the signal's surface.
 type PlatformIntakeProduct struct {
 	ProductID   string           `json:"product_id"`
 	MatchReason string           `json:"match_reason"`
@@ -97,14 +84,11 @@ type PlatformIntakeProduct struct {
 	Work        PlatformWorkItem `json:"work"`
 }
 
-// PlatformIntakeSkip is a product the signal does not reach, and why.
 type PlatformIntakeSkip struct {
 	ProductID string `json:"product_id"`
 	Reason    string `json:"reason"`
 }
 
-// PlatformWorkItem is one proposed work plan: the work envelope fields and the
-// action context (the task contract) it carries.
 type PlatformWorkItem struct {
 	WorkID           string                 `json:"work_id"`
 	Owner            string                 `json:"owner"`
@@ -123,8 +107,6 @@ type PlatformWorkItem struct {
 	Note             string                 `json:"note,omitempty"`
 }
 
-// PlatformIntakeCounts totals the forms and work plans (the prerequisite plan
-// included) by what intake did, or would do, with them.
 type PlatformIntakeCounts struct {
 	Matched         int `json:"matched"`
 	Skipped         int `json:"skipped"`
@@ -136,9 +118,6 @@ type PlatformIntakeCounts struct {
 	WorkUnchanged   int `json:"work_unchanged"`
 }
 
-// LoadPlatformChange reads path as a platform_change signal document. ok is
-// false when the file is not one (unreadable, or another signal kind), so the
-// caller can hand it to the metric-signal path unchanged.
 func LoadPlatformChange(path string) (PlatformChangeDocument, bool, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -160,8 +139,6 @@ func LoadPlatformChange(path string) (PlatformChangeDocument, bool, error) {
 	return doc, true, nil
 }
 
-// ValidatePlatformChange refuses a document intake could not key or cite. The
-// id becomes a form surface key, so it shares the form key alphabet.
 func ValidatePlatformChange(doc PlatformChangeDocument) error {
 	if doc.SchemaVersion != SignalSchemaVersion || doc.Kind != PlatformChangeKind {
 		return fmt.Errorf("schema_version must be %s with kind %s", SignalSchemaVersion, PlatformChangeKind)
@@ -202,13 +179,6 @@ func ValidatePlatformChange(doc PlatformChangeDocument) error {
 	return nil
 }
 
-// IntakePlatformSignal turns a platform_change signal into a proposed Form and
-// a proposed work plan for every product whose channels or surfaces name the
-// signal's surface, and one shared work plan for its machine prerequisites. It
-// is idempotent: an unchanged form is left alone, and a work plan whose
-// contract is already recorded is not recorded again. A changed form delta
-// supersedes the form (same fact slots, keyed by the signal id) and re-plans
-// the product work. dryRun computes the same plan and writes nothing.
 func IntakePlatformSignal(homePath string, store *mem.Store, doc PlatformChangeDocument, sourcePath string, now time.Time, dryRun bool) (PlatformIntakeReport, error) {
 	if err := ValidatePlatformChange(doc); err != nil {
 		return PlatformIntakeReport{}, err
@@ -320,21 +290,10 @@ func IntakePlatformSignal(homePath string, store *mem.Store, doc PlatformChangeD
 	return report, nil
 }
 
-// platformSurfaceAliases are the channel and surface-ref spellings that put a
-// product on a signal surface besides the surface's own name. The ledger
-// records channels and refs, not surface kinds, and this portfolio's App
-// Store apps are iPhone apps, so the App Store channel and an App Store ref
-// are what put a product on ios. No product field declares a platform (such
-// as macOS-only) today, so nothing can exclude an App Store product from ios.
 var platformSurfaceAliases = map[string]struct{ channels, refPrefixes []string }{
 	"ios": {channels: []string{"app_store"}, refPrefixes: []string{"appstore:", "app_store:"}},
 }
 
-// platformMatch reports which member of a product carries the surface, and
-// the exact channel or surface ref that matched — or, with an empty entity,
-// why none does. A product is on surface s when a channel is s or a surface
-// ref is s or s:<id>; failing that, when a channel or ref is one of s's
-// aliases. An exact match outranks an alias, so the reason is the strongest.
 func (idx *whereIndex) platformMatch(members []string, surface string) (string, string) {
 	alias := platformSurfaceAliases[surface]
 	channelOK := func(ch string, aliased bool) bool {
@@ -391,9 +350,6 @@ func (idx *whereIndex) platformMatch(members []string, surface string) (string, 
 		strings.Join(compact(channels), ", "), strings.Join(wantChannels, ", "), len(compact(refs)), strings.Join(wantRefs, ", "))
 }
 
-// platformFormStatus compares the form the signal proposes with the form
-// slots the product already holds. The status slot is not compared: a form a
-// person moved past "proposed" stays where they put it until its delta changes.
 func platformFormStatus(facts map[string]mem.Claim, form Form) string {
 	present, same := false, true
 	for _, f := range essenceFacts(Product{Forms: []Form{form}}) {
@@ -412,9 +368,6 @@ func platformFormStatus(facts map[string]mem.Claim, form Form) string {
 	return "supersedes"
 }
 
-// recordPlatformForm writes the form.<signal id>.<stage>.* facts through the
-// same capture and promote path the product registry uses; a changed value
-// supersedes its own prior slot.
 func recordPlatformForm(store *mem.Store, entity string, form Form, evidenceID, signalID string, now time.Time) error {
 	src := "product-platform-signal:" + signalID
 	var cands []mem.Candidate
@@ -445,9 +398,6 @@ func recordPlatformForm(store *mem.Store, entity string, form Form, evidenceID, 
 	return nil
 }
 
-// productRecipe is the product checkout's verified recipe: the commands its
-// compound-proof.json declares, accepted only if the canonical proof gate's
-// own parser accepts the declaration.
 func productRecipe(checkout string) string {
 	if checkout == "" {
 		return "no recipe recorded (no local checkout recorded for this product)"
@@ -580,9 +530,6 @@ func platformPrerequisiteWork(doc PlatformChangeDocument, workID string) Platfor
 	return withPlatformContractRef(item)
 }
 
-// withPlatformContractRef binds the item to a digest of its contract, so a
-// re-intake can tell an already-recorded plan from a changed one without
-// comparing timestamps.
 func withPlatformContractRef(item PlatformWorkItem) PlatformWorkItem {
 	blob, _ := json.Marshal(struct {
 		P, O string
@@ -594,7 +541,6 @@ func withPlatformContractRef(item PlatformWorkItem) PlatformWorkItem {
 	return item
 }
 
-// platformPriorPlans indexes recorded create-plans by work id.
 func platformPriorPlans(homePath string) (map[string][]work.CreatePlan, error) {
 	out := map[string][]work.CreatePlan{}
 	dir := filepath.Join(homePath, "create-plans")
@@ -611,16 +557,13 @@ func platformPriorPlans(homePath string) (map[string][]work.CreatePlan, error) {
 		}
 		plan, err := work.LoadCreatePlan(filepath.Join(dir, e.Name()))
 		if err != nil {
-			continue // another writer's unreadable plan is not this intake's to judge
+			continue
 		}
 		out[plan.WorkID] = append(out[plan.WorkID], plan)
 	}
 	return out, nil
 }
 
-// planPlatformWork records item as a proposed work create-plan through the
-// work store's own writer (the one action-work-plan and release-work-plan
-// use), unless the same contract is already recorded or the work was admitted.
 func planPlatformWork(ws *work.Store, item *PlatformWorkItem, prior []work.CreatePlan, signalID, sourcePath string, now time.Time, dryRun bool) error {
 	if existing, err := ws.Get(item.WorkID); err == nil {
 		item.Status, item.State = "admitted", existing.State
@@ -713,9 +656,6 @@ func platformCounts(r PlatformIntakeReport) PlatformIntakeCounts {
 	return c
 }
 
-// RunPlatformSignalCLI is `compound product signal <platform_change.yaml>
-// [--dry-run] [--json]`. handled is false when the arguments are not a
-// platform_change document, so the metric-signal path keeps them.
 func RunPlatformSignalCLI(args []string, homePath string, store *mem.Store, stdout, stderr io.Writer, now time.Time) (bool, int) {
 	var path string
 	var dryRun, asJSON bool
@@ -780,9 +720,6 @@ func RunPlatformSignalCLI(args []string, homePath string, store *mem.Store, stdo
 	return true, 0
 }
 
-// TrySignalKinds handles the `product signal` inputs this package owns: a
-// platform_change document, then a PostHog report export. It keeps
-// cmd/compound a thin dispatcher; usage is productUsage() from the caller.
 func TrySignalKinds(args []string, homePath string, store *mem.Store, usage string) bool {
 	if handled, code := RunPlatformSignalCLI(args, homePath, store, os.Stdout, os.Stderr, time.Now()); handled {
 		if code != 0 {

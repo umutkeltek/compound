@@ -9,11 +9,6 @@ import (
 	"time"
 )
 
-// Review 2026-09-19 (ads): aggregation still lost completeness in three
-// places after the 2026-09-16 currency partition landed. Each test below is
-// the falsifier for one of them; each would pass on a reducer that invents
-// a number where the evidence is missing.
-
 func writeAdsCSV(t *testing.T, name, body string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), name)
@@ -23,12 +18,6 @@ func writeAdsCSV(t *testing.T, name, body string) string {
 	return path
 }
 
-// TestAdsTotalsRefuseToLabelUnknownCurrencySpend is case 1: spend was summed
-// for every row but only a non-empty currency entered the currency set, so
-// 100 USD next to 900 with no currency read as "1000 USD" — 900 of it
-// borrowed a code it was never given. The unknown spend must be its own
-// bucket, the total must not carry the known code, and ROAS must not be
-// reported as if the window were one currency.
 func TestAdsTotalsRefuseToLabelUnknownCurrencySpend(t *testing.T) {
 	home := t.TempDir()
 	report := writeAdsCSV(t, "known-and-unknown.csv",
@@ -79,19 +68,11 @@ func TestAdsTotalsRefuseToLabelUnknownCurrencySpend(t *testing.T) {
 	if kinds["mixed_currency"] != 0 {
 		t.Fatalf("only one currency was named, so the two-currency gap must not fire; gaps = %+v", proj.Gaps)
 	}
-	// The whole spend is still reported — the rows are real, only the label
-	// is missing.
 	if !near(proj.Totals.Spend, 1000) {
 		t.Fatalf("spend total = %v, want 1000", proj.Totals.Spend)
 	}
 }
 
-// TestAdsRevenueCoverageCountsContributionsNotGroupedRows is case 2: the
-// importer merges same campaign/day/currency contributions and set
-// HasRevenue when ANY of them reported revenue, so a row built from
-// "spend 100 rev 200" plus "spend 900 rev unknown" read as fully
-// revenue-covered. Coverage must be computed from the contributions the
-// stored row folded, not from the folded row.
 func TestAdsRevenueCoverageCountsContributionsNotGroupedRows(t *testing.T) {
 	home := t.TempDir()
 	report := writeAdsCSV(t, "partial-revenue.csv",
@@ -117,7 +98,6 @@ func TestAdsRevenueCoverageCountsContributionsNotGroupedRows(t *testing.T) {
 	if rows[0].Contributions != 2 || rows[0].RevenueContributions != 1 {
 		t.Fatalf("the stored row must keep contribution-level completeness: %+v", rows[0])
 	}
-	// The counts have to survive the ledger, not just the in-memory row.
 	raw, err := os.ReadFile(adsRowsLog(home))
 	if err != nil {
 		t.Fatal(err)
@@ -138,8 +118,6 @@ func TestAdsRevenueCoverageCountsContributionsNotGroupedRows(t *testing.T) {
 		t.Fatalf("200 of revenue against 1000 of spend where 900 reported none is not a ROAS: %+v", proj.Totals)
 	}
 
-	// Teeth in the other direction: when every contribution reports
-	// revenue the window is complete and ROAS is defined again.
 	complete := t.TempDir()
 	full := writeAdsCSV(t, "full-revenue.csv",
 		"date,campaign_id,campaign_name,device,spend,impressions,clicks,conversions,revenue,currency\n"+
@@ -162,16 +140,11 @@ func TestAdsRevenueCoverageCountsContributionsNotGroupedRows(t *testing.T) {
 	}
 }
 
-// TestAdsLedgerUpgradeLeavesOneActiveGeneration is case 3: the reader folded
-// history by the stored row id, and the currency-qualified id is newer than
-// some ledgers. Re-importing an observation already stored under the old id
-// must supersede it, not leave both generations active and double the spend.
 func TestAdsLedgerUpgradeLeavesOneActiveGeneration(t *testing.T) {
 	home := t.TempDir()
 	if err := os.MkdirAll(filepath.Dir(adsRowsLog(home)), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// The pre-currency identity: (platform, product, account, campaign, date).
 	legacyID := stableID("adrow_", "other", "product:demo.example", "", "c1", "2026-09-01")
 	legacy := AdRow{
 		SchemaVersion: AdsRowSchemaVersion,
@@ -222,8 +195,6 @@ func TestAdsLedgerUpgradeLeavesOneActiveGeneration(t *testing.T) {
 		t.Fatalf("the upgrade must not double the spend: %v, want 100 (%+v)", proj.Totals.Spend, proj.Totals)
 	}
 
-	// A changed re-import still versions the observation: one active
-	// generation, and it is the newer one.
 	changed := writeAdsCSV(t, "legacy-changed.csv",
 		"date,campaign_id,campaign_name,spend,impressions,clicks,conversions,revenue,currency\n"+
 			"2026-09-01,c1,Legacy,120,1000,50,2,200,USD\n")
@@ -243,8 +214,6 @@ func TestAdsLedgerUpgradeLeavesOneActiveGeneration(t *testing.T) {
 	}
 }
 
-// adsRatioWindow imports one report into a fresh home and projects the days
-// it covers, so each ratio case below is one CSV and one assertion block.
 func adsRatioWindow(t *testing.T, name, body string) AdsProjection {
 	t.Helper()
 	home := t.TempDir()
@@ -263,12 +232,6 @@ func adsRatioWindow(t *testing.T, name, body string) AdsProjection {
 	return proj
 }
 
-// TestAdsMoneyRatiosNeedOneResolvedCurrency is the follow-up to the currency
-// partition: CPM, CPC and CPA divide spend by a count, so they inherit
-// whatever the spend total is. When the window is not one resolved currency
-// the numerator is not a currency's number, and neither is the quotient —
-// the same reason ROAS is already withheld. CTR has no money in it and must
-// survive, which is what keeps this from becoming over-withholding.
 func TestAdsMoneyRatiosNeedOneResolvedCurrency(t *testing.T) {
 	withheld := func(t *testing.T, label string, got AdsTotals) {
 		t.Helper()
@@ -303,10 +266,6 @@ func TestAdsMoneyRatiosNeedOneResolvedCurrency(t *testing.T) {
 	})
 
 	t.Run("no currency named at all", func(t *testing.T) {
-		// Not "mixed" — nothing disagrees — but still unresolved: two
-		// un-currency-tagged reports can be two different currencies and
-		// the ledger cannot tell. This is the half of the condition a
-		// MixedCurrency-only guard would miss.
 		proj := adsRatioWindow(t, "unnamed-only.csv",
 			"date,campaign_id,campaign_name,spend,impressions,clicks,conversions,revenue\n"+
 				"2026-09-01,c1,Unnamed One,100,1000,50,2,200\n"+
@@ -334,11 +293,6 @@ func TestAdsMoneyRatiosNeedOneResolvedCurrency(t *testing.T) {
 		}
 	})
 
-	// The campaign view groups by (platform, product, account, campaign) and
-	// NOT by currency, so one campaign reported in two currencies on two days
-	// is one grouped view over unlike money. It reduces through the same
-	// adsTotals, so the guard reaches it — this proves that rather than
-	// assuming it.
 	t.Run("campaign view combining unlike currencies", func(t *testing.T) {
 		proj := adsRatioWindow(t, "campaign-switched-currency.csv",
 			"date,campaign_id,campaign_name,spend,impressions,clicks,conversions,revenue,currency\n"+
@@ -354,8 +308,6 @@ func TestAdsMoneyRatiosNeedOneResolvedCurrency(t *testing.T) {
 		withheld(t, "campaign usd+eur", view.Totals)
 	})
 
-	// The text CLI must not print a withheld ratio as "0.00"; it already has
-	// a dash for undefined, and an unresolved currency is undefined.
 	t.Run("cli prints a dash, never a zero", func(t *testing.T) {
 		home := t.TempDir()
 		now := time.Date(2026, 9, 2, 12, 0, 0, 0, time.UTC)

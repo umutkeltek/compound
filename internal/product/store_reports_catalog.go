@@ -16,22 +16,13 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// StoreReportCatalogSchemaVersion is the version of the store report catalog
-// files.
 const StoreReportCatalogSchemaVersion = "compound.store_report_catalog.v0.1"
 
-// StoreReportCatalogOverlayPath is the operator's optional catalog overlay,
-// relative to the Compound home. It merges by report id.
 const StoreReportCatalogOverlayPath = "config/store-reports.yaml"
 
-// The store report catalog is data, not code: one row per report a store
-// publishes, with where its capture lands and what it can feed. Files load in
-// name order.
-//
 //go:embed store_reports/*.yaml
 var storeReportCatalogFS embed.FS
 
-// Allowed values. A second store adds a provider value and rows, not code.
 var (
 	storeReportFamilies   = []string{"sales", "finance", "analytics", "reviews", "ads", "performance"}
 	storeReportGrains     = []string{"day", "week", "month", "fiscal_month"}
@@ -41,20 +32,11 @@ var (
 	storeReportCellNameRE = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 )
 
-// StoreReportPublished says when the store publishes a period, in plain words
-// and as a number. A day (or period end) is final once more than LagDays have
-// passed after it.
 type StoreReportPublished struct {
 	Text    string `json:"text" yaml:"text"`
 	LagDays int    `json:"lag_days" yaml:"lag_days"`
 }
 
-// StoreReportSeriesCapture is a JSONL series a collector keeps: one row per
-// app and day. DayScope "account" means one row on any app answers the day
-// for every app (the store reports all apps at once, and an app with no
-// activity has no row); "app" means each app's own rows answer only its days.
-// Cells, when set, name row fields whose metric_evidence must say "observed"
-// for the row to count.
 type StoreReportSeriesCapture struct {
 	Path      string   `json:"path" yaml:"path"`
 	AppField  string   `json:"app_field" yaml:"app_field"`
@@ -64,26 +46,18 @@ type StoreReportSeriesCapture struct {
 	Cells     []string `json:"cells,omitempty" yaml:"cells,omitempty"`
 }
 
-// StoreReportFilesCapture finds raw report files by glob; PeriodPattern has
-// one group that captures the period (YYYY-MM-DD for days, YYYY-MM for
-// months and Apple fiscal months) from the file name.
 type StoreReportFilesCapture struct {
 	Globs         []string `json:"globs" yaml:"globs"`
 	PeriodPattern string   `json:"period_pattern" yaml:"period_pattern"`
 }
 
-// StoreReportCapture is how a report is found on disk. Neither set means the
-// report is not captured (written `capture: none` in the catalog).
 type StoreReportCapture struct {
 	Series *StoreReportSeriesCapture `json:"series,omitempty" yaml:"series,omitempty"`
 	Files  *StoreReportFilesCapture  `json:"files,omitempty" yaml:"files,omitempty"`
 }
 
-// None reports whether the catalog says nothing captures the report.
 func (c StoreReportCapture) None() bool { return c.Series == nil && c.Files == nil }
 
-// UnmarshalYAML accepts the scalar `none` or a mapping with series and/or
-// files, and rejects unknown keys.
 func (c *StoreReportCapture) UnmarshalYAML(n *yaml.Node) error {
 	if n.Kind == yaml.ScalarNode {
 		if strings.TrimSpace(n.Value) != "none" {
@@ -120,7 +94,6 @@ func (c *StoreReportCapture) UnmarshalYAML(n *yaml.Node) error {
 	return nil
 }
 
-// decodeStrictNode decodes a node and rejects keys the target does not know.
 func decodeStrictNode(n *yaml.Node, out any) error {
 	raw, err := yaml.Marshal(n)
 	if err != nil {
@@ -131,14 +104,11 @@ func decodeStrictNode(n *yaml.Node, out any) error {
 	return dec.Decode(out)
 }
 
-// StoreReportFeeds names the growth KPI keys and growth areas a report can
-// feed.
 type StoreReportFeeds struct {
 	Kpis  []string `json:"kpis" yaml:"kpis"`
 	Areas []string `json:"areas" yaml:"areas"`
 }
 
-// StoreReport is one catalog row.
 type StoreReport struct {
 	ID             string               `json:"id" yaml:"id"`
 	Provider       string               `json:"provider" yaml:"provider"`
@@ -159,9 +129,6 @@ type storeReportCatalogFile struct {
 	Reports       []StoreReport `yaml:"reports"`
 }
 
-// storeReportOverlayRow is an overlay row: every field optional, so an
-// overlay can change one field of an embedded row. Capture and feeds replace
-// the embedded value when set.
 type storeReportOverlayRow struct {
 	ID             string                `yaml:"id"`
 	Provider       string                `yaml:"provider"`
@@ -182,7 +149,6 @@ type storeReportOverlayFile struct {
 	Reports       []storeReportOverlayRow `yaml:"reports"`
 }
 
-// storeReportCatalog is the loaded, validated catalog.
 type storeReportCatalog struct {
 	SchemaVersion string
 	Reports       []StoreReport
@@ -191,7 +157,6 @@ type storeReportCatalog struct {
 	OverlayError  string
 }
 
-// StoreReportCatalogInfo says which catalog was used.
 type StoreReportCatalogInfo struct {
 	SchemaVersion string `json:"schema_version"`
 	Source        string `json:"source"`
@@ -214,7 +179,6 @@ func (c *storeReportCatalog) info() StoreReportCatalogInfo {
 	}
 }
 
-// report returns the row for id.
 func (c *storeReportCatalog) report(id string) (StoreReport, bool) {
 	i, ok := c.byID[id]
 	if !ok {
@@ -229,8 +193,6 @@ var (
 	embeddedStoreReportCatalogErr  error
 )
 
-// loadEmbeddedStoreReportCatalog parses and validates the shipped catalog
-// once, against the embedded growth catalog.
 func loadEmbeddedStoreReportCatalog() (*storeReportCatalog, error) {
 	embeddedStoreReportCatalogOnce.Do(func() {
 		growthCat, err := loadEmbeddedGrowthCatalog()
@@ -251,9 +213,6 @@ func loadEmbeddedStoreReportCatalog() (*storeReportCatalog, error) {
 	return embeddedStoreReportCatalog.clone(), nil
 }
 
-// loadStoreReportCatalog is the embedded catalog with the home's overlay
-// merged in. A missing overlay is normal. A broken overlay never breaks the
-// reader: the embedded catalog is served and the error is reported.
 func loadStoreReportCatalog(homePath string) (*storeReportCatalog, error) {
 	base, err := loadEmbeddedStoreReportCatalog()
 	if err != nil {
@@ -324,7 +283,6 @@ func parseStoreReportOverlay(raw []byte) (storeReportOverlayFile, error) {
 	return f, nil
 }
 
-// buildStoreReportCatalog folds catalog files in order and validates them.
 func buildStoreReportCatalog(files []storeReportCatalogFile, growthCat *growthAreaCatalog) (*storeReportCatalog, error) {
 	c := &storeReportCatalog{}
 	for _, f := range files {
@@ -342,8 +300,6 @@ func buildStoreReportCatalog(files []storeReportCatalogFile, growthCat *growthAr
 	return c, nil
 }
 
-// withOverlay merges overlay rows by id and validates the result. A known id
-// overrides the fields the overlay sets; a new id adds a report.
 func (c *storeReportCatalog) withOverlay(o storeReportOverlayFile, growthCat *growthAreaCatalog) (*storeReportCatalog, error) {
 	if o.SchemaVersion != "" && o.SchemaVersion != c.SchemaVersion {
 		return nil, fmt.Errorf("schema_version = %q, want %q", o.SchemaVersion, c.SchemaVersion)
@@ -384,7 +340,6 @@ func (c *storeReportCatalog) withOverlay(o storeReportOverlayFile, growthCat *gr
 	return out, nil
 }
 
-// finish indexes and validates the catalog.
 func (c *storeReportCatalog) finish(growthCat *growthAreaCatalog) error {
 	if c.SchemaVersion != StoreReportCatalogSchemaVersion {
 		return fmt.Errorf("store report catalog schema_version = %q, want %q", c.SchemaVersion, StoreReportCatalogSchemaVersion)
@@ -496,8 +451,6 @@ func validateStoreReport(r StoreReport, growthCat *growthAreaCatalog) error {
 	return nil
 }
 
-// validateStoreReportPath accepts a slash path relative to the Compound home
-// that stays inside it.
 func validateStoreReportPath(field, p string) error {
 	if strings.TrimSpace(p) == "" {
 		return fmt.Errorf("%s is required", field)

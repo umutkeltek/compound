@@ -5,14 +5,6 @@ import (
 	"strings"
 )
 
-// The ads → loop bridge. Ad rows are acquisition evidence, and the product
-// loop only moves on ProductSignals (signal → hypothesis → review). This
-// turns two windows of imported rows into before/after signals through the
-// SAME ApplySignal door every other adapter uses, so an ads window can be
-// reviewed against a hypothesis like any App Store or Search Console change.
-
-// adsSignalMetrics lists the bridgeable aggregates. The ledger stays the
-// source; a signal is a reviewed reading of it, never a second store.
 var adsSignalMetrics = []string{"spend", "impressions", "clicks", "conversions", "revenue", "ctr", "cpc", "cpa", "roas"}
 
 type AdsSignalOptions struct {
@@ -25,10 +17,6 @@ type AdsSignalOptions struct {
 	ChangeEvent string
 }
 
-// BuildAdsSignals compares two date windows of the ads ledger for one
-// platform × product and returns one SignalDocument per requested metric.
-// The source ref names the ledger, the windows, and the metric, so the
-// signal is reproducible from the rows it summarises.
 func BuildAdsSignals(homePath string, opts AdsSignalOptions) ([]SignalDocument, error) {
 	platform, ok := LookupAdPlatform(opts.Platform)
 	if !ok {
@@ -166,9 +154,6 @@ func selectedAdsMetrics(raw string) ([]string, error) {
 	return out, nil
 }
 
-// adsMetricValue reads one aggregate; ok is false when the metric is
-// undefined on these rows (a ratio with a zero denominator, revenue with no
-// revenue column) so the caller can refuse to record a fabricated zero.
 func adsMetricValue(t AdsTotals, metric string) (float64, bool) {
 	switch metric {
 	case "spend":
@@ -184,9 +169,6 @@ func adsMetricValue(t AdsTotals, metric string) (float64, bool) {
 	case "ctr":
 		return t.CTR, t.Impressions > 0
 	case "cpc":
-		// The money ratios are defined only where the reducer computed
-		// them; reading 0 back out as a value would bridge a number the
-		// projection deliberately withheld.
 		return t.CPC, t.Clicks > 0 && adsSpendIsOneCurrency(t)
 	case "cpa":
 		return t.CPA, t.Conversions > 0 && adsSpendIsOneCurrency(t)

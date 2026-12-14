@@ -9,10 +9,6 @@ import (
 	"time"
 )
 
-// ASCFunnelSeriesSignalOptions configures LoadASCFunnelSeriesSignal. It mirrors
-// ASCSalesSeriesSignalOptions deliberately: same explicit before/after window
-// shape, same required fields, so the two adapters read as one family from the
-// CLI down.
 type ASCFunnelSeriesSignalOptions struct {
 	ProductID    string
 	AppID        string
@@ -29,10 +25,6 @@ type funnelWindowAggregate struct {
 	End   string
 }
 
-// LoadASCFunnelSeriesSignal reads an existing ASC funnel daily-app-series JSONL
-// export (already produced upstream; this never fetches ASC data itself) and
-// turns a before/after window comparison for one product/app/metric into a
-// ProductSignal. It is the funnel-schema sibling of LoadASCSalesSeriesSignal.
 func LoadASCFunnelSeriesSignal(path string, opts ASCFunnelSeriesSignalOptions) (SignalDocument, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -153,8 +145,6 @@ func adaptASCFunnelSeriesSignal(rows []ascFunnelSeriesRow, opts ASCFunnelSeriesS
 	}, nil
 }
 
-// aggregateFunnelWindow requires one observed selected-metric row per inclusive
-// calendar day. It never drops unknown days or derives a conversion population.
 func aggregateFunnelWindow(rows []ascFunnelSeriesRow, appID, metric string, window dateRange) (funnelWindowAggregate, error) {
 	contract, err := ascFunnelMetric(metric)
 	if err != nil {

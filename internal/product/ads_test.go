@@ -43,11 +43,6 @@ func adsLedgerLines(t *testing.T, home string) int {
 
 func near(a, b float64) bool { return a-b < 1e-6 && b-a < 1e-6 }
 
-// TestAdsImportParsesEveryPlatformDialect would FAIL if any platform's real
-// export headers stopped matching, if Google's title lines or Total row
-// leaked into rows, if "(USD)" stopped supplying a currency, if US slash dates
-// or Turkish "1.250,40" numbers were misread, or if taps/results/installs
-// stopped mapping onto clicks/conversions.
 func TestAdsImportParsesEveryPlatformDialect(t *testing.T) {
 	cases := []struct {
 		platform, fixture  string
@@ -110,9 +105,6 @@ func TestAdsImportSumsRowsThatShareCampaignAndDay(t *testing.T) {
 	}
 }
 
-// TestAdsImportIsIdempotentAndVersionsChangedRows would FAIL if a re-import
-// duplicated ledger lines, if a changed value were silently ignored, or if the
-// projection read the older observation instead of the newest.
 func TestAdsImportIsIdempotentAndVersionsChangedRows(t *testing.T) {
 	home := t.TempDir()
 	first := mustImportAds(t, home, "other", "product:demo", "canonical.csv")
@@ -149,9 +141,6 @@ func TestAdsImportIsIdempotentAndVersionsChangedRows(t *testing.T) {
 	}
 }
 
-// TestAdsImportEmptyRevenueColumnDoesNotClaimRevenue would FAIL if a
-// conversion-value header with empty cells made ROAS read as 0.00× instead of
-// undefined — the exact shape Apple Search Ads exports produce.
 func TestAdsImportEmptyRevenueColumnDoesNotClaimRevenue(t *testing.T) {
 	home := t.TempDir()
 	p := filepath.Join(t.TempDir(), "empty-revenue.csv")
@@ -184,9 +173,6 @@ func TestAdsImportEmptyRevenueColumnDoesNotClaimRevenue(t *testing.T) {
 		t.Fatal(err)
 	}
 	proj, _ = LoadAdsProjection(home, AdsProjectionOptions{AsOf: time.Date(2026, 9, 3, 0, 0, 0, 0, time.UTC), WindowDays: 3})
-	// 1 of 3 rows in the window reports revenue: coverage is partial,
-	// so ROAS is gated to 0 (audit 2026-09-16 finding 3). The
-	// consumer reads RevenueCoverage and HasRevenue together.
 	if !proj.Totals.HasRevenue || proj.Totals.ROAS != 0 {
 		t.Fatalf("partial-coverage window must NOT report a complete ROAS: %+v", proj.Totals)
 	}
@@ -218,10 +204,6 @@ func TestAdsImportFailsClosedOnBadInput(t *testing.T) {
 	}
 }
 
-// TestAdsProjectionWindowsStatusesAndGaps would FAIL if the window cut the
-// wrong days, if a platform with no rows disappeared instead of reading
-// not_connected, if stale/connected flipped at the wrong age, if unlike
-// currencies were summed, or if the filter leaked other products' rows.
 func TestAdsProjectionWindowsStatusesAndGaps(t *testing.T) {
 	home := t.TempDir()
 	mustImportAds(t, home, "apple_search_ads", "product:demo-ios", "apple-search-ads.csv")
@@ -289,8 +271,6 @@ func TestAdsProjectionWindowsStatusesAndGaps(t *testing.T) {
 		t.Fatalf("imports newest-first = %+v", proj.Imports)
 	}
 
-	// A week later nothing new was imported: both platforms read stale, the
-	// window is quiet, and every campaign is quiet.
 	later, err := LoadAdsProjection(home, AdsProjectionOptions{AsOf: time.Date(2026, 9, 10, 15, 0, 0, 0, time.UTC), WindowDays: 3})
 	if err != nil {
 		t.Fatal(err)
@@ -302,7 +282,6 @@ func TestAdsProjectionWindowsStatusesAndGaps(t *testing.T) {
 		t.Fatalf("stale view = %+v", later.Platforms[0])
 	}
 
-	// Product filter: only that product's rows, but still the whole registry.
 	only, err := LoadAdsProjection(home, AdsProjectionOptions{AsOf: time.Date(2026, 9, 3, 15, 0, 0, 0, time.UTC), WindowDays: 3, ProductID: "product:demo-ios"})
 	if err != nil {
 		t.Fatal(err)
@@ -319,9 +298,6 @@ func TestAdsProjectionWindowsStatusesAndGaps(t *testing.T) {
 	}
 }
 
-// TestAdsSignalBridgeAppliesThroughProductSignalDoor would FAIL if the bridge
-// bypassed ApplySignal, fabricated a metric whose denominator is zero, lost
-// the platform in the evidence refs, or produced unstable signal ids.
 func TestAdsSignalBridgeAppliesThroughProductSignalDoor(t *testing.T) {
 	home := t.TempDir()
 	mustImportAds(t, home, "apple_search_ads", "product:demo-ios", "apple-search-ads.csv")
@@ -368,7 +344,6 @@ func TestAdsSignalBridgeAppliesThroughProductSignalDoor(t *testing.T) {
 			t.Fatalf("apply %s: %v", doc.Signal.MetricName, err)
 		}
 	}
-	// Replay is idempotent through the same door.
 	again, _ := BuildAdsSignals(home, AdsSignalOptions{Platform: "apple_search_ads", ProductID: "product:demo-ios", Before: "2026-09-01/2026-09-01", After: "2026-09-02/2026-09-03", Metric: "spend"})
 	if _, err := ApplySignal(home, store, again[0], "product-ads.jsonl", now.Add(time.Hour)); err != nil {
 		t.Fatalf("replay must be accepted: %v", err)
@@ -388,8 +363,6 @@ func TestAdsSignalBridgeAppliesThroughProductSignalDoor(t *testing.T) {
 	}
 }
 
-// TestRunAdsCLIImportProjectionAndPlatforms drives the verb family the way
-// cmd/compound does, proving the JSON doors the console reads.
 func TestRunAdsCLIImportProjectionAndPlatforms(t *testing.T) {
 	home := t.TempDir()
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)

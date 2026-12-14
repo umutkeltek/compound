@@ -23,8 +23,6 @@ var platformTestAcceptance = []string{
 	"Buy/Restore stay visible on the outer screen.",
 }
 
-// platformTestDocument is a platform_change signal for the ios surface with
-// one machine prerequisite list, shaped like the iPhone Duo record.
 func platformTestDocument() PlatformChangeDocument {
 	return PlatformChangeDocument{
 		SchemaVersion: SignalSchemaVersion,
@@ -65,9 +63,6 @@ const platformTestProofContract = `{
 }
 `
 
-// seedPlatformProducts imports three products into a throwaway home: harbor
-// (ios channel, declared essence, a checkout with compound-proof.json), beacon
-// (an ios: surface ref, no essence, no checkout), and webby (web only).
 func seedPlatformProducts(t *testing.T) (home string, store *mem.Store, harborCheckout string) {
 	t.Helper()
 	home, store = openEssenceStore(t)
@@ -157,11 +152,6 @@ func platformFormOf(t *testing.T, store *mem.Store, query string) (Form, bool) {
 	return found[0], true
 }
 
-// TestPlatformSignalIntakeProposesOneFormAndWorkPerMatchingProduct is the
-// acceptance test for S6: a platform_change signal for surface ios yields one
-// proposed Form and one proposed work plan per product whose channels or
-// surfaces name ios, exactly one shared prerequisite work plan, and a skipped
-// row (with a reason) for the web-only product.
 func TestPlatformSignalIntakeProposesOneFormAndWorkPerMatchingProduct(t *testing.T) {
 	home, store, _ := seedPlatformProducts(t)
 	report, err := IntakePlatformSignal(home, store, platformTestDocument(), "foldphone.yaml", tPlatform, false)
@@ -224,9 +214,6 @@ func TestPlatformSignalIntakeProposesOneFormAndWorkPerMatchingProduct(t *testing
 	}
 }
 
-// TestPlatformSignalIntakeIsIdempotentAndSupersedesAChangedDelta: re-running
-// the same signal files nothing new; a changed form_delta supersedes the form
-// in place (still one form per signal) and re-plans only the product work.
 func TestPlatformSignalIntakeIsIdempotentAndSupersedesAChangedDelta(t *testing.T) {
 	home, store, _ := seedPlatformProducts(t)
 	doc := platformTestDocument()
@@ -276,11 +263,6 @@ func TestPlatformSignalIntakeIsIdempotentAndSupersedesAChangedDelta(t *testing.T
 	}
 }
 
-// TestPlatformSignalWorkContractCarriesEssenceAcceptanceRecipeAndSources is the
-// depth test for the task contract: the recorded plan (not the report) must
-// carry the product id, the orient essence block, every acceptance line, the
-// checkout's compound-proof.json command, the signal sources, and the shared
-// prerequisite work id; a product without a checkout says so.
 func TestPlatformSignalWorkContractCarriesEssenceAcceptanceRecipeAndSources(t *testing.T) {
 	home, store, checkout := seedPlatformProducts(t)
 	report, err := IntakePlatformSignal(home, store, platformTestDocument(), "foldphone.yaml", tPlatform, false)
@@ -349,10 +331,6 @@ func TestPlatformSignalWorkContractCarriesEssenceAcceptanceRecipeAndSources(t *t
 	}
 }
 
-// TestPlatformSignalCLIDryRunPrintsThePlanAndWritesNothing drives the
-// `compound product signal <yaml> --dry-run` door: the JSON names matched,
-// skipped (with reason), forms, and work items, and the home gains no plan
-// and no form fact.
 func TestPlatformSignalCLIDryRunPrintsThePlanAndWritesNothing(t *testing.T) {
 	home, store, _ := seedPlatformProducts(t)
 	path := filepath.Join(t.TempDir(), "foldphone.yaml")
@@ -391,9 +369,6 @@ func TestPlatformSignalCLIDryRunPrintsThePlanAndWritesNothing(t *testing.T) {
 	}
 }
 
-// TestPlatformSignalCLILeavesOtherSignalDocumentsAlone: a metric signal
-// document and flag-driven sources are not this door's; it declines them so
-// the existing `product signal` path still owns them.
 func TestPlatformSignalCLILeavesOtherSignalDocumentsAlone(t *testing.T) {
 	home, store := openEssenceStore(t)
 	path := filepath.Join(t.TempDir(), "metric.yaml")
@@ -408,8 +383,6 @@ func TestPlatformSignalCLILeavesOtherSignalDocumentsAlone(t *testing.T) {
 	}
 }
 
-// TestPlatformChangeDocumentValidation: the kind is strict — unknown fields
-// and a delta without acceptance are refused before anything is read.
 func TestPlatformChangeDocumentValidation(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, body string) string {
@@ -461,12 +434,6 @@ prerequisites:
   - Xcode 27.1 installed
 `
 
-// TestPlatformSignalCountsAppStoreAsIOS: the ledger records channels, not
-// surface kinds, and this portfolio's App Store apps are iPhone apps, so an
-// app_store channel or an appstore:/app_store: surface ref puts a product on
-// the ios surface. The reason names the exact channel or ref that matched, an
-// exact ios match outranks the App Store alias, and a web-only product is
-// still skipped.
 func TestPlatformSignalCountsAppStoreAsIOS(t *testing.T) {
 	home, store, _ := seedPlatformProducts(t)
 	extra := []Bundle{

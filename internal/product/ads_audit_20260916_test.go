@@ -9,18 +9,6 @@ import (
 	"time"
 )
 
-// Audit 2026-09-16, finding 3 (ads panel): currency disagreement was collapsed
-// into one row. The auditor's reading of the committed source was that
-// ImportAdsReport groups by (platform, product, account, campaign, date)
-// and sums later rows without checking their currency. The audit asks for
-// a regression that fails when two distinct currencies contribute to the
-// same identity, before the fix is applied.
-//
-// TestAdsImportRefusesCurrencyCollapseInsideOneRow is the red falsifier: a
-// campaign on the same day reported in two currencies MUST land as two
-// distinct rows. A single combined row labelled with the first-seen
-// currency and a numerically-summed Spend is the failure mode the audit
-// named.
 func TestAdsImportRefusesCurrencyCollapseInsideOneRow(t *testing.T) {
 	home := t.TempDir()
 	tmp := t.TempDir()
@@ -51,8 +39,6 @@ func TestAdsImportRefusesCurrencyCollapseInsideOneRow(t *testing.T) {
 	if byCurrency["USD"] != 1 || byCurrency["EUR"] != 1 {
 		t.Fatalf("expected one USD and one EUR row, got %+v (rows=%+v)", byCurrency, rows)
 	}
-	// The projection's MixedCurrency flag must be set: SpendByCurrency
-	// will not collapse two currencies into one sum.
 	proj, err := LoadAdsProjection(home, AdsProjectionOptions{
 		AsOf: time.Date(2026, 9, 1, 23, 0, 0, 0, time.UTC), WindowDays: 1,
 	})
@@ -67,15 +53,6 @@ func TestAdsImportRefusesCurrencyCollapseInsideOneRow(t *testing.T) {
 	}
 }
 
-// Audit 2026-09-16, finding 3 (ads panel): revenue completeness was
-// represented by an "any revenue exists" flag, so a window with one row
-// reporting revenue and many rows with empty revenue cells looked as
-// observed-and-complete as a window where every row reported revenue.
-//
-// TestAdsImportRevenueCoverageCannotPretendToBeComplete is the red
-// falsifier: the projection must tell the consumer what fraction of the
-// contributing rows actually reported revenue, not collapse the
-// distinction into a boolean.
 func TestAdsImportRevenueCoverageCannotPretendToBeComplete(t *testing.T) {
 	home := t.TempDir()
 	tmp := t.TempDir()
@@ -106,7 +83,6 @@ func TestAdsImportRevenueCoverageCannotPretendToBeComplete(t *testing.T) {
 	if proj.Totals.ROAS != 0 {
 		t.Fatalf("partial-coverage ROAS must NOT be reported as a complete ratio: %+v", proj.Totals)
 	}
-	// 3 of 3 days reporting revenue IS the complete case: ROAS defined.
 	csv2 := filepath.Join(tmp, "p2.csv")
 	if err := os.WriteFile(csv2,
 		[]byte("date,campaign_id,campaign_name,spend,impressions,clicks,conversions,revenue,currency\n"+
@@ -135,10 +111,6 @@ func TestAdsImportRevenueCoverageCannotPretendToBeComplete(t *testing.T) {
 	}
 }
 
-// TestAdsImportRevenueCoverageJSONShape pins the projection JSON contract:
-// a consumer reading projection JSON must see a RevenueCoverage field that
-// tells it how complete the revenue evidence is, in addition to the boolean
-// HasRevenue kept for backwards compatibility.
 func TestAdsImportRevenueCoverageJSONShape(t *testing.T) {
 	home := t.TempDir()
 	tmp := t.TempDir()

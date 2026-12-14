@@ -37,18 +37,12 @@ func assertClose(t *testing.T, label string, got, want float64) {
 	}
 }
 
-// Redownloads, auto-updates and manual updates describe installs that already
-// happened. If they were summed as acquisition the before window would read
-// 169 instead of 19, and every release would look like a growth spike.
 func TestASCAcquisitionCountsOnlyFirstTimeDownloads(t *testing.T) {
 	before, after := loadASCAcquisitionValues(t, "first_time_downloads")
 	assertClose(t, "before first_time_downloads", before, 19)
 	assertClose(t, "after first_time_downloads", after, 20)
 }
 
-// The paid and organic rows in the fixture share the same Source Type
-// ("App Store search") and differ only by Campaign. A split on Source Type
-// would return 0 or 19 here; only reading Campaign returns 5.
 func TestASCAcquisitionSplitsPaidOnCampaignNotSourceType(t *testing.T) {
 	paidBefore, paidAfter := loadASCAcquisitionValues(t, "paid_first_time_downloads")
 	assertClose(t, "before paid", paidBefore, 5)
@@ -58,8 +52,6 @@ func TestASCAcquisitionSplitsPaidOnCampaignNotSourceType(t *testing.T) {
 	assertClose(t, "before organic", organicBefore, 14)
 	assertClose(t, "after organic", organicAfter, 8)
 
-	// Paid and organic must partition the total exactly; a row counted in
-	// neither or both would break this without failing the tests above.
 	totalBefore, totalAfter := loadASCAcquisitionValues(t, "first_time_downloads")
 	assertClose(t, "before partition", paidBefore+organicBefore, totalBefore)
 	assertClose(t, "after partition", paidAfter+organicAfter, totalAfter)
@@ -71,9 +63,6 @@ func TestASCAcquisitionPaidShareIsARatioWithinTheWindow(t *testing.T) {
 	assertClose(t, "after paid share", after, 0.6)
 }
 
-// The fixture's second app has 999 campaign-bearing first-time downloads
-// inside the before window. If matching ever fell back to App Name or leaked
-// across identifiers, the totals above would move.
 func TestASCAcquisitionMatchesAppleIdentifierOnly(t *testing.T) {
 	doc, err := LoadASCAcquisitionSignal(ascAcquisitionFixture, ascAcquisitionTestOptions("first_time_downloads"))
 	if err != nil {
@@ -94,8 +83,6 @@ func TestASCAcquisitionMatchesAppleIdentifierOnly(t *testing.T) {
 	assertClose(t, "other app first_time_downloads", otherDoc.Signal.Before, 999)
 }
 
-// "No qualifying rows" and "zero downloads" are different facts. Collapsing
-// them would let a truncated export read as a collapse in acquisition.
 func TestASCAcquisitionEmptyWindowIsAnErrorNotZero(t *testing.T) {
 	opts := ascAcquisitionTestOptions("first_time_downloads")
 	opts.AfterWindow = "2026-03-01/2026-03-31"
@@ -108,8 +95,6 @@ func TestASCAcquisitionEmptyWindowIsAnErrorNotZero(t *testing.T) {
 	}
 }
 
-// An export without a Campaign column cannot answer paid/organic questions.
-// Reporting everything as organic would be the silent-wrong-answer failure.
 func TestASCAcquisitionPaidMetricsFailClosedWithoutCampaignColumn(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "no-campaign.tsv")
 	body := strings.Join([]string{
@@ -126,7 +111,6 @@ func TestASCAcquisitionPaidMetricsFailClosedWithoutCampaignColumn(t *testing.T) 
 		t.Fatal("expected paid metric to fail closed without a Campaign column")
 	}
 
-	// The total metric remains answerable from the same reduced export.
 	opts.Metric = "first_time_downloads"
 	doc, err := LoadASCAcquisitionSignal(path, opts)
 	if err != nil {

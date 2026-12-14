@@ -24,7 +24,6 @@ func TestAdaptPostHogReportSignalsDeltaAcrossTwoDates(t *testing.T) {
 		t.Fatalf("expected 1 signal, got %d", len(docs))
 	}
 	sig := docs[0].Signal
-	// The distribution loop watches posthog_signups; the fallback canonical name must land there.
 	if sig.MetricName != "posthog_signups" {
 		t.Fatalf("expected posthog_signups, got %s", sig.MetricName)
 	}
@@ -114,7 +113,6 @@ func TestLoadPostHogReportSignalsFromFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Default expands to all three metrics.
 	if len(docs) != 3 {
 		t.Fatalf("expected 3 default metric signals, got %d", len(docs))
 	}

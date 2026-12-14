@@ -16,42 +16,18 @@ import (
 	"unicode"
 )
 
-// Paid acquisition ("ads") is one more rented edge: Compound never talks to an
-// ad platform. Each platform's own campaign report export (CSV/TSV) is
-// normalized into ONE ledger of daily campaign rows, and every reader — the
-// console's ads panel, the loop bridge, the sources page — projects from that
-// ledger. The export is the operator's evidence; the ledger keeps every
-// observation (a re-import appends a newer version of a row, never rewrites
-// one) and the projection folds to the latest observation per row identity.
-//
-// This mirrors the ASC / Search Console / GA4 / AdSense adapters in this
-// package on purpose: one CLI shape (`--platform`, `--product`, a report
-// file), fail-closed parsing, and no fetcher.
-
 const (
 	AdsRowSchemaVersion        = "compound.product_ads_row.v0.1"
 	AdsImportSchemaVersion     = "compound.product_ads_import.v0.1"
 	AdsProjectionSchemaVersion = "compound.product_ads.v0.2"
 	AdsAuthorityRef            = "compound://ledger/product-ads"
 
-	// adsDefaultWindowDays is the panel's default look-back.
 	adsDefaultWindowDays = 30
-	// adsDefaultStaleAfter: ad platforms report daily, so a platform whose
-	// newest row is older than this reads as stale rather than connected.
 	adsDefaultStaleAfter = 72 * time.Hour
-	// adsCurrencyMixed marks totals that would otherwise sum unlike
-	// currencies. Summing them would be a number that is not evidence.
-	adsCurrencyMixed = "MIXED"
-	// adsCurrencyUnknown is the bucket for spend whose report never named a
-	// currency. It is not an ISO code and cannot collide with one. Without
-	// an explicit bucket, unnamed spend silently borrowed whichever code the
-	// other rows in the window carried (review 2026-09-19).
-	adsCurrencyUnknown = "UNKNOWN"
+	adsCurrencyMixed     = "MIXED"
+	adsCurrencyUnknown   = "UNKNOWN"
 )
 
-// AdPlatform is one entry of the platform registry. The registry is the
-// "all platforms" the panel renders: a platform with no rows is shown as
-// not connected, with the exact import command, rather than being absent.
 type AdPlatform struct {
 	ID         string `json:"id"`
 	Label      string `json:"label"`
@@ -59,11 +35,6 @@ type AdPlatform struct {
 	aliases    adColumnAliases
 }
 
-// adColumnAliases lists the report headers each platform is known to emit
-// for a canonical column. Matching is case-insensitive and ignores a
-// trailing parenthesised qualifier such as "(USD)". The canonical names
-// (date, campaign_id, spend, ...) are accepted for every platform, so any
-// export can be hand-mapped without teaching the adapter a new dialect.
 type adColumnAliases struct {
 	date, campaignID, campaignName, spend, impressions, clicks, conversions, revenue, currency []string
 }
@@ -201,10 +172,6 @@ var adPlatforms = []AdPlatform{
 	},
 }
 
-// Every registry platform (except the catch-all) is a signal provider: the
-// bridge emits ads_<metric> ProductSignals with Source.Kind = platform, and a
-// hand-written SignalExportDocument with that source kind normalizes the same
-// way. Registering from the registry keeps the two tables from drifting.
 func init() {
 	for _, p := range adPlatforms {
 		if p.ID == "other" {
@@ -216,14 +183,12 @@ func init() {
 	}
 }
 
-// AdPlatforms returns the registry in display order.
 func AdPlatforms() []AdPlatform {
 	out := make([]AdPlatform, len(adPlatforms))
 	copy(out, adPlatforms)
 	return out
 }
 
-// AdPlatformIDs lists the registry ids for usage strings.
 func AdPlatformIDs() []string {
 	ids := make([]string, 0, len(adPlatforms))
 	for _, p := range adPlatforms {
@@ -232,7 +197,6 @@ func AdPlatformIDs() []string {
 	return ids
 }
 
-// LookupAdPlatform resolves a registry entry by id (normalized).
 func LookupAdPlatform(id string) (AdPlatform, bool) {
 	id = normalizeIDPart(id)
 	for _, p := range adPlatforms {
@@ -243,44 +207,29 @@ func LookupAdPlatform(id string) (AdPlatform, bool) {
 	return AdPlatform{}, false
 }
 
-// AdRow is one campaign × day observation, as reported by the platform.
-// Identity is (platform, product, account, campaign_id, date, currency);
-// several report rows that share that identity (an export split by device or
-// country) are summed at import so the ledger row is the campaign's day.
-//
-// Summing loses which contributions carried what, so the row also keeps the
-// counts: a row folded from two contributions where only one reported revenue
-// is NOT revenue-complete, and only the counts can still say so once the
-// numbers are summed (review 2026-09-19).
 type AdRow struct {
-	SchemaVersion string  `json:"schema_version"`
-	ID            string  `json:"id"`
-	Platform      string  `json:"platform"`
-	ProductID     string  `json:"product_id"`
-	Account       string  `json:"account,omitempty"`
-	CampaignID    string  `json:"campaign_id"`
-	CampaignName  string  `json:"campaign_name,omitempty"`
-	Date          string  `json:"date"`
-	Currency      string  `json:"currency,omitempty"`
-	Spend         float64 `json:"spend"`
-	Impressions   float64 `json:"impressions"`
-	Clicks        float64 `json:"clicks"`
-	Conversions   float64 `json:"conversions"`
-	Revenue       float64 `json:"revenue"`
-	HasRevenue    bool    `json:"has_revenue"`
-	// Contributions is how many report rows were summed into this row, and
-	// RevenueContributions how many of those reported revenue. Additive and
-	// omitempty: a row written before the counts existed reads as one
-	// contribution, so an older ledger keeps its current meaning.
-	Contributions        int    `json:"contributions,omitempty"`
-	RevenueContributions int    `json:"revenue_contributions,omitempty"`
-	SourceRef            string `json:"source_ref"`
-	ImportID             string `json:"import_id"`
-	ImportedAt           string `json:"imported_at"`
+	SchemaVersion        string  `json:"schema_version"`
+	ID                   string  `json:"id"`
+	Platform             string  `json:"platform"`
+	ProductID            string  `json:"product_id"`
+	Account              string  `json:"account,omitempty"`
+	CampaignID           string  `json:"campaign_id"`
+	CampaignName         string  `json:"campaign_name,omitempty"`
+	Date                 string  `json:"date"`
+	Currency             string  `json:"currency,omitempty"`
+	Spend                float64 `json:"spend"`
+	Impressions          float64 `json:"impressions"`
+	Clicks               float64 `json:"clicks"`
+	Conversions          float64 `json:"conversions"`
+	Revenue              float64 `json:"revenue"`
+	HasRevenue           bool    `json:"has_revenue"`
+	Contributions        int     `json:"contributions,omitempty"`
+	RevenueContributions int     `json:"revenue_contributions,omitempty"`
+	SourceRef            string  `json:"source_ref"`
+	ImportID             string  `json:"import_id"`
+	ImportedAt           string  `json:"imported_at"`
 }
 
-// AdsImport is the receipt of one report import. It is recorded even when
-// every row was already known: that the operator re-imported is evidence too.
 type AdsImport struct {
 	SchemaVersion  string `json:"schema_version"`
 	ID             string `json:"id"`
@@ -303,27 +252,19 @@ type AdsImport struct {
 	ImportedAt     string `json:"imported_at"`
 }
 
-// AdsImportOptions configures ImportAdsReport.
 type AdsImportOptions struct {
 	Platform  string
 	ProductID string
-	// Account labels the ad account when one product runs on several
-	// accounts of the same platform; it is part of row identity.
-	Account string
-	// Currency overrides the report's currency when the export carries none.
-	Currency string
-	Now      time.Time
+	Account   string
+	Currency  string
+	Now       time.Time
 }
 
-// AdsImportReport is what the CLI prints after an import.
 type AdsImportReport struct {
 	Import   AdsImport `json:"import"`
 	Warnings []string  `json:"warnings,omitempty"`
 }
 
-// ImportAdsReport reads one exported campaign report and appends its rows to
-// the ads ledger. It never fetches, never rewrites a ledger line, and refuses
-// a report it cannot parse rather than importing zeros.
 func ImportAdsReport(homePath, path string, opts AdsImportOptions) (AdsImportReport, error) {
 	platform, ok := LookupAdPlatform(opts.Platform)
 	if !ok {
@@ -352,9 +293,6 @@ func ImportAdsReport(homePath, path string, opts AdsImportOptions) (AdsImportRep
 	sha := hex.EncodeToString(sum[:])
 	account := strings.TrimSpace(opts.Account)
 	importedAt := now.UTC().Format(time.RFC3339)
-	// The receipt id must be unique per import event, not per report: the same
-	// file re-imported twice within one second is two receipts, and the console
-	// keys its import trail by this id.
 	importID := stableID("adimp_", platform.ID, productID, account, sha, now.UTC().Format(time.RFC3339Nano))
 	sourceRef := filepath.Base(path) + "@sha256:" + sha[:12]
 
@@ -369,16 +307,6 @@ func ImportAdsReport(homePath, path string, opts AdsImportOptions) (AdsImportRep
 		if currency == "" {
 			currency = parsed.currency
 		}
-		// Row identity INCLUDES currency. Two distinct currencies for the
-		// same (platform, product, account, campaign, date) are NOT
-		// collapsed into one row — folding them numerically and labelling
-		// the row with the first-seen currency made a 100 USD + 100 EUR
-		// spend total look like a single 200 USD figure (audit
-		// 2026-09-16 finding 3). An empty currency falls back to a
-		// shared sentinel so two un-currency-tagged rows still fold
-		// (preserving the existing split-rows contract), but a
-		// currency-tagged row NEVER folds with an un-currency-tagged
-		// row — the distinction is the data.
 		id := stableID("adrow_", platform.ID, productID, account, r.CampaignID, r.Date, currency)
 		row, exists := byID[id]
 		if !exists {
@@ -452,10 +380,6 @@ func ImportAdsReport(homePath, path string, opts AdsImportOptions) (AdsImportRep
 		if imp.DateEnd == "" || row.Date > imp.DateEnd {
 			imp.DateEnd = row.Date
 		}
-		// Look the previous observation up by its natural identity, not by
-		// the stored id: a ledger written before the currency joined the
-		// identity holds the same observation under an older id, and
-		// keying on the id would file the re-import as a second live row.
 		prev, seen := latest[adRowIdentity(*row)]
 		switch {
 		case !seen:
@@ -471,8 +395,6 @@ func ImportAdsReport(homePath, path string, opts AdsImportOptions) (AdsImportRep
 	imp.CampaignsSeen = len(campaigns)
 	imp.Currency = singleOrMixedCurrency(currencies)
 	if unnamedCurrency && imp.Currency != "" {
-		// Part of the money named a currency and part named none, so the
-		// receipt cannot claim the named one for the whole report.
 		imp.Currency = adsCurrencyMixed
 	}
 
@@ -512,9 +434,6 @@ func ImportAdsReport(homePath, path string, opts AdsImportOptions) (AdsImportRep
 }
 
 func sameAdRowValues(a, b AdRow) bool {
-	// The contribution counts are compared through the same fallback the
-	// readers use, so an older row without them still reads as unchanged
-	// against a re-import of the same single-contribution observation.
 	aTotal, aRevenue := adRowContributions(a)
 	bTotal, bRevenue := adRowContributions(b)
 	return a.CampaignName == b.CampaignName &&
@@ -529,19 +448,10 @@ func sameAdRowValues(a, b AdRow) bool {
 		aRevenue == bRevenue
 }
 
-// adRowIdentity is the observation a row records: the same tuple the row id
-// hashes. Readers fold on it rather than on the stored id, so a ledger
-// written before the currency became part of the identity upgrades in place
-// — a re-import supersedes the old-id generation instead of standing beside
-// it and doubling the spend (review 2026-09-19).
 func adRowIdentity(r AdRow) string {
 	return strings.Join([]string{r.Platform, r.ProductID, r.Account, r.CampaignID, r.Date, r.Currency}, "\x00")
 }
 
-// adRowContributions reports how many report rows were summed into this row
-// and how many of them carried revenue. A row stored before the counts
-// existed reads as a single contribution whose revenue completeness is its
-// HasRevenue flag — exactly the meaning it had then.
 func adRowContributions(r AdRow) (total, withRevenue int) {
 	if r.Contributions <= 0 {
 		if r.HasRevenue {
@@ -571,8 +481,6 @@ func singleOrMixedCurrency(set map[string]struct{}) string {
 	return adsCurrencyMixed
 }
 
-/* ---------- ledger ---------- */
-
 func adsRowsLog(homePath string) string {
 	return filepath.Join(homePath, "ledger", "product-ads.jsonl")
 }
@@ -581,7 +489,6 @@ func adsImportsLog(homePath string) string {
 	return filepath.Join(homePath, "ledger", "product-ads-imports.jsonl")
 }
 
-// LoadAdRows returns every ledger line in append order, history included.
 func LoadAdRows(homePath string) ([]AdRow, error) {
 	var out []AdRow
 	err := readJSONL(adsRowsLog(homePath), func(line []byte) error {
@@ -595,7 +502,6 @@ func LoadAdRows(homePath string) ([]AdRow, error) {
 	return out, err
 }
 
-// LoadAdsImports returns import receipts in append order.
 func LoadAdsImports(homePath string) ([]AdsImport, error) {
 	var out []AdsImport
 	err := readJSONL(adsImportsLog(homePath), func(line []byte) error {
@@ -609,11 +515,6 @@ func LoadAdsImports(homePath string) ([]AdsImport, error) {
 	return out, err
 }
 
-// latestAdRowsByIdentity folds history to the newest observation per row
-// identity. Append order is the tie-break, so a later import always wins.
-// Keying on the identity rather than the stored id is what makes the ledger
-// upgradeable: two generations of the same observation, written under
-// different id schemes, collapse to the newer one instead of both counting.
 func latestAdRowsByIdentity(rows []AdRow) map[string]AdRow {
 	out := make(map[string]AdRow, len(rows))
 	for _, r := range rows {
@@ -622,7 +523,6 @@ func latestAdRowsByIdentity(rows []AdRow) map[string]AdRow {
 	return out
 }
 
-// LatestAdRows returns the folded ledger in a deterministic order.
 func LatestAdRows(rows []AdRow) []AdRow {
 	byIdentity := latestAdRowsByIdentity(rows)
 	out := make([]AdRow, 0, len(byIdentity))
@@ -651,8 +551,6 @@ func LatestAdRows(rows []AdRow) []AdRow {
 	return out
 }
 
-/* ---------- report parsing ---------- */
-
 type adsParsedRow struct {
 	CampaignID   string
 	CampaignName string
@@ -663,18 +561,14 @@ type adsParsedRow struct {
 	Clicks       float64
 	Conversions  float64
 	Revenue      float64
-	// HasRevenue is per row: a report can carry a conversion-value column
-	// whose cells are empty, and an empty cell is "not reported", not 0.
-	HasRevenue bool
+	HasRevenue   bool
 }
 
 type adsParsedReport struct {
-	rows        []adsParsedRow
-	skipped     int
-	currency    string
-	hasCampaign bool
-	// hasRevenueColumn: the header exists. hasRevenue: at least one row
-	// carried a value. Only the latter makes ROAS defined.
+	rows             []adsParsedRow
+	skipped          int
+	currency         string
+	hasCampaign      bool
 	hasRevenueColumn bool
 	hasRevenue       bool
 	hasClicks        bool
@@ -686,8 +580,6 @@ type adsHeaderIndex struct {
 	spendCurrency                                                                              string
 }
 
-// adsRequiredColumns names what a report cannot be imported without. A
-// report missing any of them is refused rather than contributing zeros.
 var adsRequiredColumns = []string{"date", "spend", "impressions"}
 
 func parseAdsReport(b []byte, platform AdPlatform, source string) (adsParsedReport, error) {
@@ -784,9 +676,6 @@ func parseAdsReport(b []byte, platform AdPlatform, source string) (adsParsedRepo
 	return out, nil
 }
 
-// findAdsHeader scans the first lines for the row that names the required
-// columns. Google Ads exports carry two title lines before the header, so the
-// header is searched for rather than assumed to be line one.
 func findAdsHeader(lines []string, platform AdPlatform) (int, rune, adsHeaderIndex, bool) {
 	limit := len(lines)
 	if limit > 25 {
@@ -870,10 +759,6 @@ func matchAdsHeader(cells []string, platform AdPlatform) adsHeaderIndex {
 	return index
 }
 
-// normalizeAdHeader lower-cases and collapses a header cell, returning the
-// full normalized text, the text before any parenthesised qualifier, and the
-// qualifier itself ("amount spent (usd)" → "amount spent (usd)", "amount
-// spent", "usd").
 func normalizeAdHeader(raw string) (norm, base, paren string) {
 	s := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(raw, "\ufeff")))
 	s = strings.Join(strings.Fields(s), " ")
@@ -914,10 +799,6 @@ var adDateLayouts = []string{
 	"20060102",
 }
 
-// parseAdDate normalizes the many date spellings ad exports use to
-// YYYY-MM-DD. Slash dates are read as US month/day (every listed platform's
-// export defaults to that); dotted dates are read as day.month. A cell that
-// is not a date (a "Total" line) reports !ok and the caller skips the row.
 func parseAdDate(raw string) (string, bool) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -934,8 +815,6 @@ func parseAdDate(raw string) (string, bool) {
 	return "", false
 }
 
-// parseAdNumber reads a report number that may carry a currency symbol,
-// thousands separators, a percent sign, or a locale decimal comma.
 func parseAdNumber(raw string) (float64, error) {
 	s := strings.TrimSpace(raw)
 	switch s {
@@ -963,7 +842,6 @@ func parseAdNumber(raw string) (float64, error) {
 			s = strings.ReplaceAll(s, ",", "")
 		}
 	case lastComma >= 0:
-		// "1,234" / "1,234,567" are thousands groups; "12,5" is a decimal comma.
 		if strings.Count(s, ",") > 1 || len(s)-lastComma-1 == 3 {
 			s = strings.ReplaceAll(s, ",", "")
 		} else {

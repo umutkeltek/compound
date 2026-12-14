@@ -7,10 +7,6 @@ import (
 	"time"
 )
 
-// The ads projection is the read model behind the console's ads panel and
-// the `compound product ads --json` verb. It is a fold over the ads ledger:
-// no ledger write, no fetch, every number traceable to imported rows.
-
 type AdsProjectionOptions struct {
 	ProductID     string
 	Platform      string
@@ -64,53 +60,26 @@ type AdsCounts struct {
 	Imports               int `json:"imports"`
 }
 
-// AdsTotals is the one aggregate grammar reused at every level. Ratios are
-// 0 when their denominator is 0; readers test the denominator, never the
-// ratio, before rendering. Currency is the single currency of the rows,
-// "MIXED" when they disagree (spend is then NOT a meaningful sum and
-// SpendByCurrency is the honest figure), or "" when no row carried one.
-// Spend that named NO currency next to spend that named one also reads as
-// "MIXED": borrowing the named code for the unnamed part would relabel money
-// nobody labelled, so the unnamed part gets its own SpendByCurrency bucket
-// and a gap instead (review 2026-09-19).
-//
-// RevenueCoverage is the fraction of rows in the window that actually
-// reported a revenue value (0 when none did, 1 when every row did). A row
-// folded from several report rows counts the fraction of those that carried
-// revenue, so a partially-covered group cannot read as complete. The
-// HasRevenue flag is kept for backwards compatibility; a partial
-// coverage MUST NOT be reported as a complete ROAS — RevenueCoverage
-// below 1 means ROAS is "matched-population revenue over total spend",
-// not "platform total revenue over total spend" (audit 2026-09-16).
 type AdsTotals struct {
-	Spend       float64 `json:"spend"`
-	Impressions float64 `json:"impressions"`
-	Clicks      float64 `json:"clicks"`
-	Conversions float64 `json:"conversions"`
-	Revenue     float64 `json:"revenue"`
-	HasRevenue  bool    `json:"has_revenue"`
-	// RevenueCoverage: revenue-reporting contributions / contributions in
-	// the window, expressed per row so a row counts at most 1.
-	// 0 when no rows reported revenue; 1 when every contribution did; a
-	// fractional value is partial coverage and the projection must NOT
-	// render ROAS as a "complete" ratio in that case.
-	RevenueCoverage float64            `json:"revenue_coverage"`
-	CTR             float64            `json:"ctr"`
-	CPC             float64            `json:"cpc"`
-	CPA             float64            `json:"cpa"`
-	CPM             float64            `json:"cpm"`
-	ROAS            float64            `json:"roas"`
-	Currency        string             `json:"currency,omitempty"`
-	MixedCurrency   bool               `json:"mixed_currency"`
-	SpendByCurrency map[string]float64 `json:"spend_by_currency,omitempty"`
-	// SpendUnknownCurrency is how much of Spend came from rows whose report
-	// never named a currency, and RowsUnknownCurrency how many such rows
-	// there were. Additive and omitempty; they are what makes the
-	// unresolved part of a total visible instead of silently absorbed.
-	SpendUnknownCurrency float64 `json:"spend_unknown_currency,omitempty"`
-	RowsUnknownCurrency  int     `json:"rows_unknown_currency,omitempty"`
-	Days                 int     `json:"days"`
-	Rows                 int     `json:"rows"`
+	Spend                float64            `json:"spend"`
+	Impressions          float64            `json:"impressions"`
+	Clicks               float64            `json:"clicks"`
+	Conversions          float64            `json:"conversions"`
+	Revenue              float64            `json:"revenue"`
+	HasRevenue           bool               `json:"has_revenue"`
+	RevenueCoverage      float64            `json:"revenue_coverage"`
+	CTR                  float64            `json:"ctr"`
+	CPC                  float64            `json:"cpc"`
+	CPA                  float64            `json:"cpa"`
+	CPM                  float64            `json:"cpm"`
+	ROAS                 float64            `json:"roas"`
+	Currency             string             `json:"currency,omitempty"`
+	MixedCurrency        bool               `json:"mixed_currency"`
+	SpendByCurrency      map[string]float64 `json:"spend_by_currency,omitempty"`
+	SpendUnknownCurrency float64            `json:"spend_unknown_currency,omitempty"`
+	RowsUnknownCurrency  int                `json:"rows_unknown_currency,omitempty"`
+	Days                 int                `json:"days"`
+	Rows                 int                `json:"rows"`
 }
 
 type AdsDailyPoint struct {
@@ -162,21 +131,15 @@ type AdsProductView struct {
 }
 
 type AdsCampaignView struct {
-	Platform     string `json:"platform"`
-	Label        string `json:"label"`
-	ProductID    string `json:"product_id"`
-	Account      string `json:"account,omitempty"`
-	CampaignID   string `json:"campaign_id"`
-	CampaignName string `json:"campaign_name"`
-	// Status is "active" when a row on or after the active cutoff has spend
-	// or impressions above zero, else "quiet": rows of zeros mean the
-	// report is current but the campaign is not running.
-	Status    string `json:"status"`
-	FirstDate string `json:"first_date"`
-	LastDate  string `json:"last_date"`
-	// LastActiveDate is the newest day any row had spend or impressions
-	// above zero; empty when none ever did. A quiet campaign has had no
-	// spend and no impressions since this day.
+	Platform       string          `json:"platform"`
+	Label          string          `json:"label"`
+	ProductID      string          `json:"product_id"`
+	Account        string          `json:"account,omitempty"`
+	CampaignID     string          `json:"campaign_id"`
+	CampaignName   string          `json:"campaign_name"`
+	Status         string          `json:"status"`
+	FirstDate      string          `json:"first_date"`
+	LastDate       string          `json:"last_date"`
 	LastActiveDate string          `json:"last_active_date,omitempty"`
 	Totals         AdsTotals       `json:"totals"`
 	Previous       AdsTotals       `json:"previous"`
@@ -184,9 +147,6 @@ type AdsCampaignView struct {
 	SourceRef      string          `json:"source_ref"`
 }
 
-// adRowRan reports whether the campaign ran on the row's day: it spent
-// money or its ads were shown. A pay-per-tap campaign can show ads that
-// nobody taps, so impressions alone count.
 func adRowRan(r AdRow) bool { return r.Spend > 0 || r.Impressions > 0 }
 
 type AdsGap struct {
@@ -197,7 +157,6 @@ type AdsGap struct {
 	Command   string `json:"command,omitempty"`
 }
 
-// LoadAdsProjection folds the ads ledger into the panel read model.
 func LoadAdsProjection(homePath string, opts AdsProjectionOptions) (AdsProjection, error) {
 	now := opts.AsOf
 	if now.IsZero() {
@@ -302,7 +261,6 @@ func LoadAdsProjection(homePath string, opts AdsProjectionOptions) (AdsProjectio
 		}
 	}
 
-	// Platforms: the whole registry, so "not connected" is a rendered state.
 	for _, p := range adPlatforms {
 		if filterPlatform != "" && p.ID != filterPlatform {
 			continue
@@ -316,8 +274,6 @@ func LoadAdsProjection(homePath string, opts AdsProjectionOptions) (AdsProjectio
 			}
 			platformRows = append(platformRows, r)
 			products[r.ProductID] = struct{}{}
-			// Each campaign maps to the newest day it ran ("" when it never
-			// did), so a campaign reporting only zeros is counted but not active.
 			key := r.ProductID + "\x00" + r.Account + "\x00" + r.CampaignID
 			if _, seen := campaigns[key]; !seen {
 				campaigns[key] = ""
@@ -399,7 +355,6 @@ func LoadAdsProjection(homePath string, opts AdsProjectionOptions) (AdsProjectio
 		proj.Platforms = append(proj.Platforms, view)
 	}
 
-	// Products: roll-up with platform split.
 	productRows := map[string][]AdRow{}
 	for _, r := range rows {
 		productRows[r.ProductID] = append(productRows[r.ProductID], r)
@@ -445,7 +400,6 @@ func LoadAdsProjection(homePath string, opts AdsProjectionOptions) (AdsProjectio
 	})
 	proj.Counts.Products = len(proj.Products)
 
-	// Campaigns: every campaign with a row in the window or the previous one.
 	type campaignKey struct{ platform, product, account, campaign string }
 	campaignRows := map[campaignKey][]AdRow{}
 	var campaignOrder []campaignKey
@@ -510,7 +464,6 @@ func LoadAdsProjection(homePath string, opts AdsProjectionOptions) (AdsProjectio
 		proj.Campaigns = proj.Campaigns[:topCampaigns]
 	}
 
-	// Imports: newest first, bounded.
 	filteredImports := make([]AdsImport, 0, len(imports))
 	for _, imp := range imports {
 		if filterProduct != "" && imp.ProductID != filterProduct {
@@ -525,11 +478,6 @@ func LoadAdsProjection(homePath string, opts AdsProjectionOptions) (AdsProjectio
 		proj.Imports = append(proj.Imports, filteredImports[i])
 	}
 
-	// Cross-cutting gaps. A window can be un-summable for two different
-	// reasons, and they need two different remedies: more than one named
-	// currency, or money that named none at all. Naming only the first
-	// would send the operator looking for a second currency that is not
-	// there (review 2026-09-19).
 	namedCurrencies := 0
 	for code := range proj.Totals.SpendByCurrency {
 		if code != adsCurrencyUnknown {
@@ -573,10 +521,6 @@ func adsTotals(rows []AdRow) AdsTotals {
 		t.Impressions += r.Impressions
 		t.Clicks += r.Clicks
 		t.Conversions += r.Conversions
-		// Coverage is per contribution, not per stored row: a row folded
-		// from "spend 100 revenue 200" and "spend 900 revenue unknown" is
-		// half covered, and counting it as one covered row would make an
-		// unmeasured 900 of spend read as revenue-complete.
 		contributions, withRevenue := adRowContributions(r)
 		if withRevenue > 0 {
 			t.HasRevenue = true
@@ -587,8 +531,6 @@ func adsTotals(rows []AdRow) AdsTotals {
 		case r.Currency != "":
 			currencies[r.Currency] += r.Spend
 		case r.Spend != 0 || r.Revenue != 0:
-			// Money whose report never named a currency. It is real spend,
-			// so it stays in the total, but it cannot join a named bucket.
 			t.SpendUnknownCurrency += r.Spend
 			t.RowsUnknownCurrency++
 		}
@@ -598,17 +540,12 @@ func adsTotals(rows []AdRow) AdsTotals {
 	t.RevenueCoverage = covered / float64(len(rows))
 	switch {
 	case len(currencies) == 0:
-		// Nothing named a currency: the total stays unlabelled rather than
-		// borrowing a code it was never given.
 		t.Currency = ""
 	case len(currencies) == 1 && t.RowsUnknownCurrency == 0:
 		for c := range currencies {
 			t.Currency = c
 		}
 	default:
-		// Either several named currencies, or a named currency standing
-		// next to money that named none. Both mean Spend is not one
-		// currency's number, so it is not labelled with one.
 		t.Currency = adsCurrencyMixed
 		t.MixedCurrency = true
 		t.SpendByCurrency = currencies
@@ -616,10 +553,6 @@ func adsTotals(rows []AdRow) AdsTotals {
 			t.SpendByCurrency[adsCurrencyUnknown] = t.SpendUnknownCurrency
 		}
 	}
-	// CTR is clicks over impressions — no money in it, so it survives any
-	// currency state. CPM, CPC and CPA divide Spend, so each of them is a
-	// currency figure only when Spend is one, and they are withheld exactly
-	// the way ROAS is when it is not (review 2026-09-19 follow-up).
 	oneCurrency := adsSpendIsOneCurrency(t)
 	if t.Impressions > 0 {
 		t.CTR = t.Clicks / t.Impressions
@@ -639,31 +572,14 @@ func adsTotals(rows []AdRow) AdsTotals {
 	return t
 }
 
-// adsSpendIsOneCurrency reports whether Spend is a single resolved currency's
-// number. Every money-derived ratio inherits the spend total, so none of them
-// is a currency figure unless this holds: no disagreement between named
-// currencies, AND no money whose report named no currency at all — two
-// un-tagged reports can be two different currencies and the ledger has no way
-// to tell. One predicate for all four ratios, so they cannot drift apart.
 func adsSpendIsOneCurrency(t AdsTotals) bool {
 	return !t.MixedCurrency && t.RowsUnknownCurrency == 0
 }
 
-// adsROASIsComplete is the whole condition for reporting ROAS as the
-// platform-total ratio: EVERY contribution in the window reported revenue AND
-// the spend it divides is one resolved currency. Partial coverage means we
-// have matched-population revenue over total spend, which is NOT the same
-// number; an unresolved currency means the divisor is not a currency figure,
-// so the quotient is not the ratio it looks like. Either way ROAS stays 0 and
-// the consumer reads RevenueCoverage and the currency buckets instead (audit
-// 2026-09-16 finding 3; review 2026-09-19). Renderers ask this rather than
-// re-deriving it, so "defined" has one owner.
 func adsROASIsComplete(t AdsTotals) bool {
 	return t.HasRevenue && t.Spend > 0 && t.RevenueCoverage >= 1 && adsSpendIsOneCurrency(t)
 }
 
-// adsDaily returns one point per day of the window. Counts are zero-filled;
-// monetary values are nullable unless the window has one known currency.
 func adsDaily(rows []AdRow, start time.Time, days int) []AdsDailyPoint {
 	byDate := map[string][]AdRow{}
 	out := make([]AdsDailyPoint, days)
@@ -680,8 +596,6 @@ func adsDaily(rows []AdRow, start time.Time, days int) []AdsDailyPoint {
 		byDate[r.Date] = append(byDate[r.Date], r)
 		windowRows = append(windowRows, r)
 	}
-	// A trend needs one resolved currency across the entire window, even
-	// when different currencies appeared on different days. Counts survive.
 	window := adsTotals(windowRows)
 	comparable := window.Currency != "" && adsSpendIsOneCurrency(window)
 	for i := range out {

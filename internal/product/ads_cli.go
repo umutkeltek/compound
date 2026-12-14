@@ -11,15 +11,6 @@ import (
 	"compound/internal/mem"
 )
 
-// RunAdsCLI is the `compound product ads ...` verb family. It lives here
-// rather than in cmd/compound because that package sits on its file-count
-// ratchet; cmd/compound only dispatches. Returns the process exit code and
-// writes to the supplied streams so it is testable without os.Exit.
-//
-//	compound product ads [--json] [--window 7d|30d|90d] [--product <id>] [--platform <id>] [--as-of YYYY-MM-DD]
-//	compound product ads import --platform <id> --product <id> --report <export.csv> [--account <label>] [--currency <code>] [--json]
-//	compound product ads signal --platform <id> --product <id> --before <range> --after <range> [--metric spend,conversions,cpa] [--change-event <text>] [--account <label>]
-//	compound product ads platforms [--json]
 func RunAdsCLI(args []string, homePath string, store *mem.Store, stdout, stderr io.Writer, now time.Time) int {
 	if now.IsZero() {
 		now = time.Now()
@@ -40,7 +31,6 @@ func RunAdsCLI(args []string, homePath string, store *mem.Store, stdout, stderr 
 	return runAdsProjection(args, homePath, stdout, stderr, now)
 }
 
-// AdsUsage is the verb family's usage line, appended to productUsage().
 func AdsUsage() string {
 	return "ads [--json] [--window <days|7d|30d|90d>] [--product <id>] [--platform <id>] [--as-of <YYYY-MM-DD>] | " +
 		"ads import --platform <" + strings.Join(AdPlatformIDs(), "|") + "> --product <id> --report <export.csv> [--account <label>] [--currency <code>] [--json] | " +
@@ -108,9 +98,6 @@ func runAdsProjection(args []string, homePath string, stdout, stderr io.Writer, 
 	fmt.Fprintf(stdout, "- rows: %d (%d in window)\n", proj.Counts.Rows, proj.Counts.RowsInWindow)
 	fmt.Fprintf(stdout, "- spend: %s\n", adsMoney(proj.Totals))
 	fmt.Fprintf(stdout, "- impressions: %.0f · clicks: %.0f · conversions: %.0f\n", proj.Totals.Impressions, proj.Totals.Clicks, proj.Totals.Conversions)
-	// A withheld ratio must read as "—", never as "0.00": a rendered zero is
-	// a number the reducer refused to state. The "defined" tests mirror the
-	// reducer's own guards rather than restating them.
 	oneCurrency := adsSpendIsOneCurrency(proj.Totals)
 	fmt.Fprintf(stdout, "- ctr: %s · cpc: %s · cpa: %s · roas: %s\n", adsRatio(proj.Totals.CTR, proj.Totals.Impressions > 0, true), adsRatio(proj.Totals.CPC, oneCurrency && proj.Totals.Clicks > 0, false), adsRatio(proj.Totals.CPA, oneCurrency && proj.Totals.Conversions > 0, false), adsRatio(proj.Totals.ROAS, adsROASIsComplete(proj.Totals), false))
 	fmt.Fprintf(stdout, "- platforms: %d connected, %d stale, %d not connected\n", proj.Counts.PlatformsConnected, proj.Counts.PlatformsStale, proj.Counts.PlatformsNotConnected)

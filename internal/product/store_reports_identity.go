@@ -12,12 +12,8 @@ import (
 	"strings"
 )
 
-// StoreAppsMapRel is the operator's private one-to-one map from store app id
-// to product, relative to the Compound home. It is read when present and
-// never written.
 const StoreAppsMapRel = "private/asc-products.json"
 
-// Identity sources, strongest first.
 const (
 	storeIDReleaseIdentity = "release_identity"
 	storeIDPrivateMap      = "private_map"
@@ -25,19 +21,12 @@ const (
 	storeIDRegistry        = "registry_identifier"
 )
 
-// storeAppClaim is one source tying a store app id to a product group. group
-// is nil when the source names a product Compound does not know.
 type storeAppClaim struct {
 	group   *growthGroup
 	product string
 	source  string
 }
 
-// storeAppIdentity collects every claim that ties a store app id to a product
-// group: the release identity on the product contract, the private map, a
-// ledger row citing "asc:app:<id>", and an all-digit registry identifier.
-// resolve may add a group (a ledger product id is a product); lookup never
-// does (the private map may name a product nobody registered).
 func storeAppIdentity(homePath string, signals []Signal, groups []*growthGroup, resolve, lookup func(string) *growthGroup) (map[string][]storeAppClaim, error) {
 	out := map[string][]storeAppClaim{}
 	add := func(id string, c storeAppClaim) {
@@ -85,8 +74,6 @@ func storeAppIdentity(homePath string, signals []Signal, groups []*growthGroup, 
 	return out, nil
 }
 
-// storeAppGroups maps each app id to the set of known groups that claim it.
-// Readers use an id only when the set has exactly one group.
 func storeAppGroups(identity map[string][]storeAppClaim) map[string]map[*growthGroup]bool {
 	out := map[string]map[*growthGroup]bool{}
 	for id, claims := range identity {
@@ -103,7 +90,6 @@ func storeAppGroups(identity map[string][]storeAppClaim) map[string]map[*growthG
 	return out
 }
 
-// linkedAppIDs lists, in order, the app ids that map to exactly this group.
 func linkedAppIDs(identity map[string][]storeAppClaim, g *growthGroup) []string {
 	var out []string
 	for id, set := range storeAppGroups(identity) {
@@ -117,10 +103,6 @@ func linkedAppIDs(identity map[string][]storeAppClaim, g *growthGroup) []string 
 
 type storeAppsMapEntry struct{ appID, product, inAppEvents string }
 
-// loadStoreAppsMap reads the private app map. It accepts {"apps": [...]} or a
-// bare list; each entry names the app id as asc_app_id, app_id or
-// apple_identifier (string or number) and the product as product_id or
-// product. A missing file is normal; entries without both are skipped.
 func loadStoreAppsMap(homePath string) ([]storeAppsMapEntry, error) {
 	raw, err := os.ReadFile(filepath.Join(homePath, filepath.FromSlash(StoreAppsMapRel)))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -155,8 +137,6 @@ func loadStoreAppsMap(homePath string) ([]storeAppsMapEntry, error) {
 	return out, nil
 }
 
-// jsonScalar returns the first of keys that holds a string or a number, as
-// text.
 func jsonScalar(m map[string]json.RawMessage, keys ...string) string {
 	for _, k := range keys {
 		raw, ok := m[k]
@@ -177,11 +157,8 @@ func jsonScalar(m map[string]json.RawMessage, keys ...string) string {
 	return ""
 }
 
-// StoreAppLink is one store app id and the product it belongs to.
 type StoreAppLink struct {
-	AppID string `json:"app_id"`
-	// Status is linked (exactly one product), no_product (no source names
-	// a known product) or conflict (two or more products claim it).
+	AppID     string   `json:"app_id"`
 	Status    string   `json:"status"`
 	ProductID string   `json:"product_id"`
 	Sources   []string `json:"sources"`
@@ -189,7 +166,6 @@ type StoreAppLink struct {
 	SeenIn    []string `json:"seen_in"`
 }
 
-// StoreReportIdentity says which product each store app id belongs to.
 type StoreReportIdentity struct {
 	Apps               []StoreAppLink `json:"apps"`
 	Linked             int            `json:"linked"`

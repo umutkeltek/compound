@@ -9,7 +9,6 @@ import (
 	"time"
 )
 
-// Coverage states, per product and catalog report.
 const (
 	StoreReportFresh         = "fresh"
 	StoreReportGaps          = "gaps"
@@ -19,64 +18,46 @@ const (
 	StoreReportNotApplicable = "not_applicable"
 )
 
-// storeReportsDefaultDays is the coverage window when none is given.
 const storeReportsDefaultDays = 60
 
-// storeReportDayGrace is how many days a daily report may lag behind its
-// newest due day before it reads as stale rather than late.
 const storeReportDayGrace = 3
 
-// StoreReportCoverage is one report's coverage for one product (or for the
-// whole account). Day fields hold YYYY-MM-DD for daily reports and the period
-// label (YYYY-MM) for monthly and Apple fiscal month reports.
 type StoreReportCoverage struct {
-	ReportID string `json:"report_id"`
-	State    string `json:"state"`
-	// Scope is account (one answer covers every app), app (each app's own
-	// rows) or none (not captured).
-	Scope     string `json:"scope"`
-	FirstDay  string `json:"first_day"`
-	NewestDay string `json:"newest_day"`
-	// AppNewestDay is the product's own newest row in an account-wide
-	// report; an app with no activity on a day has no row.
+	ReportID     string   `json:"report_id"`
+	State        string   `json:"state"`
+	Scope        string   `json:"scope"`
+	FirstDay     string   `json:"first_day"`
+	NewestDay    string   `json:"newest_day"`
 	AppNewestDay string   `json:"app_newest_day,omitempty"`
 	DaysPresent  int      `json:"days_present"`
 	MissingDays  []string `json:"missing_days"`
-	// NotFinalDays are days still inside the publishing lag, or older days
-	// the source itself flags as not final; never counted missing.
 	NotFinalDays []string `json:"not_final_days"`
 	Note         string   `json:"note"`
 }
 
-// storeSeriesRow is one series row reduced to what coverage needs.
 type storeSeriesRow struct {
 	app, day, collected string
 	final               *bool
 	observed            map[string]bool
 }
 
-// storeReportFound is what the fast path found for one catalog report.
 type storeReportFound struct {
 	report     StoreReport
 	captured   bool
-	answered   map[string]string          // account periods -> reported | no_sales
-	notFinal   map[string]bool            // periods the source flags as not final
-	appDays    map[string]map[string]bool // app id -> periods with a counted row
-	seriesDays map[string]bool            // periods with any series row
+	answered   map[string]string
+	notFinal   map[string]bool
+	appDays    map[string]map[string]bool
+	seriesDays map[string]bool
 	index      map[string]ascSalesDayIndexRow
 }
 
-// storeReportScan is what the fast path found for every catalog report: file
-// names, the series and the days index, never raw report contents.
 type storeReportScan struct {
 	cat      *storeReportCatalog
 	asOf     time.Time
 	found    map[string]*storeReportFound
-	appsSeen map[string]map[string]bool // app id -> report ids
+	appsSeen map[string]map[string]bool
 }
 
-// scanStoreReports reads the catalog and, for each captured report, its file
-// names and series rows.
 func scanStoreReports(homePath string, asOf time.Time, cutoff growthCutoff, salesDays []ascSalesDayIndexRow) (*storeReportScan, error) {
 	cat, err := loadStoreReportCatalog(homePath)
 	if err != nil {
@@ -192,8 +173,6 @@ func scanStoreReports(homePath string, asOf time.Time, cutoff growthCutoff, sale
 	return s, nil
 }
 
-// markAnswered records the store's answer for a period; a real report wins
-// over a no-sales answer (the store can publish a day it first called empty).
 func (f *storeReportFound) markAnswered(period, status string) {
 	if status != "reported" && status != "no_sales" {
 		return
@@ -213,9 +192,6 @@ func (r storeSeriesRow) anyObserved(cells []string) bool {
 	return false
 }
 
-// readStoreSeries reads a JSONL series generically: the app and day fields
-// the catalog names, the row's final flag, and which cells' metric_evidence
-// says observed. A missing file is an empty series; bad lines are skipped.
 func readStoreSeries(path, appField, dayField string) ([]storeSeriesRow, error) {
 	var out []storeSeriesRow
 	err := readJSONL(path, func(line []byte) error {
@@ -255,10 +231,8 @@ func readStoreSeries(path, appField, dayField string) ([]storeSeriesRow, error) 
 	return out, err
 }
 
-// storeSpan is a period's first and last day.
 type storeSpan struct{ start, end time.Time }
 
-// storePeriodSpan returns the days a period label covers for a grain.
 func storePeriodSpan(grain, label string) (storeSpan, bool) {
 	switch grain {
 	case "day":
@@ -282,7 +256,6 @@ func storePeriodSpan(grain, label string) (storeSpan, bool) {
 	return storeSpan{}, false
 }
 
-// storePeriodOf returns the label of the period that holds day t.
 func storePeriodOf(grain string, t time.Time) string {
 	switch grain {
 	case "day":
@@ -297,12 +270,8 @@ func storePeriodOf(grain string, t time.Time) string {
 	return ""
 }
 
-// appleFiscalWeeks is the length in weeks of each period of an Apple fiscal
-// year; the last period also takes a 53rd week when the year has one.
 var appleFiscalWeeks = [12]int{5, 4, 4, 5, 4, 4, 5, 4, 4, 5, 4, 4}
 
-// appleFiscalYearStart is the first day of Apple fiscal year fy: the Sunday
-// after the last Saturday of September of the year before.
 func appleFiscalYearStart(fy int) time.Time {
 	t := time.Date(fy-1, time.September, 30, 0, 0, 0, 0, time.UTC)
 	for t.Weekday() != time.Saturday {
@@ -311,8 +280,6 @@ func appleFiscalYearStart(fy int) time.Time {
 	return t.AddDate(0, 0, 1)
 }
 
-// appleFiscalPeriod returns the days of an Apple fiscal period labelled
-// YYYY-PP (fiscal year, period 01..12), as the Finance report uses them.
 func appleFiscalPeriod(label string) (storeSpan, bool) {
 	t, err := time.Parse("2006-01", label)
 	if err != nil {
@@ -330,7 +297,6 @@ func appleFiscalPeriod(label string) (storeSpan, bool) {
 	return storeSpan{start, end}, true
 }
 
-// appleFiscalLabel is the Apple fiscal period label that holds day t.
 func appleFiscalLabel(t time.Time) string {
 	fy := t.Year()
 	if !t.Before(appleFiscalYearStart(fy + 1)) {
@@ -345,8 +311,6 @@ func appleFiscalLabel(t time.Time) string {
 	return ""
 }
 
-// coverage is one report's coverage over appIDs (or the whole account when
-// account is true) across the window of days ending on as-of.
 func (s *storeReportScan) coverage(reportID string, appIDs []string, account bool, days int) StoreReportCoverage {
 	f := s.found[reportID]
 	r := f.report
@@ -475,7 +439,6 @@ func newestKey(m map[string]bool) string {
 	return newest
 }
 
-// sortedAppsSeen lists every app id the captures hold.
 func (s *storeReportScan) sortedAppsSeen() []string {
 	ids := make([]string, 0, len(s.appsSeen))
 	for id := range s.appsSeen {

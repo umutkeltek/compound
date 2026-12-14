@@ -16,36 +16,27 @@ import (
 	"time"
 )
 
-// Check results.
 const (
 	StoreCheckOK     = "ok"
 	StoreCheckFailed = "failed"
 	StoreCheckNotRun = "not_run"
 )
 
-// The four exactness checks, in order. Each compares one store source with
-// another using its own arithmetic, independent of how a collector did it.
 var storeReportCheckNames = []string{"series_equals_raw", "sales_equals_finance", "downloads_agree", "days_final"}
 
-// The catalog rows the checks read. The raw formats are App Store Connect's.
 const (
 	storeCheckSalesReport     = "asc_sales_summary_daily"
 	storeCheckFinanceReport   = "asc_finance_financial_monthly"
 	storeCheckDownloadsReport = "asc_analytics_downloads"
 )
 
-// storeCheckCarryDays is how many last days of an Apple fiscal month may land
-// in the next month's Finance report.
 const storeCheckCarryDays = 4
 
-// Download agreement tolerance per 7-day block: the larger of these.
 const (
 	storeCheckDownloadsAbs = 3
 	storeCheckDownloadsRel = 0.10
 )
 
-// StoreReportCheck is one check result for one app (or the whole account)
-// and one period.
 type StoreReportCheck struct {
 	Check      string   `json:"check"`
 	Status     string   `json:"status"`
@@ -59,7 +50,6 @@ type StoreReportCheck struct {
 	Note       string   `json:"note"`
 }
 
-// StoreReportCheckCounts counts checks by result.
 type StoreReportCheckCounts struct {
 	OK     int `json:"ok"`
 	Failed int `json:"failed"`
@@ -73,7 +63,6 @@ func storeCheckDiff(check, product, app, period, field string, expected, actual 
 		Expected: storeCheckNum(expected), Actual: storeCheckNum(actual), Difference: storeCheckNum(actual - expected), Note: note}
 }
 
-// storeWindow is the check window: the days ending on as-of.
 type storeWindow struct {
 	asOf  time.Time
 	days  int
@@ -89,9 +78,6 @@ func (w storeWindow) has(day string) bool { return day >= w.start && day <= w.en
 
 func (w storeWindow) period() string { return w.start + ".." + w.end }
 
-// checkDaysFinal is the fast check: every day older than the Sales report's
-// lag, from its first day on, is answered (a report or "no sales"), and a day
-// with a report has rows in the series.
 func checkDaysFinal(s *storeReportScan, w storeWindow) []StoreReportCheck {
 	const name = "days_final"
 	f := s.found[storeCheckSalesReport]
@@ -124,10 +110,6 @@ func checkDaysFinal(s *storeReportScan, w storeWindow) []StoreReportCheck {
 	return out
 }
 
-// ---------------------------------------------------------------------------
-// raw daily Sales rows
-
-// salesKind sorts a Product Type Identifier into the kind it counts as.
 func salesKind(t string) string {
 	t = strings.TrimSpace(t)
 	switch t {
@@ -150,22 +132,18 @@ var salesKinds = []string{"first_downloads", "redownloads", "updates", "iap_unit
 
 type rawSalesRow struct {
 	day, kind, appleID, parent, sku, currency string
-	units, proceeds                           float64 // proceeds per unit as Apple prints it
+	units, proceeds                           float64
 }
 
-// rawSales is every raw daily Sales row, newest capture per day.
 type rawSales struct {
 	days    map[string][]rawSalesRow
-	skuApp  map[string]string // app SKU -> app id
-	iapApp  map[string]string // in-app purchase id -> parent app id
+	skuApp  map[string]string
+	iapApp  map[string]string
 	readErr []string
 }
 
 var salesDayRE = regexp.MustCompile(`(\d{4}-\d{2}-\d{2})\.tsv$`)
 
-// loadRawSales reads the newest raw TSV per day for the Sales report's file
-// capture. SKU and parent maps cover every day read, because an in-app sale's
-// parent app may have no row of its own that day.
 func loadRawSales(homePath string, r StoreReport) (*rawSales, error) {
 	out := &rawSales{days: map[string][]rawSalesRow{}, skuApp: map[string]string{}, iapApp: map[string]string{}}
 	if r.Capture.Files == nil {
@@ -262,8 +240,6 @@ func parseRawSalesTSV(raw []byte, day string) ([]rawSalesRow, error) {
 	return out, nil
 }
 
-// app is the app a raw row belongs to: an in-app row's parent through the
-// report's own Parent Identifier, else the row's Apple Identifier.
 func (rs *rawSales) app(row rawSalesRow) string {
 	if row.parent != "" {
 		if app, ok := rs.skuApp[row.parent]; ok {
@@ -273,17 +249,12 @@ func (rs *rawSales) app(row rawSalesRow) string {
 	return row.appleID
 }
 
-// money is a row's signed proceeds: Apple prints proceeds per unit, and a
-// refund row has negative units.
 func (row rawSalesRow) money() float64 {
 	if row.units < 0 {
 		return -math.Abs(row.proceeds) * math.Abs(row.units)
 	}
 	return row.proceeds * math.Abs(row.units)
 }
-
-// ---------------------------------------------------------------------------
-// series_equals_raw
 
 type salesCell struct {
 	kinds    map[string]float64
@@ -299,7 +270,7 @@ type seriesSalesRow struct {
 }
 
 func readSeriesSales(path string) (map[string]map[string]seriesSalesRow, error) {
-	out := map[string]map[string]seriesSalesRow{} // day -> app -> row
+	out := map[string]map[string]seriesSalesRow{}
 	err := readJSONL(path, func(line []byte) error {
 		var m map[string]json.RawMessage
 		if json.Unmarshal(line, &m) != nil {
@@ -340,8 +311,6 @@ func readSeriesSales(path string) (map[string]map[string]seriesSalesRow, error) 
 	return out, err
 }
 
-// checkSeriesEqualsRaw compares, per app and day in the window, every unit
-// kind and proceeds per currency in the series with sums of the raw rows.
 func checkSeriesEqualsRaw(homePath string, s *storeReportScan, rs *rawSales, w storeWindow, link func(string) string) ([]StoreReportCheck, error) {
 	const name = "series_equals_raw"
 	sales, _ := s.cat.report(storeCheckSalesReport)
@@ -442,16 +411,12 @@ func deref(v *float64) float64 {
 func storeNear(a, b float64) bool      { return math.Abs(a-b) < 1e-6 }
 func storeNearMoney(a, b float64) bool { return math.Abs(a-b) < 0.005 }
 
-// ---------------------------------------------------------------------------
-// sales_equals_finance
-
 type financeMonth struct {
 	label      string
 	start, end string
-	sums       map[string][2]float64 // app|currency -> units, money
+	sums       map[string][2]float64
 }
 
-// loadFinanceMonths reads the newest Finance file per fiscal label.
 func loadFinanceMonths(homePath string, r StoreReport, rs *rawSales) ([]financeMonth, []string, error) {
 	if r.Capture.Files == nil {
 		return nil, nil, nil
@@ -521,7 +486,7 @@ func readFinanceFile(path, label string, rs *rawSales) (financeMonth, error) {
 	for _, line := range lines[1:] {
 		cells := strings.Split(line, "\t")
 		if len(cells) != len(head) {
-			continue // the trailer: totals and per-country lines
+			continue
 		}
 		get := func(name string) string { return strings.TrimSpace(cells[col[name]]) }
 		if s, ok := financeDate(get("Start Date")); ok {
@@ -559,8 +524,6 @@ func financeDate(s string) (string, bool) {
 	return growthDayStr(t), true
 }
 
-// paidSums sums raw paid rows (nonzero proceeds) per app|currency over days
-// from..to, and per day.
 func (rs *rawSales) paidSums(from, to string) (map[string][2]float64, map[string]map[string][2]float64) {
 	total := map[string][2]float64{}
 	byDay := map[string]map[string][2]float64{}
@@ -589,10 +552,6 @@ func (rs *rawSales) paidSums(from, to string) (map[string][2]float64, map[string
 	return total, byDay
 }
 
-// checkSalesEqualsFinance compares, per app, currency and Apple fiscal month,
-// the daily Sales sums with the Finance report. The only difference allowed is
-// a carry-over: sales in a month's last days that land in the next month's
-// Finance report.
 func checkSalesEqualsFinance(homePath string, s *storeReportScan, rs *rawSales, link func(string) string) ([]StoreReportCheck, error) {
 	const name = "sales_equals_finance"
 	fin, _ := s.cat.report(storeCheckFinanceReport)
@@ -611,8 +570,8 @@ func checkSalesEqualsFinance(homePath string, s *storeReportScan, rs *rawSales, 
 		out = append(out, StoreReportCheck{Check: name, Status: StoreCheckNotRun, Period: strings.SplitN(p, ":", 2)[0], Note: "Finance file unreadable: " + p})
 	}
 	rawFirst := growthSortedKeys(rs.days)[0]
-	carried := map[string]carry{} // key -> what the last checked month carried out
-	checkedLabel := ""            // the last month checked
+	carried := map[string]carry{}
+	checkedLabel := ""
 	for i, m := range months {
 		if m.start == "" || m.end == "" || m.start < rawFirst {
 			out = append(out, StoreReportCheck{Check: name, Status: StoreCheckNotRun, Period: m.label, Note: "The raw Sales files do not cover this fiscal month."})
@@ -637,7 +596,6 @@ func checkSalesEqualsFinance(homePath string, s *storeReportScan, rs *rawSales, 
 			app, cur, _ := strings.Cut(key, "|")
 			product := link(app)
 			s, f := sales[key], m.sums[key]
-			// Candidate carry-outs: subsets of this month's last days.
 			var lastDays []string
 			for d := range byDay[key] {
 				if d >= lastFrom {
@@ -645,11 +603,9 @@ func checkSalesEqualsFinance(homePath string, s *storeReportScan, rs *rawSales, 
 				}
 			}
 			sort.Strings(lastDays)
-			// Candidate carry-ins: what the previous month carried out, or,
-			// when that month was not checked, subsets of its last days.
 			var inOptions []carry
 			if prevChecked {
-				inOptions = []carry{carried[key]} // empty when nothing was carried
+				inOptions = []carry{carried[key]}
 			} else {
 				var prevDays []string
 				for d := range prevByDay[key] {
@@ -659,8 +615,6 @@ func checkSalesEqualsFinance(homePath string, s *storeReportScan, rs *rawSales, 
 				inOptions = storeDaySubsets(prevDays, prevByDay[key])
 			}
 			outOptions := storeDaySubsets(lastDays, byDay[key])
-			// The fewest days explain it best; between equal sets, the later
-			// days (the last days of a month are the ones that carry over).
 			best, bestIn, found := carry{}, carry{}, false
 			for ii := len(inOptions) - 1; ii >= 0; ii-- {
 				in := inOptions[ii]
@@ -711,8 +665,6 @@ func checkSalesEqualsFinance(homePath string, s *storeReportScan, rs *rawSales, 
 
 func mustDay(s string) time.Time { t, _ := parseGrowthDay(s); return t }
 
-// storeDaySubsets lists every subset of days (at most storeCheckCarryDays)
-// with its summed units and money, the empty subset first.
 func storeDaySubsets(days []string, byDay map[string][2]float64) []carry {
 	out := []carry{{}}
 	if len(days) > storeCheckCarryDays {
@@ -733,7 +685,6 @@ func storeDaySubsets(days []string, byDay map[string][2]float64) []carry {
 	return out
 }
 
-// carry is a set of days and their summed paid units and money.
 type carry struct {
 	days []string
 	sum  [2]float64
@@ -755,13 +706,6 @@ func storePrevLabel(label string) string {
 	return t.AddDate(0, -1, 0).Format("2006-01")
 }
 
-// ---------------------------------------------------------------------------
-// downloads_agree
-
-// checkDownloadsAgree compares, per app and 7-day block of final days, the
-// analytics first-time downloads with the Sales report's first downloads, on
-// the days analytics observed. Analytics adds noise, so a small difference is
-// allowed: the larger of 3 and 10%.
 func checkDownloadsAgree(homePath string, s *storeReportScan, w storeWindow, link func(string) string) ([]StoreReportCheck, error) {
 	const name = "downloads_agree"
 	sales, _ := s.cat.report(storeCheckSalesReport)
@@ -774,7 +718,7 @@ func checkDownloadsAgree(homePath string, s *storeReportScan, w storeWindow, lin
 	if err != nil {
 		return nil, err
 	}
-	analytics := map[string]map[string]float64{} // app -> day -> value
+	analytics := map[string]map[string]float64{}
 	for _, p := range points {
 		if p.metric != "app_store_connect_first_time_downloads" {
 			continue
@@ -839,11 +783,6 @@ func checkDownloadsAgree(homePath string, s *storeReportScan, w storeWindow, lin
 	return out, nil
 }
 
-// ---------------------------------------------------------------------------
-// running them
-
-// runStoreReportChecks runs the fast check, and the three raw checks when
-// full is set; otherwise those report not_run.
 func runStoreReportChecks(homePath string, s *storeReportScan, w storeWindow, full bool, link func(string) string) ([]StoreReportCheck, error) {
 	out := checkDaysFinal(s, w)
 	if !full {
@@ -876,8 +815,6 @@ func runStoreReportChecks(homePath string, s *storeReportScan, w storeWindow, fu
 	return sortStoreChecks(out), nil
 }
 
-// sortStoreChecks orders results: failures first, then by check, app and
-// period, so the same input gives the same bytes.
 func sortStoreChecks(in []StoreReportCheck) []StoreReportCheck {
 	rank := map[string]int{StoreCheckFailed: 0, StoreCheckNotRun: 1, StoreCheckOK: 2}
 	order := map[string]int{}
@@ -906,9 +843,6 @@ func sortStoreChecks(in []StoreReportCheck) []StoreReportCheck {
 	return in
 }
 
-// countStoreChecks counts, per check, one result for one product: failed if
-// any of its results failed, ok if any passed, else not run. Account-wide
-// results (no app id) count for every product.
 func countStoreChecks(checks []StoreReportCheck, productID string) StoreReportCheckCounts {
 	var c StoreReportCheckCounts
 	for _, name := range storeReportCheckNames {

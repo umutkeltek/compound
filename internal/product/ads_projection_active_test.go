@@ -5,25 +5,18 @@ import (
 	"time"
 )
 
-// A campaign whose rows keep arriving with zero spend and zero impressions is
-// not running: it is quiet, and the projection says since when. Impressions
-// without spend still count as running, because a pay-per-tap campaign can
-// show ads that nobody taps.
 func TestAdsCampaignIsActiveOnlyWithSpendOrImpressions(t *testing.T) {
 	home := t.TempDir()
 	report := writeAdsCSV(t, "campaigns.csv",
 		"date,campaign_id,campaign_name,spend,impressions,clicks,conversions,currency\n"+
-			// Spending every day.
 			"2026-09-08,c1,Spending,4,100,5,1,USD\n"+
 			"2026-09-09,c1,Spending,4,100,5,1,USD\n"+
 			"2026-09-10,c1,Spending,4,100,5,1,USD\n"+
-			// Stopped on 09-04: rows still arrive, every number zero.
 			"2026-09-04,c2,Stopped,3,80,4,0,USD\n"+
 			"2026-09-05,c2,Stopped,0,0,0,0,USD\n"+
 			"2026-09-08,c2,Stopped,0,0,0,0,USD\n"+
 			"2026-09-09,c2,Stopped,0,0,0,0,USD\n"+
 			"2026-09-10,c2,Stopped,0,0,0,0,USD\n"+
-			// Shown but never tapped: no spend, still running.
 			"2026-09-10,c3,Shown,0,40,0,0,USD\n")
 	if _, err := ImportAdsReport(home, report, AdsImportOptions{
 		Platform: "other", ProductID: "product:demo.example",

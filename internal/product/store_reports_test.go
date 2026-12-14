@@ -13,16 +13,6 @@ import (
 	"time"
 )
 
-// A synthetic store account, as-of growthAsOf (2026-11-12):
-//   - app 900000001 (product:example-app, sku EXAMPLE_SKU) has one update
-//     every day from offset 74 to offset 1, except offset 20 (never
-//     captured: a gap) and offset 30 (Apple answered "no sales");
-//   - its in-app purchase 910000001 sells on 08-30, 09-25, 09-26 and 10-10;
-//     the series files the 09-25 sale under the purchase's own id;
-//   - app 900000002 (product:second-app) has free first downloads on offsets
-//     6..4 and a paid download in EUR on 10-05;
-//   - app 900000004 sells with no product; 900000005 is claimed by two
-//     products; the private map names 900000003 for an unregistered product.
 type fxSale struct {
 	day, appleID, parent, sku, ptype, currency string
 	units, proceeds                            float64
@@ -71,8 +61,6 @@ func writeFxRawSales(t *testing.T, home string, sales []fxSale) {
 	writeHomeFile(t, home, filepath.FromSlash(fxSalesRun+"/sales-"+growthDay(30)+".no-sales.json"), `{"date":"`+growthDay(30)+`","status":"no_sales"}`)
 }
 
-// fxSeriesFromRaw builds the series a correct collector writes, then files
-// the 09-25 in-app sale under the purchase's own id.
 func fxSeriesFromRaw(sales []fxSale) []string {
 	type cell struct {
 		kinds    map[string]float64
@@ -151,16 +139,11 @@ func storeFixtureHome(t *testing.T) string {
 	writeFxRawSales(t, home, sales)
 	writeASCSeries(t, home, fxSeriesFromRaw(sales)...)
 	writeASCDaysIndex(t, home, `{"date":"`+growthDay(30)+`","status":"no_sales","final":true}`)
-	// Finance: 2026-12 lacks the 09-26 sale, which lands in 2027-01 (a
-	// carry-over); 2027-01 claims three EUR downloads where Sales has one.
 	writeFxFinance(t, home, "2026-12",
 		[]string{"08/30/2026", "09/26/2026", "", "2", "0.70", "1.40", "USD", "S", fxIAP, "IA1"})
 	writeFxFinance(t, home, "2027-01",
 		[]string{"09/27/2026", "10/31/2026", "", "2", "0.70", "1.40", "USD", "S", fxIAP, "IA1"},
 		[]string{"09/27/2026", "10/31/2026", "", "3", "0.60", "1.80", "EUR", "S", fxApp2, "1"})
-	// Analytics: app 1 shows 10 first-time downloads over offsets 10..6
-	// where Sales has 4; app 2 agrees with Sales; app 2's discovery cells
-	// stop at offset 35.
 	var funnel []string
 	for off := 50; off >= 4; off-- {
 		cells := map[string]float64{"impressions": 30}
@@ -235,9 +218,6 @@ func TestAppleFiscalCalendarMatchesFinancePeriods(t *testing.T) {
 	}
 }
 
-// A day inside the publishing lag is not final, never missing; an older day
-// nobody captured is a gap; a no-sales day is answered; a report nobody
-// captures says so; a product with no app id does not apply.
 func TestStoreReportsCoverageStates(t *testing.T) {
 	m := buildStoreReportsT(t, storeFixtureHome(t), storeOpts(false))
 	app := storeApp(t, m, "product:example-app")
@@ -269,8 +249,6 @@ func TestStoreReportsCoverageStates(t *testing.T) {
 	if len(waiting.AppIDs) != 0 || waiting.Summary.NotApplicable == 0 || waiting.Summary.Fresh+waiting.Summary.Gaps+waiting.Summary.Stale != 0 {
 		t.Fatalf("product without app id = %+v", waiting.Summary)
 	}
-	// Reports whose capture holds nothing here are not "unused"; a captured
-	// report that feeds nothing is.
 	if len(m.Portfolio.UnusedCaptures) != 0 {
 		t.Fatalf("unused captures = %v", m.Portfolio.UnusedCaptures)
 	}
@@ -281,7 +259,6 @@ func TestStoreReportsCoverageStates(t *testing.T) {
 	}
 }
 
-// A captured report no reader uses is listed, from the operator's overlay.
 func TestStoreReportsListsCapturesNoReaderUses(t *testing.T) {
 	home := storeFixtureHome(t)
 	writeStoreReportOverlay(t, home, `reports:
@@ -305,9 +282,6 @@ func TestStoreReportsListsCapturesNoReaderUses(t *testing.T) {
 	}
 }
 
-// Every app id the captures hold maps to exactly one product or is listed; a
-// product that looks like a store app without an app id is listed; two
-// products claiming one id is a conflict, and growth uses neither.
 func TestStoreReportsIdentity(t *testing.T) {
 	home := storeFixtureHome(t)
 	id := buildStoreReportsT(t, home, storeOpts(false)).Identity
@@ -339,8 +313,6 @@ func TestStoreReportsIdentity(t *testing.T) {
 	}
 }
 
-// Growth carries the fast-path report summary per app and never runs the raw
-// checks.
 func TestGrowthCarriesStoreReportSummary(t *testing.T) {
 	g := buildGrowthT(t, storeFixtureHome(t), growthOpts())
 	r := growthApp(t, g, "product:example-app").Reports
@@ -374,13 +346,11 @@ func TestStoreReportsChecks(t *testing.T) {
 	}
 	m := buildStoreReportsT(t, home, storeOpts(true))
 
-	// days_final: the never-captured day fails and is named; the no-sales day does not.
 	df := storeChecks(m, "days_final", StoreCheckFailed)
 	if len(df) != 1 || df[0].Period != growthDay(20) {
 		t.Fatalf("days_final failures = %+v, want only %s", df, growthDay(20))
 	}
 
-	// series_equals_raw: the in-app sale filed under its own id fails on its day.
 	var days []string
 	for _, c := range storeChecks(m, "series_equals_raw", StoreCheckFailed) {
 		days = appendUnique(days, c.Period)
@@ -395,8 +365,6 @@ func TestStoreReportsChecks(t *testing.T) {
 		t.Fatal("apps without a misfiled row must pass")
 	}
 
-	// sales_equals_finance: the 09-26 sale carried into 2027-01 is ok, both
-	// months; the EUR mismatch fails.
 	fin := map[string]StoreReportCheck{}
 	for _, c := range storeChecks(m, "sales_equals_finance", "") {
 		fin[c.AppID+" "+c.Field+" "+c.Period[:7]] = c
@@ -411,7 +379,6 @@ func TestStoreReportsChecks(t *testing.T) {
 		t.Fatalf("EUR mismatch = %+v", c)
 	}
 
-	// downloads_agree: 10 analytics downloads against 4 in Sales fails; app 2 agrees.
 	var dlFailed, dlOK []StoreReportCheck
 	dlFailed, dlOK = storeChecks(m, "downloads_agree", StoreCheckFailed), storeChecks(m, "downloads_agree", StoreCheckOK)
 	if len(dlFailed) != 1 || dlFailed[0].AppID != fxApp1 || *dlFailed[0].Actual != 10 || *dlFailed[0].Expected != 4 {
@@ -421,7 +388,6 @@ func TestStoreReportsChecks(t *testing.T) {
 		t.Fatalf("downloads ok = %+v", dlOK)
 	}
 
-	// Failures come first, and the per-app summary counts each check once.
 	if m.Checks[0].Status != StoreCheckFailed {
 		t.Fatalf("first check = %+v, want a failure", m.Checks[0])
 	}
@@ -439,7 +405,6 @@ func TestStoreReportsChecks(t *testing.T) {
 	}
 }
 
-// Same input, same output, with the raw checks on.
 func TestStoreReportsSameInputSameBytes(t *testing.T) {
 	home := storeFixtureHome(t)
 	build := func() []byte {
