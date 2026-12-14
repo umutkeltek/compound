@@ -66,9 +66,9 @@ func nativeExactCandidateProofAction(workID, candidate, expectedBase, profile st
 
 // noProofProfileAction names the explicit gap of a landed candidate whose
 // repository commits no supported proof profile.
-func noProofProfileAction(candidate, reason string) string {
+func noProofProfileAction(workID, candidate, reason string) string {
 	return fmt.Sprintf(
-		"verification gap: commit:%s has no supported native proof profile (%s) and the remote verifier covers only Compound; enroll the repository's compound-proof.json in a reviewed change (an Xcode app declares profile xcode_consumers_v1, a command that runs xcodebuild test with -resultBundlePath $COMPOUND_PROOF_REPORT, and the required_tests that run must pass), land it, attach that enrolling commit with compound work advance <work> --to <current state> --artifact commit:<enrolling sha> and prove it as the exact candidate, or leave this work open; a certificate from another repository cannot close it",
-		candidate, reason,
+		"verification gap: commit:%s has no supported native proof profile (%s) and the remote verifier covers only Compound; enroll the repository's compound-proof.json in a reviewed change (an Xcode app declares profile xcode_consumers_v1, a command that runs xcodebuild test with -resultBundlePath $COMPOUND_PROOF_REPORT, and the required_tests that run must pass), land it, attach that enrolling commit with compound work advance %s --to verifying --artifact commit:<enrolling sha> --actor <lease holder>, then prove it as the exact candidate with compound work land-check %s --tip <enrolling full sha> --actor <lease holder> --dry-run, or leave this work open; a certificate from another repository cannot close it",
+		candidate, reason, workID, workID,
 	)
 }

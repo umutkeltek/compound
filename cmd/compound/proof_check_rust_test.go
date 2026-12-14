@@ -788,7 +788,7 @@ func TestUnsupportedCanonicalProofFailsBeforeReservationOrRunner(t *testing.T) {
 	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 2 {
 		t.Fatalf("unsupported proof exit = %v, want 2; output=%s", err, out)
 	}
-	if !strings.Contains(string(out), "unsupported canonical proof repository") {
+	if !strings.Contains(string(out), "unsupported canonical proof repository") || !strings.Contains(string(out), "profiles xcode_consumers_v1") || strings.Contains(string(out), "go_consumers_v1") {
 		t.Fatalf("unsupported proof output = %q", out)
 	}
 	if _, err := os.Stat(runnerMarker); !os.IsNotExist(err) {

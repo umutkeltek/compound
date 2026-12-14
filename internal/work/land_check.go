@@ -448,7 +448,7 @@ func (s *Store) evaluateLandCheckWithFacts(w envelope.WorkEnvelope, opts LandChe
 				proofAction = nativeExactCandidateProofAction(w.ID, candidate, expectedBase, route.profile)
 			default:
 				report.Status = "unsupported_proof_profile"
-				proofAction = noProofProfileAction(candidate, route.reason)
+				proofAction = noProofProfileAction(w.ID, candidate, route.reason)
 			}
 		}
 		if !report.CleanTarget {
@@ -489,7 +489,7 @@ func (s *Store) evaluateLandCheckWithFacts(w envelope.WorkEnvelope, opts LandChe
 			}
 			if route.kind != landingProofRouteRemoteVerifier {
 				report.Status = "verifier_not_applicable"
-				next := noProofProfileAction(candidate, route.reason)
+				next := noProofProfileAction(w.ID, candidate, route.reason)
 				if route.kind == landingProofRouteNativeExact {
 					next = nativeExactCandidateProofAction(w.ID, candidate, expectedBase, route.profile)
 				}

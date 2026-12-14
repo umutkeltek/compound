@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -230,7 +231,7 @@ func resolveCanonicalProofPlanContext(
 			return CanonicalProofPlan{}, fmt.Errorf("canonical Compound proof inventory is empty")
 		}
 	default:
-		return CanonicalProofPlan{}, fmt.Errorf("unsupported canonical proof repository: tracked root %s, go.mod, or Cargo.toml plus Cargo.lock required; any other repository enrolls by committing %s that declares its own test command under one of the profiles %s (xcode_consumers_v1 for an Xcode app)", CanonicalConsumerContractPath, CanonicalConsumerContractPath, strings.Join(canonicalConsumerProfiles, ", "))
+		return CanonicalProofPlan{}, fmt.Errorf("unsupported canonical proof repository: tracked root %s, go.mod, or Cargo.toml plus Cargo.lock required; any other repository enrolls by committing %s that declares its own test command under one of the profiles %s (xcode_consumers_v1 for an Xcode app)", CanonicalConsumerContractPath, CanonicalConsumerContractPath, strings.Join(slices.DeleteFunc(slices.Clone(canonicalConsumerProfiles), func(profile string) bool { return profile == "go_consumers_v1" }), ", "))
 	}
 	return cloneCanonicalProofPlan(plan), nil
 }

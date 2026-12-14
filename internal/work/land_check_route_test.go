@@ -82,8 +82,8 @@ func TestLandCheckRoutesLandedCandidateProofByRepositoryProfile(t *testing.T) {
 		{
 			name:       "no profile is an explicit verification gap",
 			wantStatus: "unsupported_proof_profile",
-			want:       []string{"verification gap", "remote verifier covers only Compound", "cannot close it", "xcode_consumers_v1", "attach that enrolling commit", "tracked root compound-proof.json, go.mod, or Cargo.toml"},
-			notWant:    []string{"wait for a green verifier verdict", "proof-check --json"},
+			want:       []string{"verification gap", "remote verifier covers only Compound", "cannot close it", "xcode_consumers_v1", "attach that enrolling commit", "tracked root compound-proof.json, go.mod, or Cargo.toml", "profiles xcode_consumers_v1, bun_consumers_v1", "--to verifying --artifact commit:<enrolling sha> --actor <lease holder>", "--tip <enrolling full sha> --actor <lease holder> --dry-run"},
+			notWant:    []string{"wait for a green verifier verdict", "proof-check --json", "go_consumers_v1", "<current state>"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -101,6 +101,9 @@ func TestLandCheckRoutesLandedCandidateProofByRepositoryProfile(t *testing.T) {
 			want := append([]string{"commit:" + candidate}, tc.want...)
 			if tc.wantStatus == "awaiting_native_proof" {
 				want = append(want, "--base "+base, "--work "+workID, "HEAD is exactly "+candidate)
+			}
+			if tc.wantStatus == "unsupported_proof_profile" {
+				want = append(want, "compound work advance "+workID+" --to verifying", "compound work land-check "+workID+" --tip ")
 			}
 			for _, fragment := range want {
 				if !strings.Contains(report.NextAction, fragment) {
