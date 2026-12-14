@@ -16,6 +16,7 @@ type launchEvidenceReader func(homePath, id, kind string) (launchEvidence, error
 var (
 	launchListingMinimum    = 1024
 	launchListingAfterNames = func() {}
+	launchListingAfterRead  = func() {}
 )
 
 type pinnedLaunchDirectory struct {
@@ -105,26 +106,30 @@ func (s *Store) readListed(ids []string) ([]RunAttempt, []error) {
 		readEvidence = dir.read
 	}
 	if dir == nil || len(ids) < launchListingMinimum {
-		readAttemptRecords(len(ids), func(i int) { out[i], readErrors[i] = s.get(ids[i], readEvidence) })
+		readAttemptRecords(attemptListReaders, len(ids), func(i int) { out[i], readErrors[i] = s.get(ids[i], readEvidence) })
 		return out, readErrors
 	}
-	readAttemptRecords(len(ids), func(i int) { out[i], readErrors[i] = s.getRecord(ids[i]) })
+	readAttemptRecords(attemptListReaders, len(ids), func(i int) { out[i], readErrors[i] = s.getRecord(ids[i]) })
 	records := make([]RunAttempt, len(ids))
 	copy(records, out)
 	launchErrors := make([]error, len(ids))
 	attach := func(read launchEvidenceReader) {
-		readAttemptRecords(len(ids), func(i int) {
+		readAttemptRecords(attemptListReaders, len(ids), func(i int) {
 			if readErrors[i] == nil {
 				out[i], launchErrors[i] = s.withLaunch(records[i], read)
 			}
 		})
 	}
-	if present := dir.names(); present == nil {
+	present := dir.names()
+	if present != nil {
+		launchListingAfterNames()
+	}
+	if present == nil || !dir.stable(s.home) {
 		attach(dir.read)
 	} else {
-		launchListingAfterNames()
 		attach(dir.listedRead(present))
-		if _, err := dir.inspect(s.home); err != nil {
+		launchListingAfterRead()
+		if !dir.stable(s.home) {
 			attach(dir.read)
 		}
 	}
@@ -164,8 +169,21 @@ func (d *pinnedLaunchDirectory) listedRead(present map[string]bool) launchEviden
 			return present[strings.ToLower(filepath.Base(launchEvidencePath(homePath, id, kind)))]
 		}
 		if listed(kind) || kind == launchEvidencePrepared && (listed(launchEvidenceCommitted) || listed(launchEvidenceStartError)) {
-			return d.read(homePath, id, kind)
+			return d.readWithinStableDirectory(homePath, id, kind)
 		}
 		return launchEvidence{}, os.ErrNotExist
 	}
+}
+
+func (d *pinnedLaunchDirectory) stable(homePath string) bool {
+	_, err := d.inspect(homePath)
+	return err == nil
+}
+
+func (d *pinnedLaunchDirectory) readWithinStableDirectory(homePath, id, kind string) (launchEvidence, error) {
+	body, err := d.readBody(homePath, launchEvidencePath(homePath, id, kind))
+	if err != nil {
+		return launchEvidence{}, err
+	}
+	return decodeLaunchEvidence(body, id, kind)
 }

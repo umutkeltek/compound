@@ -685,26 +685,9 @@ func (d *pinnedLaunchDirectory) read(homePath, id, kind string) (launchEvidence,
 		return launchEvidence{}, err
 	}
 	path := launchEvidencePath(homePath, id, kind)
-	before, err := d.lstat(path)
+	body, err := d.readBody(homePath, path)
 	if err != nil {
 		return launchEvidence{}, err
-	}
-	if err := validateLaunchEvidenceFileInfo(path, before); err != nil {
-		return launchEvidence{}, err
-	}
-	body, err := d.readFile(homePath, path, before)
-	if err != nil {
-		return launchEvidence{}, err
-	}
-	after, err := d.lstat(path)
-	if err != nil {
-		return launchEvidence{}, err
-	}
-	if err := validateLaunchEvidenceFileInfo(path, after); err != nil {
-		return launchEvidence{}, err
-	}
-	if !os.SameFile(before, after) {
-		return launchEvidence{}, fmt.Errorf("runattempt launch evidence: file identity changed while reading %s", path)
 	}
 	directoryAfter, err := d.inspect(homePath)
 	if err != nil {
@@ -713,6 +696,35 @@ func (d *pinnedLaunchDirectory) read(homePath, id, kind string) (launchEvidence,
 	if !os.SameFile(directoryBefore, directoryAfter) {
 		return launchEvidence{}, fmt.Errorf("runattempt launch evidence: directory identity changed while reading %s", path)
 	}
+	return decodeLaunchEvidence(body, id, kind)
+}
+
+func (d *pinnedLaunchDirectory) readBody(homePath, path string) ([]byte, error) {
+	before, err := d.lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateLaunchEvidenceFileInfo(path, before); err != nil {
+		return nil, err
+	}
+	body, err := d.readFile(homePath, path, before)
+	if err != nil {
+		return nil, err
+	}
+	after, err := d.lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateLaunchEvidenceFileInfo(path, after); err != nil {
+		return nil, err
+	}
+	if !os.SameFile(before, after) {
+		return nil, fmt.Errorf("runattempt launch evidence: file identity changed while reading %s", path)
+	}
+	return body, nil
+}
+
+func decodeLaunchEvidence(body []byte, id, kind string) (launchEvidence, error) {
 	var evidence launchEvidence
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.DisallowUnknownFields()

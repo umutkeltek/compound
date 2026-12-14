@@ -1970,7 +1970,7 @@ func attemptIDs(names []string) []string {
 func (s *Store) listIDs(ids []string, skip func(id string) bool) ([]RunAttempt, error) {
 	if skip != nil {
 		skipped := make([]bool, len(ids))
-		readAttemptRecords(len(ids), func(i int) { skipped[i] = skip(ids[i]) })
+		readAttemptRecords(attemptProbeReaders, len(ids), func(i int) { skipped[i] = skip(ids[i]) })
 		retained := make([]string, 0, len(ids))
 		for i, id := range ids {
 			if !skipped[i] {
@@ -2015,14 +2015,15 @@ func (s *Store) listIDs(ids []string, skip func(id string) bool) ([]RunAttempt, 
 	return out, nil
 }
 
-// readAttemptRecords uses the same small I/O limit for status probes and
-// full record reads. The two passes finish in order, so legacy and unreadable
-// records still receive the same fresh validation.
-func readAttemptRecords(count int, read func(int)) {
-	const maxReaders = 4
+const (
+	attemptProbeReaders = 4
+	attemptListReaders  = 8
+)
+
+func readAttemptRecords(readers, count int, read func(int)) {
 	var workers sync.WaitGroup
 	jobs := make(chan int)
-	for range min(maxReaders, count) {
+	for range min(readers, count) {
 		workers.Go(func() {
 			for i := range jobs {
 				read(i)

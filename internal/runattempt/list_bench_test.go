@@ -48,3 +48,54 @@ func BenchmarkListLargeHome(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkListLargeHomeWithLaunchEvidence(b *testing.B) {
+	const records = 4096
+	root := b.TempDir()
+	writer := Open(root)
+	at := time.Date(2026, 10, 14, 0, 0, 0, 0, time.UTC)
+	seed, err := writer.Mint("work_benchmark", "benchmark", "os-harness-entrypoints", at)
+	if err != nil {
+		b.Fatal(err)
+	}
+	if err := writeLaunchEvidence(root, launchEvidence{SchemaVersion: launchEvidenceSchemaVersion, AttemptID: seed.ID, Kind: launchEvidencePrepared, At: at}); err != nil {
+		b.Fatal(err)
+	}
+	if err := os.Remove(launchEvidencePath(root, seed.ID, launchEvidencePrepared)); err != nil {
+		b.Fatal(err)
+	}
+	if err := os.Remove(writer.path(seed.ID)); err != nil {
+		b.Fatal(err)
+	}
+	for i := 0; i < records; i++ {
+		ra := seed
+		ra.ID = fmt.Sprintf("ratt_20261014T000000Z_%08x", i)
+		body, err := json.Marshal(ra)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if err := os.WriteFile(writer.path(ra.ID), body, 0o600); err != nil {
+			b.Fatal(err)
+		}
+		for _, kind := range []string{launchEvidencePrepared, launchEvidenceCommitted} {
+			evidence, err := json.Marshal(launchEvidence{SchemaVersion: launchEvidenceSchemaVersion, AttemptID: ra.ID, Kind: kind, At: at})
+			if err != nil {
+				b.Fatal(err)
+			}
+			if err := os.WriteFile(launchEvidencePath(root, ra.ID, kind), evidence, 0o600); err != nil {
+				b.Fatal(err)
+			}
+		}
+	}
+	reader := Open(root)
+	b.ReportAllocs()
+	for b.Loop() {
+		got, err := reader.List()
+		if err != nil {
+			b.Fatal(err)
+		}
+		if len(got) != records || got[0].Launch == nil || got[0].Launch.CommittedAt == nil {
+			b.Fatalf("List returned %d attempts without committed launch evidence; want %d", len(got), records)
+		}
+	}
+}

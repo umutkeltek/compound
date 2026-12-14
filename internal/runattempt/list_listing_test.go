@@ -7,11 +7,40 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestReadAttemptRecordsVisitsEachIndexOnceWithinReaderBound(t *testing.T) {
+	for _, tc := range []struct{ readers, count int }{{attemptListReaders, 0}, {attemptListReaders, 3}, {attemptListReaders, 500}, {attemptProbeReaders, 500}} {
+		visits := make([]int32, tc.count)
+		var active, peak atomic.Int32
+		readAttemptRecords(tc.readers, tc.count, func(i int) {
+			now := active.Add(1)
+			for {
+				seen := peak.Load()
+				if now <= seen || peak.CompareAndSwap(seen, now) {
+					break
+				}
+			}
+			atomic.AddInt32(&visits[i], 1)
+			runtime.Gosched()
+			active.Add(-1)
+		})
+		for i, n := range visits {
+			if n != 1 {
+				t.Fatalf("readers=%d count=%d: index %d visited %d times", tc.readers, tc.count, i, n)
+			}
+		}
+		if got := int(peak.Load()); got > tc.readers {
+			t.Fatalf("readers=%d count=%d: %d reads ran at once", tc.readers, tc.count, got)
+		}
+	}
+}
 
 func launchListingFixture(t testing.TB, extra int) (*Store, []string) {
 	t.Helper()
@@ -174,18 +203,7 @@ func TestListedLaunchRejectsChangedDirectory(t *testing.T) {
 }
 
 func TestListedLaunchRereadsAfterDirectorySwap(t *testing.T) {
-	store, ids := launchListingFixture(t, 0)
-	withLaunchListingMinimum(t, 0)
-	reference := pinLaunchDirectory(store.home)
-	if reference == nil {
-		t.Fatal("launch directory not pinned")
-	}
-	defer reference.root.Close()
-	path := launchEvidenceDirectory(store.home)
-	swapped := false
-	original := launchListingAfterNames
-	launchListingAfterNames = func() {
-		swapped = true
+	swap := func(t *testing.T, path string) {
 		if err := os.Rename(path, path+".moved"); err != nil {
 			t.Error(err)
 		}
@@ -193,30 +211,61 @@ func TestListedLaunchRereadsAfterDirectorySwap(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	t.Cleanup(func() { launchListingAfterNames = original })
-	_, err := store.List()
-	if !swapped {
-		t.Fatal("listing seam did not run")
-	}
-	var unreadable *UnreadableRunAttemptsError
-	if !errors.As(err, &unreadable) {
-		t.Fatalf("List error = %v; want unreadable attempts", err)
-	}
-	got := map[string]string{}
-	for _, issue := range unreadable.Issues {
-		got[issue.ID] = issue.Cause.Error()
-	}
-	for _, id := range ids {
-		_, wantErr := store.get(id, reference.read)
-		if wantErr == nil {
-			t.Fatalf("%s: reference read accepted the swapped directory", id)
-		}
-		if got[id] != wantErr.Error() {
-			t.Fatalf("%s: listed error %q; want %q", id, got[id], wantErr)
+	loosen := func(t *testing.T, path string) {
+		if err := os.Chmod(path, 0o755); err != nil {
+			t.Error(err)
 		}
 	}
-	if len(got) != len(ids) {
-		t.Fatalf("issues = %d; want %d", len(got), len(ids))
+	for _, seam := range []struct {
+		name   string
+		hook   *func()
+		change func(*testing.T, string)
+	}{
+		{"swap before reads", &launchListingAfterNames, swap},
+		{"swap after reads", &launchListingAfterRead, swap},
+		{"mode change after reads", &launchListingAfterRead, loosen},
+	} {
+		t.Run(seam.name, func(t *testing.T) {
+			store, ids := launchListingFixture(t, 0)
+			withLaunchListingMinimum(t, 0)
+			reference := pinLaunchDirectory(store.home)
+			if reference == nil {
+				t.Fatal("launch directory not pinned")
+			}
+			defer reference.root.Close()
+			path := launchEvidenceDirectory(store.home)
+			swapped := false
+			original := *seam.hook
+			*seam.hook = func() {
+				swapped = true
+				seam.change(t, path)
+			}
+			t.Cleanup(func() { *seam.hook = original })
+			_, err := store.List()
+			if !swapped {
+				t.Fatal("listing seam did not run")
+			}
+			var unreadable *UnreadableRunAttemptsError
+			if !errors.As(err, &unreadable) {
+				t.Fatalf("List error = %v; want unreadable attempts", err)
+			}
+			got := map[string]string{}
+			for _, issue := range unreadable.Issues {
+				got[issue.ID] = issue.Cause.Error()
+			}
+			for _, id := range ids {
+				_, wantErr := store.get(id, reference.read)
+				if wantErr == nil {
+					t.Fatalf("%s: reference read accepted the swapped directory", id)
+				}
+				if got[id] != wantErr.Error() {
+					t.Fatalf("%s: listed error %q; want %q", id, got[id], wantErr)
+				}
+			}
+			if len(got) != len(ids) {
+				t.Fatalf("issues = %d; want %d", len(got), len(ids))
+			}
+		})
 	}
 }
 
