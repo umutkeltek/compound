@@ -1,26 +1,5 @@
 package director
 
-// Slice 3 (grants-as-gates, 2026-07-10): backfill fixture. Tonight's two
-// binding ratifications become the first live records:
-//   - direction-freeze-2026-07-10 (scope: new-organ/absorption imports)
-//   - director-apply-grant-2026-07-10 (scope: director-apply)
-//
-// This test encodes both records and exercises the FULL path in a temp
-// home — it does NOT write the real COMPOUND_HOME. The lander runs the
-// live-proof commands post-land:
-//
-//   compound decisions record --kind grant \
-//     --id director-apply-grant-2026-07-10 \
-//     --title "Grant director --apply" \
-//     --scope director-apply \
-//     --reviewed-by <operator>
-//
-//   compound decisions record --kind freeze \
-//     --id direction-freeze-2026-07-10 \
-//     --title "Freeze new-organ/absorption imports" \
-//     --keyword absorption_debt --keyword harness_edit \
-//     --reviewed-by <operator>
-
 import (
 	"strings"
 	"testing"
@@ -59,8 +38,6 @@ func TestBackfillGrantsAsGatesTonightsTwoRecords(t *testing.T) {
 		t.Fatalf("record direction freeze: %v", err)
 	}
 
-	// A smoothness/wiring candidate (review debt) and a new-organ/absorption
-	// candidate (absorption debt row) in the same run.
 	seedReviewDebt(t, home, "synthetic-review-debt", "review-debt-backfill-01")
 	seedOSAbsorptionMatrix(t, home, directorTestNow, []authority.OSAbsorptionMatrixRow{
 		absorptionRow("os_source_test_wrapper", "cli:test wrapper", "wrapper",
@@ -88,8 +65,6 @@ func TestBackfillGrantsAsGatesTonightsTwoRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Materialize + attempt auto-admit on the absorption_debt (new-organ/
-	// absorption import) proposal: the active freeze must park it.
 	admittedAbsorption, err := store.AdmitCreatePlanPath(absorptionProp.PlanPath, directorTestNow.Add(1), work.AdmitCreatePlanOptions{Actor: "operator-test"})
 	if err != nil {
 		t.Fatal(err)
@@ -105,9 +80,6 @@ func TestBackfillGrantsAsGatesTonightsTwoRecords(t *testing.T) {
 		t.Fatalf("frozen absorption_debt work must stay proposed, got %q", got.State)
 	}
 
-	// Materialize the review_debt proposal. It matches no freeze, but the broad
-	// director-apply grant still cannot admit it: only a typed class grant and
-	// evidence artifact may do that. The operator can always admit manually.
 	admittedReview, err := store.AdmitCreatePlanPath(reviewProp.PlanPath, directorTestNow.Add(3), work.AdmitCreatePlanOptions{Actor: "operator-test"})
 	if err != nil {
 		t.Fatal(err)

@@ -14,10 +14,6 @@ import (
 	"compound/internal/decisions"
 )
 
-// TestAbsorptionDebtProposalForManualRow is T1 (positive half): a row whose
-// absorption is self-asserted (proof_status=manual, no auto-proof wired)
-// must surface as an absorption_debt director proposal naming the row and
-// citing the os-absorption doctor authority ref (W5 J15).
 func TestAbsorptionDebtProposalForManualRow(t *testing.T) {
 	home := seededDirectorHome(t)
 	seedOSAbsorptionMatrix(t, home, directorTestNow, []authority.OSAbsorptionMatrixRow{
@@ -41,9 +37,6 @@ func TestAbsorptionDebtProposalForManualRow(t *testing.T) {
 	assertHasPrefix(t, found.EvidenceRefs, "os_absorption_row:os_source_test_wrapper")
 }
 
-// TestAbsorptionDebtNoProposalWhenAllRowsProven is T1 (negative half): once
-// every row is machine-proven (proof_status=ok), the scanner must not invent
-// absorption debt.
 func TestAbsorptionDebtNoProposalWhenAllRowsProven(t *testing.T) {
 	home := seededDirectorHome(t)
 	if _, err := decisions.RecordSourceAuthority(home, decisions.DecisionImportReport{
@@ -72,10 +65,6 @@ func TestAbsorptionDebtNoProposalWhenAllRowsProven(t *testing.T) {
 	}
 }
 
-// TestAbsorptionDebtDoesNotStarveHigherSeverityClasses is T2: absorption_debt
-// ranks below synthesis_contradiction, but class-fair round-robin must still
-// reach it (not zero proposals) while synthesis_contradiction — the more
-// severe, more abundant class here — is also not starved (zero proposals).
 func TestAbsorptionDebtDoesNotStarveHigherSeverityClasses(t *testing.T) {
 	home := seededDirectorHome(t)
 	for i := 0; i < 6; i++ {
@@ -103,9 +92,6 @@ func TestAbsorptionDebtDoesNotStarveHigherSeverityClasses(t *testing.T) {
 	}
 }
 
-// TestAbsorptionDebtDedupesAcrossRuns is T3: a second propose run over an
-// unchanged manual row must not re-propose it, and must record a suppressed
-// duplicate instead of a fresh envelope.
 func TestAbsorptionDebtDedupesAcrossRuns(t *testing.T) {
 	home := seededDirectorHome(t)
 	seedDirectorApplyGrant(t, home, directorTestNow)
@@ -134,10 +120,6 @@ func TestAbsorptionDebtDedupesAcrossRuns(t *testing.T) {
 	}
 }
 
-// TestAbsorptionDebtNamesOperatorGateWithoutInstructingExecution is T4: a
-// pending row whose retirement_gate names an operator-only next step must
-// produce a proposal that names the gate in its text, and whose action
-// context never instructs running the gated (ssh/DB) step itself.
 func TestAbsorptionDebtNamesOperatorGateWithoutInstructingExecution(t *testing.T) {
 	home := seededDirectorHome(t)
 	seedDirectorApplyGrant(t, home, directorTestNow)

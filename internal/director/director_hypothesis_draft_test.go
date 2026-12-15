@@ -12,11 +12,6 @@ import (
 	"compound/internal/routeevidence"
 )
 
-// TestDirectorEmitsHypothesisDraftForStarvedProduct is the W5 J9-R3G red
-// falsifier: the dry-run loop with three starved products must emit EXACTLY
-// three product_hypothesis_draft candidates — one per product, never per
-// group — with one product_signal:<id> ref per signal in the picked group's
-// signal list and a Command that names the deterministic candidate id.
 func TestDirectorEmitsHypothesisDraftForStarvedProduct(t *testing.T) {
 	home := t.TempDir()
 	if _, err := routeevidence.ImportModelCapabilitiesYAML(home, filepath.Join("..", "..", "fixtures", "route", "model-capabilities.yaml"), directorTestNow); err != nil {
@@ -26,14 +21,8 @@ func TestDirectorEmitsHypothesisDraftForStarvedProduct(t *testing.T) {
 	seedStarvedProduct(t, home, "product:gamma-app", "Pro IAP price step", "app_store_connect_iap_units", []string{"sig_ct_1", "sig_ct_2", "sig_ct_3", "sig_ct_4"}, now)
 	seedStarvedProduct(t, home, "product:alpha-app", "After public release, the angler-intent subtitle", "gsc_clicks", []string{"sig_hs_1", "sig_hs_2", "sig_hs_3"}, now)
 	seedStarvedProduct(t, home, "product:beta-app", "Google Search Console report snapshot observed", "gsc_clicks", []string{"sig_ic_1", "sig_ic_2", "sig_ic_3"}, now)
-	// Starved products have < 3 signals — must be filtered out.
 	seedStarvedProduct(t, home, "product:quiet", "tiny change", "iap_units", []string{"sig_q_1", "sig_q_2"}, now)
 
-	// productLoopCandidates is the package-internal scanner; it is the
-	// surface the W5 J9-R3G red test asserts (precise candidate shape,
-	// evidence refs, command). The full Propose() suppresses irrelevant
-	// noise and only exposes Proposal fields, which intentionally drop the
-	// Command/RequiredInputs the candidate-side test depends on.
 	cands, err := productLoopCandidates(home, directorTestNow)
 	if err != nil {
 		t.Fatal(err)
@@ -101,9 +90,6 @@ func TestDirectorEmitsHypothesisDraftForStarvedProduct(t *testing.T) {
 	}
 }
 
-// TestDirectorDryRunIsByteFree is the W5 J9-R3G side-guard: a dry-run never
-// writes inbox/product-hypotheses/ even when scanning three starved products.
-// The packet insists "keep dry-run byte-free".
 func TestDirectorDryRunIsByteFree(t *testing.T) {
 	home := t.TempDir()
 	if _, err := routeevidence.ImportModelCapabilitiesYAML(home, filepath.Join("..", "..", "fixtures", "route", "model-capabilities.yaml"), directorTestNow); err != nil {
@@ -132,9 +118,6 @@ func TestDirectorDryRunIsByteFree(t *testing.T) {
 	}
 }
 
-// stripDraftMetadata returns (productID, changeEvent) the proposal carries
-// inside RequiredInputs. Mirrors the round-trip the apply-side
-// mintDraftCandidatesForApply performs.
 func stripDraftMetadata(cand candidate) (string, string) {
 	var productID, changeEvent string
 	for _, line := range cand.RequiredInputs {
@@ -148,11 +131,6 @@ func stripDraftMetadata(cand candidate) (string, string) {
 	return productID, changeEvent
 }
 
-// seedStarvedProduct writes JSONL signal rows for one product so the loop
-// model sees ONE signals_without_hypothesis group with >= `len(signalIDs)`
-// signals. It mirrors what `apply-product-signals` does after a real ASC/GSC
-// import — the lighter shape lets us stage products without a full signal
-// pipeline.
 func seedStarvedProduct(t *testing.T, home, productID, changeEvent, metric string, signalIDs []string, now time.Time) {
 	t.Helper()
 	logDir := filepath.Join(home, "ledger")

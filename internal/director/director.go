@@ -35,22 +35,8 @@ var proposalClassSeverityOrder = []string{
 	"product_loop",
 	"synthesis_contradiction",
 	"review_debt",
-	// decision_preparation ranks just below live review debt: it serves the
-	// operator's decision throughput (a needs-you card sitting past a threshold
-	// gets a brief prepared before the operator looks), so it outranks
-	// self-improvement (harness_edit) and retirement debt (absorption_debt). It
-	// never outranks a class that resolves a real pending item, and it is
-	// propose-only with no autonomy grant.
 	"decision_preparation",
-	// harness_edit ranks just above absorption_debt: the self-harness loop
-	// (proposing bounded edits to editable harness surfaces) is real
-	// improvement work, but self-improvement must never starve an operational
-	// class — every live-operations class above outranks it, so a harness-edit
-	// proposal only takes a slot once the operational classes have theirs.
 	"harness_edit",
-	// absorption_debt ranks last: os-absorption retirement debt is real but
-	// never more urgent than live review debt (W5 J15). The operator can
-	// reorder later; today it just must not starve behind the cap forever.
 	"absorption_debt",
 }
 
@@ -60,69 +46,54 @@ type Options struct {
 }
 
 type Report struct {
-	SchemaVersion            string         `json:"schema_version"`
-	ID                       string         `json:"id"`
-	GeneratedAt              string         `json:"generated_at"`
-	Status                   string         `json:"status"`
-	Mode                     string         `json:"mode"`
-	ProposedBy               string         `json:"proposed_by"`
-	ProposalCount            int            `json:"proposal_count"`
-	SuppressedDuplicateCount int            `json:"suppressed_duplicate_count"`
-	SkippedCount             int            `json:"skipped_count"`
-	SkipHistogram            map[string]int `json:"skip_histogram,omitempty"`
-	RunWorkID                string         `json:"run_work_id,omitempty"`
-	RunReceiptID             string         `json:"run_receipt_id,omitempty"`
-	RunTransitionID          string         `json:"run_transition_id,omitempty"`
-	RunMoveType              string         `json:"run_move_type,omitempty"`
-	NoDelta                  bool           `json:"no_delta,omitempty"`
-	ResultPath               string         `json:"result_path,omitempty"`
-	// GrantRef cites the active broad director-apply grant this run resolved.
-	// That grant authorizes filing suggestions only; class-scoped autonomy uses
-	// the separate grant sealed into each eligibility artifact.
-	GrantRef             string                `json:"grant_ref,omitempty"`
-	Proposals            []Proposal            `json:"proposals,omitempty"`
-	SuppressedDuplicates []SuppressedDuplicate `json:"suppressed_duplicates,omitempty"`
-	Skipped              []SkippedCandidate    `json:"skipped,omitempty"`
-	Warnings             []string              `json:"warnings,omitempty"`
+	SchemaVersion            string                `json:"schema_version"`
+	ID                       string                `json:"id"`
+	GeneratedAt              string                `json:"generated_at"`
+	Status                   string                `json:"status"`
+	Mode                     string                `json:"mode"`
+	ProposedBy               string                `json:"proposed_by"`
+	ProposalCount            int                   `json:"proposal_count"`
+	SuppressedDuplicateCount int                   `json:"suppressed_duplicate_count"`
+	SkippedCount             int                   `json:"skipped_count"`
+	SkipHistogram            map[string]int        `json:"skip_histogram,omitempty"`
+	RunWorkID                string                `json:"run_work_id,omitempty"`
+	RunReceiptID             string                `json:"run_receipt_id,omitempty"`
+	RunTransitionID          string                `json:"run_transition_id,omitempty"`
+	RunMoveType              string                `json:"run_move_type,omitempty"`
+	NoDelta                  bool                  `json:"no_delta,omitempty"`
+	ResultPath               string                `json:"result_path,omitempty"`
+	GrantRef                 string                `json:"grant_ref,omitempty"`
+	Proposals                []Proposal            `json:"proposals,omitempty"`
+	SuppressedDuplicates     []SuppressedDuplicate `json:"suppressed_duplicates,omitempty"`
+	Skipped                  []SkippedCandidate    `json:"skipped,omitempty"`
+	Warnings                 []string              `json:"warnings,omitempty"`
 }
 
 type Proposal struct {
-	ID              string                            `json:"id"`
-	TriggerRef      string                            `json:"trigger_ref"`
-	Kind            string                            `json:"kind"`
-	Title           string                            `json:"title"`
-	Consequence     string                            `json:"consequence"`
-	CapabilityClass string                            `json:"capability_class"`
-	TargetSurface   string                            `json:"target_surface,omitempty"`
-	EvidenceRefs    []string                          `json:"evidence_refs"`
-	WorkID          string                            `json:"work_id"`
-	WorkState       string                            `json:"work_state"`
-	PlanPath        string                            `json:"plan_path,omitempty"`
-	RoutePlan       routeevidence.CapabilityRoutePlan `json:"route_plan"`
-	WorkPlan        work.CreatePlan                   `json:"work_plan,omitempty"`
-	// AutoAdmit records the typed request used at the sole admission seam.
-	// It is present only for a job-health apply attempt with a current
-	// class-scoped autonomy grant; dry runs and broad filing grants cannot
-	// construct it. AutoAdmitResult records whether the revalidated evidence
-	// threshold actually admitted the proposal.
-	AutoAdmit             *work.AutoAdmitInput  `json:"auto_admit,omitempty"`
-	EligibilityRef        string                `json:"eligibility_ref,omitempty"`
-	AdmissionID           string                `json:"admission_id,omitempty"`
-	AutoAdmitResult       *work.AutoAdmitResult `json:"auto_admit_result,omitempty"`
-	AutoAdmitError        string                `json:"auto_admit_error,omitempty"`
+	ID                    string                            `json:"id"`
+	TriggerRef            string                            `json:"trigger_ref"`
+	Kind                  string                            `json:"kind"`
+	Title                 string                            `json:"title"`
+	Consequence           string                            `json:"consequence"`
+	CapabilityClass       string                            `json:"capability_class"`
+	TargetSurface         string                            `json:"target_surface,omitempty"`
+	EvidenceRefs          []string                          `json:"evidence_refs"`
+	WorkID                string                            `json:"work_id"`
+	WorkState             string                            `json:"work_state"`
+	PlanPath              string                            `json:"plan_path,omitempty"`
+	RoutePlan             routeevidence.CapabilityRoutePlan `json:"route_plan"`
+	WorkPlan              work.CreatePlan                   `json:"work_plan,omitempty"`
+	AutoAdmit             *work.AutoAdmitInput              `json:"auto_admit,omitempty"`
+	EligibilityRef        string                            `json:"eligibility_ref,omitempty"`
+	AdmissionID           string                            `json:"admission_id,omitempty"`
+	AutoAdmitResult       *work.AutoAdmitResult             `json:"auto_admit_result,omitempty"`
+	AutoAdmitError        string                            `json:"auto_admit_error,omitempty"`
 	expectedWork          envelope.WorkEnvelope
 	expectedActionContext *work.WorkActionContext
 }
 
 type SuppressedDuplicate struct {
-	TriggerRef string `json:"trigger_ref"`
-	// Slice 3 (product-loop-momentum 2026-09-08): CandidateSourceID is the
-	// actual source id (e.g. loop.ProductID, card.ID, plan.ID, reviewSourceID)
-	// the dedup candidate came from. TriggerRef is a digest derived from
-	// kind+source_id+evidence_refs; consumers that need to correlate the
-	// suppressed duplicate with the actual source use CandidateSourceID
-	// instead of parsing TriggerRef. The trigger digest is still the lookup
-	// key — only the consumer-facing surface changed.
+	TriggerRef        string   `json:"trigger_ref"`
 	CandidateSourceID string   `json:"candidate_source_id,omitempty"`
 	Kind              string   `json:"kind"`
 	Title             string   `json:"title"`
@@ -141,25 +112,14 @@ type SkippedCandidate struct {
 }
 
 type candidate struct {
-	Kind             string
-	SourceID         string
-	Title            string
-	Consequence      string
-	CapabilityClass  string
-	Owner            string
-	CanonicalSurface string
-	// TargetSurface, when non-empty, marks this candidate as a harness-edit
-	// proposal (EVOLVE-BLOCK): the named editable surface the proposed edit
-	// aims at. It is threaded into the WorkEnvelope so the admission seam gates
-	// it against the operator-owned editable-surfaces whitelist. It is NEVER a
-	// hard-deny-core surface — newHarnessEditCandidate refuses those at
-	// construction, before this candidate ever exists.
-	TargetSurface string
-	// EditAction / EditSignal are the plain-language phrasing a harness-edit
-	// candidate carries for its operator review card ("trim the never-fired
-	// example helper offer" / "12 receipts show it never fired"). Empty for
-	// every non-harness candidate; a harness-edit card writer that finds them
-	// empty fails its card rather than emitting mush (grammar G6).
+	Kind               string
+	SourceID           string
+	Title              string
+	Consequence        string
+	CapabilityClass    string
+	Owner              string
+	CanonicalSurface   string
+	TargetSurface      string
 	EditAction         string
 	EditSignal         string
 	SuccessPredicate   string
@@ -200,10 +160,6 @@ func Propose(homePath string, opts Options) (Report, error) {
 		Mode:          mode,
 		ProposedBy:    DirectorActor,
 	}
-	// The broad director-apply grant authorizes filing create-plan previews and
-	// proposed work. It is deliberately not autonomy authority: job-health
-	// admission below independently resolves a typed class grant and replays
-	// its evidence at AdmitAuto. Dry runs require neither grant.
 	var grant resolvedApplyGrant
 	if opts.Apply {
 		var grantErr error
@@ -221,30 +177,11 @@ func Propose(homePath string, opts Options) (Report, error) {
 	report.Warnings = append(report.Warnings, warnings...)
 	candidates, warnings := scanCandidates(homePath, now)
 	report.Warnings = append(report.Warnings, warnings...)
-	// W5 J9-R3G apply-mode side: every product_hypothesis_draft candidate we
-	// just discovered is a parked draft with a placeholder expected_effect.
-	// Minting the file is review-gated by construction (verdict=park,
-	// BuildHypothesisPlan refuses to lock causality). Non-placeholder
-	// candidates, the only-write branch below, and the signal/jsonl ledger
-	// are all off-limits here.
 	if opts.Apply {
 		if warnings := mintDraftCandidatesForApply(homePath, candidates, now); len(warnings) > 0 {
 			report.Warnings = append(report.Warnings, warnings...)
 		}
 	}
-	// Supersession: a product_hypothesis_draft for a given
-	// (productID, changeEvent) pair is the SAME group information as the
-	// matching product_signal_without_hypothesis card, one step further
-	// along ("review these signals" vs "here is a parked hypothesis, fill
-	// in the placeholder"). Proposing both is redundant AND the older review
-	// card starves the newer draft under the round-robin cap (review SourceIDs
-	// sort alphabetically before draft SourceIDs, and round-robin walks in
-	// CreatedAt order). Compute the structural supersession set ONCE before
-	// the proposal loop: for every draft candidate, every action_card id in its
-	// EvidenceRefs becomes a "this review is already handled by a draft" key.
-	// The matching product_signal_without_hypothesis candidate has the SAME
-	// action_card id in its own EvidenceRefs and as its SourceID, so the lookup
-	// is by SourceID alone — no title heuristics.
 	supersededReviewIDs := map[string]bool{}
 	for _, cand := range candidates {
 		if cand.Kind != "product_hypothesis_draft" {
@@ -257,10 +194,6 @@ func Propose(homePath string, opts Options) (Report, error) {
 		}
 	}
 	for _, cand := range fairCandidateOrder(candidates) {
-		// Supersession is checked BEFORE the cap so a deterministic starvation
-		// never masquerades as cap_reached: a review that matches a draft
-		// must record the truthful reason (superseded_by_draft), not "we ran
-		// out of slots before reaching the draft".
 		if cand.Kind == "product_signal_without_hypothesis" && supersededReviewIDs[strings.TrimSpace(cand.SourceID)] {
 			addSkipped(&report, SkippedCandidate{
 				Class:        candidateClass(cand),
@@ -341,11 +274,6 @@ func Propose(homePath string, opts Options) (Report, error) {
 			}
 			proposal.PlanPath = plan.PlanPath
 			proposal.WorkPlan = plan
-			// A harness-edit proposal also emits an operator review card under
-			// reviews/harness-edit-proposals/ — a propose-only artifact that
-			// mutates no owner state and admits nothing; it just makes the
-			// bounded edit legible for the operator gate. Kept apply-only so a
-			// dry run stays read-only.
 			if cand.TargetSurface != "" {
 				if err := recordHarnessEditCard(homePath, cand, proposal, now); err != nil {
 					return report, err
@@ -544,11 +472,6 @@ func scanCandidates(homePath string, now time.Time) ([]candidate, []string) {
 	return out, warnings
 }
 
-// mintDraftCandidatesForApply mints one inbox/product-hypotheses/<id>.json
-// per product_hypothesis_draft candidate the scanner found. It is the ONLY
-// apply-side write outside the suggestion-only allowlist; the candidate is
-// verdict=park with a placeholder expected_effect, so it never promotes
-// memory, never touches a ProductSignal, and never invents a metric value.
 func mintDraftCandidatesForApply(homePath string, candidates []candidate, now time.Time) []string {
 	var warnings []string
 	for _, cand := range candidates {
@@ -566,10 +489,6 @@ func mintDraftCandidatesForApply(homePath string, candidates []candidate, now ti
 	return warnings
 }
 
-// candidateDraftInputs recovers (productID, changeEvent, metrics, signalIDs)
-// from the RequiredInputs lines productHypothesisDraftCandidate authored. The
-// apply-side mints need the SAME inputs a dry-run proposal surfaces so the
-// deterministic candidate id matches regardless of mode.
 func candidateDraftInputs(cand candidate) (productID, changeEvent string, metrics, signalIDs []string) {
 	for _, line := range cand.RequiredInputs {
 		switch {
@@ -759,13 +678,6 @@ func productLoopCandidates(homePath string, now time.Time) ([]candidate, error) 
 			}
 			out = append(out, productCardCandidate(loop, card, "product_action_card", productActionCardEvidence(loop, card)))
 		}
-		// W5 J9-R3G: emit one proposal per starved product that says
-		// "draft a hypothesis candidate from this signal group" instead of
-		// only "review the signals". The existing product_signal_without_hypothesis
-		// candidates above keep telling the operator to run action-plan; the new
-		// kind closes the unattended loop by minting a product_hypothesis
-		// candidate with verdict=park and a placeholder expected_effect the
-		// human must replace before review.
 		if draft := largestStarvedSignalGroup(loop); draft != nil {
 			out = append(out, productHypothesisDraftCandidate(loop, *draft))
 		}
@@ -773,11 +685,6 @@ func productLoopCandidates(homePath string, now time.Time) ([]candidate, error) 
 	return out, nil
 }
 
-// largestStarvedSignalGroup returns the unconsumed signals_without_hypothesis
-// group with the most signals (>= 3) for this product, or nil when none
-// qualifies. The director emits AT MOST one product_hypothesis_draft per
-// starved product — the most-signal-rich group — so the loop gap shrinks
-// without flooding the operator with N parallel drafts on the same change.
 func largestStarvedSignalGroup(loop product.ProductLoop) *product.LoopSignalHypothesisGap {
 	var best *product.LoopSignalHypothesisGap
 	for i := range loop.SignalsWithoutHypothesis {
@@ -795,11 +702,6 @@ func largestStarvedSignalGroup(loop product.ProductLoop) *product.LoopSignalHypo
 	return best
 }
 
-// productHypothesisDraftCandidate builds the candidate a starved-product draft
-// promotes. The candidate id is the SAME deterministic digest the writer
-// (`product.MintHypothesisDraftCandidate`) uses, so dry-run proposals and
-// apply-mode mints always agree on `compound product hypothesis-plan
-// --candidate <id>` and the proposal itself is the proof surface.
 func productHypothesisDraftCandidate(loop product.ProductLoop, group product.LoopSignalHypothesisGap) candidate {
 	id := hypothesisDraftIDFor(loop.ProductID, group.ChangeEvent)
 	consequence := "Drafting a parked hypothesis from these signals closes the unattended signal→candidate gap; operator must replace the placeholder expected_effect before review."
@@ -813,9 +715,6 @@ func productHypothesisDraftCandidate(loop product.ProductLoop, group product.Loo
 		signalLine = "signal ids: " + strings.Join(group.SignalIDs, ",")
 	}
 	changeLine := "change_event: " + group.ChangeEvent
-	// RequiredInputs double as the round-trip surface the apply-mode mints
-	// read back (productID, changeEvent, metrics, signalIDs) — see
-	// candidateFromSourceProductID / candidateMetrics / candidateSignalIDs.
 	required := []string{
 		"product_id: " + loop.ProductID,
 		changeLine,
@@ -864,11 +763,6 @@ func productHypothesisDraftCandidate(loop product.ProductLoop, group product.Loo
 	}
 }
 
-// hypothesisDraftIDFor mirrors product.hypothesisDraftCandidateID so dry-run
-// proposals and apply-mode mints always reference the SAME canonical id. The
-// digest is a pure function of (productID, changeEvent); both sides must use
-// it for the operator's subsequent `compound product hypothesis-plan
-// --candidate <id>` to land on the just-minted draft.
 func hypothesisDraftIDFor(productID, changeEvent string) string {
 	productID = strings.TrimSpace(productID)
 	changeEvent = strings.TrimSpace(changeEvent)
@@ -1118,20 +1012,6 @@ func jobHealthCandidates(homePath string, now time.Time) ([]candidate, error) {
 	return out, nil
 }
 
-// absorptionDebtCandidates turns os-absorption-doctor debt into director
-// proposals (W5 J15 → W9 seam): the doctor already distinguishes machine
-// proven (proof_status=ok) rows from asserted-but-unproven (manual) and
-// broken (failed) rows; this scanner reads that existing doctor report plus
-// the underlying matrix (both existing authority readers — no new state, no
-// matrix mutation) and proposes the next retirement move so an orchestrator
-// does not have to notice by hand.
-//
-// Every manual/failed row becomes a candidate (bounded further by the
-// per-run cap and class-fair round-robin). Only ONE pending row is proposed
-// per run. Pending rows are considered by ascending row ID, but an
-// operator-gated row does not block a later actionable row; if all are gated,
-// the lowest ID remains visible. A gated proposal names the gate instead of
-// instructing the gated step.
 func absorptionDebtCandidates(homePath string, now time.Time) ([]candidate, error) {
 	doctor, err := authority.OSAbsorptionDoctor(homePath)
 	if err != nil {
@@ -1277,11 +1157,6 @@ func absorptionPendingCandidate(dr authority.OSAbsorptionDoctorRow, row authorit
 	}
 }
 
-// absorptionOperatorGateText reports the row's operator-only gate text, if
-// any, by checking the same free-text fields the matrix already carries
-// (retirement_gate, proof, consumer) for the word "operator" — the matrix
-// schema is not mutated to add a new boolean field; this reads what is
-// already there. Empty means the row's next step is not operator-gated.
 func absorptionOperatorGateText(row authority.OSAbsorptionMatrixRow) string {
 	for _, field := range []string{row.RetirementGate, row.Proof, row.Consumer} {
 		field = strings.TrimSpace(field)
@@ -1340,10 +1215,6 @@ func nonGoalsFor(cand candidate) []string {
 		"do not admit, claim, dispatch, advance, close, or mutate owner state without an operator act",
 		"do not exceed director evidence boundary: " + firstNonEmpty(cand.Boundary, "use cited evidence refs only"),
 	}
-	// A harness-edit proposal keeps every propose-only non-goal above, and adds
-	// the two that make the EVOLVE-BLOCK boundary explicit: it may never target a
-	// hard-deny-core surface, and it may never apply the edit itself — the
-	// envelope only proposes it, admission stays operator-gated.
 	if strings.TrimSpace(cand.TargetSurface) != "" {
 		out = append(out,
 			"do not edit any hard-deny-core surface (policy, permissions, ledger, evaluator)",
@@ -1576,12 +1447,6 @@ func triggerRefFor(cand candidate) string {
 	return "director_trigger:" + cand.Kind + ":" + digest12(key)
 }
 
-// proposalKindFor maps a candidate kind to the envelope ProposalKind the
-// EVOLVE-BLOCK guard uses. Harness-edit candidates are explicitly classified
-// as harness_edit; every other candidate kind is ordinary. This is the
-// trusted-producer stamp: a missing TargetSurface no longer silently grants
-// the ordinary exemption because the classification lives on a separate
-// field, not on the presence/absence of TargetSurface.
 func proposalKindFor(candKind string) string {
 	if candKind == "harness_edit" {
 		return envelope.ProposalKindHarnessEdit

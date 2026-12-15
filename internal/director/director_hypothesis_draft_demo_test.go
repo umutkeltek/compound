@@ -11,11 +11,6 @@ import (
 	"compound/internal/routeevidence"
 )
 
-// TestDirectorHypothesisDraftDemo is the human-readable proof surface the
-// packet's REPORT names: it seeds one starved product and runs the director in
-// dry-run mode so the operator can see the new proposal text without granting
-// the apply path. Output is intended for inclusion in REPORT.md, not for
-// CI gating.
 func TestDirectorHypothesisDraftDemo(t *testing.T) {
 	if os.Getenv("DIRECTOR_DEMO") != "1" {
 		t.Skip("set DIRECTOR_DEMO=1 to capture the director dry-run output for the report")

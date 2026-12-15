@@ -10,10 +10,6 @@ import (
 	"compound/internal/work"
 )
 
-// seedNeedsYouCard writes a raw needs-you review artifact (status
-// review_required derives band needs_you) with an explicit created_at and
-// group_key so the director's decision_preparation scanner sees a deterministic
-// group. Omitting createdAt (zero) writes no timestamp — an age-unknown card.
 func seedNeedsYouCard(t *testing.T, home, area, id, groupKey, status string, createdAt time.Time) {
 	t.Helper()
 	payload := map[string]any{
@@ -32,8 +28,6 @@ func seedNeedsYouCard(t *testing.T, home, area, id, groupKey, status string, cre
 	}
 }
 
-// seedDecisionBrief writes a valid compound.decision_brief.v0.1 sidecar next to
-// a review artifact so the queue attaches a non-nil Brief to that member.
 func seedDecisionBrief(t *testing.T, home, area, id string) {
 	t.Helper()
 	payload := map[string]any{
@@ -71,10 +65,6 @@ func countSkippedByClassReason(report Report, class, reason string) int {
 	return n
 }
 
-// TestDecisionPreparationProposesStaleUnbriefedNeedsYouGroup is the happy path:
-// a needs-you group sitting past the threshold with no wired action and no
-// brief becomes exactly one propose-only decision_preparation envelope that
-// carries the required evidence and a preparation-class route plan.
 func TestDecisionPreparationProposesStaleUnbriefedNeedsYouGroup(t *testing.T) {
 	home := seededDirectorHome(t)
 	stale := directorTestNow.Add(-3 * time.Hour)
@@ -110,9 +100,6 @@ func TestDecisionPreparationProposesStaleUnbriefedNeedsYouGroup(t *testing.T) {
 	assertHasPrefix(t, prop.EvidenceRefs, "director_trigger:decision_preparation:")
 }
 
-// TestDecisionPreparationSilenceDefault pins the silence default: any home
-// whose needs-you groups are fresh, already briefed, age-unknown, or terminal
-// yields ZERO decision_preparation candidates.
 func TestDecisionPreparationSilenceDefault(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -150,9 +137,6 @@ func TestDecisionPreparationSilenceDefault(t *testing.T) {
 	}
 }
 
-// TestDecisionPreparationDedupesAgainstExistingBrief proves condition (c): once
-// a member carries a brief, the group is no longer proposed (a suppressed
-// duplicate is evidence, not another envelope).
 func TestDecisionPreparationDedupesAgainstExistingBrief(t *testing.T) {
 	home := seededDirectorHome(t)
 	stale := directorTestNow.Add(-3 * time.Hour)
@@ -177,8 +161,6 @@ func TestDecisionPreparationDedupesAgainstExistingBrief(t *testing.T) {
 	}
 }
 
-// TestDecisionPreparationDedupesOpenPreparationWork proves the class dedupes
-// against open preparation work carrying its director trigger.
 func TestDecisionPreparationDedupesOpenPreparationWork(t *testing.T) {
 	home := seededDirectorHome(t)
 	stale := directorTestNow.Add(-3 * time.Hour)
@@ -230,13 +212,6 @@ func TestDecisionPreparationDedupesOpenPreparationWork(t *testing.T) {
 	}
 }
 
-// TestDecisionPreparationRespectsPerRunCap proves the class obeys the shared
-// per-run cap of five, recording the overflow as cap_reached skips. The cards
-// are seeded under the "job-health" area precisely because reviewDebtCandidates
-// skips that area and no other director scanner reads reviews/job-health as a
-// generic group — so decision_preparation is the ONLY class firing here and the
-// cap is exercised in isolation (a normal area would also raise review_debt
-// candidates that share the same five-slot round-robin).
 func TestDecisionPreparationRespectsPerRunCap(t *testing.T) {
 	home := seededDirectorHome(t)
 	stale := directorTestNow.Add(-3 * time.Hour)
@@ -261,9 +236,6 @@ func TestDecisionPreparationRespectsPerRunCap(t *testing.T) {
 	}
 }
 
-// TestDecisionPreparationCannotAdvancePastProposedWithoutOperator is the
-// propose-only falsifier: an admitted decision_preparation proposal stays
-// proposed and refuses a non-operator advance.
 func TestDecisionPreparationCannotAdvancePastProposedWithoutOperator(t *testing.T) {
 	home := seededDirectorHome(t)
 	seedDirectorApplyGrant(t, home, directorTestNow)
@@ -301,9 +273,6 @@ func TestDecisionPreparationCannotAdvancePastProposedWithoutOperator(t *testing.
 	}
 }
 
-// TestEvaluateBriefableGroup gives the three deterministic triggers real teeth
-// at the pure-core level — the generic queue reader never annotates actions, so
-// the wired-action guard can only be exercised here.
 func TestEvaluateBriefableGroup(t *testing.T) {
 	now := directorTestNow
 	stale := now.Add(-3 * time.Hour).UTC().Format(time.RFC3339)
