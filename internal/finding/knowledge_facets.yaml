@@ -79,6 +79,28 @@ dimensions:
         aliases: [rating prompt, review reply]
       brand_messaging:
         aliases: [copywriting, headline, tagline, positioning statement]
+      opportunity:
+        aliases: [market opportunity, demand validation, problem worth solving]
+      strategy:
+        aliases: [product strategy, business model]
+      brand:
+        aliases: [brand identity, brand voice]
+      experience:
+        aliases: [user experience]
+      activation:
+        aliases: [activation rate, user activation]
+      acquisition:
+        aliases: [user acquisition, customer acquisition, acquisition channel, acquisition channels]
+      monetization:
+        aliases: [monetization strategy, monetization plan, revenue model]
+      retention:
+        aliases: [retention rate, retention rates, user retention, customer retention, subscriber retention, subscription retention, day 1 retention, day 7 retention, day 30 retention, retention cohort, retention curve, repeat use, renewal rate, renewal rates, subscription renewal, subscription renewals, re-engagement, retention economics]
+      customer:
+        aliases: [customer feedback, customer interviews, customer segments]
+      engineering:
+        aliases: []
+      operations:
+        aliases: [cash forecast, unit economics, profit per user, cost per user, business costs, platform risk, supplier risk, decision rights, licenses and rights, grow keep or retire]
       analytics:
         aliases: [did the last release work, did our last release work, did the release work, whether the last release worked, whether the release worked, change work on downloads, change worked on downloads, impact on downloads]
       analytics_memory:

@@ -869,6 +869,9 @@ func knowledgeTaskFacets(entries []finding.KnowledgeEntry, cat finding.FacetCata
 			continue
 		}
 		if f.dim == "area" {
+			if len(need) == 1 && cat.Listed(f.dim, f.value) {
+				continue
+			}
 			phrase := " " + strings.Join(need, " ") + " "
 			if strings.Contains(areaText, phrase) || strings.Contains(cwdText, phrase) {
 				add(f.dim, f.value, false)

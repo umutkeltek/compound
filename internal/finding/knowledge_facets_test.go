@@ -30,7 +30,7 @@ func TestKnowledgeTaskAreaPhrases(t *testing.T) {
 		{"A past test showed a big lift.", []string{"analytics_memory"}},
 		{"A user emailed asking us to add a feature to Example Lantern.", []string{"customer_requests"}},
 		{"Check the customer inbox. Refund requests go to the billing desk.", nil},
-		{"Review analytics and reduce the report's memory use.", []string{"analytics"}},
+		{"Review analytics and reduce the report's memory use.", nil},
 		{"Plan the release. Did the last release work?", []string{"analytics", "release"}},
 		{"Review the customer_requests queue.", []string{"customer_requests"}},
 		{"Add a feature to the release build.", []string{"release"}},

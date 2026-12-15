@@ -498,6 +498,7 @@ type FacetAlias struct {
 type FacetCatalog struct {
 	weights   map[string]float64
 	aliases   []FacetAlias
+	listed    map[string]bool
 	staleDays map[string]int
 	problems  []string
 }
@@ -535,7 +536,7 @@ func LoadFacetCatalogContext(ctx context.Context, homePath string) (FacetCatalog
 	if embeddedCatalogErr != nil {
 		return FacetCatalog{}, fmt.Errorf("embedded knowledge facets: %w", embeddedCatalogErr)
 	}
-	cat := FacetCatalog{weights: map[string]float64{}, staleDays: map[string]int{}}
+	cat := FacetCatalog{weights: map[string]float64{}, listed: map[string]bool{}, staleDays: map[string]int{}}
 	cat.merge(embeddedCatalog)
 	if strings.TrimSpace(homePath) == "" {
 		return cat, nil
@@ -578,6 +579,10 @@ func (c *FacetCatalog) merge(file facetCatalogFile) {
 			if err != nil {
 				continue
 			}
+			if c.listed == nil {
+				c.listed = map[string]bool{}
+			}
+			c.listed[name+"="+norm] = true
 			for _, phrase := range value.Aliases {
 				if phrase = strings.ToLower(strings.Join(strings.Fields(phrase), " ")); phrase != "" {
 					c.aliases = append(c.aliases, FacetAlias{Dim: name, Value: norm, Phrase: phrase})
@@ -620,6 +625,10 @@ func (c FacetCatalog) Dimensions() []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+func (c FacetCatalog) Listed(dim, value string) bool {
+	return c.listed[dim+"="+value]
 }
 
 func (c FacetCatalog) Aliases() []FacetAlias {

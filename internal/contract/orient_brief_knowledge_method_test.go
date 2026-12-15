@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"compound/internal/finding"
+	"gopkg.in/yaml.v3"
 )
 
 func knowledgeDay(years, days int) string {
@@ -603,6 +604,90 @@ func TestQualifiedVersionsAndRevisionRangesDoNotSuppressTopicEvidence(t *testing
 	for _, file := range []string{"archive.go", "v1.2.3-rc.1/archive.go", "release/v1.2.3.md", "../archive.go", ".ci/timing.json", "report..final.md"} {
 		if !knowledgeTaskFiles("Inspect " + file)[filepath.Clean(file)] {
 			t.Errorf("lost explicitly named file %q", file)
+		}
+	}
+}
+
+func TestOneWordGrowthAreaNeedsOneOfItsPhrases(t *testing.T) {
+	cat, err := finding.LoadFacetCatalog("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entries []finding.KnowledgeEntry
+	for _, area := range []string{"retention", "operations", "analytics", "ops", "storage"} {
+		entries = append(entries, finding.KnowledgeEntry{ID: "find_" + area, Knowledge: finding.Knowledge{
+			Kind: finding.KindObservation, Facets: map[string][]string{"area": {area}},
+		}})
+	}
+	areas := func(task string) map[string]bool {
+		facets, _ := knowledgeTaskFacets(entries, cat, KnowledgeQuery{Task: task, Cwd: "/work/compound"})
+		out := map[string]bool{}
+		for _, f := range facets {
+			if f.dim == "area" {
+				out[f.value] = true
+			}
+		}
+		return out
+	}
+	falseBriefs := map[string]string{
+		"Fix ad validation across sequential operations and incomplete account inventories":                                                                               "operations",
+		"A-example-110: a self-hoster is stuck on example-server#50 (Server reached, but /api/health didn't return JSON); add a part to docs/operations/remote-access.md": "operations",
+		"Read-only C544 financial policy functional review at 38674fc0c, isolated build and policy tests, no real financial operations":                                   "operations",
+		"CP-S3-FIX Example Card partner import corrections staff queue and retention; freeze for review":                                                                  "retention",
+		"Fix partner file corrections staff reviews and refused sale retention":                                                                                           "retention",
+		"Mac disk low, retention pack artifacts error, mirror backup failed":                                                                                              "retention",
+		"disk guard error compound retention pack private-artifacts alarm":                                                                                                "retention",
+		"Review disk reclaim proof cache retention and check disk alarm":                                                                                                  "retention",
+		"Repair interrupted private artifact retention pack and verify disk job":                                                                                          "retention",
+		"Independent read-only review CHECK-25d7abe92-codex-20261214 retention duplicate packing, parent tests, live readback and lane ancestry, write private RESULT.md": "retention",
+		"A-example-29 followup PR persistent guide, 27.3 clipboard retention and Store copy":                                                                              "retention",
+		"Shorten the log retention window for the brief-served files":                                                                                                     "retention",
+		"Check the analytics collector after the restart":                                                                                                                 "analytics",
+	}
+	for task, area := range falseBriefs {
+		if got := areas(task); got[area] {
+			t.Errorf("%q must not get area=%s from the bare word, got %v", task, area, got)
+		}
+	}
+	realWork := map[string]string{
+		"Measure user retention after the paywall change":         "retention",
+		"Compare the day 7 retention of the two onboarding flows": "retention",
+		"Raise the subscription renewal rate for Example Lantern": "retention",
+		"Build the cash forecast for the next three months":       "operations",
+		"Work out the unit economics of the ads":                  "operations",
+		"Clean the ops scratch folder":                            "ops",
+		"Free storage on the worker disk":                         "storage",
+	}
+	for task, area := range realWork {
+		if got := areas(task); !got[area] {
+			t.Errorf("%q must get area=%s, got %v", task, area, got)
+		}
+	}
+}
+
+func TestEveryOneWordGrowthGroupIsListedInTheFacetCatalog(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "product", "growth_catalog", "00-core.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var core struct {
+		Groups []struct {
+			ID string `yaml:"id"`
+		} `yaml:"groups"`
+	}
+	if err := yaml.Unmarshal(raw, &core); err != nil {
+		t.Fatal(err)
+	}
+	cat, err := finding.LoadFacetCatalog("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(core.Groups) == 0 {
+		t.Fatal("the growth catalog lists no groups")
+	}
+	for _, g := range core.Groups {
+		if len(knowledgeWords(g.ID)) == 1 && !cat.Listed("area", g.ID) {
+			t.Errorf("growth group %q is one word and is not listed under area in knowledge_facets.yaml, so a bare word would tag it", g.ID)
 		}
 	}
 }
