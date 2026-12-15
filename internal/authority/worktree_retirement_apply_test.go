@@ -946,7 +946,7 @@ func assertRetirementMutationArgv(t *testing.T, calls []retirementGitCall, fixtu
 		if len(call.args) == 3 && call.args[0] == "worktree" && call.args[1] == "remove" && call.args[2] == fixture.worktree {
 			remove = true
 		}
-		if len(call.args) == 4 && call.args[0] == "update-ref" && call.args[1] == "-d" && call.args[2] == fixture.candidateRef && call.args[3] == fixture.candidateTip {
+		if len(call.args) == 5 && call.args[0] == "update-ref" && call.args[1] == "-d" && call.args[2] == "--no-deref" && call.args[3] == fixture.candidateRef && call.args[4] == fixture.candidateTip {
 			delete = true
 		}
 	}

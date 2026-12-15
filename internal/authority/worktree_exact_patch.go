@@ -7,11 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 )
-
-var worktreeExactPatchHunkHeader = regexp.MustCompile(`^@@ -[0-9]+(,[0-9]+)? \+[0-9]+(,[0-9]+)? @@`)
 
 var worktreeExactPatchDiffArgs = []string{"--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--binary", "--full-index", "--patch"}
 
@@ -85,16 +82,6 @@ func worktreeExactPatchDigest(patch string) string {
 	if start < 0 {
 		start = len(patch)
 	}
-	var normalized strings.Builder
-	for _, line := range strings.SplitAfter(patch[start:], "\n") {
-		switch {
-		case strings.HasPrefix(line, "index "):
-		case worktreeExactPatchHunkHeader.MatchString(line):
-			normalized.WriteString("@@\n")
-		default:
-			normalized.WriteString(line)
-		}
-	}
-	sum := sha256.Sum256([]byte(normalized.String()))
+	sum := sha256.Sum256([]byte(patch[start:]))
 	return hex.EncodeToString(sum[:])
 }

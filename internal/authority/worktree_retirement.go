@@ -313,6 +313,13 @@ func BuildWorktreeRetirementPlan(ctx context.Context, req WorktreeRetirementPlan
 		if err := validateRetirementRef(ctx, deps.Git, root, plan.CandidateRef, "refs/heads/"); err != nil {
 			return WorktreeRetirementPlan{}, fmt.Errorf("candidate ref: %w", err)
 		}
+		symbolic, symbolicErr := retirementRefIsSymbolic(ctx, deps.Git, root, plan.CandidateRef)
+		if symbolicErr != nil {
+			return WorktreeRetirementPlan{}, fmt.Errorf("candidate ref: %w", symbolicErr)
+		}
+		if symbolic {
+			block("candidate_ref_symbolic")
+		}
 		if plan.CandidateRef == "refs/heads/main" {
 			block("candidate_ref_main_protected")
 		}
@@ -434,7 +441,9 @@ func verifyRetirementRecoveryBundles(ctx context.Context, git WorktreeRetirement
 			switch {
 			case strings.HasPrefix(line, "-"):
 				return fmt.Errorf("%s needs prerequisite commits; a full bundle is required", proof.Path)
+			case strings.HasPrefix(line, "@object-format="):
 			case strings.HasPrefix(line, "@"):
+				return fmt.Errorf("%s declares bundle capability %q; a full unfiltered bundle is required", proof.Path, line)
 			default:
 				fields := strings.Fields(line)
 				if len(fields) >= 1 && fields[0] == tip {
@@ -448,6 +457,33 @@ func verifyRetirementRecoveryBundles(ctx context.Context, git WorktreeRetirement
 		if _, err := git.Run(ctx, repo, "bundle", "verify", "--quiet", proof.Path); err != nil {
 			return fmt.Errorf("verify recovery bundle %s: %w", proof.Path, err)
 		}
+		if err := restoreRetirementRecoveryBundle(ctx, git, proof.Path, tip); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func restoreRetirementRecoveryBundle(ctx context.Context, git WorktreeRetirementGit, path, tip string) error {
+	scratch, err := os.MkdirTemp("", "compound-retirement-restore-")
+	if err != nil {
+		return fmt.Errorf("restore recovery bundle %s: %w", path, err)
+	}
+	defer os.RemoveAll(scratch)
+	if _, err := git.Run(ctx, scratch, "init", "--bare", "--quiet", "."); err != nil {
+		return fmt.Errorf("restore recovery bundle %s: %w", path, err)
+	}
+	if _, err := git.Run(ctx, scratch, "bundle", "unbundle", path); err != nil {
+		return fmt.Errorf("restore recovery bundle %s: %w", path, err)
+	}
+	if _, err := git.Run(ctx, scratch, "update-ref", "refs/restored/tip", tip); err != nil {
+		return fmt.Errorf("recovery bundle %s does not restore candidate tip %s: %w", path, tip, err)
+	}
+	if _, err := git.Run(ctx, scratch, "rev-list", "--objects", "--missing=error", "--quiet", "refs/restored/tip"); err != nil {
+		return fmt.Errorf("recovery bundle %s does not restore every object of candidate tip %s: %w", path, tip, err)
+	}
+	if _, err := git.Run(ctx, scratch, "fsck", "--connectivity-only", "--no-dangling", "--no-progress"); err != nil {
+		return fmt.Errorf("recovery bundle %s restores a broken history: %w", path, err)
 	}
 	return nil
 }
@@ -559,6 +595,18 @@ func validateRetirementRef(ctx context.Context, git WorktreeRetirementGit, repo,
 		return fmt.Errorf("invalid canonical ref %q: %w", ref, err)
 	}
 	return nil
+}
+
+func retirementRefIsSymbolic(ctx context.Context, git WorktreeRetirementGit, repo, ref string) (bool, error) {
+	_, err := git.Run(ctx, repo, "symbolic-ref", "-q", ref)
+	if err == nil {
+		return true, nil
+	}
+	var commandErr *WorktreeRetirementCommandError
+	if errors.As(err, &commandErr) && commandErr.ExitCode == 1 {
+		return false, nil
+	}
+	return false, fmt.Errorf("check symbolic ref %s: %w", ref, err)
 }
 
 func retirementResolveCommit(ctx context.Context, git WorktreeRetirementGit, repo, ref string) (string, error) {

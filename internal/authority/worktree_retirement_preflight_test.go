@@ -2,11 +2,13 @@ package authority
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -74,14 +76,31 @@ func TestWorktreeRetirementSettledReplayDoesNotReadmitRecoveryCapacity(t *testin
 	fixture := newRetirementGitFixture(t)
 	// Reproduce a pre-upgrade completed retirement whose correctly hashed
 	// recovery file was already too large for capture when effects settled.
-	bundlePath := filepath.Join(t.TempDir(), "legacy-oversize.bundle")
-	retirementRunGit(t, fixture.repo, "bundle", "create", bundlePath, fixture.candidateRef)
-	file, err := os.OpenFile(bundlePath, os.O_RDWR, 0)
+	bulk := make([]byte, (64<<20)+1)
+	if _, err := rand.Read(bulk); err != nil {
+		t.Fatal(err)
+	}
+	bulkPath := filepath.Join(t.TempDir(), "bulk.bin")
+	if err := os.WriteFile(bulkPath, bulk, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	blob := retirementGitOutput(t, fixture.repo, "hash-object", "-w", bulkPath)
+	treeCmd := exec.Command("git", "-C", fixture.repo, "mktree")
+	treeCmd.Stdin = strings.NewReader("100644 blob " + blob + "\tbulk.bin\n")
+	treeOut, err := treeCmd.Output()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := file.Truncate((64 << 20) + 1); err != nil {
+	commit := retirementGitOutput(t, fixture.repo, "commit-tree", "-m", "bulk", strings.TrimSpace(string(treeOut)))
+	retirementRunGit(t, fixture.repo, "update-ref", "refs/bulk/oversize", commit)
+	bundlePath := filepath.Join(t.TempDir(), "legacy-oversize.bundle")
+	retirementRunGit(t, fixture.repo, "bundle", "create", bundlePath, fixture.candidateRef, "refs/bulk/oversize")
+	file, err := os.Open(bundlePath)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if info, err := file.Stat(); err != nil || info.Size() <= 64<<20 {
+		t.Fatalf("bundle must exceed the capture limit: info=%v err=%v", info, err)
 	}
 	hash := sha256.New()
 	if _, err := io.Copy(hash, file); err != nil {

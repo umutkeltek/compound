@@ -377,7 +377,7 @@ func ApplyWorktreeRetirement(ctx context.Context, req WorktreeRetirementApplyReq
 		if err := verifyRetirementMutationBoundary(ctx, deps, plan, false, now); err != nil {
 			return recordWorktreeRetirementFailure(deps, plan, report, pending, baseResult, resultPath, baseResult.WorktreeRemoved, "retirement authority changed before ref deletion", err, now)
 		}
-		if _, err := deps.Git.Run(ctx, plan.RepoRoot, "update-ref", "-d", plan.CandidateRef, plan.CandidateTip); err != nil {
+		if _, err := deps.Git.Run(ctx, plan.RepoRoot, "update-ref", "-d", "--no-deref", plan.CandidateRef, plan.CandidateTip); err != nil {
 			baseResult.WorktreeRemoved = plan.Worktree != nil
 			return recordWorktreeRetirementFailure(deps, plan, report, pending, baseResult, resultPath, baseResult.WorktreeRemoved, "candidate ref CAS deletion failed", err, now)
 		}
@@ -586,6 +586,15 @@ func verifyRetirementMutationBoundary(ctx context.Context, deps WorktreeRetireme
 	if err := verifyRetirementStableRefs(ctx, deps.Git, plan, "before retirement effect"); err != nil {
 		return err
 	}
+	if plan.CandidateRef != "" {
+		symbolic, err := retirementRefIsSymbolic(ctx, deps.Git, plan.RepoRoot, plan.CandidateRef)
+		if err != nil {
+			return err
+		}
+		if symbolic {
+			return fmt.Errorf("candidate ref %s is symbolic", plan.CandidateRef)
+		}
+	}
 	if err := VerifyWorktreeRetirementRecoveryProofs(ctx, plan.RecoveryProofs, deps.RecoveryResolver); err != nil {
 		return err
 	}
@@ -599,6 +608,45 @@ func verifyRetirementMutationBoundary(ctx context.Context, deps WorktreeRetireme
 			return err
 		}
 		return compareRetirementPlanState(plan, fresh)
+	}
+	return revalidateRetirementCandidate(ctx, deps.Git, plan)
+}
+
+func revalidateRetirementCandidate(ctx context.Context, git WorktreeRetirementGit, plan WorktreeRetirementPlan) error {
+	if !envelope.ValidFullGitObjectID(plan.CandidateTip) {
+		return fmt.Errorf("sealed candidate tip invalid")
+	}
+	if len(plan.RecoveryProofs) > 0 {
+		if err := verifyRetirementRecoveryBundles(ctx, git, plan.RepoRoot, plan.RecoveryProofs, plan.CandidateTip); err != nil {
+			return fmt.Errorf("recovery evidence no longer restores the candidate: %w", err)
+		}
+	}
+	relation, err := classifyRetirementCandidate(ctx, git, plan.RepoRoot, plan.CandidateTip, plan.AuthorityTip, plan.PublicationTip)
+	if err != nil {
+		return err
+	}
+	if relation == WorktreeCandidateUnique {
+		archived, err := retirementBundleContainsCandidate(ctx, git, plan.RepoRoot, plan.RecoveryProofs, plan.CandidateRef, plan.CandidateTip)
+		if err != nil {
+			return err
+		}
+		if !archived {
+			return fmt.Errorf("candidate holds unique commits without a recovery bundle")
+		}
+		relation = WorktreeCandidateArchivedUnique
+	}
+	if relation != plan.CandidateRelation {
+		return fmt.Errorf("candidate relation changed from %s to %s", plan.CandidateRelation, relation)
+	}
+	sourceRelation, err := classifyRetirementCandidateAgainst(ctx, git, plan.RepoRoot, plan.CandidateTip, plan.SourceProof.CommitTip)
+	if err != nil {
+		return err
+	}
+	if sourceRelation == WorktreeCandidateUnique && relation == WorktreeCandidateArchivedUnique {
+		sourceRelation = WorktreeCandidateArchivedUnique
+	}
+	if sourceRelation == WorktreeCandidateUnique || sourceRelation != plan.SourceRelation {
+		return fmt.Errorf("candidate relation to source commit changed from %s to %s", plan.SourceRelation, sourceRelation)
 	}
 	return nil
 }
