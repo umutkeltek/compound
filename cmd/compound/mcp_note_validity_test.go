@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -127,6 +128,9 @@ func TestMCPNoteValidityRefusesIncompleteVerdicts(t *testing.T) {
 		{"unknown action", map[string]any{"action": "judge", "note": note, "by": "x"}, "invalid_action"},
 		{"ledger override", map[string]any{"action": "undo", "note": note, "by": "x", "reason": "r", "ledger": "/tmp"}, "invalid_arguments"},
 		{"comma in a replacement path", map[string]any{"action": "mark", "note": note, "by": "x", "status": "replaced", "evidence": "e", "replaced_by": []string{"/tmp/a,b.md"}}, "invalid_replaced_by"},
+		{"evidence over the stored size", map[string]any{"action": "mark", "note": note, "by": "x", "status": "ended", "evidence": strings.Repeat("e", 501)}, "invalid_evidence"},
+		{"evidence that is only control characters", map[string]any{"action": "mark", "note": note, "by": "x", "status": "ended", "evidence": "\u0001"}, "invalid_evidence"},
+		{"now_true over the stored size", map[string]any{"action": "mark", "note": note, "by": "x", "status": "partly", "evidence": "e", "now_true": strings.Repeat("n", 161)}, "invalid_now_true"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			res := callNoteValidityTool(t, homePath, 3, tc.args)
@@ -289,6 +293,9 @@ func TestNoteVerdictToolWritesWhatTheGatedCommandWrites(t *testing.T) {
 		{"action": "undo", "note": note, "by": "a", "reason": "--help"},
 		{"action": "mark", "note": note, "by": "a", "status": "ended", "evidence": "--status=current"},
 		{"action": "undo", "note": note, "by": "a", "reason": "-h --by=x"},
+		{"action": "mark", "note": note, "by": "a", "status": "partly", "evidence": strings.Repeat("ş \t", 160) + "end", "now_true": strings.Repeat("ü", 150)},
+		{"action": "undo", "note": note, "by": "a", "reason": "spaced\t\t out \n\n " + strings.Repeat("çok ", 120) + "end"},
+		{"action": "mark", "note": note, "by": "a", "status": "ended", "evidence": "a\u0001b \r\n  c\u00a0d"},
 	} {
 		var command []string
 		gate := func(c []string, cwd string, now time.Time) contract.NoteVerdictGateDecision {
@@ -307,10 +314,46 @@ func TestNoteVerdictToolWritesWhatTheGatedCommandWrites(t *testing.T) {
 			t.Fatalf("CLI read the gated command %q as a help request", command)
 		}
 		toolRec, cliRec := newestNoteVerdict(t, toolHome, note), newestNoteVerdict(t, cliHome, note)
+		text := args["evidence"]
+		if args["action"] == "undo" {
+			text = args["reason"]
+		}
+		storedText, storedNowTrue := gatedCommandValue(command, "--evidence="), gatedCommandValue(command, "--now-true=")
+		if args["action"] == "undo" {
+			storedText = gatedCommandValue(command, "--reason=")
+		}
+		if storedText != toolRec.Reason || storedNowTrue != toolRec.NowTrue {
+			t.Fatalf("for %v policy saw text %q and now_true %q, the ledger stored %q and %q", text, storedText, storedNowTrue, toolRec.Reason, toolRec.NowTrue)
+		}
 		if !reflect.DeepEqual(toolRec, cliRec) {
 			t.Fatalf("for %v the tool wrote %+v, the CLI wrote %+v", args, toolRec, cliRec)
 		}
 	}
+}
+
+func TestNoteVerdictSchemaMatchesTheStoredLimits(t *testing.T) {
+	props := contract.NoteVerdictToolSchema()["properties"].(map[string]interface{})
+	for field, want := range map[string]int{"evidence": 500, "reason": 500, "now_true": 160} {
+		if got := props[field].(map[string]interface{})["maxLength"]; got != want {
+			t.Fatalf("%s maxLength = %v, want %d", field, got, want)
+		}
+	}
+	items := props["replaced_by"].(map[string]interface{})["items"].(map[string]interface{})
+	pattern := regexp.MustCompile(items["pattern"].(string))
+	for path, want := range map[string]bool{"/tmp/a.md": true, "/tmp/a b.md": true, "/tmp/a,b.md": false, "/tmp/a.md,": false, "/tmp/a\nb.md": false} {
+		if got := pattern.MatchString(path); got != want {
+			t.Fatalf("replaced_by pattern on %q = %v, want %v", path, got, want)
+		}
+	}
+}
+
+func gatedCommandValue(command []string, prefix string) string {
+	for _, word := range command {
+		if strings.HasPrefix(word, prefix) {
+			return strings.TrimPrefix(word, prefix)
+		}
+	}
+	return ""
 }
 
 func newestNoteVerdict(t *testing.T, homePath, note string) contract.NoteValidityRecord {

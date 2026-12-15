@@ -16,7 +16,7 @@ const (
 	NoteVerdictToolName         = "compound_note_validity_record"
 	NoteVerdictToolAckSchema    = "compound.note-validity.record-ack.v1"
 	mcpMaxNoteValidityPathChars = 4096
-	mcpMaxNoteValidityTextChars = 2000
+	mcpMaxNoteValidityTextChars = 500
 	mcpMaxNoteValidityByChars   = 256
 	mcpMaxNoteValidityTargets   = 8
 )
@@ -26,6 +26,7 @@ var (
 	mcpNoteValidityStatusPattern = regexp.MustCompile(`^(current|replaced|partly|ended)$`)
 	mcpNoteValidityDatePattern   = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 	mcpNoteValidityPathPattern   = regexp.MustCompile(`^/\S(?:.*\S)?$`)
+	mcpNoteValidityTargetPattern = regexp.MustCompile(`^/[^,\s](?:[^,\n]*[^,\s])?$`)
 	noteToolByPattern            = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]*$`)
 )
 
@@ -95,6 +96,10 @@ func CallNoteVerdictTool(rawArgs json.RawMessage, gate NoteVerdictGate) (string,
 	if code := mcpNoteValidityProblem(in); code != "" {
 		return noteVerdictToolError(code)
 	}
+	in = noteVerdictStoredText(in)
+	if code := mcpNoteValidityProblem(in); code != "" {
+		return noteVerdictToolError(code)
+	}
 	homePath, err := home.Resolve("")
 	if err != nil {
 		return noteVerdictToolError("home_unavailable")
@@ -138,6 +143,20 @@ func CallNoteVerdictTool(rawArgs json.RawMessage, gate NoteVerdictGate) (string,
 	return string(text), false
 }
 
+func noteVerdictStoredText(in mcpNoteValidityInput) mcpNoteValidityInput {
+	stored := func(value *string, max int) *string {
+		if value == nil {
+			return nil
+		}
+		text := clipBytes(sanitizeBriefText(*value), max)
+		return &text
+	}
+	in.Evidence = stored(in.Evidence, mcpMaxNoteValidityTextChars)
+	in.Reason = stored(in.Reason, mcpMaxNoteValidityTextChars)
+	in.NowTrue = stored(in.NowTrue, noteValidityNowTrueMax)
+	return in
+}
+
 func noteVerdictToolError(code string) (string, bool) {
 	text, _ := json.Marshal(map[string]map[string]string{"error": {"code": code}})
 	return string(text), true
@@ -176,7 +195,7 @@ func mcpNoteValidityProblem(in mcpNoteValidityInput) string {
 		return "invalid_note"
 	case !noteToolText(in.By, mcpMaxNoteValidityByChars, noteToolByPattern):
 		return "invalid_by"
-	case !noteToolOptionalText(in.NowTrue, mcpMaxNoteValidityTextChars, nil):
+	case !noteToolOptionalText(in.NowTrue, noteValidityNowTrueMax, nil):
 		return "invalid_now_true"
 	case !noteToolOptionalText(in.Since, 10, mcpNoteValidityDatePattern):
 		return "invalid_since"
@@ -184,7 +203,7 @@ func mcpNoteValidityProblem(in mcpNoteValidityInput) string {
 		return "invalid_replaced_by"
 	}
 	for _, target := range in.ReplacedBy {
-		if !noteToolText(target, mcpMaxNoteValidityPathChars, mcpNoteValidityPathPattern) || strings.Contains(target, ",") {
+		if !noteToolText(target, mcpMaxNoteValidityPathChars, mcpNoteValidityTargetPattern) {
 			return "invalid_replaced_by"
 		}
 	}
@@ -215,7 +234,10 @@ const NoteVerdictToolDescription = "Records a checked verdict on one memory note
 
 func NoteVerdictToolSchema() map[string]interface{} {
 	path := map[string]interface{}{"type": "string", "minLength": 2, "maxLength": mcpMaxNoteValidityPathChars, "pattern": mcpNoteValidityPathPattern.String()}
-	text := map[string]interface{}{"type": "string", "minLength": 1, "maxLength": mcpMaxNoteValidityTextChars, "pattern": `^\S(?:[\s\S]*\S)?$`}
+	textPattern := `^\S(?:[\s\S]*\S)?$`
+	text := map[string]interface{}{"type": "string", "minLength": 1, "maxLength": mcpMaxNoteValidityTextChars, "pattern": textPattern}
+	nowTrue := map[string]interface{}{"type": "string", "minLength": 1, "maxLength": noteValidityNowTrueMax, "pattern": textPattern}
+	target := map[string]interface{}{"type": "string", "minLength": 2, "maxLength": mcpMaxNoteValidityPathChars, "pattern": mcpNoteValidityTargetPattern.String()}
 	return map[string]interface{}{
 		"type": "object", "additionalProperties": false, "required": []string{"action", "note", "by"},
 		"properties": map[string]interface{}{
@@ -225,8 +247,8 @@ func NoteVerdictToolSchema() map[string]interface{} {
 			"status":      map[string]interface{}{"type": "string", "enum": []string{"current", "replaced", "partly", "ended"}},
 			"evidence":    text,
 			"reason":      text,
-			"now_true":    text,
-			"replaced_by": map[string]interface{}{"type": "array", "maxItems": mcpMaxNoteValidityTargets, "items": path},
+			"now_true":    nowTrue,
+			"replaced_by": map[string]interface{}{"type": "array", "maxItems": mcpMaxNoteValidityTargets, "items": target},
 			"since":       map[string]interface{}{"type": "string", "pattern": mcpNoteValidityDatePattern.String()},
 		},
 	}
