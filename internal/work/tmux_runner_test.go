@@ -979,33 +979,76 @@ func TestTmuxRunnerReleaseBeforeTheStartNeverStartsAndKeepsTheNewerReservation(t
 	}
 }
 
-func TestTmuxRunnerKillByNameKeepsAReservationMadeWhileItRan(t *testing.T) {
+func TestTmuxRunnerDelayedKillNeverStopsANewerLaunchOfTheSameName(t *testing.T) {
 	sock := newPrivateTmuxServer(t)
 	r := &TmuxRunner{}
 	r.setTestSocketPrefix(sock)
 	const name = "sess-kill-race"
 	t.Cleanup(func() { _ = runTmux(sock, "kill-session", "-t", "="+name) })
-	var older, newer uint64
+	armed := false
+	var newerErr, olderErr error
 	r.setTestCommandFactory(func(argv []string) *exec.Cmd {
-		if len(argv) > 0 && argv[0] == "kill-session" && newer == 0 {
-			r.forgetLaunch(name, older)
-			newer = r.reserveLaunch(name)
+		if armed {
+			armed = false
+			olderErr = r.KillLaunched(name)
+			newerErr = r.Create(name, t.TempDir(), "/bin/cat", nil)
 		}
 		return exec.Command("tmux", append([]string{"-S", sock}, argv...)...)
 	})
 	if err := r.Create(name, t.TempDir(), "/bin/cat", nil); err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	rec, ok := r.launchRecord(name)
+	older, ok := r.launchRecord(name)
 	if !ok {
 		t.Fatal("the launch was not recorded")
 	}
-	older = rec.token
+	armed = true
+	err := r.Kill(name)
+	if olderErr != nil || newerErr != nil {
+		t.Fatalf("setup inside the kill: KillLaunched %v, Create %v", olderErr, newerErr)
+	}
+	if err == nil || !strings.Contains(err.Error(), "already gone") {
+		t.Fatalf("delayed Kill = %v, want an already-gone refusal", err)
+	}
+	newer, ok := r.launchRecord(name)
+	if !ok || newer.token == older.token || newer.target == (tmuxLaunchTarget{}) {
+		t.Fatalf("the newer launch record was lost: %+v", newer)
+	}
+	if alive, err := r.Has(name); err != nil || !alive {
+		t.Fatalf("the newer session was stopped: alive=%v err=%v", alive, err)
+	}
+	if err := r.KillLaunched(name); err != nil {
+		t.Fatalf("the newer launch cannot be stopped: %v", err)
+	}
+}
+
+func TestTmuxRunnerKillByNameHoldsTheNameWhileItRuns(t *testing.T) {
+	sock := newPrivateTmuxServer(t)
+	r := &TmuxRunner{}
+	r.setTestSocketPrefix(sock)
+	const name = "sess-kill-outside"
+	t.Cleanup(func() { _ = runTmux(sock, "kill-session", "-t", "="+name) })
+	if err := runTmux(sock, "new-session", "-d", "-s", name, "/bin/cat"); err != nil {
+		t.Fatalf("outside session: %v", err)
+	}
+	var during error
+	r.setTestCommandFactory(func(argv []string) *exec.Cmd {
+		if len(argv) > 0 && argv[0] == "kill-session" && during == nil {
+			during = r.Create(name, t.TempDir(), "/bin/cat", nil)
+		}
+		return exec.Command("tmux", append([]string{"-S", sock}, argv...)...)
+	})
 	if err := r.Kill(name); err != nil {
 		t.Fatalf("kill: %v", err)
 	}
-	if newer == 0 || !r.launchHeld(name, newer) {
-		t.Fatalf("Kill erased the reservation %d made while it ran", newer)
+	if during == nil || !strings.Contains(during.Error(), "earlier launch") {
+		t.Fatalf("Create while Kill ran = %v, want the earlier-launch refusal", during)
+	}
+	if _, held := r.launchRecord(name); held {
+		t.Fatal("Kill left its hold on the name")
+	}
+	if err := runTmux(sock, "has-session", "-t", "="+name); err == nil {
+		t.Fatal("the outside session survived")
 	}
 }
 
@@ -1014,10 +1057,11 @@ func TestTmuxLaunchGoneOnlyForAMissingTargetOrServer(t *testing.T) {
 		"can't find session: $3":                 true,
 		"no server running on /tmp/tsx-1/t.sock": true,
 		"no current target":                      true,
-		"error connecting to /tmp/tsx-1/t.sock (No such file or directory)": true,
-		"error connecting to /tmp/tsx-1/t.sock (Connection refused)":        true,
-		"error connecting to /tmp/tsx-1/t.sock (Permission denied)":         false,
-		"server exited unexpectedly":                                        false,
+		"error connecting to /tmp/tsx-1/t.sock (No such file or directory)":      true,
+		"error connecting to /tmp/tsx-1/t.sock (Connection refused)":             true,
+		"error connecting to /tmp/tsx-1/t.sock (Permission denied)":              false,
+		"server exited unexpectedly":                                             false,
+		"error connecting to /tmp/connection refused/t.sock (Permission denied)": false,
 	}
 	for stderr, want := range cases {
 		if got := tmuxLaunchGone(&tmuxOpaqueErr{sub: "list-panes", exitCode: 1, stderr: stderr}); got != want {

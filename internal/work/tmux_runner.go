@@ -429,9 +429,9 @@ func tmuxLaunchGone(err error) bool {
 	if !errors.As(err, &oe) || oe.exitCode != 1 {
 		return false
 	}
-	lower := strings.ToLower(oe.stderr)
-	if strings.Contains(lower, "error connecting to") {
-		return strings.Contains(lower, "no such file or directory") || strings.Contains(lower, "connection refused")
+	lower := strings.ToLower(strings.TrimSpace(oe.stderr))
+	if first := strings.TrimSpace(strings.SplitN(lower, "\n", 2)[0]); strings.HasPrefix(first, "error connecting to") {
+		return strings.HasSuffix(first, "(no such file or directory)") || strings.HasSuffix(first, "(connection refused)")
 	}
 	return tmuxTargetMissing(oe.stderr) || strings.Contains(lower, "no current target")
 }
@@ -682,13 +682,28 @@ func (r *TmuxRunner) Kill(name string) error {
 	if name == "" {
 		return errors.New("tmux session is required")
 	}
-	rec, known := r.launchRecord(name)
-	if err := r.tmuxRunOpaque("kill-session", "-t", name); err != nil {
-		return fmt.Errorf("tmux kill-session failed: %s", opaqueOneLiner(err))
+	if token := r.reserveLaunch(name); token != 0 {
+		defer r.forgetLaunch(name, token)
+		if err := r.tmuxRunOpaque("kill-session", "-t", name); err != nil {
+			return fmt.Errorf("tmux kill-session failed: %s", opaqueOneLiner(err))
+		}
+		return nil
 	}
-	if known {
+	rec, ok := r.launchRecord(name)
+	if !ok {
+		return errors.New("tmux session launch changed while it was being stopped")
+	}
+	if rec.target == (tmuxLaunchTarget{}) {
+		return errors.New("tmux session launch is still in progress")
+	}
+	if err := r.tmuxRunGuarded(rec.target, "kill-session", "-t", rec.target.session); err != nil {
+		if !tmuxLaunchGone(err) {
+			return fmt.Errorf("tmux kill-session failed: %s", opaqueOneLiner(err))
+		}
 		r.retireLaunch(name, rec.token)
+		return fmt.Errorf("tmux launch is already gone, nothing was killed: %s", opaqueOneLiner(err))
 	}
+	r.retireLaunch(name, rec.token)
 	return nil
 }
 
