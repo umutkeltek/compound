@@ -25,9 +25,6 @@ var reviewResolutionDecisions = map[string]bool{
 	"dismissed": true,
 }
 
-// ReviewResolution is the generic, authority-neutral disposition sidecar for
-// one review artifact. The reviewed_by alias preserves the existing archive
-// convention while actor is the canonical provenance field for this record.
 type ReviewResolution struct {
 	SchemaVersion     string `json:"schema_version"`
 	ID                string `json:"id"`
@@ -150,9 +147,6 @@ func (r ReviewResolution) Validate() error {
 	return nil
 }
 
-// ApplyGenericResolutions is deliberately idempotent. Recount invokes it after
-// every owner annotator so a valid generic sidecar remains the final queue
-// disposition without changing any owner-specific annotator.
 func ApplyGenericResolutions(report *QueueReport) {
 	if report == nil {
 		return

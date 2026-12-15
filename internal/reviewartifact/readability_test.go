@@ -5,9 +5,6 @@ import (
 	"testing"
 )
 
-// TestGradeLevelDeterministicAndOrdered pins the two properties the operator
-// surfaces rely on: identical input scores identically, and genuinely dense
-// prose scores far above plain prose.
 func TestGradeLevelDeterministicAndOrdered(t *testing.T) {
 	plain := "One item needs your decision."
 	dense := "Pursuant to our antecedent correspondence, implementation of the aforementioned provisions necessitates reconsideration."
@@ -23,9 +20,6 @@ func TestGradeLevelDeterministicAndOrdered(t *testing.T) {
 	}
 }
 
-// TestGradeLevelSyllableRules exercises the documented syllable heuristic on
-// the exact shapes the card prose uses (silent e, silent ed, kept -le,
-// digit tokens scoring one).
 func TestGradeLevelSyllableRules(t *testing.T) {
 	cases := []struct {
 		word string
@@ -52,14 +46,8 @@ func TestGradeLevelSyllableRules(t *testing.T) {
 	}
 }
 
-// TestOperatorProseCorpusHoldsEighthGrade is the regression gate for every
-// plain-language sentence the derived card, attention, narrate, and digest
-// composers emit: each must sit at or below the shared ceiling. A template
-// edit that drifts above eighth grade fails here before it ships to the
-// operator.
 func TestOperatorProseCorpusHoldsEighthGrade(t *testing.T) {
 	corpus := []string{
-		// DerivedOperatorCard rungs.
 		"A new panel verdicts record needs your decision.",
 		"A new review record needs your decision.",
 		"A new route policy record is blocked: the lease is held.",
@@ -67,12 +55,10 @@ func TestOperatorProseCorpusHoldsEighthGrade(t *testing.T) {
 		"A new review record is already finished.",
 		"Open it with compound reviews --area bench.",
 		"Open the review queue and read this record.",
-		// Attention last-resort group prose.
 		"1 item needs your decision.",
 		"3 items need your decision.",
 		"Open the review queue to read the details.",
 		"Background work moved; nothing is needed from you.",
-		// Narrate fallback + composed prose.
 		"A review item needs your decision.",
 		"Open the review queue to read it.",
 		"Recorded — 3 of 4 changes joined; 1 failed.",
@@ -85,8 +71,6 @@ func TestOperatorProseCorpusHoldsEighthGrade(t *testing.T) {
 	}
 }
 
-// TestLegacyGenericCardSummaryDetection pins the exact retired sentence the
-// queue must re-derive on load, including the truncated variant.
 func TestLegacyGenericCardSummaryDetection(t *testing.T) {
 	detects := []string{
 		"Product content queue: a new record needs your read.",
@@ -110,9 +94,6 @@ func TestLegacyGenericCardSummaryDetection(t *testing.T) {
 	}
 }
 
-// TestGradeLevelFailsJargonRegression proves the check itself trips on the
-// failure mode it exists to catch: a card that leans on machine-flavored
-// compound jargon instead of plain words.
 func TestGradeLevelFailsJargonRegression(t *testing.T) {
 	jargon := "A new capability evaluation intake record needs your decision."
 	if Readable(jargon) {

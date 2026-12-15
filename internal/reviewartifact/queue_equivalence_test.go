@@ -15,12 +15,6 @@ import (
 
 var queueEquivalenceNow = time.Date(2026, 7, 23, 11, 0, 0, 0, time.UTC)
 
-// buildQueueEquivalenceFixture plants one crowded review area (the shape that
-// made the per-item directory re-reads quadratic) plus a small second area and
-// a nested area. Items carry every sidecar the queue reads (markdown, extras,
-// owner results, briefs, resolutions) and every work-binding shape: none, one,
-// a superseded chain, a digest drift, a name with glob meta characters, and a
-// malformed glob pattern.
 func buildQueueEquivalenceFixture(t *testing.T, homePath string) {
 	t.Helper()
 	write := func(path, body string) {
@@ -74,8 +68,6 @@ func buildQueueEquivalenceFixture(t *testing.T, homePath string) {
 			bind(crowded, id, path, "", "work_eqv_area_two", first.ID)
 		case 2:
 			bind(crowded, id, path, "work_eqv_source", "", "")
-			// Rewrite the core review after binding: the head no longer binds
-			// the current bytes, so the queue must report digest drift.
 			write(path, `{"id":"`+id+`","status":"review_required","note":"rewritten"}`+"\n")
 		case 3:
 			write(stem+".md", "# "+id+"\n")
@@ -93,8 +85,6 @@ func buildQueueEquivalenceFixture(t *testing.T, homePath string) {
 			bind(crowded, id, path, "", "work_eqv_area", "")
 		}
 	}
-	// Names that are glob patterns: "[x]" matches only the letter x, so its
-	// binding is never found by the glob; "bad[" is a malformed pattern.
 	metaPath := core(crowded, "review_eqv_[x]", "review_required", 40)
 	write(strings.TrimSuffix(metaPath, ".json")+".work-binding.bind_unused.json", "{}\n")
 	core(crowded, "review_eqv_bad[", "review_required", 41)
@@ -110,10 +100,6 @@ func buildQueueEquivalenceFixture(t *testing.T, homePath string) {
 	core(crowded+"/nested-evidence", "nested_eqv_00", "review_required", 60)
 }
 
-// TestQueueDirectoryListingMatchesPerItemReads compares Queue (one directory
-// listing per call) with the reference path (every item re-reads its
-// directory) byte for byte. Losing an extra path, a binding, a binding error,
-// a warning or a row fails it.
 func TestQueueDirectoryListingMatchesPerItemReads(t *testing.T) {
 	homePath := t.TempDir()
 	buildQueueEquivalenceFixture(t, homePath)
@@ -145,7 +131,6 @@ func TestQueueDirectoryListingMatchesPerItemReads(t *testing.T) {
 		}
 	}
 
-	// The fixture must keep exercising what the listing answers.
 	report, err := Queue(homePath, QueueOptions{}, queueEquivalenceNow)
 	if err != nil {
 		t.Fatal(err)
@@ -168,8 +153,6 @@ func TestQueueDirectoryListingMatchesPerItemReads(t *testing.T) {
 	}
 }
 
-// TestQueueReadsEachReviewDirectoryOnce proves the cost cut: the listing holds
-// one entry per directory that holds a queued item, however many items it has.
 func TestQueueReadsEachReviewDirectoryOnce(t *testing.T) {
 	homePath := t.TempDir()
 	buildQueueEquivalenceFixture(t, homePath)
@@ -186,9 +169,6 @@ func TestQueueReadsEachReviewDirectoryOnce(t *testing.T) {
 	}
 }
 
-// TestArchivedExtraPathsByDirectoryMatchesFullScan compares the grouped lookup
-// with the full archive-index scan for items in several directories, with
-// archived siblings, look-alike stems, other kinds and duplicate originals.
 func TestArchivedExtraPathsByDirectoryMatchesFullScan(t *testing.T) {
 	homePath := filepath.Join(t.TempDir(), "home")
 	var entries []home.OperationalArchiveEntry
@@ -215,9 +195,7 @@ func TestArchivedExtraPathsByDirectoryMatchesFullScan(t *testing.T) {
 			}
 		}
 	}
-	// Duplicate original paths: byOriginal keeps the last, the scan sees both.
 	entries = append(entries, home.OperationalArchiveEntry{Kind: "review", OriginalPath: "reviews/panel-verdicts/review_arch_01.preimage", ArchivePath: "archive/ops/dup/review_arch_01.preimage"})
-	// An item outside reviews/ is skipped by both.
 	items = append(items, QueueItem{Area: "outside", ID: "outside", JSONPath: filepath.Join(homePath, "elsewhere", "outside.json")})
 
 	scanned := append([]QueueItem(nil), items...)

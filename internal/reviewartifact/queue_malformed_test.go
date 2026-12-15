@@ -12,20 +12,6 @@ import (
 
 var malformedQueueTestNow = time.Date(2026, 10, 29, 3, 0, 0, 0, time.UTC)
 
-// TestQueueSkipsMalformedArtifactWithWarning is the red-first falsifier for
-// one foreign file taking down the whole review queue.
-//
-// The queue walks every `*.json` under COMPOUND_HOME/reviews and decodes each
-// into a JSON object. A lane that preserves evidence next to a review (here a
-// checksum list written as a top-level JSON array, inside a nested evidence
-// directory) put a file the queue cannot decode into that tree. Before the
-// fix, Queue returned that one parse error for the whole walk, so every
-// command that loads reviews (attention, reviews, narrate, the console's
-// Decide panel) exited 1 and showed the operator nothing.
-//
-// The contract pinned here: a file that is not a JSON object is skipped, the
-// report carries exactly one warning per skipped file naming its path, and
-// every well-formed review is still listed with its fields intact.
 func TestQueueSkipsMalformedArtifactWithWarning(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -65,9 +51,6 @@ func TestQueueSkipsMalformedArtifactWithWarning(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			// The malformed file's area is its directory. A listing of every
-			// area, or of exactly that area, warns once; a listing of another
-			// area would never show it, so it stays silent there.
 			for _, check := range []struct {
 				opt      QueueOptions
 				items    int
@@ -100,7 +83,6 @@ func TestQueueSkipsMalformedArtifactWithWarning(t *testing.T) {
 				}
 			}
 
-			// The skip is read-only: the evidence file is left exactly as found.
 			data, err := os.ReadFile(malformed)
 			if err != nil || string(data) != tc.payload {
 				t.Fatalf("malformed evidence file changed or vanished: data=%q err=%v", data, err)
@@ -109,9 +91,6 @@ func TestQueueSkipsMalformedArtifactWithWarning(t *testing.T) {
 	}
 }
 
-// TestQueueSkipsMalformedArchivedArtifactWithWarning covers the same contract
-// for `--include-archived`: an archived copy that no longer decodes must not
-// fail the listing of every live review.
 func TestQueueSkipsMalformedArchivedArtifactWithWarning(t *testing.T) {
 	homePath := filepath.Join(t.TempDir(), ".compound")
 	if err := home.Init(homePath, "test", malformedQueueTestNow); err != nil {

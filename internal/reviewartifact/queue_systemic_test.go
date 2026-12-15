@@ -5,9 +5,6 @@ import (
 	"time"
 )
 
-// systemicReviewItem is a minimal needs-review item in its own group. Each test
-// controls the group's action so the group's console-blocked reason is exactly
-// what the systemic-blocker aggregation must see.
 func systemicReviewItem(area, groupKey, id string, actions ...Action) QueueItem {
 	return QueueItem{
 		Area:      area,
@@ -19,9 +16,6 @@ func systemicReviewItem(area, groupKey, id string, actions ...Action) QueueItem 
 	}
 }
 
-// (a) A group whose sole member carries a complete, current, allowed owner
-// authority bundle exposes a group action and never counts as systemically
-// blocked.
 func TestSystemicBlockerAbsentWhenGroupHasValidBundle(t *testing.T) {
 	signed := validReviewAuthorityAction(t, time.Date(2026, 7, 17, 9, 0, 0, 0, time.UTC), "compound://policy/effective")
 	report := QueueReport{Items: []QueueItem{
@@ -40,14 +34,10 @@ func TestSystemicBlockerAbsentWhenGroupHasValidBundle(t *testing.T) {
 	}
 }
 
-// (b) A group whose member carries a partial (invalid-identity) bundle exposes
-// no group action; queueGroupAction preserves the exact fail-closed reason on
-// the group, and the console gate reads the partial bundle as authority-
-// unavailable.
 func TestSystemicBlockerPreservesInvalidAuthorityReason(t *testing.T) {
 	signed := validReviewAuthorityAction(t, time.Date(2026, 7, 17, 9, 0, 0, 0, time.UTC), "compound://policy/effective")
 	partial := cloneReviewAuthorityAction(signed)
-	partial.PolicyDecision = nil // intent + face present, decision missing => partial bundle
+	partial.PolicyDecision = nil
 
 	report := QueueReport{Items: []QueueItem{
 		systemicReviewItem("owner-beta", "owner-beta|b", "item_b", partial),
@@ -67,10 +57,6 @@ func TestSystemicBlockerPreservesInvalidAuthorityReason(t *testing.T) {
 	}
 }
 
-// (c) When every group in the queue is blocked for one identical reason (here:
-// no producer seeded an owner authority bundle), the projection surfaces one
-// systemic blocker with the affected group count, while each group keeps its
-// legacy action for non-authority consumers.
 func TestSystemicBlockerPopulatedWhenAllGroupsShareOneReason(t *testing.T) {
 	legacy := Action{ID: "owner_action", Label: "Apply", Command: "compound owner apply", Argv: []string{"compound", "owner", "apply"}}
 	report := QueueReport{Items: []QueueItem{
@@ -96,16 +82,12 @@ func TestSystemicBlockerPopulatedWhenAllGroupsShareOneReason(t *testing.T) {
 	}
 }
 
-// (d) When the groups do not all share one reason -- here one group is
-// actionable (a signed, current, allowed bundle) while another is authority-
-// blocked -- no single banner can stand in for them, so the systemic blocker
-// stays absent.
 func TestSystemicBlockerAbsentWhenReasonsDiffer(t *testing.T) {
 	signed := validReviewAuthorityAction(t, time.Date(2026, 7, 17, 9, 0, 0, 0, time.UTC), "compound://policy/effective")
 	legacy := Action{ID: "owner_action", Label: "Apply", Command: "compound owner apply", Argv: []string{"compound", "owner", "apply"}}
 	report := QueueReport{Items: []QueueItem{
-		systemicReviewItem("owner-a", "owner-a|1", "item_1", signed), // actionable => ""
-		systemicReviewItem("owner-b", "owner-b|2", "item_2", legacy), // unsigned => no-authority reason
+		systemicReviewItem("owner-a", "owner-a|1", "item_1", signed),
+		systemicReviewItem("owner-b", "owner-b|2", "item_2", legacy),
 	}}
 	Recount(&report)
 

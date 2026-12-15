@@ -17,20 +17,12 @@ import (
 
 const ReviewWorkBindingSchemaVersion = "compound.review_work_binding.v0.1"
 
-// ReviewSourceRun preserves the typed execution provenance that produced a
-// review artifact. WorkID is empty for a legitimately unbound source run. When
-// it is present, it must equal ReviewWorkBinding.SourceWorkID.
 type ReviewSourceRun struct {
 	Kind   string `json:"kind"`
 	ID     string `json:"id"`
 	WorkID string `json:"work_id,omitempty"`
 }
 
-// ReviewWorkBinding is an immutable companion to a sealed core review
-// artifact. SourceWorkID is provenance first: a terminal source remains
-// recorded here but can never become executable authority. FallbackWorkID is
-// the explicit per-area owner that may supply current authority when the source
-// is absent or terminal.
 type ReviewWorkBinding struct {
 	SchemaVersion       string           `json:"schema_version"`
 	ID                  string           `json:"id"`
@@ -63,9 +55,6 @@ type RecordWorkBindingInput struct {
 	EvidenceRefs        []string
 }
 
-// PlanWorkBinding validates and materializes the exact immutable binding bytes
-// without writing them. Work liveness and fallback-area ownership are checked
-// by reviewqueue at the authority-resolution seam, not by this artifact owner.
 func PlanWorkBinding(homePath string, in RecordWorkBindingInput, now time.Time) (ReviewWorkBinding, error) {
 	target, reviewRel, digest, err := normalizeWorkBindingTarget(homePath, WorkBindingTarget{
 		Area: in.Area, ReviewID: in.ReviewID, CoreReviewPath: in.CoreReviewPath,
@@ -114,9 +103,6 @@ func PlanWorkBinding(homePath string, in RecordWorkBindingInput, now time.Time) 
 	return binding, nil
 }
 
-// RecordWorkBinding appends one immutable sidecar. Repeating the same semantic
-// record is idempotent. Changing a current binding requires naming its exact
-// head in SupersedesBindingID, preventing last-writer-wins authority drift.
 func RecordWorkBinding(homePath string, in RecordWorkBindingInput, now time.Time) (ReviewWorkBinding, string, error) {
 	target := WorkBindingTarget{Area: in.Area, ReviewID: in.ReviewID, CoreReviewPath: in.CoreReviewPath}
 	current, err := LoadWorkBindingHead(homePath, target)
@@ -173,17 +159,10 @@ func RecordWorkBinding(homePath string, in RecordWorkBindingInput, now time.Time
 	return planned, path, nil
 }
 
-// LoadCurrentWorkBinding validates the complete append-only chain and returns
-// its single unsuperseded head only when that head binds the current core
-// review bytes. Historical bindings retain the digest of the review version
-// they bound. Any corrupt member, fork, head digest drift, or path drift fails
-// closed.
 func LoadCurrentWorkBinding(homePath string, target WorkBindingTarget) (*ReviewWorkBinding, error) {
 	return loadCurrentWorkBinding(homePath, target, filepath.Glob)
 }
 
-// loadCurrentWorkBinding is LoadCurrentWorkBinding with the binding-file glob
-// injected, so the queue can answer it from one directory listing per call.
 func loadCurrentWorkBinding(homePath string, target WorkBindingTarget, glob func(string) ([]string, error)) (*ReviewWorkBinding, error) {
 	head, digest, err := loadWorkBindingHead(homePath, target, glob)
 	if err != nil || head == nil {
@@ -195,12 +174,6 @@ func loadCurrentWorkBinding(homePath string, target WorkBindingTarget, glob func
 	return head, nil
 }
 
-// LoadWorkBindingHead validates the complete append-only chain and returns its
-// single unsuperseded structural head without requiring that head to bind the
-// current core review bytes. Record and planning callers use this seam to name
-// the exact stale head when a regenerated review needs explicit supersession.
-// Queue authority must use LoadCurrentWorkBinding and remain fail closed until
-// the superseding head exists.
 func LoadWorkBindingHead(homePath string, target WorkBindingTarget) (*ReviewWorkBinding, error) {
 	head, _, err := loadWorkBindingHead(homePath, target, filepath.Glob)
 	return head, err

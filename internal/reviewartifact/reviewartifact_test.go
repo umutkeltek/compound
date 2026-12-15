@@ -13,11 +13,6 @@ import (
 	"compound/internal/home"
 )
 
-// These tests pin the exact behaviour every migrated call site relied on. They
-// are written to FAIL if the shared mechanism ever drifts from the per-package
-// helpers it replaced — that drift is the only way collapsing 17 writers into
-// one module could change a persisted artifact.
-
 func TestDigest12AndID(t *testing.T) {
 	want := hex.EncodeToString(func() []byte { s := sha256.Sum256([]byte("abc")); return s[:] }())[:12]
 	if got := Digest12("abc"); got != want {
@@ -26,7 +21,6 @@ func TestDigest12AndID(t *testing.T) {
 	if got := Digest12("abc"); len(got) != 12 {
 		t.Fatalf("Digest12 length = %d, want 12", len(got))
 	}
-	// ID joins parts with "|" then prefixes — matches the old idFor/idSkill/idImprovement.
 	if got, want := ID("evp_", "cand-1", "/corpus"), "evp_"+Digest12("cand-1|/corpus"); got != want {
 		t.Fatalf("ID = %q, want %q", got, want)
 	}
@@ -54,7 +48,6 @@ func TestSlugify(t *testing.T) {
 			t.Errorf("Slugify(%q, %d) = %q, want %q", c.in, c.maxLen, got, c.want)
 		}
 	}
-	// maxLen truncates and re-trims so the result never ends in a dash.
 	long := "this-is-a-very-long-subject-line-that-exceeds-the-limit-by-a-lot"
 	got := Slugify(long, 48)
 	if len(got) > 48 {
@@ -63,7 +56,6 @@ func TestSlugify(t *testing.T) {
 	if strings.HasSuffix(got, "-") {
 		t.Fatalf("Slugify truncation left a trailing dash: %q", got)
 	}
-	// A value whose 48th char lands on a dash boundary must be trimmed.
 	if g := Slugify("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbb", 48); strings.HasSuffix(g, "-") {
 		t.Fatalf("trailing dash after truncation: %q", g)
 	}
@@ -74,7 +66,6 @@ func TestUniqueSortedAndUnique(t *testing.T) {
 	if got := UniqueSorted(in); strings.Join(got, ",") != "a,b,c" {
 		t.Fatalf("UniqueSorted = %v, want [a b c]", got)
 	}
-	// Unique preserves first-seen order; UniqueSorted does not.
 	if got := Unique(in); strings.Join(got, ",") != "b,a,c" {
 		t.Fatalf("Unique = %v, want [b a c]", got)
 	}
@@ -109,14 +100,12 @@ func TestHashFileTarget(t *testing.T) {
 	if err != nil || !exists || hash != hex.EncodeToString(wantSum[:]) {
 		t.Fatalf("file hash = (%v,%q,%v), want (true,%q,nil)", exists, hash, err, hex.EncodeToString(wantSum[:]))
 	}
-	// A directory target is an error, not a recursive walk (finding 2).
 	if _, _, err := HashFileTarget(dir); err == nil {
 		t.Fatal("HashFileTarget(dir) must error, not walk")
 	}
 }
 
 func TestHashTreeTarget(t *testing.T) {
-	// File branch matches HashFileTarget.
 	dir := t.TempDir()
 	fp := filepath.Join(dir, "f.txt")
 	_ = os.WriteFile(fp, []byte("payload"), 0o644)
@@ -125,7 +114,6 @@ func TestHashTreeTarget(t *testing.T) {
 	if fh != hex.EncodeToString(wantSum[:]) {
 		t.Fatalf("tree file hash mismatch: %q", fh)
 	}
-	// Directory branch: stable regardless of file creation order.
 	dirA := t.TempDir()
 	_ = os.WriteFile(filepath.Join(dirA, "a"), []byte("1"), 0o644)
 	_ = os.WriteFile(filepath.Join(dirA, "b"), []byte("2"), 0o644)
@@ -139,9 +127,6 @@ func TestHashTreeTarget(t *testing.T) {
 	}
 }
 
-// Finding 1: review ids/names and areas are joined into paths, and some come
-// from edited/generated YAML — a path-shaped value must be rejected, not allowed
-// to escape reviews/<area>/.
 func TestPathValidationRejectsTraversal(t *testing.T) {
 	home := t.TempDir()
 	type rec struct {
@@ -163,7 +148,6 @@ func TestPathValidationRejectsTraversal(t *testing.T) {
 			t.Errorf("Dir area=%q: expected validation error", a)
 		}
 	}
-	// A valid nested area + bare name still works.
 	if _, err := WriteJSON(home, "distiller-eval/proofs", "p.json", rec{ID: "ok"}, "  "); err != nil {
 		t.Fatalf("valid nested area/name rejected: %v", err)
 	}
@@ -192,7 +176,6 @@ func TestWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// JSON is indented with the caller's indent and ends in exactly one newline.
 	if !strings.HasSuffix(string(jsonBytes), "}\n") || strings.HasSuffix(string(jsonBytes), "}\n\n") {
 		t.Fatalf("json trailing newline wrong: %q", string(jsonBytes))
 	}
@@ -216,7 +199,6 @@ func TestWrite(t *testing.T) {
 		t.Fatalf("markdown written non-verbatim: %q", string(md))
 	}
 
-	// Two-space indent is preserved too (the other half of the call sites).
 	paths2, err := Write(home, "capability-skills", "skp_y", p, "  ", "x")
 	if err != nil {
 		t.Fatal(err)
@@ -226,7 +208,6 @@ func TestWrite(t *testing.T) {
 		t.Fatalf("two-space indent not preserved: %q", string(b2))
 	}
 
-	// Empty id is rejected; empty home is rejected.
 	if _, err := Write(home, "x", "  ", p, " ", "m"); err == nil {
 		t.Fatal("expected error for empty id")
 	}
@@ -358,7 +339,6 @@ func TestWriteJSON(t *testing.T) {
 	type rec struct {
 		ID string `json:"id"`
 	}
-	// Nested area + custom suffix + no markdown sibling.
 	path, err := WriteJSON(home, "distiller-eval/proofs", "p1.json", rec{ID: "x"}, "  ")
 	if err != nil {
 		t.Fatal(err)
@@ -384,7 +364,7 @@ func TestWriteJSON(t *testing.T) {
 
 func TestWriteRaw(t *testing.T) {
 	home := t.TempDir()
-	body := []byte("schema_version: x\nid: y\n") // YAML manifest, no extra newline added
+	body := []byte("schema_version: x\nid: y\n")
 	path, err := WriteRaw(home, "capability-evaluation-intake", "r1.reviewed-skill-manifest.yaml", body)
 	if err != nil {
 		t.Fatal(err)

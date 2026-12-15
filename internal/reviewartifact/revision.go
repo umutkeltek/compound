@@ -8,9 +8,6 @@ import (
 
 const reviewResolutionRevisionPrefix = "review-resolution-v2:sha256:"
 
-// ReviewResolutionRevision fingerprints the complete owner-rendered item and
-// its scoped area. The revision field itself is cleared to avoid recursion.
-// Only Go computes this token; other runtimes treat it as an opaque value.
 func ReviewResolutionRevision(area string, item QueueItem) string {
 	item.ReviewResolutionRevision = ""
 	preimage := struct {
@@ -28,9 +25,6 @@ func ReviewResolutionRevision(area string, item QueueItem) string {
 	return reviewResolutionRevisionPrefix + hex.EncodeToString(sum[:])
 }
 
-// stampReviewResolutionRevisions runs after annotation, grouping, and recount
-// so every token binds the state the operator actually sees. Group samples are
-// copies, so propagate the matching item's token into those copies as well.
 func stampReviewResolutionRevisions(report *QueueReport) {
 	if report == nil {
 		return
