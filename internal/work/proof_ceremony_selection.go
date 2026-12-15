@@ -29,26 +29,26 @@ type proofCeremonySelector struct {
 	selected func(string) bool
 	folders  []string
 	packets  []string
-	refusal  error
+	spelling string
 }
 
 func proofPlanInputSelector() proofCeremonySelector {
 	packets := []string{"packets"}
-	var refusal error
+	spelling := ""
 	if dir := strings.TrimSpace(os.Getenv("COMPOUND_PACKET_DIR")); dir != "" && !filepath.IsAbs(dir) {
 		cleaned := strings.ToLower(filepath.ToSlash(filepath.Clean(dir)))
 		if relative, ok := strings.CutPrefix(cleaned, "docs_private/plan/"); ok {
 			packets = append(packets, relative)
 		}
 		if slices.Contains(strings.Split(filepath.ToSlash(dir), "/"), "..") && strings.Contains(cleaned, "docs_private/plan") {
-			refusal = fmt.Errorf("COMPOUND_PACKET_DIR %q steps through '..' to reach the plan; spell it from the checkout root without '..', like docs_private/plan/packets", dir)
+			spelling = dir
 		}
 	}
 	return proofCeremonySelector{
 		selected: func(relative string) bool { return proofPlanInputSelected(relative, packets) },
 		folders:  append([]string{"tools"}, packets...),
 		packets:  packets,
-		refusal:  refusal,
+		spelling: spelling,
 	}
 }
 
@@ -56,7 +56,7 @@ func proofPlanInputSelected(relative string, packets []string) bool {
 	relative = strings.ToLower(relative)
 	name := path.Base(relative)
 	if !strings.HasSuffix(name, ".md") {
-		return relative == "tools/publish-public-rules.tsv"
+		return path.Dir(relative) == "tools" && strings.HasSuffix(name, ".tsv")
 	}
 	if !strings.Contains(relative, "/") || slices.Contains(packets, path.Dir(relative)) {
 		return true
@@ -115,14 +115,38 @@ func openProofCeremonyRoot(sourceRoot, relativeRoot string) (*os.Root, string, e
 	return root, resolvedRoot, nil
 }
 
+func checkProofPacketSpelling(checkout, spelling string) error {
+	var steps []string
+	for _, part := range strings.Split(filepath.ToSlash(spelling), "/") {
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			if len(steps) == 0 {
+				return fmt.Errorf("COMPOUND_PACKET_DIR %q steps above the checkout through '..'; spell it from the checkout root, like docs_private/plan/packets", spelling)
+			}
+			info, err := os.Lstat(filepath.Join(checkout, filepath.Join(steps...)))
+			if err != nil || !info.IsDir() {
+				return fmt.Errorf("COMPOUND_PACKET_DIR %q steps back through %s, which is a link or not a folder; spell it from the checkout root without '..', like docs_private/plan/packets", spelling, path.Join(steps...))
+			}
+			steps = steps[:len(steps)-1]
+		default:
+			steps = append(steps, part)
+		}
+	}
+	return nil
+}
+
 func planProofCeremonySelection(
 	ctx context.Context,
 	sourceRoot string,
 	relativeRoot string,
 	selector proofCeremonySelector,
 ) (*proofCeremonyPlan, error) {
-	if selector.refusal != nil {
-		return nil, selector.refusal
+	if selector.spelling != "" {
+		if err := checkProofPacketSpelling(strings.TrimSuffix(sourceRoot, string(filepath.Separator)+filepath.FromSlash(relativeRoot)), selector.spelling); err != nil {
+			return nil, err
+		}
 	}
 	root, resolvedRoot, err := openProofCeremonyRoot(sourceRoot, relativeRoot)
 	if err != nil {
@@ -383,9 +407,13 @@ func (s *proofCeremonySelection) fileLink(logical string) error {
 func (s *proofCeremonySelection) resolveLink(logical string) (string, string) {
 	current := s.resolvedRoot
 	remaining := strings.Split(logical, "/")
+	atFile := false
 	for hops := 0; len(remaining) > 0; {
 		part := remaining[0]
 		remaining = remaining[1:]
+		if atFile {
+			return "", "a step of the target is not a folder"
+		}
 		switch part {
 		case "", ".":
 			continue
@@ -400,6 +428,7 @@ func (s *proofCeremonySelection) resolveLink(logical string) (string, string) {
 		}
 		if info.Mode()&os.ModeSymlink == 0 {
 			current = next
+			atFile = !info.IsDir()
 			continue
 		}
 		if hops++; hops > 40 {

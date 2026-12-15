@@ -781,7 +781,7 @@ func TestCopyProofCeremonyInputsRefusesNamesThatDifferOnlyInCase(t *testing.T) {
 }
 
 func TestCopyProofCeremonyInputsRefusesAPacketFolderSpelledWithDotDot(t *testing.T) {
-	for _, configured := range []string{"../repo/docs_private/plan/custom-packets", "docs_private/plan/staging/../custom-packets"} {
+	for _, configured := range []string{"../repo/docs_private/plan/custom-packets", "docs_private/plan/staging/../custom-packets", "docs_private/plan/linked/../custom-packets"} {
 		t.Run(configured, func(t *testing.T) {
 			refusesPacketFolderSpelling(t, configured)
 		})
@@ -791,10 +791,63 @@ func TestCopyProofCeremonyInputsRefusesAPacketFolderSpelledWithDotDot(t *testing
 func refusesPacketFolderSpelling(t *testing.T, configured string) {
 	t.Setenv("COMPOUND_PACKET_DIR", configured)
 	source, sealed := t.TempDir(), t.TempDir()
-	writeCeremonyInput(t, filepath.Join(source, "docs_private", "plan", "custom-packets", "row.md"), "row\n")
+	plan := filepath.Join(source, "docs_private", "plan")
+	writeCeremonyInput(t, filepath.Join(plan, "custom-packets", "row.md"), "row\n")
+	writeCeremonyInput(t, filepath.Join(plan, "elsewhere", "deep", "keep.txt"), "keep\n")
+	if err := os.Symlink(filepath.Join("elsewhere", "deep"), filepath.Join(plan, "linked")); err != nil {
+		t.Fatal(err)
+	}
 	_, err := CopyProofCeremonyInputs(context.Background(), source, sealed, exec.CommandContext)
 	if err == nil || !strings.Contains(err.Error(), "COMPOUND_PACKET_DIR") {
 		t.Fatalf("copy error = %v, want a refusal that names COMPOUND_PACKET_DIR", err)
+	}
+	roots := slices.Clone(ProofCeremonyOwnedIgnoredInputs)
+	slices.Sort(roots)
+	if _, _, err := remoteProofManifest(context.Background(), source, roots, exec.CommandContext); err == nil || !strings.Contains(err.Error(), "COMPOUND_PACKET_DIR") {
+		t.Fatalf("reserve error = %v, want a refusal that names COMPOUND_PACKET_DIR", err)
+	}
+}
+
+func TestCopyProofCeremonyInputsAcceptsAPacketFolderSpelledThroughARealFolder(t *testing.T) {
+	t.Setenv("COMPOUND_PACKET_DIR", "docs_private/plan/tools/../custom-packets")
+	source, sealed := t.TempDir(), t.TempDir()
+	plan := filepath.Join(source, "docs_private", "plan")
+	writeCeremonyInput(t, filepath.Join(plan, "tools", "publish-public-rules.tsv"), "rules\n")
+	writeCeremonyInput(t, filepath.Join(plan, "custom-packets", "row.md"), "row\n")
+	sealAndCompareReservation(t, source, sealed)
+	if body, err := os.ReadFile(filepath.Join(sealed, "docs_private", "plan", "custom-packets", "row.md")); err != nil || string(body) != "row\n" {
+		t.Fatalf("sealed packet = %q, %v; want the configured packet copied", body, err)
+	}
+}
+
+func TestCopyProofCeremonyInputsCopiesEveryLeakRuleFileInTools(t *testing.T) {
+	source, sealed := t.TempDir(), t.TempDir()
+	plan := filepath.Join(source, "docs_private", "plan")
+	writeCeremonyInput(t, filepath.Join(plan, "tools", "team-rules.tsv"), "verify\tteam\tx\n")
+	writeCeremonyInput(t, filepath.Join(plan, "tools", "nested", "other.tsv"), "nested\n")
+	sealAndCompareReservation(t, source, sealed)
+	if body, err := os.ReadFile(filepath.Join(sealed, "docs_private", "plan", "tools", "team-rules.tsv")); err != nil || string(body) != "verify\tteam\tx\n" {
+		t.Fatalf("sealed rule file = %q, %v; want a configured rule file in tools copied", body, err)
+	}
+	if _, err := os.Lstat(filepath.Join(sealed, "docs_private", "plan", "tools", "nested")); !os.IsNotExist(err) {
+		t.Fatalf("nested tools folder stat = %v, want it left out", err)
+	}
+}
+
+func TestCopyProofCeremonyInputsLeavesOutALinkThatStepsThroughAFile(t *testing.T) {
+	source, sealed := t.TempDir(), t.TempDir()
+	plan := filepath.Join(source, "docs_private", "plan")
+	writeCeremonyInput(t, filepath.Join(plan, "notes", "draft.txt"), "draft\n")
+	writeCeremonyInput(t, filepath.Join(plan, "notes", "body.md"), "## goal body\n")
+	if err := os.Symlink(filepath.Join("draft.txt", "..", "body.md"), filepath.Join(plan, "notes", "review-goal.md")); err != nil {
+		t.Fatal(err)
+	}
+	left := sealAndCompareReservation(t, source, sealed)
+	if len(left) != 1 || !strings.Contains(left[0], "notes/review-goal.md") {
+		t.Fatalf("left-out list = %q, want the link through a file named", left)
+	}
+	if _, err := os.Lstat(filepath.Join(sealed, "docs_private", "plan", "notes", "review-goal.md")); !os.IsNotExist(err) {
+		t.Fatalf("sealed goal link stat = %v, want it left out as the old copy left it out", err)
 	}
 }
 
