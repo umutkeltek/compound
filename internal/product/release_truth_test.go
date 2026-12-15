@@ -119,8 +119,6 @@ func TestReleaseTruthInvalidEvidenceIsVisible(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Shape-valid future evidence can exist in historical intake. It must be
-	// reported as invalid, not disappear into an unobserved/current summary.
 	src.Release.ObservedAt = now.Add(time.Hour).Format(time.RFC3339)
 	report, err := sourceobs.Apply(homePath, src, now)
 	if err != nil {
@@ -142,7 +140,6 @@ func TestReleaseTruthCorruptInventoryIsNotSuccessfulEmptyRead(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	homePath := t.TempDir()
 	candidateID, _ := storeTruthRelease(t, homePath, now, truthRelease(now, "direct", "2.0", "20", "live", time.Hour))
-	// Deliberately corrupt persisted bytes; the intake door cannot create this.
 	spec, ok := candidates.SpecFor(candidates.RouteObservation)
 	if !ok {
 		t.Fatal("missing route observation owner")

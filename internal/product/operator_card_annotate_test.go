@@ -7,11 +7,6 @@ import (
 	"compound/internal/reviewartifact"
 )
 
-// TestAnnotateProductActionReviewItemFillsFallback covers gap #1's
-// product-action-cards area: annotateProductActionReviewItem tracked
-// readiness/actions/decision-card but never computed the operator card, so a
-// legacy recorded plan (written before card injection existed) kept
-// rendering the generic fallback sentence.
 func TestAnnotateProductActionReviewItemFillsFallback(t *testing.T) {
 	homePath := t.TempDir()
 	plan := ActionPlan{

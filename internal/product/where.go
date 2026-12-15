@@ -12,67 +12,38 @@ import (
 	"compound/internal/mem"
 )
 
-// Where statuses. Known and unknown are both successful answers; only an
-// unresolved query means the reader could not find the product at all.
 const (
-	WhereKnown      = "known"      // the query selects exactly one recorded place
-	WhereMultiple   = "multiple"   // the product has several deploy targets (app, web, API); name one
-	WhereUnknown    = "unknown"    // the product exists; nothing records where it runs
-	WhereConflict   = "conflict"   // two records of the same target disagree on its place
-	WhereAmbiguous  = "ambiguous"  // the query names more than one product
-	WhereUnresolved = "unresolved" // the query names no product
+	WhereKnown      = "known"
+	WhereMultiple   = "multiple"
+	WhereUnknown    = "unknown"
+	WhereConflict   = "conflict"
+	WhereAmbiguous  = "ambiguous"
+	WhereUnresolved = "unresolved"
 )
 
-// legacyDeploymentPredicates are the runtime facts internal/authority wrote on
-// bare-slug entities before deployment moved onto product entities. They are
-// shown beside the answer, never promoted into it: that registry is frozen.
 var legacyDeploymentPredicates = []string{"deployed_on", "source_host", "database", "domain", "cloud_profile"}
 
-// WhereTarget is one recorded deployment: the product entity that carries it
-// and where that surface runs. An app and its web/API side are separate
-// targets of one product, each with its own place and command.
 type WhereTarget struct {
 	ProductID    string     `json:"product_id"`
 	Deployment   Deployment `json:"deployment"`
 	EvidenceRefs []string   `json:"evidence_refs,omitempty"`
 }
 
-// WhereReport answers "where does this product run, and how does it get there".
-// Deployment is filled only when the query selects exactly one target; every
-// recorded target is listed in Targets either way.
 type WhereReport struct {
-	Query     string `json:"query,omitempty"`
-	Status    string `json:"status"`
-	ProductID string `json:"product_id,omitempty"`
-	// GroupID is the one name the product goes by everywhere: app pages,
-	// results, the inventory, the dependency graph, and the app a piece of
-	// work records. ProductID stays the deploy target the answer selected;
-	// a product with an app and a web side has one GroupID and two targets.
-	GroupID    string        `json:"group_id,omitempty"`
-	Members    []string      `json:"members,omitempty"`
-	Deployment Deployment    `json:"deployment"`
-	Targets    []WhereTarget `json:"targets,omitempty"`
-	Conflicts  []string      `json:"conflicts,omitempty"`
-	// Legacy holds the frozen bare-slug authority rows for the same product,
-	// keyed by predicate. Context for a human, not a deploy instruction.
+	Query        string            `json:"query,omitempty"`
+	Status       string            `json:"status"`
+	ProductID    string            `json:"product_id,omitempty"`
+	GroupID      string            `json:"group_id,omitempty"`
+	Members      []string          `json:"members,omitempty"`
+	Deployment   Deployment        `json:"deployment"`
+	Targets      []WhereTarget     `json:"targets,omitempty"`
+	Conflicts    []string          `json:"conflicts,omitempty"`
 	Legacy       map[string]string `json:"legacy_authority,omitempty"`
 	Surfaces     []string          `json:"surfaces,omitempty"`
 	EvidenceRefs []string          `json:"evidence_refs,omitempty"`
 	Next         string            `json:"next"`
 }
 
-// Where resolves query — a product id, slug, display name, alias, stable
-// identifier, or a path inside a product checkout — to one product and reports
-// its recorded deployment.
-//
-// One product is often several ledger entities: writers disagree on separators
-// (product:a-b vs product:a_b), a rename leaves the old slug behind, and an app
-// and its registry page are imported separately. Where folds those together
-// before answering, so a fact recorded under one spelling answers a question
-// asked under another. It folds only on evidence of identity — the same slug
-// once separators are ignored, a shared App Store bundle or app id, or an
-// alias the product itself declares — never on a shared URL, because one
-// service can front several products.
 func Where(store *mem.Store, query string) (WhereReport, error) {
 	idx, err := loadWhereIndex(store)
 	if err != nil {
@@ -109,7 +80,6 @@ func Where(store *mem.Store, query string) (WhereReport, error) {
 	}, nil
 }
 
-// WhereAll reports every product once, however many entities spell it.
 func WhereAll(store *mem.Store) ([]WhereReport, error) {
 	idx, err := loadWhereIndex(store)
 	if err != nil {
@@ -124,38 +94,22 @@ func WhereAll(store *mem.Store) ([]WhereReport, error) {
 }
 
 type whereIndex struct {
-	entities []mem.Entity
-	parent   []int
-	// claims holds the latest current claim per entity and predicate.
-	claims map[string]map[string]mem.Claim
-	// signalRows counts product signal rows per lowercased product id; the
-	// main spelling of a group is the registered member signals name most.
-	signalRows map[string]int
-	// systems are the registered system: slugs, and systemPaths the recorded
-	// folders of entities whose parent is a system. They are the second kind
-	// of home a piece of work can have; `where` itself still answers products.
+	entities    []mem.Entity
+	parent      []int
+	claims      map[string]map[string]mem.Claim
+	signalRows  map[string]int
 	systems     map[string]bool
 	systemPaths []systemPath
 }
 
-// systemPath is one recorded folder of an entity that belongs to a system.
 type systemPath struct {
 	root, system string
 }
 
-// registeredEntity reports whether a product entity was registered with
-// identity facts, as opposed to a slug some writer only put a claim on.
 func registeredEntity(e mem.Entity) bool {
 	return e.CreatedAt != "" || len(e.Aliases) > 0 || len(e.Identifiers) > 0
 }
 
-// mainSpelling is the one rule that picks the name a product group goes by.
-// Among registered spellings, the one the product signal ledger names most
-// wins; ties go to the first in sort order. A group with no registered
-// spelling chooses among all of them the same way. Signal writers are the
-// longest-running writers of product ids, so this is the spelling the app
-// pages and results already show; a separator-variant registered later does
-// not take the name over. ids must be sorted.
 func mainSpelling(ids []string, registered func(string) bool, rows func(string) int) string {
 	best := ""
 	pick := func(candidate func(string) bool) {
@@ -172,8 +126,6 @@ func mainSpelling(ids []string, registered func(string) bool, rows func(string) 
 	return best
 }
 
-// signalSpellingRows counts the signal rows that name each product spelling,
-// with the same filter the growth projection applies to its signal rows.
 func signalSpellingRows(signals []Signal) map[string]int {
 	rows := map[string]int{}
 	for _, s := range signals {
@@ -186,7 +138,6 @@ func signalSpellingRows(signals []Signal) map[string]int {
 	return rows
 }
 
-// groupID is the main spelling of the group rooted at root.
 func (idx *whereIndex) groupID(root int) string {
 	members := idx.memberIndexes(root)
 	ids := make([]string, 0, len(members))
@@ -242,8 +193,6 @@ func loadWhereIndexWithSignalRows(store *mem.Store, signalRows map[string]int) (
 			idx.entities = append(idx.entities, e)
 		}
 	}
-	// Some writers record claims on a product id without registering it. They
-	// are still spellings of a product, so they join by slug alone.
 	for entity := range idx.claims {
 		if strings.HasPrefix(entity, "product:") && !seen[entity] {
 			seen[entity] = true
@@ -263,8 +212,6 @@ func loadWhereIndexWithSignalRows(store *mem.Store, signalRows map[string]int) (
 	return idx, nil
 }
 
-// identityKey folds a product reference to what every writer agrees on: the
-// slug's letters and digits. product:a-b, product:a_b, and "A B" share a key.
 func identityKey(ref string) string {
 	ref = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(ref)), "product:")
 	var b strings.Builder
@@ -276,8 +223,6 @@ func identityKey(ref string) string {
 	return b.String()
 }
 
-// appIdentity returns a store identity that belongs to exactly one app: its
-// bundle id or its App Store id, in whichever surface form a writer used.
 func appIdentity(identifier string) string {
 	low := strings.ToLower(strings.TrimSpace(identifier))
 	switch {
@@ -354,8 +299,6 @@ func (idx *whereIndex) fold() {
 			}
 		}
 	}
-	// A declared alias joins only when it spells another product's slug; an
-	// alias that names no product ("feed API for X") joins nothing.
 	for i, e := range idx.entities {
 		for _, alias := range e.Aliases {
 			if j, ok := bySlugKey[identityKey(alias)]; ok {
@@ -395,12 +338,6 @@ func (idx *whereIndex) members(root int) []string {
 	return out
 }
 
-// match returns the groups the query names, using the strongest tier any
-// entity matches at: exact id, then folded slug, then stable identifier, then
-// alias, then the longest recorded checkout path containing the query path.
-// Only an exact id or a path inside a target's own checkout also selects that
-// entity's target; a name names the product, and a product with several
-// targets stays open until one is chosen.
 func (idx *whereIndex) match(query string) map[int]map[string]bool {
 	if query == "" {
 		return nil
@@ -466,9 +403,6 @@ func (idx *whereIndex) match(query string) map[int]map[string]bool {
 			continue
 		}
 		if idx.containsOtherTarget(h.entity) {
-			// A checkout that holds another target's checkout is a workspace:
-			// the path names the product, not this target. Selecting the root
-			// here would hand a sibling app's directory the root's command.
 			addGroup(0, h.entity)
 			continue
 		}
@@ -482,9 +416,6 @@ func (idx *whereIndex) match(query string) map[int]map[string]bool {
 	return nil
 }
 
-// containsOtherTarget reports whether entity i's checkout path is a strict
-// ancestor of the checkout of another member of its product that records a
-// deployment.
 func (idx *whereIndex) containsOtherTarget(i int) bool {
 	root := idx.find(i)
 	for _, own := range idx.entities[i].Identifiers {
@@ -583,11 +514,6 @@ func (idx *whereIndex) report(root int, selected map[string]bool) WhereReport {
 	return report
 }
 
-// targets collects each member's recorded deployment. Two members whose
-// records come from the same source — the same checkout or repository, as
-// when a contract's slug is renamed in place — describe one target: if they
-// agree the newer stands, and if they disagree on the place that is a
-// conflict. Members from different sources are different targets.
 func (idx *whereIndex) targets(members []int) ([]WhereTarget, []string) {
 	type carrier struct {
 		target  WhereTarget
@@ -617,9 +543,6 @@ func (idx *whereIndex) targets(members []int) ([]WhereTarget, []string) {
 		if c, ok := idx.claim(slug, "deploy_healthchecks"); ok {
 			d.Healthchecks = compact(strings.Split(c.Object, ","))
 		}
-		// A checkout path pins the exact contract directory; a repository ref
-		// is shared by every contract in that repository. Use repository refs
-		// only when a record carries no checkout path.
 		paths, repos := map[string]bool{}, map[string]bool{}
 		for _, id := range idx.entities[i].Identifiers {
 			if source := sourceIdentity(id); strings.HasPrefix(source, "path:") {
@@ -672,9 +595,6 @@ func (idx *whereIndex) targets(members []int) ([]WhereTarget, []string) {
 	return out, conflictList
 }
 
-// sourceIdentity reduces a checkout path or repository reference to a form two
-// writers agree on, so the same source is recognised however it was spelled.
-// Anything else (URLs, bundle ids) is not a source and yields "".
 func sourceIdentity(identifier string) string {
 	id := strings.TrimSpace(identifier)
 	if filepath.IsAbs(id) {
@@ -691,8 +611,6 @@ func sourceIdentity(identifier string) string {
 	return "repo:" + strings.Replace(low, ":", "/", 1)
 }
 
-// legacy collects frozen bare-slug authority rows whose slug folds to one of
-// the group's slugs or declared aliases.
 func (idx *whereIndex) legacy(members []int) map[string]string {
 	keys := map[string]bool{}
 	for _, i := range members {
@@ -722,51 +640,38 @@ func (idx *whereIndex) legacy(members []int) map[string]string {
 	return out
 }
 
-// App binding statuses: the answer to "which app is this work for".
 const (
-	AppBound     = "bound"     // exactly one app matches by a recorded key
-	AppNone      = "none"      // no recorded key names an app
-	AppAmbiguous = "ambiguous" // recorded keys name more than one app; nothing is set
+	AppBound     = "bound"
+	AppNone      = "none"
+	AppAmbiguous = "ambiguous"
 )
 
-// App binding keys, in the order they are consulted. Each is a value the work
-// itself records; none is a guess from a name.
 const (
-	AppKeySurfaceProduct = "surface_product" // canonical surface is product:<id>[:...]
-	AppKeySurfacePath    = "surface_path"    // canonical surface is a folder
-	AppKeyWorktree       = "worktree"        // the git worktree the work runs in
-	AppKeyContextFolder  = "context_folder"  // the folder its context pack was built for
+	AppKeySurfaceProduct = "surface_product"
+	AppKeySurfacePath    = "surface_path"
+	AppKeyWorktree       = "worktree"
+	AppKeyContextFolder  = "context_folder"
 )
 
-// AppKeySurfaceSystem is a canonical surface that names a registered system.
 const AppKeySurfaceSystem = "surface_system"
 
-// AppKeys are the recorded values of one piece of work that can name its app.
 type AppKeys struct {
 	Surface       string
 	Worktree      string
 	ContextFolder string
 }
 
-// AppBinding is the owner's answer for one piece of work. ProductID is the
-// app's group id, set only when Status is bound; Key names the recorded key
-// that decided it. Reason says why in plain words, also when nothing is set.
 type AppBinding struct {
-	Status    string `json:"status"`
-	ProductID string `json:"product_id,omitempty"`
-	// SystemID is set instead of ProductID when the one home that matches is
-	// a system (a registered system: entity) rather than an app.
+	Status     string   `json:"status"`
+	ProductID  string   `json:"product_id,omitempty"`
 	SystemID   string   `json:"system_id,omitempty"`
 	Key        string   `json:"key,omitempty"`
 	Candidates []string `json:"candidates,omitempty"`
 	Reason     string   `json:"reason"`
 }
 
-// AppResolver answers AppBinding questions against one read of the identity
-// owner, so a caller binding many items reads the ledger once.
 type AppResolver struct{ idx *whereIndex }
 
-// NewAppResolver reads the identity owner once.
 func NewAppResolver(store *mem.Store) (*AppResolver, error) {
 	idx, err := loadWhereIndex(store)
 	if err != nil {
@@ -775,7 +680,6 @@ func NewAppResolver(store *mem.Store) (*AppResolver, error) {
 	return &AppResolver{idx: idx}, nil
 }
 
-// ResolveApp is NewAppResolver(store).Resolve(keys).
 func ResolveApp(store *mem.Store, keys AppKeys) (AppBinding, error) {
 	r, err := NewAppResolver(store)
 	if err != nil {
@@ -784,12 +688,6 @@ func ResolveApp(store *mem.Store, keys AppKeys) (AppBinding, error) {
 	return r.Resolve(keys), nil
 }
 
-// Resolve sets an app only when every recorded key that names an app names
-// the same one. A key that names two apps, or two keys that name different
-// apps, leave it empty: a wrong label is worse than none. A product reference
-// must resolve through the owner (slug, separator fold, identifier or declared
-// alias); a folder must lie inside a checkout a product records, by longest
-// path. A folder whose name merely looks like an app names nothing.
 func (r *AppResolver) Resolve(keys AppKeys) AppBinding {
 	type hit struct {
 		key    string
@@ -844,8 +742,6 @@ func (r *AppResolver) Resolve(keys AppKeys) AppBinding {
 	return AppBinding{Status: AppAmbiguous, Candidates: candidates, Reason: "more than one app matches (" + strings.Join(said, "; ") + "); left empty"}
 }
 
-// productSurfaceRef returns the product reference a canonical surface names:
-// product:<id>, optionally followed by :<detail>. Anything else names none.
 func productSurfaceRef(surface string) (string, bool) {
 	surface = strings.TrimSpace(surface)
 	if !strings.HasPrefix(strings.ToLower(surface), "product:") {
@@ -869,7 +765,6 @@ func absPath(value string) string {
 	return filepath.Clean(value)
 }
 
-// groupIDs names the groups a match selected.
 func (idx *whereIndex) groupIDs(matched map[int]map[string]bool) []string {
 	var out []string
 	for root := range matched {
@@ -879,9 +774,6 @@ func (idx *whereIndex) groupIDs(matched map[int]map[string]bool) []string {
 	return out
 }
 
-// pathGroupIDs names the homes whose recorded folder holds path, by the
-// longest recorded folder: a product group, or a system whose member entity
-// records the folder. Two homes at that same depth both answer.
 func (idx *whereIndex) pathGroupIDs(path string) []string {
 	longest := -1
 	roots := map[int]bool{}
@@ -929,13 +821,6 @@ func (idx *whereIndex) pathGroupIDs(path string) []string {
 	return out
 }
 
-// RunWhereCLI is `compound product where`. It lives here rather than in
-// cmd/compound, which sits on its file-count ratchet; cmd/compound only
-// dispatches. An unresolved or ambiguous query exits 1 so a script cannot
-// mistake "no such product" for "no deployment recorded".
-//
-//	compound product where <product|path> [--json]
-//	compound product where --all [--json]
 func RunWhereCLI(args []string, store *mem.Store, stdout, stderr io.Writer) int {
 	asJSON, all := false, false
 	var query []string
@@ -1059,7 +944,6 @@ func RunWhereCLI(args []string, store *mem.Store, stdout, stderr io.Writer) int 
 	return code
 }
 
-// WhereUsage is the verb's usage line, appended to productUsage().
 func WhereUsage() string {
 	return "where <product|path> [--json] | where --all [--json]"
 }

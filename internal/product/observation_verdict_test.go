@@ -177,11 +177,6 @@ func writeProductObservationPanelVerdictFixture(t *testing.T, home string) strin
 	return path
 }
 
-// TestProductObservationVerdictRenderRecordGolden pins the render + record + load
-// scaffolding byte-for-byte so a later extraction into internal/verdictflow cannot
-// silently change bytes. The two "recorded file == render func output" equalities are
-// the shared plan-record seam's teeth: a mutation in verdictflow's record path reddens
-// them without touching product's own render code.
 func TestProductObservationVerdictRenderRecordGolden(t *testing.T) {
 	home := t.TempDir()
 	verdictPath := writeProductObservationPanelVerdictFixture(t, home)

@@ -1,11 +1,5 @@
 package product
 
-// Falsifiers for the product-review provenance gate (packet
-// 2026-07-10-product-review-provenance-gate). Each test fails before its slice
-// lands: it asserts that a product judgment record refuses to exist — or to be
-// treated as an operator adjudication — without a named actor, mirroring the
-// panel verdict provenance rule (664e1a7 / 2026-07-02 ruling).
-
 import (
 	"bytes"
 	"encoding/json"
@@ -17,7 +11,6 @@ import (
 	"compound/internal/mem"
 )
 
-// validActionReviewWithActor mirrors the action_plan_test fixup but with a named actor.
 func validActionReviewWithActor(actor string) ActionReview {
 	return ActionReview{
 		SchemaVersion: ActionReviewSchemaVersion,
@@ -33,7 +26,6 @@ func validActionReviewWithActor(actor string) ActionReview {
 	}
 }
 
-// Falsifier (b): ValidateActionReview refuses a record with no reviewed_by.
 func TestValidateActionReviewRequiresReviewedBy(t *testing.T) {
 	ok := validActionReviewWithActor("operator")
 	if err := ValidateActionReview(ok); err != nil {
@@ -45,8 +37,6 @@ func TestValidateActionReviewRequiresReviewedBy(t *testing.T) {
 	}
 }
 
-// seedFocusHypothesis imports the market-loop fixture so a reviewable
-// hypothesis (hyp_focus_visuals_conversion / product:focus-notes) exists.
 func seedFocusHypothesis(t *testing.T) (string, *mem.Store) {
 	t.Helper()
 	home := t.TempDir()
@@ -91,8 +81,6 @@ func readProductReviewRecordByReviewID(t *testing.T, home, reviewID string) Revi
 	return ReviewArtifactRecord{}
 }
 
-// Falsifier (d): a provenanced review's actor lands in all three sinks —
-// the prr_ record, the evidence entry, and the Transition producer.
 func TestProductReviewProvenanceLandsInAllThreeSinks(t *testing.T) {
 	home, store := seedFocusHypothesis(t)
 	review, err := LoadReview("../../fixtures/product/review.yaml")
@@ -100,7 +88,6 @@ func TestProductReviewProvenanceLandsInAllThreeSinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	review.ReviewedBy = "probe-lane"
-	// sourcePath ends in .review.yaml so the prr_ record sink is exercised.
 	report, err := ApplyReview(home, store, review, "fixture/focus-visuals.review.yaml", tProduct.Add(14*24*time.Hour))
 	if err != nil {
 		t.Fatal(err)
@@ -108,12 +95,10 @@ func TestProductReviewProvenanceLandsInAllThreeSinks(t *testing.T) {
 	if report.ReviewedBy != "probe-lane" {
 		t.Fatalf("review report actor = %q, want probe-lane", report.ReviewedBy)
 	}
-	// sink 1: prr_ record.
 	rec := readProductReviewRecordByReviewID(t, home, report.ReviewID)
 	if rec.ReviewedBy != "probe-lane" {
 		t.Fatalf("prr_ record reviewed_by = %q, want probe-lane", rec.ReviewedBy)
 	}
-	// sink 2: evidence entry.
 	ev, ok, err := store.GetEvidence(report.EvidenceID)
 	if err != nil || !ok {
 		t.Fatalf("evidence %s not found (ok=%v err=%v)", report.EvidenceID, ok, err)
@@ -121,15 +106,12 @@ func TestProductReviewProvenanceLandsInAllThreeSinks(t *testing.T) {
 	if ev.Actor != "probe-lane" {
 		t.Fatalf("evidence actor = %q, want probe-lane", ev.Actor)
 	}
-	// sink 3: transition producer.
 	tr := readTransition(t, home, report.TransitionID)
 	if tr.Producer.LaneID != "probe-lane" {
 		t.Fatalf("transition producer lane_id = %q, want probe-lane", tr.Producer.LaneID)
 	}
 }
 
-// plantProductReviewRecord writes a byte-stable prr_ record for a product so
-// the doctor read-side can be exercised without rewriting it.
 func plantProductReviewRecord(t *testing.T, home, id, productID, actor string) string {
 	t.Helper()
 	dir := filepath.Join(home, "reviews", "product-reviews")
@@ -158,8 +140,6 @@ func plantProductReviewRecord(t *testing.T, home, id, productID, actor string) s
 	return path
 }
 
-// Falsifier (e): an agent-attributed judgment is an annotation, never an
-// operator adjudication — it does not clear an operator-gated pending state.
 func TestAgentAttributedProductJudgmentIsAnnotationNotAdjudication(t *testing.T) {
 	if !OperatorAdjudicated("operator") {
 		t.Fatal("operator actor must count as operator adjudication")
@@ -184,8 +164,6 @@ func TestAgentAttributedProductJudgmentIsAnnotationNotAdjudication(t *testing.T)
 	}
 }
 
-// Falsifier (f): a null-actor record is counted as an unattributed judgment and
-// is never rewritten on disk (honest history, no laundering).
 func TestUnattributedProductJudgmentCountedWithoutRewrite(t *testing.T) {
 	home, _ := seedFocusHypothesis(t)
 	path := plantProductReviewRecord(t, home, "prr_4b69f447184d", "product:focus-notes", "")

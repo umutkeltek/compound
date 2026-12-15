@@ -7,9 +7,6 @@ import (
 	"compound/internal/mem"
 )
 
-// TestResultsDueListsEveryPendingHypothesisOnceWithItsSignals checks the
-// read against the doctor counts Authority already reports: one row per
-// hypothesis pending review, each carrying the signals that match it.
 func TestResultsDueListsEveryPendingHypothesisOnceWithItsSignals(t *testing.T) {
 	home := t.TempDir()
 	store, err := mem.Open(home)

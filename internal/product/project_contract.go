@@ -72,9 +72,6 @@ type releaseIdentity struct {
 	Build                any      `yaml:"build"`
 }
 
-// LoadProjectContractBundle adapts infra-os-style project/release contracts into
-// the existing Product registry bundle. It is source-in-place intake only:
-// analytics and causality still enter through ProductSignal.
 func LoadProjectContractBundle(projectPath, releasePath string) (Bundle, error) {
 	hasProject := strings.TrimSpace(projectPath) != ""
 	hasRelease := strings.TrimSpace(releasePath) != ""
@@ -107,10 +104,6 @@ func LoadProjectContractBundle(projectPath, releasePath string) (Bundle, error) 
 	if err != nil || !hasProject {
 		return bundle, err
 	}
-	// The directory the contract was read from is the product's checkout on
-	// this machine. source.authority.path names the authority host's path,
-	// which is often a different machine, so only this one lets an agent
-	// standing in the checkout ask "which product is this?".
 	if dir, err := filepath.Abs(filepath.Dir(projectPath)); err == nil && !hasSurfaceRefValue(bundle.Product.Surfaces, dir) {
 		bundle.Product.Surfaces = append(bundle.Product.Surfaces, Surface{ID: "checkout", Kind: "repo", Ref: dir})
 	}
@@ -288,9 +281,6 @@ func ProjectContractBundle(pc projectContract, rc releaseContract, projectRef, r
 			PrivacyPosture:  projectPrivacy(pc),
 			ReleaseIdentity: exportedReleaseIdentity(identity),
 			Deployment:      projectDeployment(pc),
-			// No TasteProfile, Essence, Forms, or Learned: a project contract
-			// declares where a product runs, not its taste or market essence, so
-			// its import never writes or supersedes taste.* or essence.* facts.
 		},
 		EvidenceRefs:    evidenceRefs,
 		contractSourced: true,
@@ -335,10 +325,6 @@ func mergeReleaseIdentity(project, release releaseIdentity) releaseIdentity {
 	return out
 }
 
-// projectAliases renders the contract's project.aliases as names. Contracts
-// write them as plain strings, and a name containing ": " arrives from YAML as a
-// one-entry map ("Bar Exam: State Law Reference"); both are the author's alias,
-// so the map is joined back into the text they typed rather than dropped.
 func projectAliases(pc projectContract) []string {
 	var out []string
 	for _, raw := range pc.Project.Aliases {
@@ -386,13 +372,6 @@ func projectSurfaces(pc projectContract, id releaseIdentity, slug string) []Surf
 	return surfaces
 }
 
-// projectDeployment derives where the product runs. The place is the runtime
-// authority, falling back to the source host — the same resolution
-// internal/runtimebinding already performs on this contract shape, kept
-// identical so the two readers cannot disagree about one product's host. When
-// neither resolves to a real name the deployment stays empty; the method and
-// command are carried only alongside a place, since a command without a
-// machine is an invitation to run it on the wrong one.
 func projectDeployment(pc projectContract) Deployment {
 	place := normalizePlaceID(pc.Runtime.Authority)
 	if place == "" {
@@ -411,9 +390,6 @@ func projectDeployment(pc projectContract) Deployment {
 	}
 }
 
-// concreteValue drops placeholder text real contracts carry ("unknown", "tbd",
-// "none"). An absent field reads as "not known here, go ask"; a field that says
-// "unknown" reads as an answer, and an agent can act on an answer.
 func concreteValue(value string) string {
 	if genericProjectIdentity(value) {
 		return ""
@@ -421,12 +397,6 @@ func concreteValue(value string) string {
 	return strings.TrimSpace(value)
 }
 
-// normalizePlaceID lowercases a host or platform name while preserving the
-// punctuation that makes it addressable. It deliberately does not reuse
-// normalizeIDPart: that collapses `.` to `_`, which would turn a dotted host
-// such as `edge.example` into `edge_example` and break the join with the
-// services registry (compound://registries/services). A generic value
-// ("unknown", "none") yields "".
 func normalizePlaceID(value string) string {
 	value = strings.ToLower(strings.TrimSpace(value))
 	if genericProjectIdentity(value) {

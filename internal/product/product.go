@@ -1,6 +1,3 @@
-// Package product owns the first product-feedback loop: product registry facts,
-// market signals, and hypothesis candidates. Product pages are market-control
-// surfaces, not repo summaries; signals are evidence, not truth.
 package product
 
 import (
@@ -44,21 +41,15 @@ var signalExportProviderAllowlist = map[string]struct{}{
 	"google_search_console": {},
 	"google_analytics":      {},
 	"google_adsense":        {},
-	// Paid acquisition platforms (see ads.go); the ads ledger bridges into
-	// ProductSignals through the same door, so a hand-written export with
-	// one of these source kinds validates too.
-	"apple_search_ads": {},
-	"google_ads":       {},
-	"meta_ads":         {},
-	"tiktok_ads":       {},
-	"x_ads":            {},
-	"reddit_ads":       {},
-	"linkedin_ads":     {},
+	"apple_search_ads":      {},
+	"google_ads":            {},
+	"meta_ads":              {},
+	"tiktok_ads":            {},
+	"x_ads":                 {},
+	"reddit_ads":            {},
+	"linkedin_ads":          {},
 }
 
-// canonicalSignalMetricNames is the conservative alias table for source-export
-// metrics. Keys are normalized "<source_kind>:<metric_name>"; values are the
-// ProductSignal metric names stored in the ledger.
 var canonicalSignalMetricNames = map[string]string{
 	"app_store_connect:product_page_conversion_rate": "app_store_product_page_conversion",
 	"app_store_connect:conversion_rate":              "app_store_product_page_conversion",
@@ -79,22 +70,17 @@ var canonicalSignalMetricNames = map[string]string{
 }
 
 type Bundle struct {
-	SchemaVersion string       `json:"schema_version" yaml:"schema_version"`
-	Product       Product      `json:"product" yaml:"product"`
-	Signals       []Signal     `json:"signals,omitempty" yaml:"signals,omitempty"`
-	Hypotheses    []Hypothesis `json:"hypotheses,omitempty" yaml:"hypotheses,omitempty"`
-	EvidenceRefs  []string     `json:"evidence_refs" yaml:"evidence_refs"`
-	// contractSourced marks a bundle built from a source-in-place project
-	// contract. Apply imports such a bundle additively; see additiveContractBundle.
+	SchemaVersion   string       `json:"schema_version" yaml:"schema_version"`
+	Product         Product      `json:"product" yaml:"product"`
+	Signals         []Signal     `json:"signals,omitempty" yaml:"signals,omitempty"`
+	Hypotheses      []Hypothesis `json:"hypotheses,omitempty" yaml:"hypotheses,omitempty"`
+	EvidenceRefs    []string     `json:"evidence_refs" yaml:"evidence_refs"`
 	contractSourced bool
 }
 
 type Product struct {
-	ID   string `json:"id" yaml:"id"`
-	Name string `json:"name" yaml:"name"`
-	// Aliases are other names this product is known by (a former slug, a brand
-	// rename). They are registered on the ledger entity so Where can join a
-	// renamed product's records; they never mint an entity of their own.
+	ID              string          `json:"id" yaml:"id"`
+	Name            string          `json:"name" yaml:"name"`
 	Aliases         []string        `json:"aliases,omitempty" yaml:"aliases,omitempty"`
 	OwnerEntity     string          `json:"owner_entity" yaml:"owner_entity"`
 	Surfaces        []Surface       `json:"surfaces" yaml:"surfaces"`
@@ -104,23 +90,12 @@ type Product struct {
 	ReleaseIdentity ReleaseIdentity `json:"release_identity,omitempty" yaml:"release_identity,omitempty"`
 	Deployment      Deployment      `json:"deployment,omitempty" yaml:"deployment,omitempty"`
 	TasteProfile    TasteProfile    `json:"taste_profile,omitempty" yaml:"taste_profile,omitempty"`
-	// Essence, Forms, and Learned are the curated product record every stage
-	// reads (essence.go). They are recorded as essence.*, form.*, and learned.*
-	// facts and read back from the folded current view.
-	Essence Essence       `json:"essence,omitzero" yaml:"essence,omitempty"`
-	Forms   []Form        `json:"forms,omitempty" yaml:"forms,omitempty"`
-	Learned []LearnedFact `json:"learned,omitempty" yaml:"learned,omitempty"`
-	// Profile tells the growth projection which catalog areas apply. It is
-	// recorded as profile.* facts (essence.go).
-	Profile ProductProfile `json:"profile,omitzero" yaml:"profile,omitempty"`
+	Essence         Essence         `json:"essence,omitzero" yaml:"essence,omitempty"`
+	Forms           []Form          `json:"forms,omitempty" yaml:"forms,omitempty"`
+	Learned         []LearnedFact   `json:"learned,omitempty" yaml:"learned,omitempty"`
+	Profile         ProductProfile  `json:"profile,omitzero" yaml:"profile,omitempty"`
 }
 
-// Deployment is where a product actually runs and how it gets there. Surfaces
-// answer "where is it sold"; Deployment answers "where does it run" — the
-// question an agent asks before touching a release. It is imported from the
-// source-in-place project contract only: Compound never infers a place or a
-// deploy command, because an invented place aims a real command at the wrong
-// machine. An empty Place means unknown, and unknown is the useful answer.
 type Deployment struct {
 	Place        string   `json:"place,omitempty" yaml:"place,omitempty"`
 	Method       string   `json:"method,omitempty" yaml:"method,omitempty"`
@@ -130,9 +105,6 @@ type Deployment struct {
 	Healthchecks []string `json:"healthchecks,omitempty" yaml:"healthchecks,omitempty"`
 }
 
-// ReleaseIdentity is the product-owned destination identity used by release
-// planning. It is imported into Compound claims; release planning never reads
-// a legacy registry or product repository to reconstruct these fields.
 type ReleaseIdentity struct {
 	BundleID             string   `json:"bundle_id,omitempty" yaml:"bundle_id,omitempty"`
 	AppStoreConnectAppID string   `json:"app_store_connect_app_id,omitempty" yaml:"app_store_connect_app_id,omitempty"`
@@ -333,24 +305,21 @@ type SourceIssueFollowUp struct {
 }
 
 type HypothesisCandidate struct {
-	// Only the approval CAS appends to this field. Measurement keeps it intact;
-	// caller-supplied evidence citations cannot establish an approval outcome.
 	CommittedApprovalIDs []string `json:"committed_approval_ids,omitempty"`
-	// Only the review CAS appends this witness. Citations cannot prove commitment.
-	CommittedReviewIDs []string `json:"committed_review_ids,omitempty"`
-	SchemaVersion      string   `json:"schema_version"`
-	ID                 string   `json:"id"`
-	Kind               string   `json:"kind"`
-	ProductID          string   `json:"product_id"`
-	ChangeEvent        string   `json:"change_event"`
-	ExpectedEffect     string   `json:"expected_effect"`
-	Metrics            []string `json:"metrics"`
-	ObservationWindow  string   `json:"observation_window"`
-	Result             string   `json:"result"`
-	NextAction         string   `json:"next_action"`
-	Verdict            string   `json:"verdict"`
-	EvidenceRefs       []string `json:"evidence_refs"`
-	CreatedAt          string   `json:"created_at"`
+	CommittedReviewIDs   []string `json:"committed_review_ids,omitempty"`
+	SchemaVersion        string   `json:"schema_version"`
+	ID                   string   `json:"id"`
+	Kind                 string   `json:"kind"`
+	ProductID            string   `json:"product_id"`
+	ChangeEvent          string   `json:"change_event"`
+	ExpectedEffect       string   `json:"expected_effect"`
+	Metrics              []string `json:"metrics"`
+	ObservationWindow    string   `json:"observation_window"`
+	Result               string   `json:"result"`
+	NextAction           string   `json:"next_action"`
+	Verdict              string   `json:"verdict"`
+	EvidenceRefs         []string `json:"evidence_refs"`
+	CreatedAt            string   `json:"created_at"`
 }
 
 type Report struct {
@@ -362,7 +331,7 @@ type Report struct {
 	SignalIDs     []string `json:"signal_ids"`
 	HypothesisIDs []string `json:"hypothesis_ids"`
 	TransitionIDs []string `json:"transition_ids,omitempty"`
-	Retracted     []string `json:"retracted,omitempty"` // essence_retract.go
+	Retracted     []string `json:"retracted,omitempty"`
 }
 
 type ReviewReport struct {
@@ -438,26 +407,22 @@ type ProductSourceIssue struct {
 }
 
 type DoctorReport struct {
-	ProductID           string                `json:"product_id"`
-	Status              string                `json:"status"`
-	SignalCount         int                   `json:"signal_count"`
-	HypothesisCount     int                   `json:"hypothesis_count"`
-	SourceIssueCount    int                   `json:"source_issue_count"`
-	PendingReviewCount  int                   `json:"pending_review_count"`
-	ReviewReadyCount    int                   `json:"review_ready_count"`
-	PendingReview       []HypothesisCandidate `json:"pending_review,omitempty"`
-	ReviewReady         []ReviewReady         `json:"review_ready,omitempty"`
-	SourceIssues        []ProductSourceIssue  `json:"source_issues,omitempty"`
-	MissingEvidenceRefs []string              `json:"missing_evidence_refs,omitempty"`
-	ASCSignalStaleness  []ASCSignalStaleness  `json:"asc_signal_staleness,omitempty"`
-	// Provenance debt (read-only; existing records are never rewritten).
-	// unattributed_judgments = product review records with no named actor;
-	// agent_annotated_judgments = records attributed to an agent lane that
-	// annotate but never substitute for an operator adjudication.
-	UnattributedJudgments     int      `json:"unattributed_judgments"`
-	UnattributedJudgmentIDs   []string `json:"unattributed_judgment_ids,omitempty"`
-	AgentAnnotatedJudgments   int      `json:"agent_annotated_judgments"`
-	AgentAnnotatedJudgmentIDs []string `json:"agent_annotated_judgment_ids,omitempty"`
+	ProductID                 string                `json:"product_id"`
+	Status                    string                `json:"status"`
+	SignalCount               int                   `json:"signal_count"`
+	HypothesisCount           int                   `json:"hypothesis_count"`
+	SourceIssueCount          int                   `json:"source_issue_count"`
+	PendingReviewCount        int                   `json:"pending_review_count"`
+	ReviewReadyCount          int                   `json:"review_ready_count"`
+	PendingReview             []HypothesisCandidate `json:"pending_review,omitempty"`
+	ReviewReady               []ReviewReady         `json:"review_ready,omitempty"`
+	SourceIssues              []ProductSourceIssue  `json:"source_issues,omitempty"`
+	MissingEvidenceRefs       []string              `json:"missing_evidence_refs,omitempty"`
+	ASCSignalStaleness        []ASCSignalStaleness  `json:"asc_signal_staleness,omitempty"`
+	UnattributedJudgments     int                   `json:"unattributed_judgments"`
+	UnattributedJudgmentIDs   []string              `json:"unattributed_judgment_ids,omitempty"`
+	AgentAnnotatedJudgments   int                   `json:"agent_annotated_judgments"`
+	AgentAnnotatedJudgmentIDs []string              `json:"agent_annotated_judgment_ids,omitempty"`
 }
 
 type ASCSignalStaleness struct {
@@ -691,7 +656,6 @@ func LoadReview(path string) (Review, error) {
 
 var readReviewSourceFile = os.ReadFile
 
-// The parsed request and its fingerprint must describe the same captured read.
 func loadReviewSource(path string) (Review, string, error) {
 	b, err := readReviewSourceFile(path)
 	if err != nil {
@@ -795,17 +759,6 @@ func Apply(homePath string, store *mem.Store, bundle Bundle, sourcePath string, 
 	return report, nil
 }
 
-// additiveContractBundle folds a contract-sourced bundle onto what the ledger
-// already records for its product. A project contract is the authority for
-// where a product runs and how it is released. It is not the authority for how
-// the product is positioned — its notes are a repository summary and
-// data.classification is a storage class — and it does not know the surfaces,
-// channels, aliases, identifiers, or owner other writers recorded. So its import
-// adds and never removes: those sets are unioned with the current record, the
-// recorded owner is kept, a contested fact is left under review, and
-// positioning and privacy posture are seeded only when nothing records them yet.
-// It returns the merged bundle, the predicates to leave untouched, and the
-// entity identifiers already registered.
 func additiveContractBundle(store *mem.Store, bundle Bundle) (Bundle, map[string]bool, []string, error) {
 	id := bundle.Product.ID
 	view, err := store.CurrentView()
@@ -827,9 +780,6 @@ func additiveContractBundle(store *mem.Store, bundle Bundle) (Bundle, map[string
 			keep[predicate] = true
 		}
 	}
-	// A fact under review is hidden from Claims(), so its slot reads empty here.
-	// Superseding it would drop the recorded value and close the review with no
-	// one deciding it; the contract leaves every contested slot untouched.
 	for _, pos := range view.Positions() {
 		if pos.Entity == id && pos.Status == "contested" {
 			keep[pos.Predicate] = true
@@ -893,9 +843,6 @@ func ApplySignal(homePath string, store *mem.Store, doc SignalDocument, sourcePa
 	if err != nil {
 		return Report{}, err
 	}
-	// A replay with no source observed_at receives the original ingestion time
-	// from the persisted signal. That keeps the stable transition id paired with
-	// byte-identical transition content across legitimate retries.
 	signal = persistedSignal
 	transitionAt, err := time.Parse(time.RFC3339, signal.ObservedAt)
 	if err != nil {
@@ -968,8 +915,6 @@ func recordReviewArtifactResult(homePath string, review Review, sourcePath strin
 		if plan.ReviewID != report.ReviewID || plan.ReviewResult != report.Result || plan.ReviewEvidenceID != report.EvidenceID || plan.ReviewTransitionID != report.TransitionID {
 			return fmt.Errorf("review plan already records a different committed result; recovery leaves it unchanged")
 		}
-		// JSON may have committed before Markdown failed. Repair the derived
-		// sibling from the CURRENT plan, without resetting a later plan status.
 		_, err := reviewartifact.WriteRaw(homePath, "product-reviews", stem+".md", []byte(RenderReviewPlan(plan)))
 		return err
 	}
@@ -1672,13 +1617,6 @@ func doctorForTimeline(homePath string, tl Timeline, opts DoctorOptions) (Doctor
 	return report, nil
 }
 
-// OperatorAdjudicated reports whether a product-judgment actor represents an
-// operator adjudication rather than an agent annotation. It mirrors the panel
-// sidecar rule (664e1a7 / the 2026-07-02 provenance ruling): an unattributed or
-// agent-attributed judgment annotates the record but never clears an
-// operator-gated pending/approval state. Only an explicit operator role token
-// (or the configured operator identity) adjudicates; every other named actor —
-// including agent lanes like codex/claude — is an annotation.
 func OperatorAdjudicated(actor string) bool {
 	a := strings.ToLower(strings.TrimSpace(actor))
 	if a == "" {
@@ -1692,9 +1630,6 @@ func OperatorAdjudicated(actor string) bool {
 	return false
 }
 
-// operatorActorTokens is the set of actor strings that count as an operator
-// adjudication. It stays identity-free for the public repo (role tokens only)
-// but honors the same env override the panel lane uses.
 func operatorActorTokens() []string {
 	tokens := []string{"operator", "owner", "human"}
 	for _, key := range []string{"COMPOUND_OPERATOR_ID", "COMPOUND_REVIEWED_BY"} {
@@ -1705,10 +1640,6 @@ func operatorActorTokens() []string {
 	return tokens
 }
 
-// scanProductJudgmentProvenance reads (never rewrites) the product-review
-// records on disk for productID and buckets them by attribution:
-// unattributed (no actor) and agent-annotated (a named actor that is not an
-// operator adjudication). Records missing/unreadable are skipped, not mutated.
 func scanProductJudgmentProvenance(homePath, productID string) (unattributed, agentAnnotated []string, err error) {
 	dir := filepath.Join(homePath, "reviews", "product-reviews")
 	entries, err := os.ReadDir(dir)
@@ -1885,7 +1816,7 @@ type LoopTransitionInput struct {
 	Kind         string
 	ProductID    string
 	ObjectID     string
-	Actor        string // producer lane_id: who authored this loop move (provenance)
+	Actor        string
 	SourceTrace  string
 	BeforeRefs   []string
 	AfterRefs    []string
@@ -1996,10 +1927,6 @@ func productClaims(bundle Bundle, evidenceID, sourcePath string) []mem.Candidate
 	for _, fact := range essenceFacts(p) {
 		claims = append(claims, add(fact.predicate, fact.value))
 	}
-	// Deployment claims key on p.ID like every other product claim. That is the
-	// whole point: these facts previously landed on a bare-slug entity written by
-	// internal/authority, so `product:<slug>` and a bare `<slug>` were two entities
-	// and no reader could join them. A product with no known place emits nothing.
 	if strings.TrimSpace(p.Deployment.Place) != "" {
 		deploymentClaims := []struct {
 			predicate string
@@ -2143,8 +2070,6 @@ func appendUniqueReview(homePath string, review Review) error {
 				if !sameReview(existing, review) {
 					return fmt.Errorf("product review %q already exists with different content or provenance", review.ID)
 				}
-				// A prior append may have returned a sync failure. Retrying the
-				// same immutable row must finish its durability, not append again.
 				return f.Sync()
 			}
 		}
@@ -2188,12 +2113,6 @@ func loadSignals(homePath string) ([]Signal, error) {
 	return out, err
 }
 
-// LoadProductSignals reads ONLY the product-signal ledger, filtered to one product
-// (or all products when productID is empty). It is the lightweight path for
-// consumers that need signals but not the full Timeline — the full timeline also
-// scans the entire event store and source-issue log, which is expensive on a large
-// home. The actuator loop-closer uses this so "did my move land?" answers in
-// milliseconds instead of hanging on a full-home scan.
 func LoadProductSignals(homePath, productID string) ([]Signal, error) {
 	var out []Signal
 	err := readJSONL(signalsLog(homePath), func(line []byte) error {
@@ -2257,14 +2176,6 @@ func loadSourceIssueReviews(homePath string) ([]SourceIssueReview, error) {
 	return out, err
 }
 
-// productTransitionsMemo memoizes ONE scan of the transition family, grouped by
-// product, for the lifetime of a single process. Authority/BuildLoopModel call
-// LoadTimeline once per product; without this each call re-scanned the entire
-// (large) transition family — an N-products × full-scan amplification that is what
-// made `product loops`/`authority` hang on a big home. The scan now runs once per
-// (home, transition-segment fingerprint). The event store stays the sole authority:
-// this is a process-local read cache, never persisted, and any segment change
-// (append/seal/rotate) shifts the fingerprint and converges back to a real scan.
 var productTransitionsMemo struct {
 	sync.Mutex
 	home        string
@@ -2272,15 +2183,6 @@ var productTransitionsMemo struct {
 	byProduct   map[string][]TimelineTransition
 }
 
-// transitionFamilyFingerprint asks the event store for an opaque token over exactly
-// the content a transition Scan reads — the transition family's segments plus the
-// loose layer while the migration gate is open — so the memo invalidates the instant
-// any of it changes. The store is the sole physical owner of the events layout, so
-// product never touches it directly: it compares tokens only. Segments are
-// append-only and immutable once sealed, so an identical token means identical
-// content; any append/seal/rotate shifts it and converges the memo back to a real
-// scan. A store we cannot open fingerprints with the error so the memo can never
-// serve a stale hit (the subsequent scan surfaces the real error).
 func transitionFamilyFingerprint(homePath string) string {
 	store, err := eventstore.Open(homePath)
 	if err != nil {
@@ -2294,12 +2196,9 @@ func loadProductTransitions(homePath, productID string) ([]TimelineTransition, e
 	if err != nil {
 		return nil, err
 	}
-	// Read-only: callers (LoadTimeline/Authority) never mutate the returned slice.
 	return grouped[productID], nil
 }
 
-// loadProductTransitionsGrouped returns all transitions grouped by the products
-// they reference, scanning the transition family once and memoizing per process.
 func loadProductTransitionsGrouped(homePath string) (map[string][]TimelineTransition, error) {
 	fingerprint := transitionFamilyFingerprint(homePath)
 	productTransitionsMemo.Lock()
@@ -2323,12 +2222,6 @@ func loadProductTransitionsGrouped(homePath string) (map[string][]TimelineTransi
 	return grouped, nil
 }
 
-// scanProductTransitions scans the transition family ("tr_" prefix — a pure I/O
-// restriction: scanFamilyRestriction skips other families without even a readdir,
-// while the in-scan matchesPrefix post-filter keeps results byte-for-byte identical
-// to an unrestricted scan) and groups each transition by every product it
-// references (Scope.ProductID and each Projections.Product), preserving the exact
-// filter and CreatedAt/ID ordering the per-product scan produced.
 func scanProductTransitions(homePath string) (map[string][]TimelineTransition, error) {
 	store, err := eventstore.Open(homePath)
 	if err != nil {
@@ -2395,13 +2288,6 @@ func scanProductTransitions(homePath string) (map[string][]TimelineTransition, e
 	return grouped, nil
 }
 
-// noPromoteMemo memoizes ONE parse of the shared no-promote decision ledger per
-// process. The loop/doctor path reads this ledger once per product (to find that
-// product's source issues), so without the memo a large home re-reads the same
-// multi-MB file N times. Like productTransitionsMemo it is a pure read-side cache:
-// the fingerprint covers the ledger file (size+mtime), a miss re-reads, and a hit
-// returns the parsed slice read-only. Malformed/empty lines are skipped exactly as
-// the old per-call readJSONL did, so output is byte-identical.
 var noPromoteMemo struct {
 	sync.Mutex
 	home        string
@@ -2409,8 +2295,6 @@ var noPromoteMemo struct {
 	decisions   []writeback.NoPromoteDecision
 }
 
-// noPromoteFingerprint fingerprints the single no-promote ledger file so the memo
-// invalidates if it changes. An absent file fingerprints distinctly, never "".
 func noPromoteFingerprint(homePath string) string {
 	info, err := os.Stat(noPromoteLog(homePath))
 	if err != nil {
@@ -2419,9 +2303,6 @@ func noPromoteFingerprint(homePath string) string {
 	return fmt.Sprintf("nopromote|%d:%d", info.Size(), info.ModTime().UnixNano())
 }
 
-// loadNoPromoteDecisions parses the shared no-promote ledger once per process,
-// memoized by file fingerprint. Callers filter the returned slice (read-only) by
-// product instead of each re-reading the file.
 func loadNoPromoteDecisions(homePath string) []writeback.NoPromoteDecision {
 	fingerprint := noPromoteFingerprint(homePath)
 	noPromoteMemo.Lock()

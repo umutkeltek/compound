@@ -12,9 +12,6 @@ import (
 
 const ReviewPlanSchemaVersion = "compound.product_review_plan.v0.1"
 
-// ReviewPlan turns a pending product hypothesis plus explicit ProductSignal
-// evidence into review artifacts. It does not resolve the hypothesis, infer
-// causality, create claims, or mutate a product surface.
 type ReviewPlan struct {
 	SchemaVersion      string          `json:"schema_version"`
 	ID                 string          `json:"id"`

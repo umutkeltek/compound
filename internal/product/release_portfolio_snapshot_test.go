@@ -38,7 +38,6 @@ func TestReleaseTruthPortfolioReadsOneFreshSnapshot(t *testing.T) {
 		if !reflect.DeepEqual(sortedUnique(ids), wantIDs) {
 			t.Fatalf("release reader scope=%v want %v", ids, wantIDs)
 		}
-		// Count the actual inventory reader, not a canned result.
 		return sourceobs.LoadReleaseObservationsReport(home, ids, at)
 	}
 	first, err := buildLoopModel(homePath, LoopOptions{Now: now}, read)
@@ -126,7 +125,6 @@ func TestReleaseTruthInventoryErrorPreservesPortfolioWithoutPartialClaims(t *tes
 		if err != nil || len(partial.Records) != 2 {
 			t.Fatalf("real partial inventory: %+v, %v", partial, err)
 		}
-		// The seam must discard even valid records returned with a read error.
 		return partial, errors.New(inventoryError)
 	})
 	if err != nil {

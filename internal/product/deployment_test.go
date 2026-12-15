@@ -7,7 +7,6 @@ import (
 	"testing"
 )
 
-// writeContract drops a project contract into a temp dir and returns its path.
 func writeContract(t *testing.T, name, body string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), name)
@@ -46,10 +45,6 @@ data:
   classification: mixed
 `
 
-// TestProjectContractCarriesDeployment is the depth test for the import seam:
-// the contract's deployment block must survive into the bundle. Before this
-// slice the struct had no deployment field at all, so the block parsed and was
-// silently discarded — a green import that taught an agent nothing.
 func TestProjectContractCarriesDeployment(t *testing.T) {
 	bundle, err := LoadProjectContractBundle(writeContract(t, "project.yaml", deployedContract), "")
 	if err != nil {
@@ -76,10 +71,6 @@ func TestProjectContractCarriesDeployment(t *testing.T) {
 	}
 }
 
-// TestDeploymentClaimsKeyOnProductEntity is the namespace-join test. Deployment
-// facts used to land on a bare-slug entity written by internal/authority while
-// product facts landed on product:<slug>, so no reader could join them. Every
-// deployment claim must key on the product entity.
 func TestDeploymentClaimsKeyOnProductEntity(t *testing.T) {
 	bundle, err := LoadProjectContractBundle(writeContract(t, "project.yaml", deployedContract), "")
 	if err != nil {
@@ -130,10 +121,6 @@ data:
   classification: local_first
 `
 
-// TestUnknownDeploymentStaysUnknown is the honesty test. A product with no
-// resolvable place must report nothing rather than inherit a plausible host: a
-// fabricated place hands an agent a deploy command aimed at the wrong machine,
-// which is strictly worse than an absent answer.
 func TestUnknownDeploymentStaysUnknown(t *testing.T) {
 	bundle, err := LoadProjectContractBundle(writeContract(t, "project.yaml", undeployedContract), "")
 	if err != nil {
@@ -149,9 +136,6 @@ func TestUnknownDeploymentStaysUnknown(t *testing.T) {
 	}
 }
 
-// TestDeploymentPlaceFallsBackToSourceHost covers the common contract shape
-// where runtime authority is absent but the source host is the machine that
-// actually runs the thing — the same fallback internal/runtimebinding uses.
 func TestDeploymentPlaceFallsBackToSourceHost(t *testing.T) {
 	body := strings.Replace(deployedContract, "  authority: build-host\n", "  authority: none\n", 1)
 	bundle, err := LoadProjectContractBundle(writeContract(t, "project.yaml", body), "")
@@ -163,10 +147,6 @@ func TestDeploymentPlaceFallsBackToSourceHost(t *testing.T) {
 	}
 }
 
-// TestPlaceholderDeploymentFieldsAreDropped covers contracts that fill the
-// deployment block with "unknown". The place is real, so the product is still
-// reported as deployed, but a placeholder must never reach an agent as though
-// it were a method or a command to run.
 func TestPlaceholderDeploymentFieldsAreDropped(t *testing.T) {
 	body := strings.Replace(deployedContract,
 		"    method: launchd_in_place_repo\n    command: make deploy\n",
@@ -189,11 +169,6 @@ func TestPlaceholderDeploymentFieldsAreDropped(t *testing.T) {
 	}
 }
 
-// TestDeploymentPlacePreservesHostSyntax guards the join key with
-// the services registry (compound://registries/services), which addresses
-// hosts by dotted name such as `edge.example`. Running
-// the place through the product-id normalizer would yield `edge_example` and
-// silently break that join.
 func TestDeploymentPlacePreservesHostSyntax(t *testing.T) {
 	body := strings.Replace(deployedContract, "  authority: build-host\n", "  authority: edge.example\n", 1)
 	bundle, err := LoadProjectContractBundle(writeContract(t, "project.yaml", body), "")

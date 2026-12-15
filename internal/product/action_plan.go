@@ -20,8 +20,6 @@ const (
 	ProductActionReviewArea         = "product-action-cards"
 )
 
-// ActionPlan turns a projected product loop action card into a review artifact.
-// It admits no work and mutates no product loop ledgers.
 type ActionPlan struct {
 	SchemaVersion      string                  `json:"schema_version"`
 	ID                 string                  `json:"id"`
@@ -417,8 +415,6 @@ func BuildActionWorkDraft(homePath, reviewedPath string) (ActionWorkDraft, error
 	}, nil
 }
 
-// RefuseUngroundedActionWork stops a reviewed card before a create-plan is
-// recorded when its release, route, or outcome gate is red.
 func RefuseUngroundedActionWork(draft ActionWorkDraft) error {
 	if err := work.DecideEvidenceAdmission(draft.Admission); err != nil {
 		return fmt.Errorf("action work-plan refused: %w", err)

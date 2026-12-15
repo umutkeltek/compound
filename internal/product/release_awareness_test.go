@@ -9,7 +9,6 @@ import (
 	"compound/internal/sourceobs"
 )
 
-// helper: import a typed release observation through the carrier door.
 func importReleaseObs(t *testing.T, homePath string, now time.Time, productID, channel, platform, version, state string, ageMinutes int, revision string) {
 	t.Helper()
 	obs := sourceobs.ReleaseObservation{
@@ -32,9 +31,6 @@ func importReleaseObs(t *testing.T, homePath string, now time.Time, productID, c
 	}
 }
 
-// Falsifier 1: Synthetic product alpha with recalled contract version 1.0.0
-// and a fresh public-live observation reporting 1.2.0 -> status="current",
-// OutdatedContract=true, both provenance refs preserved.
 func TestReleaseAwareness_Falsifier1_OutdatedContract(t *testing.T) {
 	homePath := t.TempDir()
 	now := time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC)
@@ -63,8 +59,6 @@ func TestReleaseAwareness_Falsifier1_OutdatedContract(t *testing.T) {
 	}
 }
 
-// Falsifier 2: same product with direct-mac-live1.0.2 and App Store iOS
-// candidate1.0.0 -> two ChannelPlatforms, no conflict (different channel+platform).
 func TestReleaseAwareness_Falsifier2_ChannelSeparation(t *testing.T) {
 	homePath := t.TempDir()
 	now := time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC)
@@ -80,7 +74,6 @@ func TestReleaseAwareness_Falsifier2_ChannelSeparation(t *testing.T) {
 	if len(aw.Conflict) != 0 {
 		t.Fatalf("different channels must NOT raise Conflict: %+v", aw.Conflict)
 	}
-	// candidate must never render live: it surfaces as its own state.
 	for _, view := range aw.ChannelPlatforms {
 		if view.Channel == "app_store_connect" {
 			if view.Latest.ObservedState != "candidate" {
@@ -98,12 +91,9 @@ func TestReleaseAwareness_Falsifier2_ChannelSeparation(t *testing.T) {
 	}
 }
 
-// Falsifier 3: same channel+platform, equally-current conflicting live
-// versions -> status="conflicting", Conflict[] populated, bounded next action.
 func TestReleaseAwareness_Falsifier3_SameChannelEqualCurrentConflict(t *testing.T) {
 	homePath := t.TempDir()
 	now := time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC)
-	// Same observation instant: incompatible live versions must remain unresolved.
 	importReleaseObs(t, homePath, now, "product:alpha", "app_store_connect", "ios", "1.2.0", "live", 5, "rev-a-1.2.0")
 	importReleaseObs(t, homePath, now, "product:alpha", "app_store_connect", "ios", "1.1.5", "live", 5, "rev-b-1.1.5")
 	aw, err := BuildReleaseAwareness(homePath, "product:alpha", ReleaseIdentity{}, ReleaseAwarenessOptions{Now: now, StaleAfter: 7 * 24 * time.Hour})
@@ -124,16 +114,10 @@ func TestReleaseAwareness_Falsifier3_SameChannelEqualCurrentConflict(t *testing.
 	}
 }
 
-// Falsifier 4: malformed observations (future timestamps, bad RFC3339)
-// must be rejected at intake (carrier Validate), so BuildReleaseAwareness
-// sees none. We prove the end-to-end: the loader does not surface
-// observations whose timestamps fail strict re-validation.
 func TestReleaseAwareness_Falsifier4_MalformedFiltered(t *testing.T) {
 	homePath := t.TempDir()
 	now := time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC)
-	// import a valid one first
 	importReleaseObs(t, homePath, now, "product:alpha", "app_store_connect", "ios", "1.0.0", "live", 30, "rev-1")
-	// forge a candidate with future observed_at (would fail strict re-validation)
 	forge := sourceobs.SourceObservation{
 		SchemaVersion: sourceobs.SchemaVersion,
 		ID:            "srcobs_forge_000000000000",
@@ -167,7 +151,6 @@ func TestReleaseAwareness_Falsifier4_MalformedFiltered(t *testing.T) {
 		},
 	}
 	if _, err := sourceobs.Apply(homePath, forge, now); err != nil {
-		// Apply may reject; either way the LOADER must skip future timestamps.
 	}
 	aw, err := BuildReleaseAwareness(homePath, "product:alpha", ReleaseIdentity{}, ReleaseAwarenessOptions{Now: now, StaleAfter: 7 * 24 * time.Hour})
 	if err != nil {
@@ -180,10 +163,6 @@ func TestReleaseAwareness_Falsifier4_MalformedFiltered(t *testing.T) {
 	}
 }
 
-// Falsifier 5: fresh metrics do NOT inflate stale release awareness. We
-// import only an old observation (8 days ago) and verify status=stale
-// even though we don't import any signal at all (the point is that
-// release awareness is computed independently of any signal freshness).
 func TestReleaseAwareness_Falsifier5_StaleIndependentOfMetricFreshness(t *testing.T) {
 	homePath := t.TempDir()
 	now := time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC)
@@ -200,14 +179,10 @@ func TestReleaseAwareness_Falsifier5_StaleIndependentOfMetricFreshness(t *testin
 	}
 }
 
-// Falsifier 6: SourceObservation intake -> persisted evidence -> product
-// loops JSON production path. BuildLoopModel must surface ReleaseAwareness.
 func TestReleaseAwareness_Falsifier6_LoopsJSONSurfacing(t *testing.T) {
 	homePath := t.TempDir()
 	now := time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC)
 	importReleaseObs(t, homePath, now, "product:alpha", "app_store_connect", "ios", "1.2.0", "live", 30, "rev-1.2.0")
-	// seed a minimal product registry so BuildLoopModel has something to
-	// enumerate; product_id is "product:alpha".
 	bundle := Bundle{
 		SchemaVersion: SchemaVersion,
 		Product: Product{
@@ -247,9 +222,6 @@ func TestReleaseAwareness_Falsifier6_LoopsJSONSurfacing(t *testing.T) {
 	}
 }
 
-// Falsifier 7: backward compatibility — a product with NO release
-// observations returns Status="unobserved" and the loop JSON omits the
-// field (omitempty). Existing product JSON consumers see no diff.
 func TestReleaseAwareness_Falsifier7_UnobservedProduct(t *testing.T) {
 	homePath := t.TempDir()
 	now := time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC)
@@ -268,8 +240,6 @@ func TestReleaseAwareness_Falsifier7_UnobservedProduct(t *testing.T) {
 	}
 }
 
-// Direct-call product filtering. The counted real-reader proof is
-// TestReleaseTruthPortfolioReadsOneFreshSnapshot; no cross-call cache exists.
 func TestReleaseAwareness_Falsifier8_BoundedReading(t *testing.T) {
 	homePath := t.TempDir()
 	now := time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC)
@@ -287,9 +257,6 @@ func TestReleaseAwareness_Falsifier8_BoundedReading(t *testing.T) {
 	}
 }
 
-// Helper: the product LoopModel also has to compile with the new field
-// and produce valid JSON. We round-trip the model through DecodeLoopModel
-// to confirm.
 func TestReleaseAwareness_LoopModelJSONRoundtrip(t *testing.T) {
 	homePath := t.TempDir()
 	now := time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC)
@@ -332,7 +299,6 @@ func TestReleaseAwareness_LoopModelJSONRoundtrip(t *testing.T) {
 	if !contains(string(data), "\"channel_platforms\"") {
 		t.Fatalf("loop JSON must include channel_platforms: %s", string(data))
 	}
-	// round-trip
 	decoded, err := DecodeLoopModel(data)
 	if err != nil {
 		t.Fatalf("DecodeLoopModel: %v", err)

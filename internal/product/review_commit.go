@@ -19,8 +19,6 @@ import (
 	"compound/internal/mem"
 )
 
-// Review intent and outcomes use the existing transition owner. The private
-// artifact freezes one operation; it is not a second hypothesis authority.
 type reviewSnapshot struct {
 	SchemaVersion string `json:"schema_version"`
 	Request       Review `json:"request"`
@@ -37,15 +35,11 @@ type reviewSnapshot struct {
 
 const reviewSnapshotSchema = "compound.product_review_snapshot.v0.1"
 
-// Persistence seams retain real storage behavior in production and allow
-// deterministic failure/interleaving tests at the actual commit boundaries.
 var replaceReviewCandidate = candidates.ReplaceCandidateIfCurrent
 var publishReviewHistory = appendUniqueReview
 var publishReviewArtifacts = recordReviewArtifactResult
 var openReviewOperationFile = (*os.Root).OpenFile
 
-// ApplyReviewFile admits the parsed file revision, even if the path is replaced
-// afterward. The operator's reviewer override is frozen with that exact input.
 func ApplyReviewFile(homePath string, store *mem.Store, sourcePath, reviewedBy string, now time.Time) (ReviewReport, error) {
 	request, digest, err := loadReviewSource(sourcePath)
 	if err != nil {
@@ -55,9 +49,6 @@ func ApplyReviewFile(homePath string, store *mem.Store, sourcePath, reviewedBy s
 	return applyReview(homePath, store, request, sourcePath, digest, now)
 }
 
-// ApplyReview accepts a programmatic request. Its source is a provenance label,
-// not evidence that a file's bytes produced the typed value. File-backed callers
-// use ApplyReviewFile to bind parsing and fingerprinting to one captured read.
 func ApplyReview(homePath string, store *mem.Store, request Review, sourcePath string, now time.Time) (ReviewReport, error) {
 	return applyReview(homePath, store, request, sourcePath, "", now)
 }
@@ -70,9 +61,6 @@ func applyReview(homePath string, store *mem.Store, request Review, sourcePath, 
 	if request.AppliedAt != "" || request.EvidenceID != "" || request.SourceRef != "" {
 		return report, fmt.Errorf("review application provenance is owner-written, not request input")
 	}
-	// A per-operation transient lock prevents concurrent retries from mistaking
-	// an in-flight CAS for an interrupted one. Contention returns immediately;
-	// no global review/work lock is held across candidate publication.
 	release, err := lockReviewOperation(homePath, request.ID)
 	if err != nil {
 		return reviewRecovery(report, err)
@@ -109,8 +97,6 @@ func applyReview(homePath string, store *mem.Store, request Review, sourcePath, 
 	if !errors.Is(err, os.ErrNotExist) {
 		return reviewRecovery(report, err)
 	}
-	// Legacy rows remain historical telemetry. Without a frozen operation they
-	// cannot be replayed as a new write or certified by a generic citation.
 	reviews, err := loadReviews(homePath)
 	if err != nil {
 		return report, err
@@ -172,8 +158,6 @@ func applyReview(homePath string, store *mem.Store, request Review, sourcePath, 
 	}
 	replaced, err := replaceReviewCandidate(homePath, before, after)
 	if err != nil {
-		// Publication may have won before sync/ack failed. Only the surviving
-		// dedicated witness or exact postimage may settle this ambiguity.
 		settled, settleErr := settleReview(homePath, snapshot, ref)
 		if settleErr == nil {
 			return settled, nil
@@ -268,8 +252,6 @@ func freezeReview(homePath string, snapshot reviewSnapshot) (string, error) {
 }
 
 func reviewTransitionID(kind, reviewID string) string {
-	// Review IDs are globally unique in the existing review history, even when
-	// a caller supplies another product/hypothesis under the same ID.
 	return stableID("tr_", kind, reviewID)
 }
 
@@ -434,8 +416,6 @@ func settleReview(homePath string, snapshot reviewSnapshot, ref string) (ReviewR
 	if err != nil {
 		return reviewRecovery(report, err)
 	}
-	// Preserve the established success value; candidate_outcome carries the
-	// stronger commit evidence independently of downstream completion status.
 	report.Status = "updated"
 	if err := publishReviewArtifacts(homePath, snapshot.Review, snapshot.SourcePath, report, at); err != nil {
 		return reviewRecovery(report, err)
@@ -453,7 +433,6 @@ func lockProductOperation(homePath, name string) (func() error, error) {
 		return nil, err
 	}
 	defer root.Close()
-	// The home habitat catalog owns lock/ as transient, placement-allowed state.
 	if err := root.Mkdir("lock", 0o755); err != nil && !os.IsExist(err) {
 		return nil, err
 	}
@@ -494,11 +473,6 @@ func lockProductOperation(homePath, name string) (func() error, error) {
 }
 
 func openReviewOperationLock(root *os.Root, path string) (*os.File, error) {
-	// Match the existing candidate/run-attempt owners: exclusive creation, then
-	// open the exact existing regular file if a concurrent creator won. A single
-	// O_CREATE open returned ENOENT during simultaneous creation in the
-	// Go 1.27.1 Darwin reproducer; this does not identify a kernel/runtime cause.
-	// Do not retry missing/replaced authority or classify it as lock contention.
 	before, err := root.Lstat(path)
 	var f *os.File
 	if os.IsNotExist(err) {

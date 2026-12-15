@@ -11,10 +11,6 @@ import (
 	"compound/internal/mem"
 )
 
-// registryBundle is the shape the product-registry writer imports: surfaces and
-// channels, no deployment. Its ids keep hyphens (product:tide-log), while the
-// contract importer's normalizer produces underscores (product:tide_log) —
-// the split that left one product as several ledger entities.
 func registryBundle(id, name string, aliases ...string) Bundle {
 	return Bundle{
 		SchemaVersion: SchemaVersion,
@@ -52,11 +48,6 @@ func whereStore(t *testing.T, bundles ...Bundle) *mem.Store {
 	return store
 }
 
-// TestWhereJoinsSpellingVariantsOfOneProduct is the depth test for the reader:
-// the deployment lives on the contract entity, the query names the registry
-// spelling, and the answer must still be the contract's place and command. A
-// reader that only looks up the exact entity id answers "unknown" here — which is
-// what every agent got before, while the fact sat one underscore away.
 func TestWhereJoinsSpellingVariantsOfOneProduct(t *testing.T) {
 	store := whereStore(t,
 		registryBundle("product:tide-log", "Tide Log"),
@@ -83,9 +74,6 @@ func TestWhereJoinsSpellingVariantsOfOneProduct(t *testing.T) {
 	}
 }
 
-// TestWhereFollowsContractAliases covers a rename the spelling fold cannot see:
-// the contract's slug is `inkwell` and it lists Quillmark as an alias, while
-// the registry still holds product:quillmark. Only the declared alias joins them.
 func TestWhereFollowsContractAliases(t *testing.T) {
 	store := whereStore(t,
 		registryBundle("product:quillmark", "Quillmark"),
@@ -100,9 +88,6 @@ func TestWhereFollowsContractAliases(t *testing.T) {
 	}
 }
 
-// TestWhereUnknownNeverInventsACommand pins the answer for a product with no
-// contract: status unknown, an empty deployment, and a next step that sends the
-// agent to ask. An agent will run whatever command this reader prints.
 func TestWhereUnknownNeverInventsACommand(t *testing.T) {
 	store := whereStore(t, registryBundle("product:sundial", "Sundial"))
 	got, err := Where(store, "sundial")
@@ -123,12 +108,7 @@ func TestWhereUnknownNeverInventsACommand(t *testing.T) {
 	}
 }
 
-// TestWhereReportsConflictWithoutPicking: two records of the same target claim
-// different places. Choosing one would aim a deploy at a machine the other
-// record says is wrong, so the reader names both and resolves neither.
 func TestWhereReportsConflictWithoutPicking(t *testing.T) {
-	// Both records come from one checkout — a slug renamed in place — so they
-	// describe the same target and cannot both be right.
 	renamedFrom := deployedBundle("product:ledger-99", "Ledger 99", "place:build-host", "make deploy")
 	renamedTo := deployedBundle("product:ledger_99", "Ledger 99", "place:apps.example", "docker compose up -d")
 	for _, b := range []*Bundle{&renamedFrom, &renamedTo} {
@@ -161,8 +141,6 @@ func TestWhereUnresolvedQuery(t *testing.T) {
 	}
 }
 
-// TestWhereResolvesByRepoPath lets an agent ask from inside a checkout: a path
-// under a product's recorded source path resolves to that product.
 func TestWhereResolvesByRepoPath(t *testing.T) {
 	b := deployedBundle("product:cask", "Cask", "place:app_store_connect", "")
 	b.Product.Surfaces = append(b.Product.Surfaces, Surface{ID: "source-path", Kind: "repo", Ref: "/workspace/products/cask"})
@@ -176,8 +154,6 @@ func TestWhereResolvesByRepoPath(t *testing.T) {
 	}
 }
 
-// TestWhereAllCoversEveryProductOnce is the portfolio view: each product appears
-// exactly once however many spellings it has, with its place or unknown.
 func TestWhereAllCoversEveryProductOnce(t *testing.T) {
 	store := whereStore(t,
 		registryBundle("product:tide-log", "Tide Log"),
@@ -200,9 +176,6 @@ func TestWhereAllCoversEveryProductOnce(t *testing.T) {
 	}
 }
 
-// TestRunWhereCLIJSONIsTheReport keeps the agent-facing JSON identical to the
-// report the tests above pin, and makes an unresolved query a non-zero exit so
-// a script cannot mistake "no such product" for "no deployment".
 func TestRunWhereCLIJSONIsTheReport(t *testing.T) {
 	store := whereStore(t, deployedBundle("product:tide_log", "Tide Log", "place:build-host", "make deploy"))
 	var out, errOut bytes.Buffer
@@ -222,10 +195,6 @@ func TestRunWhereCLIJSONIsTheReport(t *testing.T) {
 	}
 }
 
-// TestWhereFoldsOnAppIdentityNotSharedURLs pins what counts as identity. An iOS
-// app and its store page share a bundle id and are one product. A feed service
-// that serves that product's API shares its URLs and is not — folding on URLs
-// would hand the app's deploy command to the service, or the reverse.
 func TestWhereFoldsOnAppIdentityNotSharedURLs(t *testing.T) {
 	page := registryBundle("product:tidelog", "Tide Log")
 	page.Product.Surfaces = []Surface{
@@ -257,10 +226,6 @@ func TestWhereFoldsOnAppIdentityNotSharedURLs(t *testing.T) {
 	}
 }
 
-// TestWhereResolvesFromInsideAnImportedCheckout runs the real path an agent
-// takes: a contract is imported from its checkout, then the agent asks from a
-// subdirectory. The contract names a repo URL and an authority-host path on
-// another machine, so only the contract's own directory can answer.
 func TestWhereResolvesFromInsideAnImportedCheckout(t *testing.T) {
 	contract := writeContract(t, "project.yaml", deployedContract)
 	bundle, err := LoadProjectContractBundle(contract, "")
@@ -277,11 +242,6 @@ func TestWhereResolvesFromInsideAnImportedCheckout(t *testing.T) {
 	}
 }
 
-// TestWhereListsSeparateTargetsWithoutCallingThemAConflict: an app repo and a
-// web/API repo of one product record different places because they run in
-// different places. Asking for the product lists both; asking for one target
-// (by its id or from inside its checkout) selects it. Calling this a conflict
-// would send an agent to "reconcile" two contracts that are both right.
 func TestWhereListsSeparateTargetsWithoutCallingThemAConflict(t *testing.T) {
 	web := deployedBundle("product:tide_log", "Tide Log", "place:edge.example", "make deploy-web")
 	web.Product.Surfaces = append(web.Product.Surfaces, Surface{ID: "checkout", Kind: "repo", Ref: "/workspace/products/tide-log"})
@@ -314,11 +274,6 @@ func TestWhereListsSeparateTargetsWithoutCallingThemAConflict(t *testing.T) {
 	}
 }
 
-// TestWherePathInsideAWorkspaceDoesNotSelectItsRootTarget: the web contract
-// sits at the product root and the app contract in a subdirectory. A path in a
-// third sibling (an Android app, a docs folder) is inside the root checkout, but
-// handing it the root's deploy command would run the web deploy for an
-// unrelated surface. The path must name the product and leave the choice open.
 func TestWherePathInsideAWorkspaceDoesNotSelectItsRootTarget(t *testing.T) {
 	web := deployedBundle("product:tide_log", "Tide Log", "place:edge.example", "make deploy-web")
 	web.Product.Surfaces = append(web.Product.Surfaces, Surface{ID: "checkout", Kind: "repo", Ref: "/workspace/products/tide-log"})
@@ -342,10 +297,6 @@ func TestWherePathInsideAWorkspaceDoesNotSelectItsRootTarget(t *testing.T) {
 	}
 }
 
-// TestWhereContractsSharingARepositoryAreSeparateTargets: an app contract at a
-// repository's root and a landing contract in its subfolder share one remote.
-// Their checkouts differ, so they are two targets — not one target whose two
-// records disagree.
 func TestWhereContractsSharingARepositoryAreSeparateTargets(t *testing.T) {
 	app := deployedBundle("product:tide_log", "Tide Log", "place:app_store_connect", "")
 	landing := deployedBundle("product:tide_log_landing", "Tide Log Landing", "place:edge.example", "", "Tide Log")
@@ -365,14 +316,6 @@ func TestWhereContractsSharingARepositoryAreSeparateTargets(t *testing.T) {
 	}
 }
 
-// TestOneNamePerAppAcrossOwnerGrowthAndResults pins the one rule for an
-// app's name. A product registered under two spellings, where only one
-// spelling carries the deploy target, used to be named by the deploy target
-// in `where` (and so in the inventory and the graph), by the spelling signals
-// use on the app pages, and by both spellings in the results list. Now the
-// owner names the group once: `where` keeps the deploy target as product_id
-// and adds group_id, growth names the app by that group_id, and the results
-// list folds both spellings into one row under it.
 func TestOneNamePerAppAcrossOwnerGrowthAndResults(t *testing.T) {
 	home := t.TempDir()
 	store, err := mem.Open(home)
@@ -437,11 +380,6 @@ func TestOneNamePerAppAcrossOwnerGrowthAndResults(t *testing.T) {
 	}
 }
 
-// TestResolveAppSetsOneAppOrNone pins the rule work binding relies on: an app
-// is set only when every recorded key that names an app names the same one,
-// it is the app's one group id, and the key that decided it is reported. Two
-// candidate apps, a folder that only looks like an app, or a bare name set
-// nothing.
 func TestResolveAppSetsOneAppOrNone(t *testing.T) {
 	withCheckout := func(b Bundle, path string) Bundle {
 		b.Product.Surfaces = append(b.Product.Surfaces, Surface{ID: "checkout", Kind: "repo", Ref: path})
@@ -489,11 +427,6 @@ func TestResolveAppSetsOneAppOrNone(t *testing.T) {
 	}
 }
 
-// TestResolveAppGivesASystemAHome: work in a system's own code (not an app)
-// used to resolve to nothing, because the lookup only read products. An
-// entity whose parent is a system now makes that system a second kind of
-// home. An app checkout nested inside the system's folder still wins by the
-// longer path, and a folder no entity links to a system stays unresolved.
 func TestResolveAppGivesASystemAHome(t *testing.T) {
 	b := deployedBundle("product:cask", "Cask", "place:app_store_connect", "")
 	b.Product.Surfaces = append(b.Product.Surfaces, Surface{ID: "checkout", Kind: "repo", Ref: "/workspace/systems/alpha/apps/cask"})

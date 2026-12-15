@@ -1,8 +1,5 @@
 package product
 
-// ReleaseAwarenessSummary is the compact evidence-only JSON view consumed by
-// operator orientation. The product owner keeps the wire shape and copying rules. Status is one of: unobserved,
-// invalid, stale, partial, conflicting, current.
 type ReleaseAwarenessSummary struct {
 	SchemaVersion    string                          `json:"schema_version,omitempty"`
 	ProductID        string                          `json:"product_id"`
@@ -24,7 +21,6 @@ type ReleaseAwarenessSummary struct {
 	EvidenceRefs     []string                        `json:"evidence_refs,omitempty"`
 }
 
-// ReleaseChannelPlatformSummary preserves channel-local release proof in the compact view.
 type ReleaseChannelPlatformSummary struct {
 	Status         string   `json:"status,omitempty"`
 	CurrentVersion string   `json:"current_version,omitempty"`
@@ -38,9 +34,6 @@ type ReleaseChannelPlatformSummary struct {
 	EvidenceRefs   []string `json:"evidence_refs,omitempty"`
 }
 
-// Summary returns the compact release-evidence view for operator orientation.
-// A nil receiver remains nil, so callers can omit absent awareness. Slices are
-// copied: changing the returned view cannot mutate the source evidence model.
 func (aw *ReleaseAwareness) Summary() *ReleaseAwarenessSummary {
 	if aw == nil {
 		return nil

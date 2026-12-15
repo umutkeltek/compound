@@ -8,12 +8,7 @@ import (
 	"compound/internal/mem"
 )
 
-// ResultDue is one hypothesis the doctor holds as pending review: it waits
-// for a verdict (did the change work?). SignalIDs lists the signals that match
-// it (ReviewReady); a hypothesis can be due with none, when its window passed
-// and no signal matched its metrics.
 type ResultDue struct {
-	// ProductID is the identity owner's one name for the app.
 	ProductID          string   `json:"product_id"`
 	HypothesisID       string   `json:"hypothesis_id"`
 	ChangeEvent        string   `json:"change_event,omitempty"`
@@ -24,13 +19,6 @@ type ResultDue struct {
 	ReviewPlanCommands []string `json:"review_plan_commands,omitempty"`
 }
 
-// ResultsDue lists every hypothesis across all products that the doctor holds
-// as pending review, read through the same doctor and product folding that
-// Authority uses. It is a pure read: it writes, approves and reviews nothing,
-// and it keeps placeholder drafts in the list (ExpectedEffect tells a caller
-// whether anyone wrote the draft; see HypothesisDraftExpectedEffectPlaceholderPrefix).
-// A nil store reads no claims: product spellings are then not folded into
-// the identity owner's one name, and no memory lock file is taken or created.
 func ResultsDue(homePath string, store *mem.Store, now time.Time) ([]ResultDue, error) {
 	inventory, err := loadReportInventory(homePath)
 	if err != nil {

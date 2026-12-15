@@ -360,11 +360,9 @@ func TestProjectContractBundleMapsSourceInPlaceProductRegistry(t *testing.T) {
 		"release_build":                    "42",
 		"release_subscription_ids":         "com.example.sourcecontractdemo.pro.monthly",
 		"release_mechanism":                "app_store_connect",
-		// Deployment reaches the store under the product entity, not a parallel
-		// bare-slug one — the join that lets a reader answer "where does this run".
-		"deploys_to":          "place:fixture-runtime",
-		"deploy_services":     "source-contract-demo-api",
-		"deploy_healthchecks": "https://source-contract-demo.example.invalid/health",
+		"deploys_to":                       "place:fixture-runtime",
+		"deploy_services":                  "source-contract-demo-api",
+		"deploy_healthchecks":              "https://source-contract-demo.example.invalid/health",
 	} {
 		claim, ok, err := store.CurrentClaim(bundle.Product.ID, predicate)
 		if err != nil {

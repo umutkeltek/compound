@@ -33,9 +33,6 @@ release_identity:
   bundle_id: com.example.harbor
 `
 
-// curatedRegistryBundle is the market-facing record a person curates: the
-// positioning and privacy posture a product is sold on, and the store identity
-// other readers resolve it by.
 func curatedRegistryBundle() Bundle {
 	return Bundle{
 		SchemaVersion: SchemaVersion,
@@ -65,13 +62,6 @@ func currentObject(t *testing.T, store *mem.Store, entity, predicate string) str
 	return claim.Object
 }
 
-// TestContractImportNeverOverridesCuratedProductFacts is the depth test for the
-// contract importer's authority. A project contract is the authority for where a
-// product runs and how it is released, not for how it is positioned: its notes
-// are a repo summary and data.classification is a storage class. Importing it
-// onto a curated product must add the deployment and the new identifiers while
-// leaving every curated fact — positioning, privacy posture, and each surface,
-// channel, alias, and identifier already recorded — exactly as it was.
 func TestContractImportNeverOverridesCuratedProductFacts(t *testing.T) {
 	home := t.TempDir()
 	store, err := mem.Open(home)
@@ -130,11 +120,6 @@ func TestContractImportNeverOverridesCuratedProductFacts(t *testing.T) {
 	}
 }
 
-// TestContractImportLeavesAContestedFactUnderReview: a fact with an open review
-// is hidden from the current claims, so an importer that only reads those sees
-// an empty slot and supersedes it with the contract's narrower value — dropping
-// recorded refs and closing the review without anyone deciding it. The contract
-// must leave a contested slot alone and still add what it owns.
 func TestContractImportLeavesAContestedFactUnderReview(t *testing.T) {
 	home := t.TempDir()
 	store, err := mem.Open(home)
@@ -203,9 +188,6 @@ func TestContractImportLeavesAContestedFactUnderReview(t *testing.T) {
 	}
 }
 
-// TestContractImportSeedsMarketFactsForANewProduct keeps the contract useful on
-// its own: a product nothing else describes still gets a positioning and
-// privacy posture from its contract.
 func TestContractImportSeedsMarketFactsForANewProduct(t *testing.T) {
 	home := t.TempDir()
 	store, err := mem.Open(home)
@@ -227,9 +209,6 @@ func TestContractImportSeedsMarketFactsForANewProduct(t *testing.T) {
 	}
 }
 
-// TestCuratedImportStillReplacesItsOwnFacts: the additive rule belongs to the
-// contract source only. A curated registry import remains the owner of market
-// facts and replaces them, or a correction could never land.
 func TestCuratedImportStillReplacesItsOwnFacts(t *testing.T) {
 	home := t.TempDir()
 	store, err := mem.Open(home)

@@ -31,9 +31,7 @@ type AuthorityReport struct {
 }
 
 type ProductAuthorityItem struct {
-	ProductID string `json:"product_id"`
-	// Aliases are the other spellings of the same product whose records are
-	// counted in this row; ProductID is the identity owner's one name.
+	ProductID            string   `json:"product_id"`
 	Aliases              []string `json:"aliases,omitempty"`
 	Status               string   `json:"status"`
 	SignalCount          int      `json:"signal_count"`
@@ -185,9 +183,6 @@ type authorityGroup struct {
 	spellings []string
 }
 
-// foldAuthorityProducts groups the product ids that records name by the
-// identity owner, so one app is one row under its one name however many
-// spellings its records use. An id the owner does not know stays its own row.
 func foldAuthorityProducts(store *mem.Store, productIDs []string, signalRows map[string]int) []authorityGroup {
 	byMember := map[string]string{}
 	byKey := map[string]string{}

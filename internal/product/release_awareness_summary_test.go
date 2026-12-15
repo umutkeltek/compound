@@ -10,10 +10,6 @@ import (
 	"compound/internal/sourceobs"
 )
 
-// ReleaseAwareness.Summary adapts an internal ReleaseAwareness into the
-// orient-only JSON shape. It must:
-//   - return nil for nil input (so orient omits the field)
-//   - keep all fields intact in the orient-side projection
 func TestReleaseAwarenessSummary_PassesThrough(t *testing.T) {
 	aw := &ReleaseAwareness{
 		SchemaVersion:    ReleaseAwarenessSchemaVersion,
@@ -54,7 +50,6 @@ func TestReleaseAwarenessSummary_PassesThrough(t *testing.T) {
 	if len(got.ChannelPlatforms) != 1 || got.ChannelPlatforms[0].Channel != "app_store_connect" {
 		t.Fatalf("channel_platforms lost: %+v", got.ChannelPlatforms)
 	}
-	// JSON shape must be stable for downstream consumers.
 	data, err := json.Marshal(got)
 	if err != nil {
 		t.Fatal(err)
@@ -67,15 +62,12 @@ func TestReleaseAwarenessSummary_PassesThrough(t *testing.T) {
 	}
 }
 
-// nil must produce nil; orient uses this to omit the field for products
-// without release observations.
 func TestReleaseAwarenessSummary_NilReturnsNil(t *testing.T) {
 	if got := (*ReleaseAwareness)(nil).Summary(); got != nil {
 		t.Fatalf("expected nil, got %+v", got)
 	}
 }
 
-// Sanity: ReleaseAwareness.Summary is deterministic across calls.
 func TestReleaseAwarenessSummary_Deterministic(t *testing.T) {
 	aw := &ReleaseAwareness{
 		ProductID:        "product:alpha",

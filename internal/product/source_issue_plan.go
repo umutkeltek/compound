@@ -11,9 +11,6 @@ import (
 
 const SourceIssuePlanSchemaVersion = "compound.product_source_issue_plan.v0.1"
 
-// SourceIssuePlan turns an open product source issue into a reviewed closure
-// draft. It does not close the issue, log a durable product change, or mutate a
-// product surface.
 type SourceIssuePlan struct {
 	SchemaVersion string               `json:"schema_version"`
 	ID            string               `json:"id"`

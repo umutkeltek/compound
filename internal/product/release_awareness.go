@@ -9,28 +9,17 @@ import (
 	"compound/internal/sourceobs"
 )
 
-// ReleaseAwarenessSchemaVersion is the JSON schema for the additive
-// release-awareness surface included in ProductLoop. It is
-// evidence-only and never auto-claims current-live, never schedules
-// release execution, and never promotes memory.
 const ReleaseAwarenessSchemaVersion = "compound.product_release_awareness.v0.1"
 
-// ReleaseAwarenessStatus is the closed enum for the per-product
-// release-awareness summary. Anything outside this list is a programming
-// error; callers should treat unknown statuses as "unknown".
 var ReleaseAwarenessStatus = []string{
-	"unobserved",  // no external release observation has been admitted for this product
-	"invalid",     // incomplete inventory or observations that failed strict re-validation
-	"stale",       // observations exist but every channel is older than StaleAfter
-	"partial",     // some channels observed, others not, no same-channel+platform conflict
-	"conflicting", // same channel+platform has multiple equally-current incompatible observations
-	"current",     // at least one observation reports a live version with valid provenance
+	"unobserved",
+	"invalid",
+	"stale",
+	"partial",
+	"conflicting",
+	"current",
 }
 
-// ReleaseChannelPlatformView is the per (channel, platform) slice of
-// release awareness for one product. Different channels/platforms are
-// not contradictions: e.g. an App Store Connect candidate entry for iOS
-// and a direct-mac live dmg are two independent views, never a conflict.
 type ReleaseChannelPlatformView struct {
 	Status string `json:"status"`
 
@@ -44,17 +33,6 @@ type ReleaseChannelPlatformView struct {
 	ObservationIDs []string                     `json:"observation_ids,omitempty"`
 }
 
-// ReleaseAwareness is the additive evidence-only per-product release
-// reconciliation view. It surfaces candidate/submitted/live observations
-// per channel+platform with provenance, never auto-claiming current-live
-// or contradicting fresh metrics. ContractVersion is the recalled
-// ReleaseIdentity from the product registry (adjudicated identity), not
-// the deployed version; the gap between ContractVersion and the latest
-// observed version is reported as OutdatedContract, never as a fix.
-//
-// NextAction is a bounded safe move: import more observations, resolve
-// a conflict through operator review, or wait — never "ship" or
-// "promote to live".
 type ReleaseAwareness struct {
 	SchemaVersion    string                       `json:"schema_version"`
 	ProductID        string                       `json:"product_id"`
@@ -76,20 +54,11 @@ type ReleaseAwareness struct {
 	EvidenceRefs     []string                     `json:"evidence_refs,omitempty"`
 }
 
-// ReleaseAwarenessOptions controls the per-product aggregation. Now is
-// injected (Law 10 — tests must not compare wall-clock against fixed
-// fixture dates). StaleAfter is the freshness window; defaults to 7
-// days, matching the product-loop default.
 type ReleaseAwarenessOptions struct {
 	Now        time.Time
 	StaleAfter time.Duration
 }
 
-// BuildReleaseAwareness reads one evidence snapshot for a direct caller.
-// Portfolio projections load once and call the same pure reducer below.
-// Observation time orders a channel's history; only disagreeing observations
-// at the same newest instant conflict. Freshness is checked per channel,
-// never borrowed from a newer observation on another channel.
 func BuildReleaseAwareness(homePath, productID string, identity ReleaseIdentity, opts ReleaseAwarenessOptions) (ReleaseAwareness, error) {
 	if opts.Now.IsZero() {
 		opts.Now = time.Now()
@@ -272,9 +241,6 @@ func parseTimeOrZero(s string) time.Time {
 	return t
 }
 
-// sameReleaseVersion is the contract-side equality check: normalize the
-// version string (trim, lowercase) and compare. Build numbers are
-// compared separately by callers when needed.
 func sameReleaseVersion(a, b string) bool {
 	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
 }

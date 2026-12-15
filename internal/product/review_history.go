@@ -11,9 +11,6 @@ import (
 	"syscall"
 )
 
-// The existing review ledger remains the history owner. A short inode lock
-// makes check+append atomic across different review operations and protects
-// readers from observing an in-flight partial row. No candidate lock is held.
 func withReviewHistory(homePath string, writing bool, fn func(*os.File, []Review) error) (resultErr error) {
 	path := reviewsLog(homePath)
 	flags, lock := os.O_RDONLY, syscall.LOCK_SH
@@ -53,7 +50,7 @@ func withReviewHistory(homePath string, writing bool, fn func(*os.File, []Review
 			if !sameReview(previous, review) {
 				return fmt.Errorf("product review history has conflicting rows for %q", review.ID)
 			}
-			continue // retain historical bytes, expose one logical immutable row
+			continue
 		}
 		seen[review.ID] = review
 		reviews = append(reviews, review)

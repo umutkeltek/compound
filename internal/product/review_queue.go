@@ -13,14 +13,8 @@ import (
 
 const productReviewArea = "product-reviews"
 
-// productHypothesisReviewArea is the reviews area the product package files
-// hypothesis plans under (reviewartifact.Dir "product-hypotheses"; see
-// RecordHypothesisPlan).
 const productHypothesisReviewArea = "product-hypotheses"
 
-// AnnotateReviewQueue attaches product-review hints to generic review artifacts.
-// It does not load product ledgers, mutate artifacts, apply reviews, or change
-// hypotheses; it only makes the existing reviewed-result import seam visible.
 func AnnotateReviewQueue(report *reviewartifact.QueueReport) {
 	if report == nil {
 		return
@@ -42,13 +36,6 @@ func AnnotateReviewQueue(report *reviewartifact.QueueReport) {
 	}
 }
 
-// annotateProductHypothesisItem replaces the product-hypotheses area's
-// words-only group fallback ("approve it" with no command) with the governed
-// approve verb as the item's queue Action, so `compound reviews` and the
-// console can fire it. The action's argv deliberately omits
-// --expected-effect — the operator sentence is required input a renderer
-// collects (the route-promotions --rationale precedent); running the bare
-// argv fails closed with "expected_effect required".
 func annotateProductHypothesisItem(item *reviewartifact.QueueItem) {
 	if reviewartifact.TerminalStatus(item.Status) {
 		item.Readiness = "no_action"
@@ -71,21 +58,11 @@ func annotateProductHypothesisItem(item *reviewartifact.QueueItem) {
 	item.Actions = []reviewartifact.Action{action}
 	item.NextAction = "write your expected effect and approve the hypothesis"
 	if plan, err := hypothesisPlanFromQueueItem(*item); err == nil && strings.HasPrefix(strings.TrimSpace(plan.ExpectedEffect), HypothesisDraftExpectedEffectPlaceholderPrefix) {
-		// A plan minted before the placeholder gate landed (legacy row): the
-		// hypothesis literally is the blank. Approval is the repair path —
-		// re-plan after it succeeds.
 		item.BlockedReason = "plan was minted from an unfilled draft: its expected_effect is the operator placeholder"
 		item.NextAction = "approve the candidate with your expected effect, then re-run product hypothesis-plan"
 	}
 }
 
-// productHypothesisApproveAction emits the one clean-argv (argv[0]=="compound",
-// no shell) action for a parked hypothesis awaiting the operator's sentence.
-// The CLI requires --expected-effect; it is deliberately omitted from Argv —
-// a governed renderer appends ["--expected-effect", <operator text>] at
-// execution time (the route-promotions --rationale precedent), and the verb
-// itself refuses the "OPERATOR MUST WRITE" placeholder, so no placeholder
-// sentence can ever run through this action.
 func productHypothesisApproveAction(candidateID string) reviewartifact.Action {
 	argv := []string{"compound", "product", "hypothesis-approve", candidateID}
 	return reviewartifact.Action{
@@ -141,9 +118,6 @@ func annotateProductReviewItem(item *reviewartifact.QueueItem) {
 		item.Actions = nil
 		return
 	}
-	// Terminal words are owned by reviewartifact.TerminalStatus; the switch
-	// this replaced listed five of the seven and billed candidate_recorded
-	// and completed reviews to the operator as missing drafts.
 	if reviewartifact.TerminalStatus(item.Status) {
 		item.Readiness = "no_action"
 		item.NextAction = "product review artifact is terminal"
@@ -195,8 +169,6 @@ func annotateProductActionReviewItem(item *reviewartifact.QueueItem) {
 		}
 		return
 	}
-	// Terminal words are owned by reviewartifact.TerminalStatus; this switch
-	// carried the same stale five-word copy as the product review annotator.
 	if reviewartifact.TerminalStatus(item.Status) {
 		item.Readiness = "no_action"
 		item.NextAction = "product action review artifact terminal"

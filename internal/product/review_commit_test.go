@@ -67,7 +67,6 @@ func TestReviewParsedSourceReplacementDoesNotStrandRecovery(t *testing.T) {
 	}
 	oldRead := readReviewSourceFile
 	t.Cleanup(func() { readReviewSourceFile = oldRead })
-	// The real reader captures A, then the source changes before admission.
 	readReviewSourceFile = func(path string) ([]byte, error) {
 		body, err := os.ReadFile(path)
 		if err != nil {
@@ -112,8 +111,6 @@ func TestReviewParsedSourceReplacementDoesNotStrandRecovery(t *testing.T) {
 	if err := os.WriteFile(path, bodyA, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// On replay, matching parsed fields are insufficient: compare the captured
-	// bytes, not a later reread of the path restored to A.
 	readReviewSourceFile = func(string) ([]byte, error) {
 		return append(bytes.Clone(bodyA), []byte("\n# another source revision\n")...), nil
 	}
@@ -459,7 +456,6 @@ func TestReviewConcurrentSameIDFreshProcesses(t *testing.T) {
 	stdout, stderr := make([]bytes.Buffer, len(commands)), make([]bytes.Buffer, len(commands))
 	started := 0
 	defer func() {
-		// A failed child must not leave its siblings writing into a removed fixture.
 		for i := 0; i < started; i++ {
 			if commands[i].ProcessState == nil {
 				if err := commands[i].Wait(); err != nil {
@@ -599,7 +595,7 @@ func TestReviewRecoveryRepairsMarkdownAfterPlanJSONCommitted(t *testing.T) {
 	}
 	if err := os.Remove(paths.ReviewPath); err != nil {
 		t.Fatal(err)
-	} // only the exact empty synthetic obstruction
+	}
 	if _, err := ApplyReview(h, s, a, paths.ReviewYAMLPath, tProduct.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}

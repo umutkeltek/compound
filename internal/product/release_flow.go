@@ -118,8 +118,6 @@ type ProductReleaseReviewReport struct {
 	ReviewedPath  string   `json:"reviewed_path"`
 }
 
-// ProductReleaseWorkDraft is the exact, authorization-bound release action
-// handed to WorkEnvelope planning. It carries no external authority itself.
 type ProductReleaseWorkDraft struct {
 	SchemaVersion     string                  `json:"schema_version"`
 	ID                string                  `json:"id"`
@@ -539,9 +537,6 @@ func ApplyReleaseReview(homePath string, review ProductReleaseReview, sourcePath
 	return report, nil
 }
 
-// BuildReleaseWorkDraft turns an exact recorded authorization into bounded
-// work semantics. It refuses held/rejected reviews and never creates work or
-// performs the release.
 func BuildReleaseWorkDraft(homePath, reviewedPath string) (ProductReleaseWorkDraft, error) {
 	homePath = strings.TrimSpace(homePath)
 	reviewedPath = strings.TrimSpace(reviewedPath)
@@ -709,8 +704,6 @@ func LoadProductReleaseReviewReport(path string) (ProductReleaseReviewReport, er
 	return report, nil
 }
 
-// ObserveProductRelease closes signal -> authorized action -> governed release
-// -> returned signal only when every identity and time edge is proven.
 func ObserveProductRelease(homePath string, input ReleaseObservationInput, now time.Time) (ProductReleaseObservationReport, error) {
 	homePath = strings.TrimSpace(homePath)
 	input.ReviewedPath = strings.TrimSpace(input.ReviewedPath)
@@ -829,9 +822,6 @@ func ObserveProductRelease(homePath string, input ReleaseObservationInput, now t
 
 var releaseWindowPattern = regexp.MustCompile(`(?i)(\d+)\s*d\s+before\s+vs\s+(\d+)\s*d\s+after`)
 
-// releaseObservationWindowMature reads the plan's "Nd before vs Nd after" label.
-// The loop is mature when now reaches executedAt plus the after-days. The
-// endpoint is mature. An unparseable label fails closed.
 func releaseObservationWindowMature(window string, executedAt, now time.Time) (mature bool, parsed bool) {
 	match := releaseWindowPattern.FindStringSubmatch(window)
 	if match == nil {

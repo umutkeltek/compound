@@ -6,15 +6,8 @@ import (
 	"strings"
 )
 
-// distribution_gate.go marks the distribution loop as EXPERIMENTAL at its doors.
-//
-// The v0.2 path proves one synthetic package-to-measurement vertical. Live
-// transport enrollment and external provider acceptance remain explicit gates.
 const DistributionExperimentEnv = "COMPOUND_EXPERIMENTAL_DISTRIBUTION"
 
-// KnownDistributionGaps are the remaining support limits at the opt-in door.
-// The exact package, durable attempt and typed observation contracts are owned
-// by docs/architecture/contracts/content-transport.md.
 var KnownDistributionGaps = []string{
 	"live adapters require explicit v0.2 enrollment and operator acceptance",
 	"provider idempotency and observation semantics require real contract verification",
@@ -22,9 +15,6 @@ var KnownDistributionGaps = []string{
 	"synthetic media acceptance does not prove every provider media limit",
 }
 
-// RequireDistributionExperiment refuses a distribution door unless the operator has
-// explicitly opted in. The refusal names the gaps rather than just the flag: an
-// opt-in nobody understands is not consent.
 func RequireDistributionExperiment(verb string) error {
 	if strings.TrimSpace(os.Getenv(DistributionExperimentEnv)) == "1" {
 		return nil
