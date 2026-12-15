@@ -390,6 +390,20 @@ func (r *TmuxRunner) reserveLaunch(name string) uint64 {
 	return r.launchSeq
 }
 
+func (r *TmuxRunner) launchOrHold(name string) (tmuxLaunchRecord, uint64) {
+	r.launchMu.Lock()
+	defer r.launchMu.Unlock()
+	if current, ok := r.launches[name]; ok {
+		return current, 0
+	}
+	if r.launches == nil {
+		r.launches = map[string]tmuxLaunchRecord{}
+	}
+	r.launchSeq++
+	r.launches[name] = tmuxLaunchRecord{token: r.launchSeq}
+	return tmuxLaunchRecord{}, r.launchSeq
+}
+
 func (r *TmuxRunner) launchHeld(name string, token uint64) bool {
 	r.launchMu.Lock()
 	defer r.launchMu.Unlock()
@@ -440,7 +454,7 @@ func (r *TmuxRunner) ReleaseLaunch(name string) {
 	name = strings.TrimSpace(name)
 	r.startMu.Lock()
 	defer r.startMu.Unlock()
-	if rec, ok := r.launchRecord(name); ok {
+	if rec, ok := r.launchRecord(name); ok && rec.target != (tmuxLaunchTarget{}) {
 		r.forgetLaunch(name, rec.token)
 	}
 }
@@ -682,16 +696,13 @@ func (r *TmuxRunner) Kill(name string) error {
 	if name == "" {
 		return errors.New("tmux session is required")
 	}
-	if token := r.reserveLaunch(name); token != 0 {
-		defer r.forgetLaunch(name, token)
-		if err := r.tmuxRunOpaque("kill-session", "-t", name); err != nil {
+	rec, hold := r.launchOrHold(name)
+	if hold != 0 {
+		defer r.forgetLaunch(name, hold)
+		if err := r.tmuxRunOpaque("kill-session", "-t", "="+name); err != nil {
 			return fmt.Errorf("tmux kill-session failed: %s", opaqueOneLiner(err))
 		}
 		return nil
-	}
-	rec, ok := r.launchRecord(name)
-	if !ok {
-		return errors.New("tmux session launch changed while it was being stopped")
 	}
 	if rec.target == (tmuxLaunchTarget{}) {
 		return errors.New("tmux session launch is still in progress")

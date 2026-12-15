@@ -944,35 +944,25 @@ func TestTmuxRunnerKillLaunchedRetiresALaunchThatIsAlreadyGone(t *testing.T) {
 	}
 }
 
-func TestTmuxRunnerReleaseBeforeTheStartNeverStartsAndKeepsTheNewerReservation(t *testing.T) {
+func TestTmuxRunnerReleaseBeforeTheStartLeavesTheLaunchInProgress(t *testing.T) {
 	sock := newPrivateTmuxServer(t)
 	cr := newCapturingRunner(t, sock)
 	const name = "sess-released"
 	t.Cleanup(func() { _ = runTmux(sock, "kill-session", "-t", "="+name) })
-	var newer uint64
+	var during uint64
 	err := cr.CreateWithEnvironmentChecked(name, t.TempDir(), "/bin/cat", nil, nil, func() error {
 		cr.ReleaseLaunch(name)
-		newer = cr.reserveLaunch(name)
+		during = cr.reserveLaunch(name)
 		return nil
 	})
-	var refused *SessionPreStartRefusedError
-	if !errors.As(err, &refused) || refused.CleanupErr != nil {
-		t.Fatalf("a launch released before its start = %v, want a clean pre-start refusal", err)
+	if err != nil {
+		t.Fatalf("a launch released before its start = %v, want it to go on", err)
 	}
-	for _, call := range cr.recorded() {
-		if len(call) > 0 && call[0] == "respawn-pane" {
-			t.Fatalf("a released launch still started its command: %q", call)
-		}
+	if during != 0 {
+		t.Fatalf("release before the start freed the name for another launch (token %d)", during)
 	}
-	if newer == 0 || !cr.launchHeld(name, newer) {
-		t.Fatalf("the older launch consumed or erased the newer reservation %d", newer)
-	}
-	if err := cr.Create(name, t.TempDir(), "/bin/cat", nil); err == nil || !strings.Contains(err.Error(), "earlier launch") {
-		t.Fatalf("create over the newer reservation = %v, want an earlier-launch refusal", err)
-	}
-	cr.forgetLaunch(name, newer)
-	if err := cr.Create(name, t.TempDir(), "/bin/cat", nil); err != nil {
-		t.Fatalf("create after the newer reservation was dropped: %v", err)
+	if rec, ok := cr.launchRecord(name); !ok || rec.target == (tmuxLaunchTarget{}) {
+		t.Fatalf("the launch was not recorded after a release before its start: %+v %v", rec, ok)
 	}
 	if err := cr.KillLaunched(name); err != nil {
 		t.Fatalf("kill the launch: %v", err)
@@ -1070,5 +1060,52 @@ func TestTmuxLaunchGoneOnlyForAMissingTargetOrServer(t *testing.T) {
 	}
 	if tmuxLaunchGone(&tmuxOpaqueErr{sub: "list-panes", exitCode: 2, stderr: "can't find session: $3"}) {
 		t.Error("a failure other than exit 1 was taken as a gone launch")
+	}
+}
+
+func TestTmuxRunnerKillByNameNeverStopsASessionWithALongerName(t *testing.T) {
+	sock := newPrivateTmuxServer(t)
+	r := &TmuxRunner{}
+	r.setTestSocketPrefix(sock)
+	const sibling = "sess-gone-sibling"
+	t.Cleanup(func() { _ = runTmux(sock, "kill-session", "-t", "="+sibling) })
+	if err := runTmux(sock, "new-session", "-d", "-s", sibling, "/bin/cat"); err != nil {
+		t.Fatalf("sibling session: %v", err)
+	}
+	if err := r.Kill("sess-gone"); err == nil {
+		t.Fatal("kill of a missing name reported success")
+	}
+	if err := runTmux(sock, "has-session", "-t", "="+sibling); err != nil {
+		t.Fatalf("kill of a missing name stopped the sibling: %v", err)
+	}
+}
+
+func TestTmuxRunnerReleaseDuringAKillByNameKeepsTheHold(t *testing.T) {
+	sock := newPrivateTmuxServer(t)
+	r := &TmuxRunner{}
+	r.setTestSocketPrefix(sock)
+	const name = "sess-kill-release"
+	t.Cleanup(func() { _ = runTmux(sock, "kill-session", "-t", "="+name) })
+	if err := runTmux(sock, "new-session", "-d", "-s", name, "/bin/cat"); err != nil {
+		t.Fatalf("outside session: %v", err)
+	}
+	var during error
+	armed := true
+	r.setTestCommandFactory(func(argv []string) *exec.Cmd {
+		if armed && len(argv) > 0 && argv[0] == "kill-session" {
+			armed = false
+			r.ReleaseLaunch(name)
+			during = r.Create(name, t.TempDir(), "/bin/cat", nil)
+		}
+		return exec.Command("tmux", append([]string{"-S", sock}, argv...)...)
+	})
+	if err := r.Kill(name); err != nil {
+		t.Fatalf("kill: %v", err)
+	}
+	if during == nil || !strings.Contains(during.Error(), "earlier launch") {
+		t.Fatalf("Create after a release during Kill = %v, want the earlier-launch refusal", during)
+	}
+	if _, held := r.launchRecord(name); held {
+		t.Fatal("Kill left its hold on the name")
 	}
 }
