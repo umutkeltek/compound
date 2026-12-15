@@ -13,7 +13,7 @@ import (
 
 func writeGovernedClaudeLauncherFixture(t *testing.T, binDir, homePath string) {
 	t.Helper()
-	script := "#!/bin/sh\n: <<'PROTOCOL'\nGOVERNED_PROTOCOL = 7\nPROTOCOL\nexec \"$CLAUDE_SEAT_EXECUTABLE\" \"$@\"\n"
+	script := "#!/bin/sh\n: <<'PROTOCOL'\nGOVERNED_PROTOCOL = 8\nPROTOCOL\nexec \"$CLAUDE_SEAT_EXECUTABLE\" \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(binDir, routeevidence.ClaudeUnattendedLauncher), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -859,3 +859,87 @@ func TestTmuxRunnerRefusesARelaunchUntilTheEarlierLaunchIsResolved(t *testing.T)
 		})
 	}
 }
+
+func TestTmuxRunnerConcurrentCreatesOfOneNameReserveItOnce(t *testing.T) {
+	sock := newPrivateTmuxServer(t)
+	cr := newCapturingRunner(t, sock)
+	const name = "sess-concurrent"
+	t.Cleanup(func() { _ = runTmux(sock, "kill-session", "-t", "="+name) })
+	const n = 8
+	start := make(chan struct{})
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			errs[i] = cr.Create(name, t.TempDir(), "/bin/cat", nil)
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	won := 0
+	for _, err := range errs {
+		switch {
+		case err == nil:
+			won++
+		case !strings.Contains(err.Error(), "earlier launch"):
+			t.Fatalf("a concurrent create reached tmux instead of being refused by the reservation: %v", err)
+		}
+	}
+	if won != 1 {
+		t.Fatalf("concurrent creates of one name: %d launched, want exactly 1", won)
+	}
+	if err := cr.KillLaunched(name); err != nil {
+		t.Fatalf("kill the one launch: %v", err)
+	}
+	if err := cr.Create(name, t.TempDir(), "/bin/cat", nil); err != nil {
+		t.Fatalf("relaunch after the kill: %v", err)
+	}
+}
+
+func TestTmuxRunnerKillLaunchedRetiresALaunchThatIsAlreadyGone(t *testing.T) {
+	for _, gone := range []string{"session", "server", "stranger"} {
+		t.Run(gone, func(t *testing.T) {
+			sock := newPrivateTmuxServer(t)
+			cr := newCapturingRunner(t, sock)
+			const name = "sess-gone"
+			t.Cleanup(func() { _ = runTmux(sock, "kill-session", "-t", "="+name) })
+			if err := cr.Create(name, t.TempDir(), "/bin/cat", nil); err != nil {
+				t.Fatalf("create: %v", err)
+			}
+			switch gone {
+			case "session":
+				if err := runTmux(sock, "kill-session", "-t", "="+name); err != nil {
+					t.Fatalf("remove the session outside the runner: %v", err)
+				}
+			case "server":
+				if err := runTmux(sock, "kill-server"); err != nil {
+					t.Fatalf("stop the tmux server: %v", err)
+				}
+			case "stranger":
+				if err := runTmux(sock, "kill-session", "-t", "="+name); err != nil {
+					t.Fatalf("remove the session outside the runner: %v", err)
+				}
+				if err := runTmux(sock, "new-session", "-d", "-s", name, "/bin/cat"); err != nil {
+					t.Fatalf("start a stranger with the same name: %v", err)
+				}
+			}
+			if err := cr.KillLaunched(name); err == nil || !strings.Contains(err.Error(), "already gone") {
+				t.Fatalf("kill a launch that is already gone = %v, want an already-gone error", err)
+			}
+			if gone == "stranger" {
+				if err := runTmux(sock, "has-session", "-t", "="+name); err != nil {
+					t.Fatalf("the stranger with the same name was killed: %v", err)
+				}
+				if err := runTmux(sock, "kill-session", "-t", "="+name); err != nil {
+					t.Fatalf("remove the stranger: %v", err)
+				}
+			}
+			if err := cr.Create(name, t.TempDir(), "/bin/cat", nil); err != nil {
+				t.Fatalf("relaunch after the gone launch was retired: %v", err)
+			}
+		})
+	}
+}
