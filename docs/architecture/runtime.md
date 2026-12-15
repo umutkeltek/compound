@@ -1655,7 +1655,11 @@ the existing orient materializer; it is not read-only or idempotent. `compound_n
 checked verdict (`mark`) or its `undo` to the note-validity ledger through the same functions as
 `compound memory note-validity mark|undo`, so the record lands where the CLI's would; the note file is never edited
 and the ack returns the ledger relative to `COMPOUND_HOME` when it lives there. The shell `mark` and `undo` are
-governed commands, so an `--enforce` lane passes them through policy like `memory lesson`. Tool results use the portable text-content
+governed commands, so an `--enforce` lane passes them through policy like `memory lesson`; only the verb right after
+`note-validity` counts, so `note-validity judge ... undo` stays held. Before it writes, the tool builds the same
+`compound memory note-validity ...` command and runs it through the hook's own check (`hook.NoteVerdictPolicyGate`:
+ActionIntent, then PolicyDecision); anything but allow returns `held_by_policy` and writes nothing, and the ack
+carries both ids. Tool results use the portable text-content
 `CallToolResult` shape shared by the advertised revisions. Inputs, summaries, and refs are bounded; returned
 artifact refs are relative to `COMPOUND_HOME`; errors expose stable codes rather than internal text or paths. The
 transport creates no Claim, candidate, promotion, adjudication path, or second memory authority.

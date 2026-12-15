@@ -37,6 +37,7 @@ import (
 	"compound/internal/envelope"
 	"compound/internal/finding"
 	"compound/internal/home"
+	"compound/internal/hook"
 	"compound/internal/tooldoor"
 )
 
@@ -693,7 +694,7 @@ func mcpHandleToolsCall(rawParams json.RawMessage) interface{} {
 	case mcpOrientToolName:
 		return mcpCallOrientRecall(params.Arguments)
 	case contract.NoteVerdictToolName:
-		text, isError := contract.CallNoteVerdictTool(params.Arguments)
+		text, isError := contract.CallNoteVerdictTool(params.Arguments, hook.NoteVerdictPolicyGate)
 		return mcpToolCallResult{IsError: isError, Content: []mcpToolContent{{Type: "text", Text: text}}}
 	case tooldoor.MCPFindToolName, tooldoor.MCPRunToolName, tooldoor.MCPCallToolName:
 		return mcpCallToolDoor(params.Name, params.Arguments)

@@ -147,16 +147,39 @@ func (c FirstPartyCommandCatalog) LookupSubcommandWithFlags(
 	}
 	subcommand = strings.ToLower(strings.TrimSpace(subcommand))
 	if flagAdmissions := rule.subcommandFlags[subcommand]; len(flagAdmissions) > 0 {
+		verb := firstPartyVerbAfter(subcommand, args)
 		for _, arg := range args {
-			if admission, exists := flagAdmissions[arg]; exists {
-				return admission, true
+			if strings.HasPrefix(arg, "-") {
+				if admission, exists := flagAdmissions[arg]; exists {
+					return admission, true
+				}
 			}
+		}
+		if admission, exists := flagAdmissions[verb]; exists && verb != "" {
+			return admission, true
 		}
 	}
 	if admission, exists := rule.subcommand[subcommand]; exists {
 		return admission, true
 	}
 	return rule.admission, true
+}
+
+func firstPartyVerbAfter(subcommand string, args []string) string {
+	for i, arg := range args {
+		if strings.HasPrefix(arg, "-") {
+			continue
+		}
+		if strings.ToLower(strings.Trim(arg, `"'`)) != subcommand || i+1 >= len(args) {
+			return ""
+		}
+		next := strings.Trim(args[i+1], `"'`)
+		if strings.HasPrefix(next, "-") {
+			return ""
+		}
+		return next
+	}
+	return ""
 }
 
 // RequireHomeCompatibility binds the executable command registry's admission

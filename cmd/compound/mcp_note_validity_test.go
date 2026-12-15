@@ -3,12 +3,16 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"compound/internal/contract"
+	"compound/internal/hook"
 	"compound/internal/policy"
 )
 
@@ -56,6 +60,9 @@ func TestMCPNoteValidityMarkAndUndoLandInTheCLILedger(t *testing.T) {
 		t.Fatalf("mark refused: %+v", res)
 	}
 	mark := decodeMCPStructuredContent(t, res)
+	if !strings.HasPrefix(fmt.Sprint(mark["action_intent"]), "act_") || mark["policy_decision"] == "" || mark["policy_decision"] == nil {
+		t.Fatalf("mark ack carries no governance ids: %+v", mark)
+	}
 	if mark["schema"] != contract.NoteVerdictToolAckSchema || mark["action"] != "mark" || mark["status"] != "replaced" || mark["basis"] != contract.NoteBasisChecked {
 		t.Fatalf("mark ack = %+v", mark)
 	}
@@ -144,6 +151,12 @@ func TestNoteValidityMarkAndUndoAreGovernedCommands(t *testing.T) {
 		{"note-validity mark /n.md --status current --by a --evidence b", policy.FirstPartyCommandGoverned},
 		{"note-validity undo /n.md --by a --reason b", policy.FirstPartyCommandGoverned},
 		{"note-validity show /n.md", policy.FirstPartyCommandRead},
+		{"note-validity judge --limit 1", policy.FirstPartyCommandHold},
+		{"note-validity judge --limit 1 undo", policy.FirstPartyCommandHold},
+		{"note-validity judge --note mark", policy.FirstPartyCommandHold},
+		{"note-validity judge show", policy.FirstPartyCommandHold},
+		{"note-validity judge mark undo show", policy.FirstPartyCommandHold},
+		{"note-validity --ledger /tmp mark /n.md", policy.FirstPartyCommandHold},
 	} {
 		args := strings.Fields(tc.args)
 		got, ok := catalog.LookupSubcommandWithFlags("memory", args[0], args)
@@ -151,8 +164,92 @@ func TestNoteValidityMarkAndUndoAreGovernedCommands(t *testing.T) {
 			t.Fatalf("memory %s admission = %q, want %q", tc.args, got, tc.want)
 		}
 	}
-	got, ok := catalog.LookupSubcommandWithFlags("memory", "note-validity", strings.Fields("note-validity judge --limit 1"))
-	if !ok || got == policy.FirstPartyCommandGoverned || got == policy.FirstPartyCommandRead {
-		t.Fatalf("note-validity judge admission = %q, want it held", got)
+	for _, tc := range []struct {
+		args string
+		want policy.FirstPartyCommandAdmission
+	}{
+		{"inventory refresh --collector-json x", policy.FirstPartyCommandHold},
+		{"inventory --json", policy.FirstPartyCommandRead},
+	} {
+		args := strings.Fields(tc.args)
+		if got, ok := catalog.LookupSubcommandWithFlags("system", args[0], args); !ok || got != tc.want {
+			t.Fatalf("system %s admission = %q, want %q", tc.args, got, tc.want)
+		}
+	}
+}
+
+func TestEnforcedHookAdmitsOnlyTheNoteVerdictVerbs(t *testing.T) {
+	_, repo := initLiveOwnershipTest(t)
+	for _, tc := range []struct {
+		command string
+		allowed bool
+	}{
+		{"compound memory note-validity mark /tmp/n.md --status ended --by lane --evidence 'port closed'", true},
+		{"compound memory note-validity undo /tmp/n.md --by lane --reason 'port is back'", true},
+		{"compound memory note-validity show --note /tmp/n.md", true},
+		{"compound memory note-validity judge --limit 1", false},
+		{"compound memory note-validity judge --limit 1 undo", false},
+		{"compound memory note-validity judge --note mark", false},
+		{"compound memory note-validity judge show", false},
+	} {
+		input := `{"hook_event_name":"PreToolUse","session_id":"sess_c25","cwd":` + quoteJSON(repo) +
+			`,"tool_name":"Bash","tool_input":{"command":` + quoteJSON(tc.command) + `}}`
+		decision := runClaudePreToolUse(t, input).HookSpecificOutput.PermissionDecision
+		if allowed := decision == "" || decision == "allow"; allowed != tc.allowed {
+			t.Fatalf("enforced hook on %q = %q, want allowed=%v", tc.command, decision, tc.allowed)
+		}
+	}
+}
+
+func TestNoteVerdictGateRefusesWhatTheHookRefuses(t *testing.T) {
+	now := time.Now()
+	for _, evidence := range []string{"lsof shows 18775", "it's gone; rm -rf /", "it's \"x\" $5 `y` \\ z $(id)", "line one\nline two"} {
+		mark := hook.NoteVerdictPolicyGate([]string{"compound", "memory", "note-validity", "mark", "/tmp/n.md", "--by", "a", "--status", "ended", "--evidence", evidence}, "/tmp", now)
+		if !mark.Allowed || !strings.HasPrefix(mark.ActionIntent, "act_") || mark.PolicyDecision == "" {
+			t.Fatalf("mark gate with evidence %q = %+v, want an allowing decision with intent and decision ids", evidence, mark)
+		}
+	}
+	for _, command := range [][]string{
+		{"compound", "memory", "note-validity", "judge", "--limit", "1", "undo"},
+		{"compound", "memory", "note-validity", "judge", "--note", "mark"},
+	} {
+		if got := hook.NoteVerdictPolicyGate(command, "/tmp", now); got.Allowed {
+			t.Fatalf("gate allowed %v: %+v", command, got)
+		}
+	}
+}
+
+func TestDeniedNoteVerdictLeavesTheLedgerUnchanged(t *testing.T) {
+	homePath := initMCPTestHome(t)
+	note := writeNoteValidityTestNote(t, "kept.md", "The gateway listens on port 18774.")
+	allow := func(command []string, cwd string, now time.Time) contract.NoteVerdictGateDecision {
+		return hook.NoteVerdictPolicyGate(command, cwd, now)
+	}
+	if text, isErr := contract.CallNoteVerdictTool(json.RawMessage(`{"action":"mark","note":`+quoteJSON(note)+`,"by":"a","status":"ended","evidence":"checked"}`), allow); isErr {
+		t.Fatalf("seed mark refused: %s", text)
+	}
+	before := snapshotTree(t, homePath)
+	var seen []string
+	deny := func(command []string, cwd string, now time.Time) contract.NoteVerdictGateDecision {
+		seen = command
+		return contract.NoteVerdictGateDecision{ActionIntent: "act_denied", PolicyDecision: "pd_denied", Outcome: "deny"}
+	}
+	for action, args := range map[string]string{
+		"mark": `{"action":"mark","note":` + quoteJSON(note) + `,"by":"a","status":"current","evidence":"checked"}`,
+		"undo": `{"action":"undo","note":` + quoteJSON(note) + `,"by":"a","reason":"wrong"}`,
+	} {
+		text, isErr := contract.CallNoteVerdictTool(json.RawMessage(args), deny)
+		if !isErr || !strings.Contains(text, `"held_by_policy"`) || !strings.Contains(text, `"deny"`) {
+			t.Fatalf("denied call = %s isErr=%v", text, isErr)
+		}
+		if len(seen) < 5 || seen[3] != action || seen[4] != note {
+			t.Fatalf("gate saw %v, want the CLI command for %s", seen, note)
+		}
+	}
+	if text, isErr := contract.CallNoteVerdictTool(json.RawMessage(`{"action":"undo","note":`+quoteJSON(note)+`,"by":"a","reason":"r"}`), nil); !isErr || !strings.Contains(text, "policy_unavailable") {
+		t.Fatalf("no gate = %s isErr=%v, want policy_unavailable", text, isErr)
+	}
+	if after := snapshotTree(t, homePath); !reflect.DeepEqual(after, before) {
+		t.Fatalf("a denied verdict changed the home:\nbefore %s\nafter  %s", before, after)
 	}
 }

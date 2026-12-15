@@ -42,18 +42,47 @@ type mcpNoteValidityInput struct {
 }
 
 type mcpNoteValidityAck struct {
-	Schema string `json:"schema"`
-	Action string `json:"action"`
-	ID     string `json:"id"`
-	Note   string `json:"note"`
-	Status string `json:"status"`
-	By     string `json:"by"`
-	Basis  string `json:"basis,omitempty"`
-	UndoOf string `json:"undo_of,omitempty"`
-	Ledger string `json:"ledger"`
+	Schema         string `json:"schema"`
+	Action         string `json:"action"`
+	ID             string `json:"id"`
+	Note           string `json:"note"`
+	Status         string `json:"status"`
+	By             string `json:"by"`
+	Basis          string `json:"basis,omitempty"`
+	UndoOf         string `json:"undo_of,omitempty"`
+	Ledger         string `json:"ledger"`
+	ActionIntent   string `json:"action_intent"`
+	PolicyDecision string `json:"policy_decision"`
 }
 
-func CallNoteVerdictTool(rawArgs json.RawMessage) (string, bool) {
+type NoteVerdictGateDecision struct {
+	ActionIntent   string
+	PolicyDecision string
+	Outcome        string
+	Allowed        bool
+}
+
+type NoteVerdictGate func(command []string, cwd string, now time.Time) NoteVerdictGateDecision
+
+func noteVerdictCommand(in mcpNoteValidityInput) []string {
+	command := []string{"compound", "memory", "note-validity", in.Action, in.Note, "--by", in.By}
+	if in.Action == "undo" {
+		return append(command, "--reason", noteToolString(in.Reason))
+	}
+	command = append(command, "--status", noteToolString(in.Status), "--evidence", noteToolString(in.Evidence))
+	if in.NowTrue != nil {
+		command = append(command, "--now-true", *in.NowTrue)
+	}
+	if in.Since != nil {
+		command = append(command, "--since", *in.Since)
+	}
+	if len(in.ReplacedBy) > 0 {
+		command = append(command, "--replaced-by", strings.Join(in.ReplacedBy, ","))
+	}
+	return command
+}
+
+func CallNoteVerdictTool(rawArgs json.RawMessage, gate NoteVerdictGate) (string, bool) {
 	var in mcpNoteValidityInput
 	dec := json.NewDecoder(bytes.NewReader(rawArgs))
 	dec.DisallowUnknownFields()
@@ -71,6 +100,17 @@ func CallNoteVerdictTool(rawArgs json.RawMessage) (string, bool) {
 		return noteVerdictToolError("home_unavailable")
 	}
 	now := time.Now()
+	if gate == nil {
+		return noteVerdictToolError("policy_unavailable")
+	}
+	decision := gate(noteVerdictCommand(in), filepath.Dir(in.Note), now)
+	if !decision.Allowed || decision.ActionIntent == "" || decision.PolicyDecision == "" {
+		text, _ := json.Marshal(map[string]map[string]string{"error": {
+			"code": "held_by_policy", "outcome": decision.Outcome,
+			"action_intent": decision.ActionIntent, "policy_decision": decision.PolicyDecision,
+		}})
+		return string(text), true
+	}
 	var rec NoteValidityRecord
 	var dir string
 	if in.Action == "undo" {
@@ -88,6 +128,7 @@ func CallNoteVerdictTool(rawArgs json.RawMessage) (string, bool) {
 	text, _ := json.Marshal(mcpNoteValidityAck{
 		Schema: NoteVerdictToolAckSchema, Action: in.Action, ID: rec.ID, Note: rec.Note,
 		Status: rec.Status, By: rec.By, Basis: rec.Basis, UndoOf: rec.UndoOf, Ledger: mcpNoteValidityLedgerRef(homePath, dir),
+		ActionIntent: decision.ActionIntent, PolicyDecision: decision.PolicyDecision,
 	})
 	return string(text), false
 }
