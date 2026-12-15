@@ -174,6 +174,17 @@ type SessionRunner interface {
 // SessionEnvironmentRunner is the supervised-launch extension used when a
 // delegated run carries canonical execution identity. Values remain argv/data
 // at the runner boundary and are never rendered into a shell command.
+type SessionLaunchKiller interface {
+	KillLaunched(name string) error
+}
+
+func killDefinitelyOwnedSession(runner SessionRunner, name string) error {
+	if killer, ok := runner.(SessionLaunchKiller); ok {
+		return killer.KillLaunched(name)
+	}
+	return runner.Kill(name)
+}
+
 type SessionEnvironmentRunner interface {
 	CreateWithEnvironment(name, dir, command string, args []string, environment map[string]string) error
 }
@@ -2427,7 +2438,7 @@ func (s *Store) finalizeSpawnFailureAfterBinding(out *DelegateResult, runner Ses
 	killed := false
 	if runner == nil {
 		cleanupErrs = append(cleanupErrs, errors.New("delegate: definitely-owned session cleanup runner is unavailable"))
-	} else if killErr := runner.Kill(b.Session); killErr != nil {
+	} else if killErr := killDefinitelyOwnedSession(runner, b.Session); killErr != nil {
 		cleanupErrs = append(cleanupErrs, fmt.Errorf("delegate: kill definitely-owned session %s: %w", b.Session, killErr))
 	} else {
 		killed = true
@@ -2502,7 +2513,7 @@ func (s *Store) finalizeLaunchEvidenceFailure(out DelegateResult, runner Session
 	killed := false
 	if runner == nil {
 		cleanupErrs = append(cleanupErrs, errors.New("delegate: definitely-owned session cleanup runner is unavailable"))
-	} else if killErr := runner.Kill(b.Session); killErr != nil {
+	} else if killErr := killDefinitelyOwnedSession(runner, b.Session); killErr != nil {
 		cleanupErrs = append(cleanupErrs, fmt.Errorf("delegate: kill definitely-owned session %s: %w", b.Session, killErr))
 	} else {
 		killed = true

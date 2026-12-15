@@ -14,7 +14,7 @@ import (
 	"compound/internal/work"
 )
 
-const governedLauncherHeader = "#!/bin/sh\n: <<'PROTOCOL'\nGOVERNED_PROTOCOL = 5\nPROTOCOL\n"
+const governedLauncherHeader = "#!/bin/sh\n: <<'PROTOCOL'\nGOVERNED_PROTOCOL = 6\nPROTOCOL\n"
 
 func governedLauncherScript(script string) []byte {
 	return []byte(strings.Replace(script, "#!/bin/sh\n", governedLauncherHeader, 1))
@@ -391,9 +391,13 @@ func TestClaudeLauncherEnvironmentRefusesLauncherWithoutGovernedProtocol(t *test
 	if err := os.WriteFile(roundNine, []byte("#!/bin/sh\n: <<'PROTOCOL'\nGOVERNED_PROTOCOL = 4\nPROTOCOL\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, launcher := range []string{old, roundSix, roundEight, roundNine, routeevidence.ClaudeUnattendedLauncher, filepath.Join(t.TempDir(), routeevidence.ClaudeUnattendedLauncher)} {
+	roundTen := filepath.Join(t.TempDir(), routeevidence.ClaudeUnattendedLauncher)
+	if err := os.WriteFile(roundTen, []byte("#!/bin/sh\n: <<'PROTOCOL'\nGOVERNED_PROTOCOL = 5\nPROTOCOL\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, launcher := range []string{old, roundSix, roundEight, roundNine, roundTen, routeevidence.ClaudeUnattendedLauncher, filepath.Join(t.TempDir(), routeevidence.ClaudeUnattendedLauncher)} {
 		if _, err := ClaudeLauncherEnvironment(home, launcher, executable); err == nil {
-			t.Fatalf("ClaudeLauncherEnvironment accepted launcher %q without governed protocol 5", launcher)
+			t.Fatalf("ClaudeLauncherEnvironment accepted launcher %q without governed protocol 6", launcher)
 		}
 	}
 	if _, err := ClaudeLauncherEnvironment(home, governedLauncherFile(t), executable); err != nil {
@@ -415,7 +419,7 @@ func TestClaudeCodeLauncherRefusesLauncherWithoutGovernedProtocol(t *testing.T) 
 		Prompt:    "execute the packet",
 		Now:       time.Date(2026, 12, 14, 21, 0, 0, 0, time.UTC),
 	})
-	if err == nil || !strings.Contains(err.Error(), "governed protocol 5") {
+	if err == nil || !strings.Contains(err.Error(), "governed protocol 6") {
 		t.Fatalf("Run error = %v, want an old launcher refusal", err)
 	}
 	for _, log := range []string{launcherLog, directLog} {

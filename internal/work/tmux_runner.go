@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // TmuxRunner is the thin supervised-session adapter for governed delegation.
@@ -34,6 +35,9 @@ type TmuxRunner struct {
 	// into <logDir>/<session>.log via tmux pipe-pane. Empty means no
 	// capture (the historical behavior).
 	logDir string
+
+	launchMu sync.Mutex
+	launches map[string]tmuxLaunchTarget
 }
 
 func NewTmuxRunner() *TmuxRunner { return &TmuxRunner{} }
@@ -343,6 +347,31 @@ func (r *TmuxRunner) CreateWithEnvironmentChecked(name, dir, command string, arg
 		// NO KILL: same contract as the set-option branch above.
 		return fmt.Errorf("tmux respawn-pane failed: %s", opaqueExitOnly(err))
 	}
+	r.launchMu.Lock()
+	if r.launches == nil {
+		r.launches = map[string]tmuxLaunchTarget{}
+	}
+	r.launches[name] = launch
+	r.launchMu.Unlock()
+	return nil
+}
+
+func (r *TmuxRunner) KillLaunched(name string) error {
+	name = strings.TrimSpace(name)
+	r.launchMu.Lock()
+	launch, ok := r.launches[name]
+	r.launchMu.Unlock()
+	if !ok {
+		return errors.New("tmux session was not launched by this runner")
+	}
+	if err := r.killLaunchedSession(launch); err != nil {
+		return err
+	}
+	r.launchMu.Lock()
+	if current, ok := r.launches[name]; ok && current == launch {
+		delete(r.launches, name)
+	}
+	r.launchMu.Unlock()
 	return nil
 }
 

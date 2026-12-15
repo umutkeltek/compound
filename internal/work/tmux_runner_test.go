@@ -746,3 +746,39 @@ func TestTmuxRunnerRestartedServerRefusalNeverKillsTheReusedSessionID(t *testing
 		t.Fatalf("stranger pane changed from %q to %q (%v): the cleanup hit a reused session id", before, after, err)
 	}
 }
+
+func TestTmuxRunnerKillLaunchedRemovesOnlyItsOwnLaunch(t *testing.T) {
+	sock := newPrivateTmuxServer(t)
+	cr := newCapturingRunner(t, sock)
+	if err := cr.KillLaunched("sess-never-launched"); err == nil {
+		t.Fatal("KillLaunched accepted a session this runner never launched")
+	}
+	if err := cr.Create("sess-kill-launched", t.TempDir(), "/bin/cat", nil); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if err := cr.KillLaunched("sess-kill-launched"); err != nil {
+		t.Fatalf("KillLaunched: %v", err)
+	}
+	if err := runTmux(sock, "has-session", "-t", "=sess-kill-launched"); err == nil {
+		t.Fatal("the launched session is still alive after KillLaunched")
+	}
+	if err := cr.KillLaunched("sess-kill-launched"); err == nil {
+		t.Fatal("KillLaunched accepted a launch it had already removed")
+	}
+}
+
+func TestTmuxRunnerRestartedServerRollbackNeverKillsTheReusedSessionID(t *testing.T) {
+	sock := newPrivateTmuxServer(t)
+	cr := newCapturingRunner(t, sock)
+	if err := cr.Create("sess-restart-rollback", t.TempDir(), "/bin/cat", nil); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	before := restartTmuxServerWithStranger(t, sock, launchSessionID(t, cr))
+	if err := killDefinitelyOwnedSession(cr, "sess-restart-rollback"); err == nil {
+		t.Fatal("rollback reported success although its tmux server was replaced")
+	}
+	after, err := runTmuxCapture(sock, "list-panes", "-t", "=stranger", "-F", "#{pane_pid}")
+	if err != nil || after != before {
+		t.Fatalf("stranger pane changed from %q to %q (%v): the rollback hit a reused session id", before, after, err)
+	}
+}
