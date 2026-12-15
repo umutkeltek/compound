@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -138,13 +137,11 @@ func remoteProofManifest(ctx context.Context, repo string, roots []string, comma
 		selector := proofCeremonySelectedInputs[root]
 		if selector != nil {
 			selectedEntries, err := remoteProofSelectedManifest(ctx, source, root, selector())
-			if err == nil {
-				entries = append(entries, selectedEntries...)
-				continue
-			}
-			if !errors.Is(err, errProofCeremonyNeedsFullCopy) {
+			if err != nil {
 				return nil, nil, err
 			}
+			entries = append(entries, selectedEntries...)
+			continue
 		}
 		err = filepath.WalkDir(source, func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
@@ -201,9 +198,6 @@ func remoteProofManifest(ctx context.Context, repo string, roots []string, comma
 				target, err := os.Readlink(path)
 				if err != nil {
 					return err
-				}
-				if selector != nil && proofCeremonyLinkLeaves(resolvedRoot, path, target) != "" {
-					return nil
 				}
 				if filepath.IsAbs(target) || strings.ContainsAny(target, "\\\x00\u2028\u2029") {
 					return fmt.Errorf("unsupported remote input symlink")

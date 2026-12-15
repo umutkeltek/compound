@@ -244,49 +244,60 @@ func TestCopyProofCeremonyInputsCopiesOnlyThePlanFilesTheProofReads(t *testing.T
 	}
 }
 
-func TestCopyProofCeremonyInputsCopiesTheWholePlanWhenAFolderTheGatesReadIsALink(t *testing.T) {
-	source, sealed := t.TempDir(), t.TempDir()
-	plan := filepath.Join(source, "docs_private", "plan")
-	writeCeremonyInput(t, filepath.Join(plan, "shared", "tools", "publish-public-rules.tsv"), "verify\tlabel\tx\n")
-	writeCeremonyInput(t, filepath.Join(plan, "shared", "packets", "2026-12-15-row.md"), "packet\n")
-	writeCeremonyInput(t, filepath.Join(plan, "reports", "big.json"), "{}\n")
-	outside := t.TempDir()
-	for name, target := range map[string]string{
-		"tools":       filepath.Join("shared", "tools"),
-		"packets":     filepath.Join("shared", "packets"),
-		"shared/loop": "..",
-		"lanes":       outside,
-	} {
-		if err := os.Symlink(target, filepath.Join(plan, filepath.FromSlash(name))); err != nil {
-			t.Fatal(err)
-		}
+func TestCopyProofCeremonyInputsRefusesAFolderTheGatesReadThroughALink(t *testing.T) {
+	cases := map[string]struct {
+		packetDir string
+		link      string
+		target    string
+	}{
+		"tools inside the plan":       {link: "tools", target: filepath.Join("shared", "tools")},
+		"packets inside the plan":     {link: "packets", target: filepath.Join("shared", "packets")},
+		"packets alias of the plan":   {link: "packets", target: "."},
+		"packets outside the plan":    {link: "packets", target: "OUTSIDE"},
+		"packets pointing at nothing": {link: "packets", target: "missing"},
+		"configured packet folder":    {packetDir: "docs_private/plan/lanes/packets", link: "lanes", target: "shared"},
+		"packet named like a file":    {link: "packets/draft.md", target: filepath.Join("..", "shared")},
+		"goal note naming a folder":   {link: "notes/old-goal.md", target: filepath.Join("..", "shared")},
 	}
-	left, err := CopyProofCeremonyInputs(context.Background(), source, sealed, exec.CommandContext)
-	if err != nil {
-		t.Fatalf("copy a plan whose packet and tools folders are links: %v", err)
-	}
-	if len(left) != 1 || !strings.Contains(left[0], "docs_private/plan/lanes -> ") {
-		t.Fatalf("left-out list = %q, want the folder link that leaves the plan", left)
-	}
-	sealedPlan := filepath.Join(sealed, "docs_private", "plan")
-	for name, want := range map[string]string{
-		"tools/publish-public-rules.tsv": "verify\tlabel\tx\n",
-		"packets/2026-12-15-row.md":      "packet\n",
-		"reports/big.json":               "{}\n",
-	} {
-		got, err := os.ReadFile(filepath.Join(sealedPlan, filepath.FromSlash(name)))
-		if err != nil || string(got) != want {
-			t.Fatalf("sealed %s = %q (err %v), want %q from the whole-plan copy", name, got, err, want)
-		}
-	}
-	for _, name := range []string{"tools", "packets"} {
-		info, err := os.Lstat(filepath.Join(sealedPlan, name))
-		if err != nil || info.Mode()&os.ModeSymlink == 0 {
-			t.Fatalf("sealed %s = %v (err %v), want the link the whole-plan copy keeps", name, info, err)
-		}
-	}
-	if _, err := os.Lstat(filepath.Join(sealedPlan, "lanes")); !os.IsNotExist(err) {
-		t.Fatalf("a folder link that leaves the plan reached the sealed copy: %v", err)
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("COMPOUND_PACKET_DIR", tc.packetDir)
+			source, sealed, outside := t.TempDir(), t.TempDir(), t.TempDir()
+			plan := filepath.Join(source, "docs_private", "plan")
+			writeCeremonyInput(t, filepath.Join(plan, "HANDOFF.md"), "handoff\n")
+			writeCeremonyInput(t, filepath.Join(plan, "notes", "review-prompt.md"), "prompt\n")
+			writeCeremonyInput(t, filepath.Join(plan, "shared", "tools", "publish-public-rules.tsv"), "verify\tlabel\tx\n")
+			writeCeremonyInput(t, filepath.Join(plan, "shared", "packets", "row.md"), "row\n")
+			writeCeremonyInput(t, filepath.Join(plan, "reports", "run.json"), "{}\n")
+			writeCeremonyInput(t, filepath.Join(outside, "row.md"), "outside\n")
+			if err := os.MkdirAll(filepath.Join(plan, "packets"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if tc.link == "packets" {
+				if err := os.Remove(filepath.Join(plan, "packets")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			target := tc.target
+			if target == "OUTSIDE" {
+				target = outside
+			}
+			if err := os.Symlink(target, filepath.Join(plan, filepath.FromSlash(tc.link))); err != nil {
+				t.Fatal(err)
+			}
+			_, err := CopyProofCeremonyInputs(context.Background(), source, sealed, exec.CommandContext)
+			if !errors.Is(err, errProofCeremonyFolderLink) || !strings.Contains(err.Error(), tc.link) {
+				t.Fatalf("copy error = %v, want a refusal that names %s", err, tc.link)
+			}
+			if _, err := os.Lstat(filepath.Join(sealed, "docs_private", "plan")); !os.IsNotExist(err) {
+				t.Fatalf("a refused plan reached the sealed copy: %v", err)
+			}
+			roots := slices.Clone(ProofCeremonyOwnedIgnoredInputs)
+			slices.Sort(roots)
+			if _, _, err := remoteProofManifest(context.Background(), source, roots, exec.CommandContext); !errors.Is(err, errProofCeremonyFolderLink) {
+				t.Fatalf("reservation error = %v, want the same refusal as the copy", err)
+			}
+		})
 	}
 }
 
@@ -325,40 +336,8 @@ func TestProofCeremonyLinkLeavesNamesALinkThroughAnotherLink(t *testing.T) {
 	}
 }
 
-func TestCopyProofCeremonyInputsFollowsAncestorAliasesTheGatesRead(t *testing.T) {
-	source, sealed := t.TempDir(), t.TempDir()
-	plan := filepath.Join(source, "docs_private", "plan")
-	writeCeremonyInput(t, filepath.Join(plan, "HANDOFF.md"), "handoff\n")
-	writeCeremonyInput(t, filepath.Join(plan, "publish-public-rules.tsv"), "verify\tlabel\tx\n")
-	for _, name := range []string{"packets", "tools"} {
-		if err := os.Symlink(".", filepath.Join(plan, name)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := CopyProofCeremonyInputs(context.Background(), source, sealed, exec.CommandContext); err != nil {
-		t.Fatalf("copy through ancestor aliases: %v", err)
-	}
-	sealedPlan := filepath.Join(sealed, "docs_private", "plan")
-	for name, want := range map[string]string{
-		"HANDOFF.md":                     "handoff\n",
-		"packets/HANDOFF.md":             "handoff\n",
-		"tools/publish-public-rules.tsv": "verify\tlabel\tx\n",
-	} {
-		got, err := os.ReadFile(filepath.Join(sealedPlan, filepath.FromSlash(name)))
-		if err != nil || string(got) != want {
-			t.Fatalf("sealed %s = %q (err %v), want %q", name, got, err, want)
-		}
-	}
-	for _, name := range []string{"packets", "tools"} {
-		info, err := os.Lstat(filepath.Join(sealedPlan, name))
-		if err != nil || info.Mode()&os.ModeSymlink == 0 {
-			t.Fatalf("sealed %s = %v (err %v), want the alias kept as a link", name, info, err)
-		}
-	}
-}
-
 func TestCopyProofCeremonyInputsCopiesTheConfiguredPacketFolder(t *testing.T) {
-	for _, configured := range []string{"", "docs_private/plan/custom-packets"} {
+	for _, configured := range []string{"", "docs_private/plan/custom-packets", "DOCS_PRIVATE/PLAN/custom-packets"} {
 		t.Run("packet dir "+configured, func(t *testing.T) {
 			t.Setenv("COMPOUND_PACKET_DIR", configured)
 			source, sealed := t.TempDir(), t.TempDir()
@@ -427,6 +406,8 @@ func TestRemoteProofManifestOfTheSealedPlanMatchesTheReservation(t *testing.T) {
 				"notes/alias-goal.md":  "../mirror/review-prompt.md",
 				"top-goal.md":          "reports/../notes/review-prompt.md",
 				"mirror":               "notes",
+				"notes/gone-goal.md":   "missing.md",
+				"lanes":                "OUTSIDE",
 			},
 			want: []string{
 				"docs_private/plan/HANDOFF.md file",
@@ -439,26 +420,6 @@ func TestRemoteProofManifestOfTheSealedPlanMatchesTheReservation(t *testing.T) {
 				"docs_private/plan/top-goal.md file",
 			},
 		},
-		"packet folder is a link": {
-			links: map[string]string{
-				"packets":              filepath.Join("shared", "packets"),
-				"notes/same-prompt.md": "review-prompt.md",
-				"lanes":                "OUTSIDE",
-				"notes/gone-goal.md":   "missing.md",
-			},
-			want: []string{
-				"docs_private/plan/HANDOFF.md file",
-				"docs_private/plan/notes directory",
-				"docs_private/plan/notes/review-prompt.md file",
-				"docs_private/plan/notes/same-prompt.md symlink",
-				"docs_private/plan/packets symlink",
-				"docs_private/plan/reports directory",
-				"docs_private/plan/reports/big.json file",
-				"docs_private/plan/shared directory",
-				"docs_private/plan/shared/packets directory",
-				"docs_private/plan/shared/packets/row.md file",
-			},
-		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -468,11 +429,7 @@ func TestRemoteProofManifestOfTheSealedPlanMatchesTheReservation(t *testing.T) {
 			writeCeremonyInput(t, filepath.Join(plan, "notes", "review-prompt.md"), "prompt\n")
 			writeCeremonyInput(t, filepath.Join(plan, "reports", "big.json"), "{}\n")
 			writeCeremonyInput(t, filepath.Join(outside, "lane-goal.md"), "outside\n")
-			packets := filepath.Join(plan, "packets", "row.md")
-			if _, linked := tc.links["packets"]; linked {
-				packets = filepath.Join(plan, "shared", "packets", "row.md")
-			}
-			writeCeremonyInput(t, packets, "row\n")
+			writeCeremonyInput(t, filepath.Join(plan, "packets", "row.md"), "row\n")
 			for link, target := range tc.links {
 				if target == "OUTSIDE" {
 					target = filepath.Join(outside, "lane-goal.md")
@@ -706,7 +663,7 @@ func TestCopyProofCeremonyInputsKeepsWhatTheWorkbenchPacketReaderSees(t *testing
 	writeCeremonyInput(t, filepath.Join(plan, "packets", "untitled.md"), "no title here\n")
 	writeCeremonyInput(t, filepath.Join(plan, "notes", "a.txt"), "x\n")
 	writeCeremonyInput(t, filepath.Join(plan, "reports", "big.json"), "{}\n")
-	if err := os.Symlink(filepath.Join("..", "notes"), filepath.Join(plan, "packets", "draft.md")); err != nil {
+	if err := os.Symlink("row.md", filepath.Join(plan, "packets", "same.md")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := CopyProofCeremonyInputs(context.Background(), source, sealed, exec.CommandContext); err != nil {
@@ -723,8 +680,5 @@ func TestCopyProofCeremonyInputsKeepsWhatTheWorkbenchPacketReaderSees(t *testing
 	}
 	if want.Counts.Total != 3 || !reflect.DeepEqual(got.Counts, want.Counts) || len(got.Warnings) != len(want.Warnings) || len(got.Items) != len(want.Items) {
 		t.Fatalf("sealed packet surface counts %+v warnings %q, want the source surface %+v warnings %q", got.Counts, got.Warnings, want.Counts, want.Warnings)
-	}
-	if _, err := os.Stat(filepath.Join(sealedPlan, "reports", "big.json")); err != nil {
-		t.Fatalf("a packet that is a folder link must fall back to the whole-plan copy: %v", err)
 	}
 }

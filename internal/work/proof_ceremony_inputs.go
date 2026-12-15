@@ -2,7 +2,6 @@ package work
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -58,21 +57,13 @@ func CopyProofCeremonyInputs(
 		}
 		if selector := proofCeremonySelectedInputs[relativePath]; selector != nil {
 			left, err := copyProofCeremonySelection(ctx, sourcePath, sealedRepo, relativePath, selector())
-			if err == nil {
-				leftOut = append(leftOut, left...)
-				continue
-			}
-			if !errors.Is(err, errProofCeremonyNeedsFullCopy) {
-				return nil, err
-			}
-			left, err = copyWholeProofCeremonyInput(ctx, sourcePath, sealedRepo, relativePath, true, command)
 			if err != nil {
 				return nil, err
 			}
 			leftOut = append(leftOut, left...)
 			continue
 		}
-		if _, err := copyWholeProofCeremonyInput(ctx, sourcePath, sealedRepo, relativePath, false, command); err != nil {
+		if err := copyWholeProofCeremonyInput(ctx, sourcePath, sealedRepo, relativePath, command); err != nil {
 			return nil, err
 		}
 	}
@@ -84,19 +75,18 @@ func copyWholeProofCeremonyInput(
 	sourcePath string,
 	sealedRepo string,
 	relativePath string,
-	dropLeaving bool,
 	command func(context.Context, string, ...string) *exec.Cmd,
-) ([]string, error) {
+) error {
 	leaving, err := proofCeremonyLeavingLinks(sourcePath)
 	if err != nil {
-		return nil, fmt.Errorf("validate proof ceremony input %s: %w", relativePath, err)
+		return fmt.Errorf("validate proof ceremony input %s: %w", relativePath, err)
 	}
-	if len(leaving) > 0 && !dropLeaving {
-		return nil, proofCeremonyLeavingLinksRefusal(relativePath, leaving)
+	if len(leaving) > 0 {
+		return proofCeremonyLeavingLinksRefusal(relativePath, leaving)
 	}
 	destinationPath := filepath.Join(sealedRepo, filepath.FromSlash(relativePath))
 	if err := os.MkdirAll(filepath.Dir(destinationPath), 0o755); err != nil {
-		return nil, fmt.Errorf("prepare proof ceremony input %s: %w", relativePath, err)
+		return fmt.Errorf("prepare proof ceremony input %s: %w", relativePath, err)
 	}
 	args := []string{"-R"}
 	if runtime.GOOS == "darwin" {
@@ -104,7 +94,7 @@ func copyWholeProofCeremonyInput(
 	}
 	args = append(args, sourcePath, destinationPath)
 	if output, err := command(ctx, "cp", args...).CombinedOutput(); err != nil {
-		return nil, fmt.Errorf(
+		return fmt.Errorf(
 			"copy proof ceremony input %s: %w: %s",
 			relativePath,
 			err,
@@ -113,54 +103,15 @@ func copyWholeProofCeremonyInput(
 	}
 	leaving, err = proofCeremonyLeavingLinks(destinationPath)
 	if err != nil {
-		return nil, fmt.Errorf("validate copied proof ceremony input %s: %w", relativePath, err)
+		return fmt.Errorf("validate copied proof ceremony input %s: %w", relativePath, err)
 	}
-	if len(leaving) > 0 && !dropLeaving {
-		return nil, proofCeremonyLeavingLinksRefusal(relativePath, leaving)
-	}
-	var leftOut []string
-	for _, link := range leaving {
-		if err := removeSealedProofCeremonyLink(link.path); err != nil {
-			return nil, fmt.Errorf("leave out proof ceremony input link %s: %w", link.path, err)
-		}
-		name, err := filepath.Rel(sealedRepo, link.path)
-		if err != nil {
-			return nil, fmt.Errorf("name left-out proof ceremony input link %s: %w", link.path, err)
-		}
-		leftOut = append(leftOut, fmt.Sprintf(
-			"proof ceremony input link left out of the sealed copy: %s -> %s (%s)",
-			filepath.ToSlash(name),
-			link.target,
-			link.reason,
-		))
-	}
-	if leaving, err = proofCeremonyLeavingLinks(destinationPath); err != nil || len(leaving) > 0 {
-		return nil, errors.Join(
-			fmt.Errorf("validate copied proof ceremony input %s", relativePath),
-			err,
-			proofCeremonyLeavingLinksRefusal(relativePath, leaving),
-		)
+	if len(leaving) > 0 {
+		return proofCeremonyLeavingLinksRefusal(relativePath, leaving)
 	}
 	if err := refreshProofCeremonyInputAccess(ctx, destinationPath); err != nil {
-		return nil, fmt.Errorf("refresh copied proof ceremony input %s: %w", relativePath, err)
+		return fmt.Errorf("refresh copied proof ceremony input %s: %w", relativePath, err)
 	}
-	return leftOut, nil
-}
-
-func removeSealedProofCeremonyLink(path string) error {
-	parent := filepath.Dir(path)
-	info, err := os.Lstat(parent)
-	if err != nil {
-		return err
-	}
-	mode := info.Mode().Perm()
-	if mode&0o200 != 0 {
-		return os.Remove(path)
-	}
-	if err := os.Chmod(parent, mode|0o200); err != nil {
-		return err
-	}
-	return errors.Join(os.Remove(path), os.Chmod(parent, mode))
+	return nil
 }
 
 func refreshProofCeremonyInputAccess(ctx context.Context, root string) error {

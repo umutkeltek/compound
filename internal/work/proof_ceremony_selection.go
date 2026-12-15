@@ -21,7 +21,7 @@ var proofCeremonySelectedInputs = map[string]func() proofCeremonySelector{
 
 var proofCeremonyBeforeOpen = func(string) {}
 
-var errProofCeremonyNeedsFullCopy = errors.New("a folder the proof reads is reached through a link")
+var errProofCeremonyFolderLink = errors.New("the proof copy does not follow links to folders; replace the link with the folder it names")
 
 type proofCeremonySelector struct {
 	selected func(string) bool
@@ -31,8 +31,8 @@ type proofCeremonySelector struct {
 func proofPlanInputSelector() proofCeremonySelector {
 	packets := []string{"packets"}
 	if dir := strings.TrimSpace(os.Getenv("COMPOUND_PACKET_DIR")); dir != "" && !filepath.IsAbs(dir) {
-		if relative, ok := strings.CutPrefix(filepath.ToSlash(filepath.Clean(dir)), "docs_private/plan/"); ok {
-			packets = append(packets, strings.ToLower(relative))
+		if relative, ok := strings.CutPrefix(strings.ToLower(filepath.ToSlash(filepath.Clean(dir))), "docs_private/plan/"); ok {
+			packets = append(packets, relative)
 		}
 	}
 	return proofCeremonySelector{
@@ -123,9 +123,6 @@ func planProofCeremonySelection(
 	}
 	if err := walker.walk(".", nil); err != nil {
 		root.Close()
-		if errors.Is(err, errProofCeremonyNeedsFullCopy) {
-			return nil, err
-		}
 		return nil, fmt.Errorf("select proof ceremony input %s: %w", relativeRoot, err)
 	}
 	plan := &proofCeremonyPlan{root: root, files: walker.files, leftOut: walker.leftOut}
@@ -298,7 +295,7 @@ func (s *proofCeremonySelection) walk(logicalDir string, expected fs.FileInfo) e
 		switch {
 		case info.Mode()&os.ModeSymlink != 0:
 			if s.selector.leadsToFolder(logical) {
-				return errProofCeremonyNeedsFullCopy
+				return fmt.Errorf("%s is a link: %w", logical, errProofCeremonyFolderLink)
 			}
 			if s.selector.selected(logical) {
 				if err := s.fileLink(logical); err != nil {
@@ -327,7 +324,7 @@ func (s *proofCeremonySelection) fileLink(logical string) error {
 			s.files = append(s.files, logical)
 			return nil
 		case info.IsDir():
-			return errProofCeremonyNeedsFullCopy
+			return fmt.Errorf("%s is a link to a folder: %w", logical, errProofCeremonyFolderLink)
 		default:
 			return fmt.Errorf("%s does not lead to a regular file", logical)
 		}
