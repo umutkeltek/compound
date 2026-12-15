@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"compound/internal/routeevidence"
 	"context"
 	"os"
 	"path/filepath"
@@ -67,6 +68,7 @@ func TestClaudeAdapterHappyPath(t *testing.T) {
 	withPATH(t, binDir)
 
 	home := t.TempDir()
+	withGovernedClaudeLauncher(t, binDir, home)
 	store := runattempt.Open(home)
 	a := NewClaudeAdapter(store)
 
@@ -86,8 +88,8 @@ func TestClaudeAdapterHappyPath(t *testing.T) {
 	if out.RunAttempt.Harness != "claude" {
 		t.Fatalf("harness = %q, want %q", out.RunAttempt.Harness, "claude")
 	}
-	if out.RunAttempt.Command != "claude" {
-		t.Fatalf("command = %q, want %q (adapter overrides Command to its Name)", out.RunAttempt.Command, "claude")
+	if filepath.Base(out.RunAttempt.Command) != routeevidence.ClaudeUnattendedLauncher {
+		t.Fatalf("command = %q, want the unattended launcher", out.RunAttempt.Command)
 	}
 	if out.ExitCode != 0 {
 		t.Fatalf("exit code = %d, want 0", out.ExitCode)
@@ -120,6 +122,7 @@ func TestClaudeAdapterFailedExit(t *testing.T) {
 	withPATH(t, binDir)
 
 	home := t.TempDir()
+	withGovernedClaudeLauncher(t, binDir, home)
 	store := runattempt.Open(home)
 	a := NewClaudeAdapter(store)
 
@@ -170,6 +173,7 @@ func TestClaudeAdapterPermissionMode(t *testing.T) {
 			withPATH(t, binDir)
 
 			home := t.TempDir()
+			withGovernedClaudeLauncher(t, binDir, home)
 			store := runattempt.Open(home)
 			a := NewClaudeAdapter(store)
 
@@ -209,6 +213,7 @@ func TestClaudeAdapterPermissionModeUnknownFailsClosed(t *testing.T) {
 	withPATH(t, binDir)
 
 	home := t.TempDir()
+	withGovernedClaudeLauncher(t, binDir, home)
 	store := runattempt.Open(home)
 	a := NewClaudeAdapter(store)
 
@@ -250,6 +255,7 @@ func TestClaudeAdapterPromptFromArgs(t *testing.T) {
 	withPATH(t, binDir)
 
 	home := t.TempDir()
+	withGovernedClaudeLauncher(t, binDir, home)
 	store := runattempt.Open(home)
 	a := NewClaudeAdapter(store)
 

@@ -14,7 +14,7 @@ import (
 	"compound/internal/work"
 )
 
-const governedLauncherHeader = "#!/bin/sh\n: <<'PROTOCOL'\nGOVERNED_PROTOCOL = 1\nPROTOCOL\n"
+const governedLauncherHeader = "#!/bin/sh\n: <<'PROTOCOL'\nGOVERNED_PROTOCOL = 2\nPROTOCOL\n"
 
 func governedLauncherScript(script string) []byte {
 	return []byte(strings.Replace(script, "#!/bin/sh\n", governedLauncherHeader, 1))
@@ -71,14 +71,14 @@ func TestClaudeAdapterStartsThroughUnattendedLauncherBesideClaude(t *testing.T) 
 	}
 }
 
-func TestClaudeCodeCommandIgnoresNonExecutableLauncher(t *testing.T) {
+func TestClaudeCodeLaunchRefusesNonExecutableLauncher(t *testing.T) {
 	binDir := fakeBinaryPath(t, "claude", filepath.Join(t.TempDir(), "argv.log"), 0)
 	if err := os.WriteFile(filepath.Join(binDir, routeevidence.ClaudeUnattendedLauncher), []byte("#!/bin/sh\n"), 0o644); err != nil {
 		t.Fatalf("write launcher: %v", err)
 	}
 	t.Setenv("PATH", binDir)
-	if got := routeevidence.ClaudeCodeLaunch("claude").Command; got != "claude" {
-		t.Fatalf("claudeCodeCommand = %q, want claude", got)
+	if got, err := routeevidence.ClaudeCodeLaunch("claude"); err == nil {
+		t.Fatalf("ClaudeCodeLaunch = %+v, want a refusal", got)
 	}
 }
 
@@ -89,21 +89,49 @@ func TestClaudeCodeLaunchPinsDirectClaudeBesideLauncher(t *testing.T) {
 		t.Fatalf("write launcher: %v", err)
 	}
 	t.Setenv("PATH", claudeDir)
-	launch := routeevidence.ClaudeCodeLaunch("claude")
-	if launch.Command != launcher || launch.Executable != filepath.Join(claudeDir, "claude") {
+	launch, err := routeevidence.ClaudeCodeLaunch("claude")
+	if err != nil || launch.Command != launcher || launch.Executable != filepath.Join(claudeDir, "claude") {
 		t.Fatalf("launch = %+v, want launcher %q pinning %q", launch, launcher, filepath.Join(claudeDir, "claude"))
 	}
 }
 
-func TestClaudeCodeCommandKeepsClaudeWithoutLauncher(t *testing.T) {
+func TestClaudeCodeLaunchRefusesPlainClaudeWithoutLauncher(t *testing.T) {
 	binDir := fakeBinaryPath(t, "claude", filepath.Join(t.TempDir(), "argv.log"), 0)
 	t.Setenv("PATH", binDir)
-	if got := routeevidence.ClaudeCodeLaunch("claude").Command; got != "claude" {
-		t.Fatalf("claudeCodeCommand = %q, want claude", got)
+	if got, err := routeevidence.ClaudeCodeLaunch("claude"); err == nil {
+		t.Fatalf("ClaudeCodeLaunch(claude) = %+v, want a refusal without the launcher", got)
 	}
-	if got := routeevidence.ClaudeCodeLaunch("other").Command; got != "other" {
-		t.Fatalf("routeevidence.ClaudeCodeLaunch(other).Command = %q, want other", got)
+	if got, err := routeevidence.ClaudeCodeLaunch("claude-fable"); err != nil || got.Command != "claude-fable" {
+		t.Fatalf("ClaudeCodeLaunch(claude-fable) = %+v, %v; want the wrapper kept", got, err)
 	}
+}
+
+func TestClaudeAdapterRefusesWithoutUnattendedLauncher(t *testing.T) {
+	directLog := filepath.Join(t.TempDir(), "direct.log")
+	withPATH(t, fakeBinaryPath(t, "claude", directLog, 0))
+	home := t.TempDir()
+	writeClaudeLauncherAuthority(t, home)
+	_, err := NewClaudeAdapter(runattempt.Open(home)).Run(context.Background(), RunInput{
+		WorkID:    "work_no_launcher",
+		Workspace: home,
+		Prompt:    "execute the packet",
+		Now:       time.Date(2026, 12, 14, 21, 0, 0, 0, time.UTC),
+	})
+	if err == nil || !strings.Contains(err.Error(), routeevidence.ClaudeUnattendedLauncher) {
+		t.Fatalf("Run error = %v, want a missing launcher refusal", err)
+	}
+	if _, statErr := os.Stat(directLog); !os.IsNotExist(statErr) {
+		t.Fatalf("plain claude ran without the unattended launcher (stat err %v)", statErr)
+	}
+}
+
+func withGovernedClaudeLauncher(t *testing.T, binDir, home string) {
+	t.Helper()
+	launcher := filepath.Join(binDir, routeevidence.ClaudeUnattendedLauncher)
+	if err := os.WriteFile(launcher, governedLauncherScript("#!/bin/sh\nexec \"$CLAUDE_SEAT_EXECUTABLE\" \"$@\"\n"), 0o755); err != nil {
+		t.Fatalf("write pass-through launcher: %v", err)
+	}
+	writeClaudeLauncherAuthority(t, home)
 }
 
 func claudeTupleLaneHome(t *testing.T, lane, launcherScript string) (string, string) {
@@ -353,7 +381,7 @@ func TestClaudeLauncherEnvironmentRefusesLauncherWithoutGovernedProtocol(t *test
 	}
 	for _, launcher := range []string{old, routeevidence.ClaudeUnattendedLauncher, filepath.Join(t.TempDir(), routeevidence.ClaudeUnattendedLauncher)} {
 		if _, err := ClaudeLauncherEnvironment(home, launcher, executable); err == nil {
-			t.Fatalf("ClaudeLauncherEnvironment accepted launcher %q without governed protocol 1", launcher)
+			t.Fatalf("ClaudeLauncherEnvironment accepted launcher %q without governed protocol 2", launcher)
 		}
 	}
 	if _, err := ClaudeLauncherEnvironment(home, governedLauncherFile(t), executable); err != nil {
@@ -375,7 +403,7 @@ func TestClaudeCodeLauncherRefusesLauncherWithoutGovernedProtocol(t *testing.T) 
 		Prompt:    "execute the packet",
 		Now:       time.Date(2026, 12, 14, 21, 0, 0, 0, time.UTC),
 	})
-	if err == nil || !strings.Contains(err.Error(), "governed protocol 1") {
+	if err == nil || !strings.Contains(err.Error(), "governed protocol 2") {
 		t.Fatalf("Run error = %v, want an old launcher refusal", err)
 	}
 	for _, log := range []string{launcherLog, directLog} {

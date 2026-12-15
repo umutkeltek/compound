@@ -84,6 +84,7 @@ func TestWorkAdvanceResumeVerifyingExactReservation(t *testing.T) {
 func TestWorkAdvanceResumeVerifyingClaudePlanHaltBeforeStart(t *testing.T) {
 	f := newGovernedClaudeExecutionFixture(t, "plan resume still observes autonomy halt")
 	f.claimedExecutionFixture = newResumeFixture(t, "plan resume halt race")
+	moveGovernedClaudeAuthority(t, f.homePath)
 	w := resumeRunFirst(t, f.claimedExecutionFixture)
 	adapter, ok := harness.NewAdapterRegistry(runattempt.Open(f.homePath)).AdapterByName(f.harness)
 	if !ok {
@@ -193,6 +194,7 @@ func TestWorkAdvanceResumeVerifyingClaudeRequiresFreshReadiness(t *testing.T) {
 		t.Run("mode_"+mode, func(t *testing.T) {
 			f := newGovernedClaudeExecutionFixture(t, "resume cannot inherit bypass exception")
 			f.claimedExecutionFixture = newResumeFixture(t, "resume uses current time and authority")
+			moveGovernedClaudeAuthority(t, f.homePath)
 			w := resumeRunFirst(t, f.claimedExecutionFixture)
 			stubDelegateHarnessReadiness(t, func(work.DelegateHarnessReadinessRequest) (work.DelegateHarnessReadinessResult, error) {
 				return work.DelegateHarnessReadinessResult{Ready: false, Details: []string{"current authority revoked"}, Evidence: governedClaudeReadyEvidenceFixture()}, nil
@@ -238,6 +240,7 @@ func TestWorkAdvanceResumeVerifyingClaudeRevalidatesExplicitBypass(t *testing.T)
 		t.Run(map[bool]string{false: "ready", true: "revoked_before_start"}[revoke], func(t *testing.T) {
 			f := newGovernedClaudeExecutionFixture(t, "resume revalidates explicit bypass")
 			f.claimedExecutionFixture = newResumeFixture(t, "resume attests fresh authority")
+			moveGovernedClaudeAuthority(t, f.homePath)
 			w := resumeRunFirst(t, f.claimedExecutionFixture)
 			calls := 0
 			stubDelegateHarnessReadiness(t, func(work.DelegateHarnessReadinessRequest) (work.DelegateHarnessReadinessResult, error) {

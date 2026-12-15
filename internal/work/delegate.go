@@ -178,6 +178,10 @@ type SessionEnvironmentRunner interface {
 	CreateWithEnvironment(name, dir, command string, args []string, environment map[string]string) error
 }
 
+type SessionCheckedEnvironmentRunner interface {
+	CreateWithEnvironmentChecked(name, dir, command string, args []string, environment map[string]string, beforeStart func() error) error
+}
+
 type DelegateOptions struct {
 	WorkID           string
 	Harness          string
@@ -2258,13 +2262,35 @@ func (s *Store) Delegate(opts DelegateOptions, runner SessionRunner) (DelegateRe
 				launchEnvironment["SB_LAUNCH_CLIENT_PROFILE"] = launchProfile.ClientProfileID
 				launchEnvironment["COMPOUND_CLIENT_PROFILE_ID"] = launchProfile.ClientProfileID
 			}
-			err = environmentRunner.CreateWithEnvironment(
-				sessionName,
-				workspace,
-				command,
-				activationArgs,
-				launchEnvironment,
-			)
+			if len(launcherEnvironment) == 0 {
+				err = environmentRunner.CreateWithEnvironment(
+					sessionName,
+					workspace,
+					command,
+					activationArgs,
+					launchEnvironment,
+				)
+			} else if checkedRunner, ok := runner.(SessionCheckedEnvironmentRunner); ok {
+				err = checkedRunner.CreateWithEnvironmentChecked(
+					sessionName,
+					workspace,
+					command,
+					activationArgs,
+					launchEnvironment,
+					func() error {
+						current, currentErr := delegateLauncherEnvironment(s.home, command, resolution.LauncherExecutable)
+						if currentErr != nil {
+							return fmt.Errorf("launcher environment revalidation failed before start: %w", currentErr)
+						}
+						if !reflect.DeepEqual(current, launcherEnvironment) {
+							return errors.New("launcher environment changed before start")
+						}
+						return nil
+					},
+				)
+			} else {
+				err = errors.New("session runner cannot recheck the launcher environment before start")
+			}
 		} else if executionProfile != nil || len(launcherEnvironment) > 0 {
 			err = errors.New("session runner cannot bind supervised launch environment")
 		} else {

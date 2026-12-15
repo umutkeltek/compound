@@ -127,3 +127,21 @@ func TestDelegatePlainClaudeNeedsNoLauncherEnvironment(t *testing.T) {
 		t.Fatalf("plain claude env=%v err=%v, want none", env, err)
 	}
 }
+
+func TestDelegateLauncherRechecksEnvironmentRightBeforeStart(t *testing.T) {
+	calls := 0
+	result, runner := delegateThroughLauncher(t, "/opt/fixture/bin/claude", func(home, launcher, executable string) (map[string]string, error) {
+		calls++
+		env, err := fixtureLauncherEnvironment(home, launcher, executable)
+		if calls > 2 {
+			env["CLAUDE_SEAT_PROFILE"] = "/fixture/swapped-after-mint"
+		}
+		return env, err
+	})
+	if calls < 3 {
+		t.Fatalf("launcher environment was not rechecked at the start boundary (calls=%d)", calls)
+	}
+	if len(runner.creates) != 0 || result.Status == "spawned" {
+		t.Fatalf("started after the launcher environment changed at the start boundary: %+v creates=%d", result, len(runner.creates))
+	}
+}

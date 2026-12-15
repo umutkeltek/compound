@@ -166,7 +166,10 @@ func (a *ClaudeAdapter) Preflight(_ context.Context, in RunInput) (RunInput, err
 
 func (a *ClaudeAdapter) resolveRunInput(in RunInput, suppressRefusalEvidence bool) (RunInput, error) {
 	if !a.tupleBacked {
-		launch := routeevidence.ClaudeCodeLaunch(a.command)
+		launch, err := routeevidence.ClaudeCodeLaunch(a.command)
+		if err != nil {
+			return RunInput{}, fmt.Errorf("%s adapter: %w", a.Name(), err)
+		}
 		in.Command = launch.Command
 		return pinClaudeLauncherEnvironment(a.store.Home(), in, launch.Executable)
 	}
@@ -321,7 +324,7 @@ func (a *ClaudeAdapter) buildCmd(ctx context.Context, in RunInput) *exec.Cmd {
 	return cmd
 }
 
-const claudeLauncherGovernedProtocol = "\nGOVERNED_PROTOCOL = 1\n"
+const claudeLauncherGovernedProtocol = "\nGOVERNED_PROTOCOL = 2\n"
 
 func ClaudeLauncherEnvironment(homePath, launcher, executable string) (map[string]string, error) {
 	if err := verifyClaudeLauncherProtocol(launcher); err != nil {
@@ -374,7 +377,7 @@ func verifyClaudeLauncherProtocol(launcher string) error {
 		return fmt.Errorf("read claude-unattended launcher: %w", err)
 	}
 	if !strings.Contains(string(body), claudeLauncherGovernedProtocol) {
-		return fmt.Errorf("claude-unattended launcher %q does not support governed protocol 1", launcher)
+		return fmt.Errorf("claude-unattended launcher %q does not support governed protocol 2", launcher)
 	}
 	return nil
 }

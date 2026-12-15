@@ -801,6 +801,9 @@ func newGovernedClaudeLaneExecutionFixture(t *testing.T, successPredicate, harne
 	if err := os.WriteFile(fakeClaude, []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" > \"$COMPOUND_TEST_CLAUDE_ARGV\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if executableName == "claude" {
+		writeGovernedClaudeLauncherFixture(t, binDir, fixture.homePath)
+	}
 	t.Setenv("COMPOUND_TEST_CLAUDE_ARGV", fixture.argvLog)
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return fixture
@@ -1191,8 +1194,8 @@ func governedClaudeGuardReservation(t *testing.T, homePath string) (string, stri
 }
 
 func TestGovernedClaudeStartGuardRejectsChangedAuthorityBeforeLaunch(t *testing.T) {
-	t.Setenv("PATH", t.TempDir())
 	homePath := initializedExecutionHome(t)
+	launcher := governedClaudeOnlyOnPath(t, homePath)
 	workID, policyID, actionIntentID := governedClaudeGuardReservation(t, homePath)
 	expected := governedClaudeReadyEvidenceFixture()
 	changed := governedClaudeReadyEvidenceFixture()
@@ -1207,7 +1210,7 @@ func TestGovernedClaudeStartGuardRejectsChangedAuthorityBeforeLaunch(t *testing.
 		HomePath: homePath,
 		WorkID:   workID,
 		Harness:  "claude_code",
-		Command:  "claude",
+		Command:  launcher,
 		Now:      cliTestNow,
 	}, expected, policyID, actionIntentID)
 	err := guard(context.Background(), func() error {
@@ -1370,8 +1373,8 @@ func TestGovernedClaudeLaneStartGuardRejectsChangedTupleInPlanMode(t *testing.T)
 }
 
 func TestGovernedClaudeStartGuardRejectsRevokedExecutionReservationBeforeLaunch(t *testing.T) {
-	t.Setenv("PATH", t.TempDir())
 	homePath := initializedExecutionHome(t)
+	launcher := governedClaudeOnlyOnPath(t, homePath)
 	workID, policyID, actionIntentID := governedClaudeGuardReservation(t, homePath)
 	store, err := work.Open(homePath)
 	if err != nil {
@@ -1389,7 +1392,7 @@ func TestGovernedClaudeStartGuardRejectsRevokedExecutionReservationBeforeLaunch(
 		HomePath: homePath,
 		WorkID:   workID,
 		Harness:  "claude_code",
-		Command:  "claude",
+		Command:  launcher,
 		Now:      cliTestNow,
 	}, governedClaudeReadyEvidenceFixture(), policyID, actionIntentID)
 	err = guard(context.Background(), func() error {

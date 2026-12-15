@@ -252,6 +252,10 @@ func (r *TmuxRunner) Create(name, dir, command string, args []string) error {
 }
 
 func (r *TmuxRunner) CreateWithEnvironment(name, dir, command string, args []string, environment map[string]string) error {
+	return r.CreateWithEnvironmentChecked(name, dir, command, args, environment, nil)
+}
+
+func (r *TmuxRunner) CreateWithEnvironmentChecked(name, dir, command string, args []string, environment map[string]string, beforeStart func() error) error {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return errors.New("tmux session is required")
@@ -309,6 +313,11 @@ func (r *TmuxRunner) CreateWithEnvironment(name, dir, command string, args []str
 	for _, key := range environmentKeys {
 		if err := r.tmuxRunOpaque("set-environment", "-t", name, key, environment[key]); err != nil {
 			return fmt.Errorf("tmux set-environment failed: %s", opaqueExitOnly(err))
+		}
+	}
+	if beforeStart != nil {
+		if err := beforeStart(); err != nil {
+			return fmt.Errorf("tmux pre-start check failed: %w", err)
 		}
 	}
 	// 3. respawn-pane -k with the user's exact argv behind the sh

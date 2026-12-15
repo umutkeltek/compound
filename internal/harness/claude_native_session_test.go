@@ -53,6 +53,7 @@ func TestClaudeAdapterPinsNativeSessionOnArgvAndSnapshot(t *testing.T) {
 	withPATH(t, binDir)
 
 	home := t.TempDir()
+	withGovernedClaudeLauncher(t, binDir, home)
 	store := runattempt.Open(home)
 	a := NewClaudeAdapter(store)
 
@@ -100,6 +101,7 @@ func TestClaudeAdapterNativeSessionIsFreshPerLaunch(t *testing.T) {
 	withPATH(t, binDir)
 
 	home := t.TempDir()
+	withGovernedClaudeLauncher(t, binDir, home)
 	store := runattempt.Open(home)
 	a := NewClaudeAdapter(store)
 
@@ -153,6 +155,7 @@ func TestClaudeAdapterDoesNotMutateCallerSelectionSnapshot(t *testing.T) {
 	withPATH(t, binDir)
 
 	home := t.TempDir()
+	withGovernedClaudeLauncher(t, binDir, home)
 	store := runattempt.Open(home)
 	a := NewClaudeAdapter(store)
 

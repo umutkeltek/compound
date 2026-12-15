@@ -360,8 +360,13 @@ func TestHarnessReadinessRejectsTupleRotationWithoutWriting(t *testing.T) {
 }
 
 func TestReadOnlyLaunchReadinessPreservesRawClaudeNormalization(t *testing.T) {
-	t.Setenv("PATH", t.TempDir())
+	binDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(binDir, "claude"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir)
 	home := t.TempDir()
+	writeGovernedClaudeLauncherFixture(t, binDir, home)
 	before := snapshotFiles(t, home)
 	if details := harness.ReadOnlyLaunchReadiness(home, harness.RunInput{
 		Harness: "claude", Command: "/bin/echo", PermissionMode: "plan", Now: cliTestNow,

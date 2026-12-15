@@ -37,15 +37,22 @@ func TestResolveLaneLaunchSwapsOnlyClaudeCode(t *testing.T) {
 	}
 }
 
-func TestClaudeCodeLaunchNeedsExecutableSibling(t *testing.T) {
+func TestClaudeCodeLaunchRefusesWithoutExecutableSibling(t *testing.T) {
 	dir := t.TempDir()
 	direct := filepath.Join(dir, "claude")
 	writeExecutable(t, direct, 0o755)
-	if got := ClaudeCodeLaunch(direct).Command; got != direct {
-		t.Fatalf("without launcher = %q, want %q", got, direct)
+	if got, err := ClaudeCodeLaunch(direct); err == nil {
+		t.Fatalf("without launcher = %+v, want a refusal", got)
 	}
 	writeExecutable(t, filepath.Join(dir, ClaudeUnattendedLauncher), 0o644)
-	if got := ClaudeCodeLaunch(direct).Command; got != direct {
-		t.Fatalf("non-executable launcher = %q, want %q", got, direct)
+	if got, err := ClaudeCodeLaunch(direct); err == nil {
+		t.Fatalf("non-executable launcher = %+v, want a refusal", got)
+	}
+	t.Setenv("PATH", t.TempDir())
+	if got, err := ClaudeCodeLaunch("claude"); err == nil {
+		t.Fatalf("claude missing from PATH = %+v, want a refusal", got)
+	}
+	if _, err := ResolveLaneLaunch("claude_code", []string{direct}); err == nil {
+		t.Fatal("ResolveLaneLaunch fell back to plain claude without the launcher")
 	}
 }

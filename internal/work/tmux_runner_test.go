@@ -522,3 +522,35 @@ func loadTestsWaitTmuxEvent(t *testing.T, event string, observe func(context.Con
 		}
 	}
 }
+
+func TestTmuxRunnerCreateCheckedRefusesBeforeRespawn(t *testing.T) {
+	sock := newPrivateTmuxServer(t)
+	cr := newCapturingRunner(t, sock)
+	checked := false
+	err := cr.CreateWithEnvironmentChecked(
+		"sess-checked",
+		t.TempDir(),
+		"/bin/cat",
+		nil,
+		map[string]string{"CLAUDE_SEAT_PROFILE": "/fixture/profile"},
+		func() error {
+			checked = true
+			if calls := cr.recorded(); len(calls) == 0 || calls[len(calls)-1][0] != "set-environment" {
+				t.Errorf("check ran before the session environment was installed: %+v", calls)
+			}
+			return errors.New("launcher environment changed before start")
+		},
+	)
+	t.Cleanup(func() { _ = cr.Kill("sess-checked") })
+	if !checked {
+		t.Fatal("pre-start check never ran")
+	}
+	if err == nil || !strings.Contains(err.Error(), "launcher environment changed before start") {
+		t.Fatalf("create error = %v, want the pre-start refusal", err)
+	}
+	for _, call := range cr.recorded() {
+		if call[0] == "respawn-pane" {
+			t.Fatalf("respawn-pane ran after the pre-start check refused: %+v", cr.recorded())
+		}
+	}
+}

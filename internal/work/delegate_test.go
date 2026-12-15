@@ -142,6 +142,15 @@ func (f *fakeSessionRunner) CreateWithEnvironment(name, dir, command string, arg
 	return f.create(name, dir, command, args, environment)
 }
 
+func (f *fakeSessionRunner) CreateWithEnvironmentChecked(name, dir, command string, args []string, environment map[string]string, beforeStart func() error) error {
+	if beforeStart != nil {
+		if err := beforeStart(); err != nil {
+			return err
+		}
+	}
+	return f.create(name, dir, command, args, environment)
+}
+
 func (f *fakeSessionRunner) create(name, dir, command string, args []string, environment map[string]string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
