@@ -93,10 +93,10 @@ func TestCopyProofCeremonyInputsLeavesOutPlanLinksThatLeaveThePlanAndNamesEach(t
 		t.Fatal(err)
 	}
 	links := map[string]string{
-		"notes/inside":   "row.md",
-		"debug/latest":   outside,
-		"stage/tool":     escaping,
-		"stage/dangling": "missing",
+		"notes/inside-goal.md":     "row.md",
+		"debug/latest-prompt.md":   outside,
+		"stage/tool-goal.md":       escaping,
+		"stage/dangling-prompt.md": "missing",
 	}
 	for name, target := range links {
 		link := filepath.Join(plan, filepath.FromSlash(name))
@@ -112,7 +112,7 @@ func TestCopyProofCeremonyInputsLeavesOutPlanLinksThatLeaveThePlanAndNamesEach(t
 		t.Fatalf("links that leave docs_private/plan must not stop the proof: %v", err)
 	}
 	joined := strings.Join(left, "\n")
-	for _, name := range []string{"debug/latest", "stage/tool", "stage/dangling"} {
+	for _, name := range []string{"debug/latest-prompt.md", "stage/tool-goal.md", "stage/dangling-prompt.md"} {
 		if !strings.Contains(joined, "docs_private/plan/"+name+" -> ") {
 			t.Errorf("left-out list %q does not name docs_private/plan/%s", joined, name)
 		}
@@ -120,14 +120,14 @@ func TestCopyProofCeremonyInputsLeavesOutPlanLinksThatLeaveThePlanAndNamesEach(t
 			t.Errorf("sealed copy still holds docs_private/plan/%s: %v", name, err)
 		}
 	}
-	if len(left) != 3 || strings.Contains(joined, "notes/inside") {
+	if len(left) != 3 || strings.Contains(joined, "notes/inside-goal.md") {
 		t.Fatalf("left-out list = %q, want exactly the three links that leave the plan", left)
 	}
-	body, err := os.ReadFile(filepath.Join(sealed, "docs_private", "plan", "notes", "inside"))
+	body, err := os.ReadFile(filepath.Join(sealed, "docs_private", "plan", "notes", "inside-goal.md"))
 	if err != nil || string(body) != "row\n" {
 		t.Fatalf("inside link in sealed copy = %q (err %v), want it kept and resolving", body, err)
 	}
-	if _, err := os.Lstat(filepath.Join(plan, "debug", "latest")); err != nil {
+	if _, err := os.Lstat(filepath.Join(plan, "debug", "latest-prompt.md")); err != nil {
 		t.Fatalf("source link must stay untouched: %v", err)
 	}
 }
@@ -169,34 +169,71 @@ func TestCopyProofCeremonyInputsRefusalNamesEveryLeavingLinkWithItsFix(t *testin
 	}
 }
 
-func TestCopyProofCeremonyInputsLeavesOutPlanLinksInsideReadOnlyFolders(t *testing.T) {
+func TestCopyProofCeremonyInputsCopiesOnlyThePlanFilesTheProofReads(t *testing.T) {
 	source, sealed := t.TempDir(), t.TempDir()
-	folder := filepath.Join(source, "docs_private", "plan", "stage")
-	writeCeremonyInput(t, filepath.Join(folder, "row.md"), "row\n")
-	if err := os.Symlink(t.TempDir(), filepath.Join(folder, "latest")); err != nil {
+	plan := filepath.Join(source, "docs_private", "plan")
+	kept := map[string]string{
+		"HANDOFF.md":                          "handoff\n",
+		"codex-goal-prompt.md":                "goal prompt\n",
+		"OPERATING-SYSTEM-ADAPTATION-RULE.md": "rule\n",
+		"tools/publish-public-rules.tsv":      "verify\tlabel\tx\n",
+		"archive/old-goal.md":                 "old goal\n",
+		"deep/a/b/review-prompt.md":           "review prompt\n",
+		"packets/2026-12-15-row.md":           "packet\n",
+	}
+	dropped := []string{
+		"reports/run/output.json",
+		"reports/run/summary.md",
+		"tools/check.py",
+		"product-loop/artifacts/goal.png",
+		"stage/row.md",
+		"packets/archive/old.md",
+		"packets/notes.txt",
+	}
+	for name, body := range kept {
+		writeCeremonyInput(t, filepath.Join(plan, filepath.FromSlash(name)), body)
+	}
+	for _, name := range dropped {
+		writeCeremonyInput(t, filepath.Join(plan, filepath.FromSlash(name)), "unread\n")
+	}
+	stage := filepath.Join(plan, "stage")
+	if err := os.Symlink(t.TempDir(), filepath.Join(stage, "latest-goal.md")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(folder, 0o555); err != nil {
+	if err := os.Chmod(stage, 0o555); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_ = os.Chmod(folder, 0o755)
-		_ = os.Chmod(filepath.Join(sealed, "docs_private", "plan", "stage"), 0o755)
-	})
+	t.Cleanup(func() { _ = os.Chmod(stage, 0o755) })
 	left, err := CopyProofCeremonyInputs(context.Background(), source, sealed, exec.CommandContext)
 	if err != nil {
 		t.Fatalf("a read-only plan folder must not stop the proof: %v", err)
 	}
-	if len(left) != 1 || !strings.Contains(left[0], "docs_private/plan/stage/latest -> ") {
-		t.Fatalf("left-out list = %q, want the link in the read-only folder", left)
+	if len(left) != 1 || !strings.Contains(left[0], "docs_private/plan/stage/latest-goal.md -> ") {
+		t.Fatalf("left-out list = %q, want the link that leaves the plan", left)
 	}
-	copied := filepath.Join(sealed, "docs_private", "plan", "stage")
-	if _, err := os.Lstat(filepath.Join(copied, "latest")); !os.IsNotExist(err) {
-		t.Fatalf("sealed copy still holds the link: %v", err)
+	sealedPlan := filepath.Join(sealed, "docs_private", "plan")
+	for name, want := range kept {
+		got, err := os.ReadFile(filepath.Join(sealedPlan, filepath.FromSlash(name)))
+		if err != nil || string(got) != want {
+			t.Errorf("sealed %s = %q (err %v), want %q", name, got, err, want)
+		}
 	}
-	info, err := os.Stat(copied)
-	if err != nil || info.Mode().Perm() != 0o555 {
-		t.Fatalf("sealed folder mode = %v (err %v), want the source mode 0555 kept", info.Mode().Perm(), err)
+	var copied []string
+	if err := filepath.WalkDir(sealedPlan, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		relative, err := filepath.Rel(sealedPlan, path)
+		copied = append(copied, filepath.ToSlash(relative))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(copied) != len(kept) {
+		t.Fatalf("sealed plan holds %q, want only the %d files the proof reads", copied, len(kept))
+	}
+	if _, err := os.Lstat(filepath.Join(sealedPlan, "stage")); !os.IsNotExist(err) {
+		t.Fatalf("a folder with no selected file reached the sealed copy: %v", err)
 	}
 }
 

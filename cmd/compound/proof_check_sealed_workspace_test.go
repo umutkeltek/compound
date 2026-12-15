@@ -335,7 +335,7 @@ func TestPrepareProofCheckSealedWorkspaceRemovesReadOnlyCeremonyInput(t *testing
 	runCommandGit(t, repo, "add", ".gitignore")
 	runCommandGit(t, repo, "commit", "-m", "ignore ceremony inputs")
 
-	readOnly := filepath.Join(repo, "docs_private", "plan", "snapshot", "bin")
+	readOnly := filepath.Join(repo, "docs_private", "profiles", "snapshot", "bin")
 	if err := os.MkdirAll(readOnly, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -355,7 +355,7 @@ func TestPrepareProofCheckSealedWorkspaceRemovesReadOnlyCeremonyInput(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	sealedBin := filepath.Join(sealedRepo, "docs_private", "plan", "snapshot", "bin")
+	sealedBin := filepath.Join(sealedRepo, "docs_private", "profiles", "snapshot", "bin")
 	info, err := os.Stat(sealedBin)
 	if err != nil {
 		t.Fatal(err)
@@ -553,7 +553,7 @@ func TestSealedProofReportNamesPlanLinksLeftOutOfTheSealedCopy(t *testing.T) {
 	if err := os.MkdirAll(planDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(t.TempDir(), filepath.Join(planDir, "latest")); err != nil {
+	if err := os.Symlink(t.TempDir(), filepath.Join(planDir, "latest-prompt.md")); err != nil {
 		t.Fatal(err)
 	}
 	report, err := runProofCheckSealedSnapshotContext(t.Context(), repo, true, source, false, false, time.Now())
@@ -561,7 +561,7 @@ func TestSealedProofReportNamesPlanLinksLeftOutOfTheSealedCopy(t *testing.T) {
 		t.Fatalf("sealed proof with a plan link that leaves the plan: %v", err)
 	}
 	joined := strings.Join(report.Warnings, "\n")
-	if !strings.Contains(joined, "docs_private/plan/debug/latest -> ") || !strings.Contains(joined, "absolute target") {
+	if !strings.Contains(joined, "docs_private/plan/debug/latest-prompt.md -> ") || !strings.Contains(joined, "absolute target") {
 		t.Fatalf("report warnings = %q, want the left-out plan link named", report.Warnings)
 	}
 }

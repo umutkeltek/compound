@@ -25,10 +25,6 @@ var ProofCeremonyOwnedIgnoredInputs = []string{
 	"docs_private/profiles",
 }
 
-var proofCeremonyLeavingLinksLeftOut = map[string]bool{
-	"docs_private/plan": true,
-}
-
 // CopyProofCeremonyInputs snapshots each ceremony input from sourceRepo into
 // sealedRepo. A fresh linked worktree carries no ignored files, so an input it
 // lacks comes from the repository's main checkout; an input neither has is
@@ -60,12 +56,19 @@ func CopyProofCeremonyInputs(
 		if sourcePath == "" {
 			continue
 		}
-		dropLeaving := proofCeremonyLeavingLinksLeftOut[relativePath]
+		if selected := proofCeremonySelectedInputs[relativePath]; selected != nil {
+			left, err := copyProofCeremonySelection(ctx, sourcePath, sealedRepo, relativePath, selected, command)
+			if err != nil {
+				return nil, err
+			}
+			leftOut = append(leftOut, left...)
+			continue
+		}
 		leaving, err := proofCeremonyLeavingLinks(sourcePath)
 		if err != nil {
 			return nil, fmt.Errorf("validate proof ceremony input %s: %w", relativePath, err)
 		}
-		if len(leaving) > 0 && !dropLeaving {
+		if len(leaving) > 0 {
 			return nil, proofCeremonyLeavingLinksRefusal(relativePath, leaving)
 		}
 		destinationPath := filepath.Join(sealedRepo, filepath.FromSlash(relativePath))
@@ -84,28 +87,6 @@ func CopyProofCeremonyInputs(
 				err,
 				strings.TrimSpace(string(output)),
 			)
-		}
-		leaving, err = proofCeremonyLeavingLinks(destinationPath)
-		if err != nil {
-			return nil, fmt.Errorf("validate copied proof ceremony input %s: %w", relativePath, err)
-		}
-		if len(leaving) > 0 && !dropLeaving {
-			return nil, proofCeremonyLeavingLinksRefusal(relativePath, leaving)
-		}
-		for _, link := range leaving {
-			if err := removeSealedProofCeremonyLink(link.path); err != nil {
-				return nil, fmt.Errorf("leave out proof ceremony input link %s: %w", link.path, err)
-			}
-			name, err := filepath.Rel(sealedRepo, link.path)
-			if err != nil {
-				return nil, fmt.Errorf("name left-out proof ceremony input link %s: %w", link.path, err)
-			}
-			leftOut = append(leftOut, fmt.Sprintf(
-				"proof ceremony input link left out of the sealed copy: %s -> %s (%s)",
-				filepath.ToSlash(name),
-				link.target,
-				link.reason,
-			))
 		}
 		if leaving, err = proofCeremonyLeavingLinks(destinationPath); err != nil || len(leaving) > 0 {
 			return nil, errors.Join(
@@ -255,20 +236,4 @@ func proofCeremonyPathInside(resolvedRoot, path string) bool {
 		!filepath.IsAbs(relative) &&
 		relative != ".." &&
 		!strings.HasPrefix(relative, ".."+string(os.PathSeparator))
-}
-
-func removeSealedProofCeremonyLink(path string) error {
-	parent := filepath.Dir(path)
-	info, err := os.Lstat(parent)
-	if err != nil {
-		return err
-	}
-	mode := info.Mode().Perm()
-	if mode&0o200 != 0 {
-		return os.Remove(path)
-	}
-	if err := os.Chmod(parent, mode|0o200); err != nil {
-		return err
-	}
-	return errors.Join(os.Remove(path), os.Chmod(parent, mode))
 }
