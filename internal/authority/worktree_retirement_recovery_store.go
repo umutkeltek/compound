@@ -226,27 +226,34 @@ func finishRetirementStoredCopy(target string, info os.FileInfo) (bool, error) {
 
 func verifyRetirementStoredCopies(ctx context.Context, plan WorktreeRetirementPlan) error {
 	for _, proof := range plan.RecoveryProofs {
-		info, err := os.Lstat(proof.Path)
-		if err != nil {
-			return fmt.Errorf("stored recovery bundle %s: %w", proof.Path, err)
-		}
-		if !info.Mode().IsRegular() || info.Mode().Perm()&0o222 != 0 {
-			return fmt.Errorf("stored recovery bundle %s is no longer a read-only regular file", proof.Path)
-		}
-		immutable, err := retirementStoredCopyIsImmutable(proof.Path)
-		if err != nil {
-			return fmt.Errorf("stored recovery bundle %s: %w", proof.Path, err)
-		}
-		if !immutable {
-			return fmt.Errorf("stored recovery bundle %s lost its immutable flag", proof.Path)
-		}
-		got, err := hashRetirementRecoveryFile(ctx, proof.Path)
-		if err != nil {
+		if err := verifyRetirementStoredCopy(ctx, proof); err != nil {
 			return err
 		}
-		if "sha256:"+got != proof.Digest {
-			return fmt.Errorf("stored recovery bundle %s no longer matches its digest", proof.Path)
-		}
+	}
+	return nil
+}
+
+func verifyRetirementStoredCopy(ctx context.Context, proof WorktreeRetirementRecoveryProof) error {
+	info, err := os.Lstat(proof.Path)
+	if err != nil {
+		return fmt.Errorf("stored recovery bundle %s: %w", proof.Path, err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o222 != 0 {
+		return fmt.Errorf("stored recovery bundle %s is no longer a read-only regular file", proof.Path)
+	}
+	immutable, err := retirementStoredCopyIsImmutable(proof.Path)
+	if err != nil {
+		return fmt.Errorf("stored recovery bundle %s: %w", proof.Path, err)
+	}
+	if !immutable {
+		return fmt.Errorf("stored recovery bundle %s lost its immutable flag", proof.Path)
+	}
+	got, err := hashRetirementRecoveryFile(ctx, proof.Path)
+	if err != nil {
+		return err
+	}
+	if "sha256:"+got != proof.Digest {
+		return fmt.Errorf("stored recovery bundle %s no longer matches its digest", proof.Path)
 	}
 	return nil
 }

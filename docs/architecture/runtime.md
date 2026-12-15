@@ -470,6 +470,13 @@ status and no hidden index entries, then goes on to the ref deletion. Any other
 detached HEAD makes it refuse and keep the checkout in quarantine. A checkout
 still on its branch in quarantine (a stop before the detach) is moved back and
 checked again, as before.
+Deleting a branch also deletes its reflog, so before the delete the tool reads
+the branch reflog. Each commit named there that is not in the sealed history
+gets a create-only pin `refs/retired/<plan-id>/reflog/<commit>` and goes into a
+second full bundle in the sealed store; the result lists the pins and that bundle.
+The delete is one `git update-ref --stdin` transaction: after `prepare` holds the
+ref lock, the tool reads the reflog again and commits only when every commit there
+is in the sealed history or pinned; otherwise it aborts and keeps the branch.
 To release a stored copy on purpose,
 for example to free space after the restore is no longer needed, run
 `chflags nouchg <file>` on macOS or `chattr -i <file>` on Linux, then remove the file.

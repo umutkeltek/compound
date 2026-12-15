@@ -180,6 +180,8 @@ type WorktreeRetirementResult struct {
 	RecoveryStoreSeal   string   `json:"recovery_store_seal,omitempty"`
 	CheckoutState       string   `json:"checkout_state,omitempty"`
 	QuarantinePath      string   `json:"quarantine_path,omitempty"`
+	ReflogPins          []string `json:"reflog_pins,omitempty"`
+	ReflogBundleRef     string   `json:"reflog_bundle_ref,omitempty"`
 
 	QuarantineSnapshot *WorktreeRetirementQuarantineSnapshot `json:"quarantine_snapshot,omitempty"`
 }

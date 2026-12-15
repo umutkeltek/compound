@@ -87,6 +87,9 @@ type WorktreeRetirementPending struct {
 
 	QuarantinePath     string                                `json:"quarantine_path,omitempty"`
 	QuarantineSnapshot *WorktreeRetirementQuarantineSnapshot `json:"quarantine_snapshot,omitempty"`
+
+	ReflogPins   []string                         `json:"reflog_pins,omitempty"`
+	ReflogBundle *WorktreeRetirementRecoveryProof `json:"reflog_bundle,omitempty"`
 }
 
 type WorktreeRetirementResult = gitrepository.WorktreeRetirementResult
@@ -421,7 +424,8 @@ func ApplyWorktreeRetirement(ctx context.Context, req WorktreeRetirementApplyReq
 		if err := verifyRetirementStoredCopies(ctx, checked); err != nil {
 			return recordWorktreeRetirementFailure(deps, plan, report, pending, baseResult, resultPath, baseResult.CheckoutRetired(), "stored recovery copy changed before ref deletion", err, now)
 		}
-		if _, err := deps.Git.Run(ctx, plan.RepoRoot, "update-ref", "-d", "--no-deref", plan.CandidateRef, plan.CandidateTip); err != nil {
+		persistPins := func() error { return persistWorktreeRetirementPending(pendingPath, &pending, now) }
+		if err := deleteRetirementCandidateRef(ctx, deps.Git, homePath, plan, &pending, persistPins); err != nil {
 			setRetirementCheckoutResult(&baseResult, plan, pending)
 			return recordWorktreeRetirementFailure(deps, plan, report, pending, baseResult, resultPath, baseResult.CheckoutRetired(), "candidate ref CAS deletion failed", err, now)
 		}
@@ -824,6 +828,10 @@ func setRetirementCheckoutResult(result *WorktreeRetirementResult, plan Worktree
 	if retired && pending.QuarantinePath != "" {
 		result.CheckoutState = gitrepository.WorktreeRetirementCheckoutQuarantined
 		result.QuarantinePath, result.QuarantineSnapshot = pending.QuarantinePath, pending.QuarantineSnapshot
+	}
+	result.ReflogPins = pending.ReflogPins
+	if pending.ReflogBundle != nil {
+		result.ReflogBundleRef = pending.ReflogBundle.Reference
 	}
 }
 

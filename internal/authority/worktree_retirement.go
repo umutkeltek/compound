@@ -44,6 +44,9 @@ type WorktreeRetirementGit interface {
 type ExecWorktreeRetirementGit struct{}
 
 func (ExecWorktreeRetirementGit) Run(ctx context.Context, repo string, args ...string) (string, error) {
+	if guard := retirementLockedRefDeleteRequested(ctx, args); guard != nil {
+		return runRetirementLockedRefDelete(ctx, repo, guard)
+	}
 	gitArgs := []string{"-c", "core.hooksPath=" + os.DevNull, "-C", repo}
 	cmd := exec.CommandContext(ctx, "git", append(gitArgs, args...)...)
 	out, err := cmd.CombinedOutput()
