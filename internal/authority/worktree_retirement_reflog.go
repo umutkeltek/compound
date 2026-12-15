@@ -32,25 +32,21 @@ func retirementReflogPinRef(planID, commit string) string {
 }
 
 func retirementCandidateReflogPath(ctx context.Context, git WorktreeRetirementGit, plan WorktreeRetirementPlan) (string, error) {
-	storage, err := git.Run(ctx, plan.RepoRoot, "config", "--get", "extensions.refStorage")
+	format, err := git.Run(ctx, plan.RepoRoot, "rev-parse", "--show-ref-format")
 	if err != nil {
-		var commandErr *WorktreeRetirementCommandError
-		if !errors.As(err, &commandErr) || commandErr.ExitCode != 1 {
-			return "", fmt.Errorf("read ref storage format: %w", err)
-		}
-		storage = ""
+		return "", fmt.Errorf("read ref storage format: %w", err)
 	}
-	if storage = strings.TrimSpace(storage); storage != "" && !strings.EqualFold(storage, "files") {
-		return "", fmt.Errorf("ref storage %q keeps reflogs where retirement cannot read them; refusing to delete %s", storage, plan.CandidateRef)
+	if format = strings.TrimSpace(format); format != "files" {
+		return "", fmt.Errorf("ref storage %q keeps reflogs where retirement cannot read them; refusing to delete %s", format, plan.CandidateRef)
 	}
-	common, err := git.Run(ctx, plan.RepoRoot, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	path, err := git.Run(ctx, plan.RepoRoot, "rev-parse", "--path-format=absolute", "--git-path", "logs/"+plan.CandidateRef)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("locate candidate reflog: %w", err)
 	}
-	if !filepath.IsAbs(common) {
-		return "", fmt.Errorf("git common dir %q is not absolute", common)
+	if path = strings.TrimSpace(path); !filepath.IsAbs(path) {
+		return "", fmt.Errorf("candidate reflog path %q is not absolute", path)
 	}
-	return filepath.Join(common, "logs", filepath.FromSlash(plan.CandidateRef)), nil
+	return path, nil
 }
 
 func readRetirementReflogCommits(path string) ([]string, error) {
@@ -238,6 +234,13 @@ func deleteRetirementCandidateRef(ctx context.Context, git WorktreeRetirementGit
 		}
 	}
 	check := func() error {
+		lockedPath, err := retirementCandidateReflogPath(ctx, git, plan)
+		if err != nil {
+			return err
+		}
+		if lockedPath != logPath {
+			return fmt.Errorf("candidate reflog moved from %s to %s during the delete", logPath, lockedPath)
+		}
 		again, err := readRetirementReflogCommits(logPath)
 		if err != nil {
 			return err

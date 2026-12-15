@@ -193,3 +193,96 @@ func TestReadRetirementReflogCommitsRefusesMalformedLine(t *testing.T) {
 		t.Fatalf("absent reflog: %v %v", commits, err)
 	}
 }
+
+type refFormatFlipGit struct {
+	delegate WorktreeRetirementGit
+	flipped  bool
+}
+
+func (g *refFormatFlipGit) Run(ctx context.Context, repo string, args ...string) (string, error) {
+	if g.flipped && len(args) == 2 && args[0] == "rev-parse" && args[1] == "--show-ref-format" {
+		return "reftable", nil
+	}
+	return g.delegate.Run(ctx, repo, args...)
+}
+
+func reflogOnlyRetirementRepo(t *testing.T, initArgs ...string) (string, string, string) {
+	t.Helper()
+	repo := filepath.Join(t.TempDir(), "repo")
+	retirementRunGit(t, t.TempDir(), append([]string{"init", "-q", "-b", "main"}, append(initArgs, repo)...)...)
+	ident := []string{"-c", "user.name=t", "-c", "user.email=t@example.invalid"}
+	retirementRunGit(t, repo, append(ident, "commit", "-q", "--allow-empty", "-m", "a")...)
+	a := retirementGitOutput(t, repo, "rev-parse", "HEAD")
+	retirementRunGit(t, repo, "branch", "candidate", a)
+	b := retirementGitOutput(t, repo, append(ident, "commit-tree", a+"^{tree}", "-p", a, "-m", "b")...)
+	retirementRunGit(t, repo, "update-ref", "-m", "to B", "refs/heads/candidate", b, a)
+	retirementRunGit(t, repo, "update-ref", "-m", "back to A", "refs/heads/candidate", a, b)
+	return repo, a, b
+}
+
+func reflogOnlyRetirementPlan(repo, tip string) WorktreeRetirementPlan {
+	return WorktreeRetirementPlan{ID: "wtr_reflogtest01", RepoRoot: repo, CandidateRef: "refs/heads/candidate", CandidateTip: tip}
+}
+
+func TestDeleteRetirementCandidateRefRefusesReftableBehindWorktreeConfig(t *testing.T) {
+	repo, a, b := reflogOnlyRetirementRepo(t, "--ref-format=reftable")
+	retirementRunGit(t, repo, "config", "extensions.worktreeConfig", "true")
+	retirementRunGit(t, repo, "config", "--worktree", "extensions.refStorage", "files")
+	if got := retirementGitOutput(t, repo, "config", "--get", "extensions.refStorage"); got != "files" {
+		t.Fatalf("setup: config says %q", got)
+	}
+	plan := reflogOnlyRetirementPlan(repo, a)
+	pending := &WorktreeRetirementPending{}
+	err := deleteRetirementCandidateRef(context.Background(), ExecWorktreeRetirementGit{}, t.TempDir(), plan, pending, func() error { return nil })
+	if err == nil || !strings.Contains(err.Error(), "reftable") {
+		t.Fatalf("reftable repo not refused: %v", err)
+	}
+	if got := retirementGitOutput(t, repo, "rev-parse", "--verify", plan.CandidateRef); got != a {
+		t.Fatalf("candidate ref not kept: %s", got)
+	}
+	retirementRunGit(t, repo, "cat-file", "-e", b+"^{commit}")
+}
+
+func TestDeleteRetirementCandidateRefAbortsWhenFormatChangesBeforeCommit(t *testing.T) {
+	repo, a, _ := reflogOnlyRetirementRepo(t)
+	runner := &refFormatFlipGit{delegate: ExecWorktreeRetirementGit{}}
+	withRetirementPreparedHook(t, func(_, _ string) { runner.flipped = true })
+	plan := reflogOnlyRetirementPlan(repo, a)
+	pending := &WorktreeRetirementPending{}
+	err := deleteRetirementCandidateRef(context.Background(), runner, t.TempDir(), plan, pending, func() error { return nil })
+	if err == nil || !strings.Contains(err.Error(), "reftable") {
+		t.Fatalf("format change under the lock not refused: %v", err)
+	}
+	if got := retirementGitOutput(t, repo, "rev-parse", "--verify", plan.CandidateRef); got != a {
+		t.Fatalf("candidate ref not kept: %s", got)
+	}
+}
+
+func TestDeleteRetirementCandidateRefAbortsAfterRealMigrationToReftable(t *testing.T) {
+	repo, a, b := reflogOnlyRetirementRepo(t)
+	runner := &hookedRetirementGit{delegate: ExecWorktreeRetirementGit{}}
+	migrated := false
+	var migrateOut []byte
+	runner.before = func(dir string, args []string) {
+		if migrated || len(args) < 2 || args[0] != "update-ref" || args[1] != "-d" {
+			return
+		}
+		migrated = true
+		migrateOut, _ = exec.Command("git", "-C", dir, "refs", "migrate", "--ref-format=reftable").CombinedOutput()
+	}
+	plan := reflogOnlyRetirementPlan(repo, a)
+	pending := &WorktreeRetirementPending{}
+	err := deleteRetirementCandidateRef(context.Background(), runner, t.TempDir(), plan, pending, func() error { return nil })
+	if format := retirementGitOutput(t, repo, "rev-parse", "--show-ref-format"); format != "reftable" {
+		t.Skipf("this git cannot migrate this repo to reftable: %s", migrateOut)
+	}
+	if err == nil || !strings.Contains(err.Error(), "reftable") {
+		t.Fatalf("migration between the first check and commit not refused: %v", err)
+	}
+	if got := retirementGitOutput(t, repo, "rev-parse", "--verify", plan.CandidateRef); got != a {
+		t.Fatalf("candidate ref not kept: %s", got)
+	}
+	if got := retirementGitOutput(t, repo, "rev-parse", "--verify", retirementReflogPinRef(plan.ID, b)); got != b {
+		t.Fatalf("pin for B lost: %s", got)
+	}
+}
