@@ -1,6 +1,8 @@
 package gitrepository
 
 import (
+	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -39,4 +41,36 @@ func sortedRetirementRefs(values []string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+func WorktreeRetirementOutcomeProofRefs(plan WorktreeRetirementPlan, report WorktreeRetirementReviewReport, result WorktreeRetirementResult) []string {
+	return sortedRetirementRefs(append(WorktreeRetirementApplyProofRefs(plan, report), result.RecoveryStoreRefs...))
+}
+
+func RetirementRecoveryStorePaths(plan WorktreeRetirementPlan, storeRefs []string) (map[string]string, error) {
+	want := map[string]bool{}
+	for _, proof := range plan.RecoveryProofs {
+		want[proof.Digest] = true
+	}
+	paths := map[string]string{}
+	if len(storeRefs) == 0 {
+		return paths, nil
+	}
+	for _, ref := range storeRefs {
+		rest, ok := strings.CutPrefix(ref, "sha256-file:")
+		hexDigest, path, found := strings.Cut(rest, ":")
+		if !ok || !found || !ValidRetirementHex(hexDigest, 64) || !filepath.IsAbs(path) || filepath.Clean(path) != path ||
+			filepath.Base(path) != hexDigest+".bundle" || !strings.HasSuffix(filepath.Dir(path), string(filepath.Separator)+filepath.Join("recovery", "bundles", "sha256")) {
+			return nil, fmt.Errorf("retirement recovery store ref %q is not an exact stored copy", ref)
+		}
+		digest := "sha256:" + hexDigest
+		if !want[digest] || paths[digest] != "" {
+			return nil, fmt.Errorf("retirement recovery store ref %q does not match one sealed recovery proof", ref)
+		}
+		paths[digest] = path
+	}
+	if len(paths) != len(want) {
+		return nil, fmt.Errorf("retirement recovery store refs do not cover every sealed recovery proof")
+	}
+	return paths, nil
 }

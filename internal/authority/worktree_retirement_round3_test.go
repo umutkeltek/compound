@@ -145,7 +145,7 @@ func TestApplyWorktreeRetirementDeletesAgainstStoredBundleCopy(t *testing.T) {
 		t.Fatalf("apply did not finish against the stored copy: status=%q err=%v", result.Status, err)
 	}
 	hexDigest := strings.TrimPrefix(original.Digest, "sha256:")
-	stored := filepath.Join(WorktreeRetirementRecoveryStoreDir(home), hexDigest+".bundle")
+	stored := filepath.Join(retirementStoreDirForTest(t, home), hexDigest+".bundle")
 	info, err := os.Stat(stored)
 	if err != nil {
 		t.Fatalf("stored copy missing: %v", err)

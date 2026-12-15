@@ -108,5 +108,8 @@ func ValidateRetirementDelivery(planBody, reportBody, reviewedYAML, resultBody [
 		out.Result.AuthorityTip != out.Plan.AuthorityTip || out.Result.PublicationTip != out.Plan.PublicationTip {
 		return out, fmt.Errorf("retirement result does not prove exact completed effect")
 	}
+	if _, err := RetirementRecoveryStorePaths(out.Plan, out.Result.RecoveryStoreRefs); err != nil {
+		return out, err
+	}
 	return out, nil
 }

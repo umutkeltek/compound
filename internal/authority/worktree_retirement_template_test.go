@@ -24,6 +24,7 @@ var (
 )
 
 func TestMain(m *testing.M) {
+	sealRetirementStoredCopy = func(string) (bool, error) { return false, nil }
 	code := m.Run()
 	removeLaunchdFixtureRoot()
 	if retirementGitTemplateState.root != "" {

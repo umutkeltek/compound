@@ -396,6 +396,15 @@ func TestWorktreeRetirementDeliveryRefusesInvalidEvidenceBeforeCustody(t *testin
 				if err := os.Remove(f.plan.RecoveryProofs[0].Path); err != nil {
 					t.Fatal(err)
 				}
+				if len(f.result.RecoveryStoreRefs) == 0 {
+					t.Fatal("fixture result has no stored recovery copy")
+				}
+				for _, ref := range f.result.RecoveryStoreRefs {
+					stored := resolveRetirementTestProof(t, ref)
+					if err := os.Remove(stored.Path); err != nil {
+						t.Fatal(err)
+					}
+				}
 			case "foreign work":
 				foreign, err := f.s.Create(work.CreateInput{Owner: "operator:test", Actor: "operator:test", State: "ready", SuccessPredicate: "separate work"}, f.now)
 				if err != nil {

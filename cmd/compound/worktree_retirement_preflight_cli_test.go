@@ -24,6 +24,7 @@ func TestAuthorityWorktreeRetireCLIRejectsOversizeRecoveryInventory(t *testing.T
 	}
 	homePath := t.TempDir()
 	t.Setenv("COMPOUND_HOME", homePath)
+	releaseRetirementRecoveryStore(t, homePath)
 	if err := home.Init(homePath, "test", cliTestNow); err != nil {
 		t.Fatal(err)
 	}
@@ -44,6 +45,7 @@ func TestAuthorityWorktreeRetireCLIRejectsUncustodiableRecoveryCountsAndTotals(t
 		runProcessCase(t, kind, func(t *testing.T) {
 			homePath := t.TempDir()
 			t.Setenv("COMPOUND_HOME", homePath)
+			releaseRetirementRecoveryStore(t, homePath)
 			if err := home.Init(homePath, "test", cliTestNow); err != nil {
 				t.Fatal(err)
 			}
@@ -69,6 +71,7 @@ func TestAuthorityWorktreeRetireCLIRechecksReviewedRecoveryInventory(t *testing.
 		runProcessCase(t, kind, func(t *testing.T) {
 			homePath := t.TempDir()
 			t.Setenv("COMPOUND_HOME", homePath)
+			releaseRetirementRecoveryStore(t, homePath)
 			if err := home.Init(homePath, "test", cliTestNow); err != nil {
 				t.Fatal(err)
 			}

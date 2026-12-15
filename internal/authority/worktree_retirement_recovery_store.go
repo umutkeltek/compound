@@ -12,35 +12,106 @@ import (
 	"strings"
 )
 
+const (
+	RetirementRecoverySealImmutable = "immutable"
+	RetirementRecoverySealReadOnly  = "read_only_no_immutable_flag"
+)
+
+var (
+	sealRetirementStoredCopy = sealRetirementStoredCopyOnDisk
+	syncRetirementStoreDir   = syncRetirementPath
+)
+
 func WorktreeRetirementRecoveryStoreDir(homePath string) string {
 	return filepath.Join(homePath, "recovery", "bundles", "sha256")
 }
 
-func storeWorktreeRetirementRecoveryProofs(ctx context.Context, homePath string, plan WorktreeRetirementPlan) (WorktreeRetirementPlan, error) {
+func syncRetirementPath(path string) error {
+	handle, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer handle.Close()
+	return handle.Sync()
+}
+
+func ensureRetirementRecoveryStoreDir(homePath string) (string, error) {
+	realHome, err := filepath.EvalSymlinks(homePath)
+	if err != nil {
+		return "", fmt.Errorf("resolve COMPOUND_HOME: %w", err)
+	}
+	if info, err := os.Lstat(realHome); err != nil || !info.IsDir() {
+		return "", fmt.Errorf("COMPOUND_HOME %s is not a directory", realHome)
+	}
+	synced := []string{realHome}
+	leaf := WorktreeRetirementRecoveryStoreDir(realHome)
+	rel, err := filepath.Rel(realHome, leaf)
+	if err != nil {
+		return "", fmt.Errorf("locate recovery bundle store: %w", err)
+	}
+	dir := realHome
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		dir = filepath.Join(dir, part)
+		if err := os.Mkdir(dir, 0o755); err != nil && !os.IsExist(err) {
+			return "", fmt.Errorf("create recovery bundle store: %w", err)
+		}
+		info, err := os.Lstat(dir)
+		if err != nil {
+			return "", fmt.Errorf("observe recovery bundle store: %w", err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return "", fmt.Errorf("recovery bundle store component %s is not a real directory", dir)
+		}
+		synced = append(synced, dir)
+	}
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", fmt.Errorf("resolve recovery bundle store: %w", err)
+	}
+	if resolved != dir {
+		return "", fmt.Errorf("recovery bundle store %s resolves outside COMPOUND_HOME to %s", dir, resolved)
+	}
+	for i := len(synced) - 1; i >= 0; i-- {
+		if err := syncRetirementStoreDir(synced[i]); err != nil {
+			return "", fmt.Errorf("sync recovery bundle store %s: %w", synced[i], err)
+		}
+	}
+	return dir, nil
+}
+
+func storeWorktreeRetirementRecoveryProofs(ctx context.Context, homePath string, plan WorktreeRetirementPlan) (WorktreeRetirementPlan, string, error) {
 	if len(plan.RecoveryProofs) == 0 {
-		return plan, fmt.Errorf("recovery evidence required before retirement")
+		return plan, "", fmt.Errorf("recovery evidence required before retirement")
 	}
-	dir := WorktreeRetirementRecoveryStoreDir(homePath)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return plan, fmt.Errorf("create recovery bundle store: %w", err)
+	dir, err := ensureRetirementRecoveryStoreDir(homePath)
+	if err != nil {
+		return plan, "", err
 	}
+	sealing := RetirementRecoverySealImmutable
 	byDigest := map[string]WorktreeRetirementRecoveryProof{}
 	for _, proof := range plan.RecoveryProofs {
 		hexDigest, ok := strings.CutPrefix(proof.Digest, "sha256:")
 		if !ok || !validRetirementHex(hexDigest, 64) {
-			return plan, fmt.Errorf("recovery proof %s has no sha256 digest", proof.Reference)
+			return plan, "", fmt.Errorf("recovery proof %s has no sha256 digest", proof.Reference)
 		}
 		if _, done := byDigest[hexDigest]; done {
 			continue
 		}
 		target := filepath.Join(dir, hexDigest+".bundle")
-		if err := storeRetirementRecoveryFile(ctx, proof.Path, target, hexDigest); err != nil {
-			return plan, err
+		immutable, err := storeRetirementRecoveryFile(ctx, proof.Path, target, hexDigest)
+		if err != nil {
+			return plan, "", err
+		}
+		if !immutable {
+			sealing = RetirementRecoverySealReadOnly
 		}
 		byDigest[hexDigest] = WorktreeRetirementRecoveryProof{
 			Reference: "sha256-file:" + hexDigest + ":" + target,
 			Kind:      "sha256-file", Digest: "sha256:" + hexDigest, Path: target,
 		}
+	}
+	if err := syncRetirementStoreDir(dir); err != nil {
+		return plan, "", fmt.Errorf("sync recovery bundle store %s: %w", dir, err)
 	}
 	stored := plan
 	stored.RecoveryProofs = make([]WorktreeRetirementRecoveryProof, 0, len(byDigest))
@@ -54,40 +125,40 @@ func storeWorktreeRetirementRecoveryProofs(ctx context.Context, homePath string,
 	for _, proof := range stored.RecoveryProofs {
 		stored.RecoveryRefs = append(stored.RecoveryRefs, proof.Reference)
 	}
-	return stored, nil
+	return stored, sealing, nil
 }
 
-func storeRetirementRecoveryFile(ctx context.Context, source, target, hexDigest string) error {
+func storeRetirementRecoveryFile(ctx context.Context, source, target, hexDigest string) (bool, error) {
 	if info, err := os.Lstat(target); err == nil {
 		if !info.Mode().IsRegular() {
-			return fmt.Errorf("stored recovery bundle %s is not a regular file", target)
+			return false, fmt.Errorf("stored recovery bundle %s is not a regular file", target)
 		}
 		got, err := hashRetirementRecoveryFile(ctx, target)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if got != hexDigest {
-			return fmt.Errorf("stored recovery bundle %s does not match its digest", target)
+			return false, fmt.Errorf("stored recovery bundle %s does not match its digest", target)
 		}
-		return os.Chmod(target, 0o444)
+		return finishRetirementStoredCopy(target, info)
 	} else if !os.IsNotExist(err) {
-		return fmt.Errorf("observe stored recovery bundle %s: %w", target, err)
+		return false, fmt.Errorf("observe stored recovery bundle %s: %w", target, err)
 	}
 	info, err := os.Stat(source)
 	if err != nil {
-		return fmt.Errorf("stat recovery evidence: %w", err)
+		return false, fmt.Errorf("stat recovery evidence: %w", err)
 	}
 	if !info.Mode().IsRegular() || info.Size() > retirementRecoveryEvidenceLimit {
-		return fmt.Errorf("recovery evidence %s must be a regular file of at most %d bytes", source, retirementRecoveryEvidenceLimit)
+		return false, fmt.Errorf("recovery evidence %s must be a regular file of at most %d bytes", source, retirementRecoveryEvidenceLimit)
 	}
 	in, err := os.Open(source)
 	if err != nil {
-		return fmt.Errorf("read recovery evidence: %w", err)
+		return false, fmt.Errorf("read recovery evidence: %w", err)
 	}
 	defer in.Close()
 	tmp, err := os.CreateTemp(filepath.Dir(target), "."+hexDigest+".*.tmp")
 	if err != nil {
-		return fmt.Errorf("store recovery bundle: %w", err)
+		return false, fmt.Errorf("store recovery bundle: %w", err)
 	}
 	tmpPath := tmp.Name()
 	defer os.Remove(tmpPath)
@@ -112,15 +183,64 @@ func storeRetirementRecoveryFile(ctx context.Context, source, target, hexDigest 
 		err = os.Rename(tmpPath, target)
 	}
 	if err != nil {
-		return fmt.Errorf("store recovery bundle %s: %w", target, err)
+		return false, fmt.Errorf("store recovery bundle %s: %w", target, err)
 	}
-	dirHandle, err := os.Open(filepath.Dir(target))
+	stored, err := os.Lstat(target)
 	if err != nil {
-		return fmt.Errorf("sync recovery bundle store: %w", err)
+		return false, fmt.Errorf("observe stored recovery bundle %s: %w", target, err)
 	}
-	defer dirHandle.Close()
-	if err := dirHandle.Sync(); err != nil {
-		return fmt.Errorf("sync recovery bundle store: %w", err)
+	return finishRetirementStoredCopy(target, stored)
+}
+
+func finishRetirementStoredCopy(target string, info os.FileInfo) (bool, error) {
+	immutable, err := retirementStoredCopyImmutable(target)
+	if err != nil {
+		return false, fmt.Errorf("observe stored recovery bundle %s: %w", target, err)
+	}
+	if !immutable {
+		if info.Mode().Perm() != 0o444 {
+			if err := os.Chmod(target, 0o444); err != nil {
+				return false, fmt.Errorf("make stored recovery bundle %s read-only: %w", target, err)
+			}
+		}
+		immutable, err = sealRetirementStoredCopy(target)
+		if err != nil {
+			return false, fmt.Errorf("seal stored recovery bundle %s: %w", target, err)
+		}
+	} else if info.Mode().Perm()&0o222 != 0 {
+		return false, fmt.Errorf("stored recovery bundle %s is immutable but writable", target)
+	}
+	if err := syncRetirementPath(target); err != nil {
+		return false, fmt.Errorf("sync stored recovery bundle %s: %w", target, err)
+	}
+	return immutable, nil
+}
+
+func verifyRetirementStoredCopies(ctx context.Context, plan WorktreeRetirementPlan, sealing string) error {
+	for _, proof := range plan.RecoveryProofs {
+		info, err := os.Lstat(proof.Path)
+		if err != nil {
+			return fmt.Errorf("stored recovery bundle %s: %w", proof.Path, err)
+		}
+		if !info.Mode().IsRegular() || info.Mode().Perm()&0o222 != 0 {
+			return fmt.Errorf("stored recovery bundle %s is no longer a read-only regular file", proof.Path)
+		}
+		if sealing == RetirementRecoverySealImmutable {
+			immutable, err := retirementStoredCopyImmutable(proof.Path)
+			if err != nil {
+				return fmt.Errorf("stored recovery bundle %s: %w", proof.Path, err)
+			}
+			if !immutable {
+				return fmt.Errorf("stored recovery bundle %s lost its immutable flag", proof.Path)
+			}
+		}
+		got, err := hashRetirementRecoveryFile(ctx, proof.Path)
+		if err != nil {
+			return err
+		}
+		if "sha256:"+got != proof.Digest {
+			return fmt.Errorf("stored recovery bundle %s no longer matches its digest", proof.Path)
+		}
 	}
 	return nil
 }

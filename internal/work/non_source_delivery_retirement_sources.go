@@ -47,7 +47,11 @@ func readRetirementDeliverySnapshot(request WorktreeRetirementDeliveryCaptureReq
 	for _, body := range [][]byte{planBody, authorizationBody, sourceBody, resultBody} {
 		out.Bodies[privateDeliveryArtifactRef(body)] = body
 	}
-	err = readRetirementRecoveryInventory(out.Delivery.Plan, func(ref string, body []byte) {
+	stored, err := gitrepository.RetirementRecoveryStorePaths(out.Delivery.Plan, out.Delivery.Result.RecoveryStoreRefs)
+	if err != nil {
+		return out, err
+	}
+	err = readRetirementRecoveryInventory(out.Delivery.Plan, stored, func(ref string, body []byte) {
 		out.Bodies[ref] = body
 		out.Evidence.RecoveryArtifacts = append(out.Evidence.RecoveryArtifacts, ref)
 	})

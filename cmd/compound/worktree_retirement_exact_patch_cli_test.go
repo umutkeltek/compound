@@ -44,6 +44,7 @@ func TestAuthorityWorktreeRetireCLIRefusesWhitespaceOnlyTwinWithUnrelatedRecover
 		t.Run(tc.name, func(t *testing.T) {
 			homePath := t.TempDir()
 			t.Setenv("COMPOUND_HOME", homePath)
+			releaseRetirementRecoveryStore(t, homePath)
 			if err := home.Init(homePath, "test", cliTestNow); err != nil {
 				t.Fatal(err)
 			}

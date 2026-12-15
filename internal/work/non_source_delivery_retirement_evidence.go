@@ -75,7 +75,7 @@ func (s *Store) validateRetirementDeliveryOutcome(w envelope.WorkEnvelope, origi
 	if err := validateRetirementDeliveryAction(original, delivery); err != nil {
 		return err
 	}
-	proofRefs := gitrepository.WorktreeRetirementApplyProofRefs(plan, delivery.Authorization)
+	proofRefs := gitrepository.WorktreeRetirementOutcomeProofRefs(plan, delivery.Authorization, result)
 	record, err := s.events.Read(original.ID)
 	if err != nil {
 		return err

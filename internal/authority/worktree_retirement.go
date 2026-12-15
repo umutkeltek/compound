@@ -468,7 +468,7 @@ func verifyRetirementRecoveryBundles(ctx context.Context, git WorktreeRetirement
 	return nil
 }
 
-const retirementRecoveryRestoreTimeout = 10 * time.Minute
+var retirementRecoveryRestoreTimeout = 10 * time.Minute
 
 var retirementRecoveryEvidenceLimit int64 = 1 << 30
 

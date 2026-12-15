@@ -11,10 +11,10 @@ import (
 // within capture's existing bounds and verifies its sealed proofs. It does not
 // custody bytes or guarantee a later capture if the files change.
 func PreflightRetirementRecoveryInventory(plan gitrepository.WorktreeRetirementPlan) error {
-	return readRetirementRecoveryInventory(plan, nil)
+	return readRetirementRecoveryInventory(plan, nil, nil)
 }
 
-func readRetirementRecoveryInventory(plan gitrepository.WorktreeRetirementPlan, retain func(string, []byte)) error {
+func readRetirementRecoveryInventory(plan gitrepository.WorktreeRetirementPlan, stored map[string]string, retain func(string, []byte)) error {
 	proofs := plan.RecoveryProofs
 	if len(proofs) == 0 || len(proofs) > maxPrivateRuntimeDeliveryFiles || len(proofs) != len(plan.RecoveryRefs) {
 		return fmt.Errorf("retirement recovery inventory out of bounds")
@@ -27,10 +27,12 @@ func readRetirementRecoveryInventory(plan gitrepository.WorktreeRetirementPlan, 
 			return fmt.Errorf("retirement recovery proof is not an exact supported file")
 		}
 		body, err := readDeliveryCaptureFile(proof.Path, min(remaining, privateDeliveryBodyLimit))
+		if (err != nil || privateDeliveryArtifactRef(body) != "artifact:"+proof.Digest) && stored[proof.Digest] != "" {
+			body, err = readDeliveryCaptureFile(stored[proof.Digest], min(remaining, privateDeliveryBodyLimit))
+		}
 		if err != nil {
 			return err
 		}
-		// Charge every proof before optional content-addressed custody deduplication.
 		remaining -= int64(len(body))
 		ref := privateDeliveryArtifactRef(body)
 		if ref != "artifact:"+proof.Digest {

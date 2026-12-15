@@ -26,6 +26,7 @@ func TestAuthorityWorktreeRetireCLIPlansReviewsAppliesAndRecordsWorkChain(t *tes
 	}
 	homePath := t.TempDir()
 	t.Setenv("COMPOUND_HOME", homePath)
+	releaseRetirementRecoveryStore(t, homePath)
 	if err := home.Init(homePath, "test", cliTestNow); err != nil {
 		t.Fatal(err)
 	}
@@ -128,6 +129,7 @@ func TestAuthorityWorktreeRetireCLILocalOnlyUsesTerminalSourceAuthorityWithoutRe
 	}
 	homePath := t.TempDir()
 	t.Setenv("COMPOUND_HOME", homePath)
+	releaseRetirementRecoveryStore(t, homePath)
 	if err := home.Init(homePath, "test", cliTestNow); err != nil {
 		t.Fatal(err)
 	}
@@ -195,6 +197,7 @@ func TestAuthorityWorktreeRetireCLIRetiresRedundantSurfaceWithoutReclassifyingFa
 	}
 	homePath := t.TempDir()
 	t.Setenv("COMPOUND_HOME", homePath)
+	releaseRetirementRecoveryStore(t, homePath)
 	if err := home.Init(homePath, "test", cliTestNow); err != nil {
 		t.Fatal(err)
 	}
@@ -301,6 +304,7 @@ func TestAuthorityWorktreeRetireCLIPartialRetryRecordsDistinctHonestActions(t *t
 	}
 	homePath := t.TempDir()
 	t.Setenv("COMPOUND_HOME", homePath)
+	releaseRetirementRecoveryStore(t, homePath)
 	if err := home.Init(homePath, "test", cliTestNow); err != nil {
 		t.Fatal(err)
 	}
@@ -381,6 +385,7 @@ func TestAuthorityWorktreeRetireCLIReviewPreservesGeneratedTemplate(t *testing.T
 	}
 	homePath := t.TempDir()
 	t.Setenv("COMPOUND_HOME", homePath)
+	releaseRetirementRecoveryStore(t, homePath)
 	if err := home.Init(homePath, "test", cliTestNow); err != nil {
 		t.Fatal(err)
 	}
@@ -475,6 +480,7 @@ func TestAuthorityWorktreeRetireCLIRefusesStaleSourceLandCheck(t *testing.T) {
 	}
 	homePath := t.TempDir()
 	t.Setenv("COMPOUND_HOME", homePath)
+	releaseRetirementRecoveryStore(t, homePath)
 	if err := home.Init(homePath, "test", cliTestNow); err != nil {
 		t.Fatal(err)
 	}

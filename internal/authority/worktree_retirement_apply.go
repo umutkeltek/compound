@@ -154,7 +154,7 @@ func ApplyWorktreeRetirement(ctx context.Context, req WorktreeRetirementApplyReq
 	if err := verifyRetirementSourceCurrent(deps, plan); err != nil {
 		return WorktreeRetirementResult{}, err
 	}
-	checked, err := storeWorktreeRetirementRecoveryProofs(ctx, homePath, plan)
+	checked, sealing, err := storeWorktreeRetirementRecoveryProofs(ctx, homePath, plan)
 	if err != nil {
 		return WorktreeRetirementResult{}, fmt.Errorf("worktree retirement recovery evidence invalid before apply/resume: %w", err)
 	}
@@ -196,7 +196,7 @@ func ApplyWorktreeRetirement(ctx context.Context, req WorktreeRetirementApplyReq
 	if deps.RecoveryInventoryPreflight == nil {
 		return WorktreeRetirementResult{}, fmt.Errorf("retirement recovery-inventory preflight is required")
 	}
-	if err := deps.RecoveryInventoryPreflight(plan); err != nil {
+	if err := deps.RecoveryInventoryPreflight(retirementRecoveryCapacityPlan(plan, checked)); err != nil {
 		return WorktreeRetirementResult{}, fmt.Errorf("retirement recovery-inventory preflight before apply/resume: %w", err)
 	}
 	pending, pendingExists, err := loadWorktreeRetirementPending(pendingPath)
@@ -313,6 +313,7 @@ func ApplyWorktreeRetirement(ctx context.Context, req WorktreeRetirementApplyReq
 		ActionIntentID: pending.Action.ID, PolicyDecisionID: pending.Decision.ID,
 		LeaseWorkSHA256: req.OwnerProof.LeaseWorkSHA256, WorkDigest: req.OwnerProof.WorkDigest,
 		PendingPath: pendingPath, ResultPath: resultPath, RecoveryStoreRefs: checked.RecoveryRefs,
+		RecoveryStoreSeal: sealing,
 	}
 	baseResult.WorktreeRemoved = retirementPhaseHasRemovedWorktree(plan, pending.Phase)
 	baseResult.RefDeleted = retirementPhaseHasDeletedRef(plan, pending.Phase)
@@ -333,11 +334,23 @@ func ApplyWorktreeRetirement(ctx context.Context, req WorktreeRetirementApplyReq
 		if err := verifyRetirementMutationBoundary(ctx, deps, checked, true, now); err != nil {
 			return recordWorktreeRetirementFailure(deps, plan, report, pending, baseResult, resultPath, false, "retirement authority changed before worktree removal", err, now)
 		}
-		if err := verifyRetirementWorktreeHeadUnmoved(ctx, deps.Git, checked); err != nil {
-			return recordWorktreeRetirementFailure(deps, plan, report, pending, baseResult, resultPath, false, "worktree HEAD moved before removal", err, now)
+		if err := verifyRetirementStoredCopies(ctx, checked, sealing); err != nil {
+			return recordWorktreeRetirementFailure(deps, plan, report, pending, baseResult, resultPath, false, "stored recovery copy changed before worktree removal", err, now)
 		}
-		if _, err := deps.Git.Run(ctx, plan.RepoRoot, "worktree", "remove", plan.Worktree.Path); err != nil {
-			return recordWorktreeRetirementFailure(deps, plan, report, pending, baseResult, resultPath, false, "worktree removal failed", err, now)
+		quarantine, err := quarantineRetirementWorktree(ctx, deps.Git, checked)
+		if err != nil {
+			return recordWorktreeRetirementFailure(deps, plan, report, pending, baseResult, resultPath, false, "worktree could not be moved into quarantine", err, now)
+		}
+		if err := verifyRetirementWorktreeHeadUnmoved(ctx, deps.Git, checked, quarantine); err != nil {
+			restoreErr := restoreRetirementQuarantine(ctx, deps.Git, checked, quarantine)
+			return recordWorktreeRetirementFailure(deps, plan, report, pending, baseResult, resultPath, restoreErr != nil, "worktree HEAD moved before removal", errors.Join(err, restoreErr), now)
+		}
+		if _, err := deps.Git.Run(ctx, plan.RepoRoot, "worktree", "remove", quarantine); err != nil {
+			restoreErr := restoreRetirementQuarantine(ctx, deps.Git, checked, quarantine)
+			return recordWorktreeRetirementFailure(deps, plan, report, pending, baseResult, resultPath, restoreErr != nil, "worktree removal failed", errors.Join(err, restoreErr), now)
+		}
+		if filepath.Base(filepath.Dir(quarantine)) == "compound-retirement-quarantine" {
+			_ = os.Remove(filepath.Dir(quarantine))
 		}
 		baseResult.WorktreeRemoved = true
 		if deps.AfterGitMutation != nil {
@@ -383,6 +396,9 @@ func ApplyWorktreeRetirement(ctx context.Context, req WorktreeRetirementApplyReq
 	if pending.Phase == WorktreeRetirementPhaseRefDeletionStarted {
 		if err := verifyRetirementMutationBoundary(ctx, deps, checked, false, now); err != nil {
 			return recordWorktreeRetirementFailure(deps, plan, report, pending, baseResult, resultPath, baseResult.WorktreeRemoved, "retirement authority changed before ref deletion", err, now)
+		}
+		if err := verifyRetirementStoredCopies(ctx, checked, sealing); err != nil {
+			return recordWorktreeRetirementFailure(deps, plan, report, pending, baseResult, resultPath, baseResult.WorktreeRemoved, "stored recovery copy changed before ref deletion", err, now)
 		}
 		if _, err := deps.Git.Run(ctx, plan.RepoRoot, "update-ref", "-d", "--no-deref", plan.CandidateRef, plan.CandidateTip); err != nil {
 			baseResult.WorktreeRemoved = plan.Worktree != nil
@@ -430,7 +446,7 @@ func ApplyWorktreeRetirement(ctx context.Context, req WorktreeRetirementApplyReq
 	proof, err := deps.RecordOutcome(WorktreeRetirementActionOutcome{
 		Action: pending.Action, Decision: pending.Decision, Outcome: "completed", Changed: true,
 		Summary:    "retired redundant Git worktree/ref without changing authority or publication tips",
-		ProofRefs:  worktreeRetirementApplyProofRefs(plan, report),
+		ProofRefs:  gitrepository.WorktreeRetirementOutcomeProofRefs(plan, report, baseResult),
 		BeforeRefs: []string{"git-ref:" + plan.CandidateRef + "@" + plan.CandidateTip},
 		AfterRefs:  []string{"worktree-retirement-result:" + baseResult.ID},
 	}, now)
@@ -520,15 +536,35 @@ func reconcileRetirementWorktreeRemovalStarted(ctx context.Context, deps Worktre
 	if err != nil {
 		return false, err
 	}
-	registered := false
+	registered, quarantined := false, ""
+	_, candidates, err := retirementQuarantineCandidates(ctx, deps.Git, plan)
+	if err != nil {
+		return false, err
+	}
 	for _, record := range records {
 		if sameRetirementPath(record.Path, plan.Worktree.Path) {
 			registered = true
-			break
 		}
+		for _, candidate := range candidates {
+			if sameRetirementPath(record.Path, candidate) {
+				quarantined = candidate
+			}
+		}
+	}
+	if quarantined != "" {
+		if registered {
+			return false, fmt.Errorf("worktree removal started state is ambiguous: registered at %s and in quarantine at %s", plan.Worktree.Path, quarantined)
+		}
+		if err := restoreRetirementQuarantine(ctx, deps.Git, plan, quarantined); err != nil {
+			return false, err
+		}
+		registered = true
 	}
 	if !registered {
 		if _, statErr := os.Stat(plan.Worktree.Path); os.IsNotExist(statErr) {
+			if err := retirementQuarantineAbsent(ctx, deps.Git, plan, records); err != nil {
+				return false, err
+			}
 			return true, nil
 		} else if statErr != nil {
 			return false, fmt.Errorf("observe worktree path after started removal: %w", statErr)
@@ -658,7 +694,7 @@ func revalidateRetirementCandidate(ctx context.Context, git WorktreeRetirementGi
 	return nil
 }
 
-func verifyRetirementWorktreeHeadUnmoved(ctx context.Context, git WorktreeRetirementGit, plan WorktreeRetirementPlan) error {
+func verifyRetirementWorktreeHeadUnmoved(ctx context.Context, git WorktreeRetirementGit, plan WorktreeRetirementPlan, at string) error {
 	if plan.Worktree == nil {
 		return fmt.Errorf("worktree removal without a sealed worktree")
 	}
@@ -671,22 +707,22 @@ func verifyRetirementWorktreeHeadUnmoved(ctx context.Context, git WorktreeRetire
 		return err
 	}
 	for _, record := range records {
-		if !sameRetirementPath(record.Path, plan.Worktree.Path) {
+		if !sameRetirementPath(record.Path, at) {
 			continue
 		}
 		if record.Head != plan.Worktree.Head || record.BranchRef != plan.Worktree.BranchRef {
-			return fmt.Errorf("worktree %s moved from %s %s to %s %s", plan.Worktree.Path, plan.Worktree.Head, plan.Worktree.BranchRef, record.Head, record.BranchRef)
+			return fmt.Errorf("worktree %s moved from %s %s to %s %s", at, plan.Worktree.Head, plan.Worktree.BranchRef, record.Head, record.BranchRef)
 		}
-		head, err := git.Run(ctx, plan.Worktree.Path, "rev-parse", "--verify", "HEAD")
+		head, err := git.Run(ctx, at, "rev-parse", "--verify", "HEAD")
 		if err != nil {
 			return err
 		}
 		if head != plan.Worktree.Head {
-			return fmt.Errorf("worktree %s HEAD moved from %s to %s", plan.Worktree.Path, plan.Worktree.Head, head)
+			return fmt.Errorf("worktree %s HEAD moved from %s to %s", at, plan.Worktree.Head, head)
 		}
 		return nil
 	}
-	return fmt.Errorf("worktree %s is no longer registered", plan.Worktree.Path)
+	return fmt.Errorf("worktree %s is no longer registered", at)
 }
 
 func verifyRetirementStableRefs(ctx context.Context, git WorktreeRetirementGit, plan WorktreeRetirementPlan, boundary string) error {
@@ -796,7 +832,7 @@ func verifyRetirementWorktreeAbsent(ctx context.Context, git WorktreeRetirementG
 	if _, err := os.Stat(plan.Worktree.Path); err == nil || !os.IsNotExist(err) {
 		return fmt.Errorf("retired worktree path still exists")
 	}
-	return nil
+	return retirementQuarantineAbsent(ctx, git, plan, records)
 }
 
 func verifyRetirementRefAbsent(ctx context.Context, git WorktreeRetirementGit, plan WorktreeRetirementPlan) error {
@@ -826,7 +862,7 @@ func recordWorktreeRetirementFailure(deps WorktreeRetirementApplyDependencies, p
 	result.RefDeleted = retirementPhaseHasDeletedRef(plan, pending.Phase)
 	proof, recordErr := deps.RecordOutcome(WorktreeRetirementActionOutcome{
 		Action: pending.Action, Decision: pending.Decision, Outcome: "failed", Changed: changed,
-		Summary: summary + ": " + cause.Error(), ProofRefs: worktreeRetirementApplyProofRefs(plan, report),
+		Summary: summary + ": " + cause.Error(), ProofRefs: gitrepository.WorktreeRetirementOutcomeProofRefs(plan, report, result),
 		FailureCause: &envelope.FailureCause{SurfaceOutcome: status, Mechanism: summary},
 	}, now)
 	if recordErr != nil {
@@ -965,6 +1001,25 @@ func writeRetirementDurableJSON(path string, value any) error {
 	}
 	defer d.Close()
 	return d.Sync()
+}
+
+func retirementRecoveryCapacityPlan(plan, checked WorktreeRetirementPlan) WorktreeRetirementPlan {
+	byDigest := map[string]WorktreeRetirementRecoveryProof{}
+	for _, proof := range checked.RecoveryProofs {
+		byDigest[proof.Digest] = proof
+	}
+	capacity := plan
+	capacity.RecoveryProofs = make([]WorktreeRetirementRecoveryProof, len(plan.RecoveryProofs))
+	capacity.RecoveryRefs = make([]string, len(plan.RecoveryProofs))
+	for i, proof := range plan.RecoveryProofs {
+		stored, ok := byDigest[proof.Digest]
+		if !ok {
+			stored = proof
+		}
+		capacity.RecoveryProofs[i] = stored
+		capacity.RecoveryRefs[i] = stored.Reference
+	}
+	return capacity
 }
 
 func worktreeRetirementApplyProofRefs(plan WorktreeRetirementPlan, report WorktreeRetirementReviewReport) []string {

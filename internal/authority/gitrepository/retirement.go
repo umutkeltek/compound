@@ -175,6 +175,7 @@ type WorktreeRetirementResult struct {
 	ResultDigest        string   `json:"result_digest"`
 	Replayed            bool     `json:"replayed,omitempty"`
 	RecoveryStoreRefs   []string `json:"recovery_store_refs,omitempty"`
+	RecoveryStoreSeal   string   `json:"recovery_store_seal,omitempty"`
 }
 
 func WorktreeRetirementPlanID(plan WorktreeRetirementPlan) string {

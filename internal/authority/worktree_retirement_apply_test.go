@@ -928,6 +928,7 @@ func retirementGitRefExists(repo, ref string) bool {
 func assertRetirementMutationArgv(t *testing.T, calls []retirementGitCall, fixture retirementGitFixture) {
 	t.Helper()
 	var remove, delete bool
+	quarantine := ""
 	for _, call := range calls {
 		joined := strings.Join(call.args, " ")
 		if strings.Contains(joined, "--force") {
@@ -943,7 +944,10 @@ func assertRetirementMutationArgv(t *testing.T, calls []retirementGitCall, fixtu
 		if len(call.args) > 1 && call.args[0] == "worktree" && call.args[1] == "unlock" {
 			t.Fatalf("dangerous retirement argv: git %s", joined)
 		}
-		if len(call.args) == 3 && call.args[0] == "worktree" && call.args[1] == "remove" && call.args[2] == fixture.worktree {
+		if len(call.args) == 4 && call.args[0] == "worktree" && call.args[1] == "move" && call.args[2] == fixture.worktree {
+			quarantine = call.args[3]
+		}
+		if len(call.args) == 3 && call.args[0] == "worktree" && call.args[1] == "remove" && quarantine != "" && call.args[2] == quarantine {
 			remove = true
 		}
 		if len(call.args) == 5 && call.args[0] == "update-ref" && call.args[1] == "-d" && call.args[2] == "--no-deref" && call.args[3] == fixture.candidateRef && call.args[4] == fixture.candidateTip {

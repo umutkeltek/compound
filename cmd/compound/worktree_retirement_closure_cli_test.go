@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ func TestRetirementApprovalReachesClosure(t *testing.T) {
 		runProcessCase(t, decision, func(t *testing.T) {
 			root := t.TempDir()
 			t.Setenv("COMPOUND_HOME", root)
+			releaseRetirementRecoveryStore(t, root)
 			if err := home.Init(root, "test", cliTestNow); err != nil {
 				t.Fatal(err)
 			}
@@ -49,6 +51,10 @@ func TestRetirementApprovalReachesClosure(t *testing.T) {
 				t.Fatal(err)
 			}
 			initial := run(0, "apply", planned.Paths.PlanPath, "--actor", "codex:test", "--json")
+			recoveryPath := strings.SplitN(fixture.recoveryRef, ":", 3)[2]
+			if err := os.Rename(recoveryPath, recoveryPath+".moved"); err != nil {
+				t.Fatal(err)
+			}
 			store, err := work.Open(root)
 			if err != nil {
 				t.Fatal(err)

@@ -57,12 +57,14 @@ func (s *Store) validateRetirementFailureDelivery(w envelope.WorkEnvelope, selec
 	if failed.Receipt.FailureCause.SurfaceOutcome != surface {
 		return fmt.Errorf("retirement failure effect contradicts its surface outcome")
 	}
-	wantRefs := mergeUnique(gitrepository.WorktreeRetirementApplyProofRefs(delivery.Plan, delivery.Authorization),
+	wantRefs := mergeUnique(gitrepository.WorktreeRetirementOutcomeProofRefs(delivery.Plan, delivery.Authorization, delivery.Result),
+		selected.EvidenceRefs, []string{"work:" + w.ID})
+	unstoredRefs := mergeUnique(gitrepository.WorktreeRetirementApplyProofRefs(delivery.Plan, delivery.Authorization),
 		selected.EvidenceRefs, []string{"work:" + w.ID})
 	// A later session may legitimately attach a different context to the Work.
 	// The historical transaction owns its own context, not today's envelope.
 	if failed.Receipt.IDs.ContextPackID != failed.Transition.IDs.ContextPackID ||
-		!reflect.DeepEqual(failed.Receipt.ProofRefs, wantRefs) ||
+		(!reflect.DeepEqual(failed.Receipt.ProofRefs, wantRefs) && !reflect.DeepEqual(failed.Receipt.ProofRefs, unstoredRefs)) ||
 		!slices.Equal(failed.Transition.BeforeRefs, mergeUnique([]string{failed.Receipt.IDs.ContextPackID})) ||
 		!reflect.DeepEqual(failed.Transition.AfterRefs, []string{failed.Receipt.ID}) {
 		return fmt.Errorf("retirement failure proof inventory differs from producer")
