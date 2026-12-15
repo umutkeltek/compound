@@ -155,14 +155,18 @@ func TestDelegateLauncherRechecksEnvironmentRightBeforeStart(t *testing.T) {
 }
 
 func collectedStartEvidence(posture string) []DelegateHarnessReadinessEvidence {
+	return collectedStartEvidenceWithPack(posture, "sha256:pack")
+}
+
+func collectedStartEvidenceWithPack(posture, pack string) []DelegateHarnessReadinessEvidence {
 	return []DelegateHarnessReadinessEvidence{
 		{Kind: "executable", Ref: "/opt/fixture/bin/claude", Revision: "sha256:executable"},
-		{Kind: "permission_posture", Ref: "harness-posture://claude_code", Revision: posture},
+		{Kind: "activation_argv", Ref: "argv://claude_code", Revision: "sha256:argv"},
 		{Kind: "permission_authority", Ref: "authority://claude_code", Revision: "sha256:authority"},
+		{Kind: "permission_posture", Ref: "harness-posture://claude_code", Revision: posture},
 		{Kind: "blocking_hook_plan", Ref: "hook-plan://claude_code", Revision: "sha256:plan"},
 		{Kind: "blocking_hook_installation", Ref: "hook://claude_code", Revision: "sha256:hook"},
-		{Kind: "instruction_pack", Ref: "pack://claude_code", Revision: "sha256:pack"},
-		{Kind: "activation_argv", Ref: "argv://claude_code", Revision: "sha256:argv"},
+		{Kind: "instruction_pack", Ref: "pack://claude_code", Revision: pack},
 	}
 }
 
@@ -182,7 +186,7 @@ func TestDelegateLauncherRefusesSettingsSwapRightBeforeStart(t *testing.T) {
 	if len(runner.creates) != 0 || result.Status == "spawned" {
 		t.Fatalf("started after settings changed at the same path: %+v creates=%d", result, len(runner.creates))
 	}
-	if result.Refusal == nil || result.Refusal.Reason != "prestart_refused" || !strings.Contains(result.Refusal.Message, "permission or blocking-hook evidence changed") {
+	if result.Refusal == nil || result.Refusal.Reason != "prestart_refused" || !strings.Contains(result.Refusal.Message, "permission, blocking-hook or instruction-pack evidence changed") {
 		t.Fatalf("refusal = %+v, want prestart_refused for changed permission evidence", result.Refusal)
 	}
 	if result.RunAttemptID == "" {
@@ -201,5 +205,23 @@ func TestDelegateLauncherStartsWhenStartEvidenceIsUnchanged(t *testing.T) {
 	}
 	if result.Status != "spawned" || len(runner.creates) != 1 {
 		t.Fatalf("unchanged start evidence did not spawn: %+v refusal=%+v creates=%d", result, result.Refusal, len(runner.creates))
+	}
+}
+
+func TestDelegateLauncherRefusesInstructionPackChangeRightBeforeStart(t *testing.T) {
+	calls := 0
+	result, runner := delegateThroughLauncherWithReadiness(t, "/opt/fixture/bin/claude", fixtureLauncherEnvironment, func(DelegateHarnessReadinessRequest) (DelegateHarnessReadinessResult, error) {
+		calls++
+		pack := "sha256:pack"
+		if calls > 2 {
+			pack = "sha256:pack-rewritten"
+		}
+		return DelegateHarnessReadinessResult{Ready: true, Evidence: collectedStartEvidenceWithPack("sha256:settings-readiness-checked", pack)}, nil
+	})
+	if len(runner.creates) != 0 || result.Status == "spawned" {
+		t.Fatalf("started after the instruction pack changed: %+v creates=%d", result, len(runner.creates))
+	}
+	if result.Refusal == nil || result.Refusal.Reason != "prestart_refused" || !strings.Contains(result.Refusal.Message, "instruction-pack") {
+		t.Fatalf("refusal = %+v, want prestart_refused naming the instruction pack", result.Refusal)
 	}
 }

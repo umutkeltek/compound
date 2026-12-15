@@ -273,12 +273,16 @@ func (r *TmuxRunner) CreateWithEnvironmentChecked(name, dir, command string, arg
 	}
 	// 1. Create the empty detached session (real command MUST NOT launch
 	//    here: it would race remain-on-exit).
-	sessionID, err := r.tmuxOutputOpaque("new-session", "-d", "-s", name, "-c", dir, "-P", "-F", "#{session_id}")
+	created, err := r.tmuxOutputOpaque("new-session", "-d", "-s", name, "-c", dir, "-P", "-F", tmuxSessionIDTag+"#{session_id}")
 	if err != nil {
 		return fmt.Errorf("tmux new-session failed: %s", opaqueOneLiner(err))
 	}
+	sessionID, err := taggedTmuxSessionID(created)
+	if err != nil {
+		return err
+	}
 	// 2. Install remain-on-exit BEFORE the real command runs.
-	if err := r.tmuxRunOpaque("set-option", "-t", name, "remain-on-exit", "on"); err != nil {
+	if err := r.tmuxRunOpaque("set-option", "-t", sessionID, "remain-on-exit", "on"); err != nil {
 		// NO KILL: orchestrator probes after any Create error and may
 		// classify the partial session as ambiguous. Returning the
 		// opaque error is the entire contract.
@@ -296,7 +300,7 @@ func (r *TmuxRunner) CreateWithEnvironmentChecked(name, dir, command string, arg
 	//     that cannot be observed is the failure mode this whole change
 	//     exists to remove, so silently continuing without capture would
 	//     reintroduce it under a green result.
-	if err := r.startPaneCapture(name); err != nil {
+	if err := r.startPaneCapture(name, sessionID); err != nil {
 		// NO KILL: same contract as the set-option branch above.
 		return err
 	}
@@ -312,7 +316,7 @@ func (r *TmuxRunner) CreateWithEnvironmentChecked(name, dir, command string, arg
 	}
 	sort.Strings(environmentKeys)
 	for _, key := range environmentKeys {
-		if err := r.tmuxRunOpaque("set-environment", "-t", name, key, environment[key]); err != nil {
+		if err := r.tmuxRunOpaque("set-environment", "-t", sessionID, key, environment[key]); err != nil {
 			return fmt.Errorf("tmux set-environment failed: %s", opaqueExitOnly(err))
 		}
 	}
@@ -325,11 +329,8 @@ func (r *TmuxRunner) CreateWithEnvironmentChecked(name, dir, command string, arg
 	//    cd-guard (see the Create doc comment: -c alone is ignored by a
 	//    wedged server). $0 is the workspace, "$@" is the verbatim
 	//    command+args — no shell quoting of caller argv ever happens.
-	//    -t uses the bare session name because the new session's window
-	//    index is base-index-dependent and we can't pin base-index 0
-	//    without writing to the operator's global tmux.conf.
 	respawnArgv := append([]string{
-		"respawn-pane", "-k", "-c", dir, "-t", name, "--",
+		"respawn-pane", "-k", "-c", dir, "-t", sessionID, "--",
 		"/bin/sh", "-c", `cd -- "$0" && exec "$@"`, dir, command}, args...)
 	if err := r.tmuxRunOpaque(respawnArgv...); err != nil {
 		// NO KILL: same contract as the set-option branch above.
@@ -373,7 +374,7 @@ func validSupervisedEnvironmentKey(key string) bool {
 // only. Session names are validated by tmux itself and the path is
 // derived from an operator-configured directory plus that name, so no
 // caller argv ever reaches this string.
-func (r *TmuxRunner) startPaneCapture(session string) error {
+func (r *TmuxRunner) startPaneCapture(session, target string) error {
 	logPath := r.PaneLogPath(session)
 	if logPath == "" {
 		return nil
@@ -385,7 +386,7 @@ func (r *TmuxRunner) startPaneCapture(session string) error {
 	// single-quoted path guards spaces. Appending (>>) keeps a respawn
 	// of the same session name from truncating earlier evidence.
 	shellCmd := "cat >> '" + strings.ReplaceAll(logPath, "'", `'\''`) + "'"
-	if err := r.tmuxRunOpaque("pipe-pane", "-o", "-t", session, shellCmd); err != nil {
+	if err := r.tmuxRunOpaque("pipe-pane", "-o", "-t", target, shellCmd); err != nil {
 		return fmt.Errorf("tmux pipe-pane failed: %s", opaqueOneLiner(err))
 	}
 	return nil
@@ -405,8 +406,40 @@ func (r *TmuxRunner) tmuxOutputOpaque(argv ...string) (string, error) {
 	return strings.TrimSpace(stdout.String()), err
 }
 
+const tmuxSessionIDTag = "compound-session-id:"
+
+func validTmuxSessionID(id string) bool {
+	if len(id) < 2 || id[0] != '$' {
+		return false
+	}
+	for _, c := range id[1:] {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func taggedTmuxSessionID(output string) (string, error) {
+	found := ""
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, tmuxSessionIDTag) {
+			continue
+		}
+		if found != "" {
+			return "", errors.New("tmux new-session reported more than one session id")
+		}
+		found = strings.TrimPrefix(line, tmuxSessionIDTag)
+	}
+	if !validTmuxSessionID(found) {
+		return "", errors.New("tmux new-session did not report a usable session id")
+	}
+	return found, nil
+}
+
 func (r *TmuxRunner) killSessionID(id string) error {
-	if !strings.HasPrefix(id, "$") || strings.ContainsAny(id, " \t\n:.") {
+	if !validTmuxSessionID(id) {
 		return fmt.Errorf("tmux session id %q is not usable for cleanup", id)
 	}
 	if err := r.tmuxRunOpaque("kill-session", "-t", id); err != nil {

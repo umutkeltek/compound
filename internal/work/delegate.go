@@ -3381,7 +3381,7 @@ func recheckDelegateStartEvidence(guard DelegateHarnessReadinessFunc, request De
 		return errors.New("harness readiness is no longer satisfied before start")
 	}
 	if !reflect.DeepEqual(delegateStartEvidence(current.Evidence), delegateStartEvidence(attested)) {
-		return errors.New("permission or blocking-hook evidence changed before start")
+		return errors.New("permission, blocking-hook or instruction-pack evidence changed before start")
 	}
 	return nil
 }

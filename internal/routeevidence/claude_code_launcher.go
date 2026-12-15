@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 )
 
 const ClaudeUnattendedLauncher = "claude-unattended"
@@ -14,15 +15,56 @@ type LaneLaunch struct {
 	Executable string
 }
 
-func ResolveLaneLaunch(harness string, aliases []string) (LaneLaunch, error) {
+type LaneRoute struct {
+	Harness       string
+	ProviderRoute string
+	CostClass     string
+}
+
+func ResolveLaneLaunch(route LaneRoute, aliases []string) (LaneLaunch, error) {
 	command, err := ResolveModelCapabilityExecutable(aliases)
 	if err != nil {
 		return LaneLaunch{}, err
 	}
-	if normalizeModelCapabilitySelector(harness) != "claude_code" {
+	if normalizeModelCapabilitySelector(route.Harness) != "claude_code" {
 		return LaneLaunch{Command: command}, nil
 	}
-	return ClaudeCodeLaunch(command)
+	switch claudeCodeCredentialRoute(route) {
+	case claudeCodeNativeLogin:
+		if filepath.Base(command) != "claude" {
+			return LaneLaunch{}, fmt.Errorf("claude_code route %q signs in with the Claude subscription login, and alias %q would start without %s, so its seat choice and model could not be kept; register plain claude for this route", route.ProviderRoute, filepath.Base(command), ClaudeUnattendedLauncher)
+		}
+		return ClaudeCodeLaunch(command)
+	case claudeCodeMeteredGateway:
+		if filepath.Base(command) == "claude" {
+			return ClaudeCodeLaunch(command)
+		}
+		return LaneLaunch{Command: command}, nil
+	default:
+		return LaneLaunch{}, fmt.Errorf("claude_code route %q has cost class %q, so Compound cannot tell whether it uses the Claude subscription login; refusing to start", route.ProviderRoute, route.CostClass)
+	}
+}
+
+type claudeCodeCredential int
+
+const (
+	claudeCodeUnknownCredential claudeCodeCredential = iota
+	claudeCodeNativeLogin
+	claudeCodeMeteredGateway
+)
+
+func claudeCodeCredentialRoute(route LaneRoute) claudeCodeCredential {
+	switch strings.TrimSpace(route.ProviderRoute) {
+	case "anthropic-oauth", "claude":
+		return claudeCodeNativeLogin
+	}
+	switch strings.TrimSpace(route.CostClass) {
+	case "subscription-fixed":
+		return claudeCodeNativeLogin
+	case "api-metered", "api-paid", "api-marginal":
+		return claudeCodeMeteredGateway
+	}
+	return claudeCodeUnknownCredential
 }
 
 func ClaudeCodeLaunch(command string) (LaneLaunch, error) {

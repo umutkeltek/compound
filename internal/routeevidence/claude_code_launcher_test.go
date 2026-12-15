@@ -3,6 +3,7 @@ package routeevidence
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -21,19 +22,53 @@ func TestResolveLaneLaunchSwapsOnlyClaudeCode(t *testing.T) {
 	t.Setenv("PATH", dir)
 	launcher := filepath.Join(dir, ClaudeUnattendedLauncher)
 	direct := filepath.Join(dir, "claude")
-	for _, harness := range []string{"claude_code", "claude-code"} {
-		got, err := ResolveLaneLaunch(harness, []string{"claude"})
+	for _, route := range []LaneRoute{
+		{Harness: "claude_code", ProviderRoute: "anthropic-oauth", CostClass: "subscription-fixed"},
+		{Harness: "claude-code", ProviderRoute: "claude", CostClass: "subscription-fixed"},
+		{Harness: "claude_code", ProviderRoute: "openai/gpt-5.6-sol", CostClass: "api-metered"},
+	} {
+		got, err := ResolveLaneLaunch(route, []string{"claude"})
 		if err != nil || got != (LaneLaunch{Command: launcher, Executable: direct}) {
-			t.Fatalf("ResolveLaneLaunch(%q) = %+v, %v; want launcher %q pinning %q", harness, got, err, launcher, direct)
+			t.Fatalf("ResolveLaneLaunch(%+v) = %+v, %v; want launcher %q pinning %q", route, got, err, launcher, direct)
 		}
 	}
-	got, err := ResolveLaneLaunch("claude_minimax", []string{"claude"})
+	got, err := ResolveLaneLaunch(LaneRoute{Harness: "claude_minimax", ProviderRoute: "minimax", CostClass: "subscription-fixed"}, []string{"claude"})
 	if err != nil || got != (LaneLaunch{Command: direct}) {
 		t.Fatalf("other harness = %+v, %v; want the claude alias", got, err)
 	}
-	got, err = ResolveLaneLaunch("claude_code", []string{"cl"})
-	if err != nil || got != (LaneLaunch{Command: filepath.Join(dir, "cl")}) {
-		t.Fatalf("claude_code with alias cl = %+v, %v; want cl", got, err)
+}
+
+func TestResolveLaneLaunchKeepsMeteredGatewayWrappers(t *testing.T) {
+	dir := t.TempDir()
+	writeExecutable(t, filepath.Join(dir, "gpt-5.6-sol"), 0o755)
+	t.Setenv("PATH", dir)
+	got, err := ResolveLaneLaunch(LaneRoute{Harness: "claude_code", ProviderRoute: "openai/gpt-5.6-sol", CostClass: "api-metered"}, []string{"gpt-5.6-sol"})
+	if err != nil || got != (LaneLaunch{Command: filepath.Join(dir, "gpt-5.6-sol")}) {
+		t.Fatalf("metered gateway wrapper = %+v, %v; want the wrapper itself", got, err)
+	}
+}
+
+func TestResolveLaneLaunchRefusesNativeLoginAliasesThatSkipTheLauncher(t *testing.T) {
+	dir := t.TempDir()
+	writeExecutable(t, filepath.Join(dir, "claude-fable"), 0o755)
+	writeExecutable(t, filepath.Join(dir, "cl"), 0o755)
+	writeExecutable(t, filepath.Join(dir, ClaudeUnattendedLauncher), 0o755)
+	t.Setenv("PATH", dir)
+	for _, route := range []LaneRoute{
+		{Harness: "claude_code", ProviderRoute: "anthropic-oauth", CostClass: "subscription-fixed"},
+		{Harness: "claude_code", ProviderRoute: "claude", CostClass: ""},
+		{Harness: "claude_code", ProviderRoute: "anthropic-sub", CostClass: "subscription-fixed"},
+	} {
+		for _, alias := range []string{"claude-fable", "cl"} {
+			got, err := ResolveLaneLaunch(route, []string{alias})
+			if err == nil || !strings.Contains(err.Error(), "subscription login") {
+				t.Fatalf("native-login alias %q on %+v = %+v, %v; want a refusal", alias, route, got, err)
+			}
+		}
+	}
+	got, err := ResolveLaneLaunch(LaneRoute{Harness: "claude_code", ProviderRoute: "somewhere", CostClass: "unknown"}, []string{"cl"})
+	if err == nil || !strings.Contains(err.Error(), "cannot tell") {
+		t.Fatalf("unclassified route = %+v, %v; want a refusal", got, err)
 	}
 }
 
@@ -52,7 +87,7 @@ func TestClaudeCodeLaunchRefusesWithoutExecutableSibling(t *testing.T) {
 	if got, err := ClaudeCodeLaunch("claude"); err == nil {
 		t.Fatalf("claude missing from PATH = %+v, want a refusal", got)
 	}
-	if _, err := ResolveLaneLaunch("claude_code", []string{direct}); err == nil {
+	if _, err := ResolveLaneLaunch(LaneRoute{Harness: "claude_code", ProviderRoute: "anthropic-oauth", CostClass: "subscription-fixed"}, []string{direct}); err == nil {
 		t.Fatal("ResolveLaneLaunch fell back to plain claude without the launcher")
 	}
 }

@@ -33,7 +33,7 @@ func resolveDelegateHarness(req work.DelegateHarnessResolveRequest) (work.Delega
 	command := strings.TrimSpace(req.CommandOverride)
 	launcherExecutable := ""
 	if command == "" {
-		launch, err := ResolveLaneLaunch(tuple.Harness, tuple.Aliases)
+		launch, err := ResolveLaneLaunch(LaneRoute{Harness: tuple.Harness, ProviderRoute: tuple.ProviderRoute, CostClass: tuple.CostClass}, tuple.Aliases)
 		if err != nil {
 			return work.DelegateHarnessResolution{}, fmt.Errorf("Compound lane tuple %q: %w", modelID, err)
 		}

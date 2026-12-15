@@ -216,7 +216,7 @@ func TestTmuxRunnerCreateLaunchOrderAgainstProduction(t *testing.T) {
 		}
 	}
 	second := calls[1]
-	if second[0] != "set-option" || second[1] != "-t" || second[2] != "sess-launch-order" || second[3] != "remain-on-exit" || second[4] != "on" {
+	if second[0] != "set-option" || second[1] != "-t" || !validTmuxSessionID(second[2]) || second[3] != "remain-on-exit" || second[4] != "on" {
 		t.Fatalf("set-option argv wrong (production): %v", second)
 	}
 	third := calls[2]
@@ -227,7 +227,7 @@ func TestTmuxRunnerCreateLaunchOrderAgainstProduction(t *testing.T) {
 	// RunAttempt rots in `running`. $0 must be the workspace and the
 	// caller argv must follow verbatim after the script.
 	want := []string{
-		"respawn-pane", "-k", "-c", dir, "-t", "sess-launch-order", "--",
+		"respawn-pane", "-k", "-c", dir, "-t", second[2], "--",
 		"/bin/sh", "-c", `cd -- "$0" && exec "$@"`, dir, "/bin/cat"}
 	if len(third) != len(want) {
 		t.Fatalf("respawn-pane argv wrong (cd-guard or verbatim args missing): got %v want %v", third, want)
@@ -583,5 +583,77 @@ func TestTmuxRunnerPreStartRefusalNeverKillsAPrefixSibling(t *testing.T) {
 	}
 	if exists, hasErr := cr.Has("sess-gone-sibling"); hasErr != nil || !exists {
 		t.Fatalf("refusal cleanup removed a different session with the same prefix: exists=%v err=%v", exists, hasErr)
+	}
+}
+
+func TestTaggedTmuxSessionIDNeedsOneTaggedID(t *testing.T) {
+	for output, want := range map[string]string{
+		"compound-session-id:$12":                  "$12",
+		"hook says hi\ncompound-session-id:$3\n$9": "$3",
+		"$4":                         "",
+		"compound-session-id:$":      "",
+		"compound-session-id:$1x":    "",
+		"compound-session-id:sess-1": "",
+		"compound-session-id:$1\ncompound-session-id:$2": "",
+		"compound-session-id:$1:0.0":                     "",
+		"":                                               "",
+	} {
+		got, err := taggedTmuxSessionID(output)
+		if want == "" {
+			if err == nil {
+				t.Fatalf("taggedTmuxSessionID(%q) = %q, want an error", output, got)
+			}
+			continue
+		}
+		if err != nil || got != want {
+			t.Fatalf("taggedTmuxSessionID(%q) = %q, %v, want %q", output, got, err, want)
+		}
+	}
+}
+
+func TestTmuxRunnerCreateIgnoresHookOutputAroundTheSessionID(t *testing.T) {
+	sock := newPrivateTmuxServer(t)
+	r := NewTmuxRunner()
+	r.setTestCommandFactory(func(argv []string) *exec.Cmd {
+		if len(argv) > 0 && argv[0] == "new-session" {
+			return exec.Command("/bin/sh", append([]string{"-c", `echo "$9 from a hook"; tmux "$@"; echo '$77'`, "sh", "-S", sock}, argv...)...)
+		}
+		return exec.Command("tmux", append([]string{"-S", sock}, argv...)...)
+	})
+	if err := r.Create("sess-hook-noise", t.TempDir(), "/bin/cat", nil); err != nil {
+		t.Fatalf("create with hook output: %v", err)
+	}
+	t.Cleanup(func() { _ = runTmux(sock, "kill-session", "-t", "=sess-hook-noise") })
+	got, err := runTmuxCapture(sock, "show-options", "-t", "sess-hook-noise", "remain-on-exit")
+	if err != nil || !strings.Contains(got, "on") {
+		t.Fatalf("remain-on-exit on the new session = %q, %v", got, err)
+	}
+}
+
+func TestTmuxRunnerVanishedSessionNeverRespawnsAPrefixSibling(t *testing.T) {
+	sock := newPrivateTmuxServer(t)
+	cr := newCapturingRunner(t, sock)
+	if err := runTmux(sock, "new-session", "-d", "-s", "sess-vanish-sibling", "/bin/sh", "-c", "sleep 60"); err != nil {
+		t.Fatalf("sibling session: %v", err)
+	}
+	t.Cleanup(func() { _ = runTmux(sock, "kill-session", "-t", "=sess-vanish-sibling") })
+	before, err := runTmuxCapture(sock, "list-panes", "-t", "=sess-vanish-sibling", "-F", "#{pane_pid}")
+	if err != nil {
+		t.Fatalf("sibling pane: %v", err)
+	}
+	err = cr.CreateWithEnvironmentChecked("sess-vanish", t.TempDir(), "/bin/cat", nil, nil, func() error {
+		return runTmux(sock, "kill-session", "-t", "=sess-vanish")
+	})
+	if err == nil {
+		t.Fatal("create succeeded although its session vanished before start")
+	}
+	after, err := runTmuxCapture(sock, "list-panes", "-t", "=sess-vanish-sibling", "-F", "#{pane_pid}")
+	if err != nil || after != before {
+		t.Fatalf("sibling pane changed from %q to %q (%v): the respawn hit a different session", before, after, err)
+	}
+	for _, call := range cr.recorded() {
+		if call[0] == "respawn-pane" && !validTmuxSessionID(call[5]) {
+			t.Fatalf("respawn-pane targeted %q, not a session id", call[5])
+		}
 	}
 }

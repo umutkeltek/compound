@@ -14,7 +14,7 @@ import (
 	"compound/internal/work"
 )
 
-const governedLauncherHeader = "#!/bin/sh\n: <<'PROTOCOL'\nGOVERNED_PROTOCOL = 3\nPROTOCOL\n"
+const governedLauncherHeader = "#!/bin/sh\n: <<'PROTOCOL'\nGOVERNED_PROTOCOL = 4\nPROTOCOL\n"
 
 func governedLauncherScript(script string) []byte {
 	return []byte(strings.Replace(script, "#!/bin/sh\n", governedLauncherHeader, 1))
@@ -383,9 +383,13 @@ func TestClaudeLauncherEnvironmentRefusesLauncherWithoutGovernedProtocol(t *test
 	if err := os.WriteFile(roundSix, []byte("#!/bin/sh\n: <<'PROTOCOL'\nGOVERNED_PROTOCOL = 2\nPROTOCOL\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, launcher := range []string{old, roundSix, routeevidence.ClaudeUnattendedLauncher, filepath.Join(t.TempDir(), routeevidence.ClaudeUnattendedLauncher)} {
+	roundEight := filepath.Join(t.TempDir(), routeevidence.ClaudeUnattendedLauncher)
+	if err := os.WriteFile(roundEight, []byte("#!/bin/sh\n: <<'PROTOCOL'\nGOVERNED_PROTOCOL = 3\nPROTOCOL\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, launcher := range []string{old, roundSix, roundEight, routeevidence.ClaudeUnattendedLauncher, filepath.Join(t.TempDir(), routeevidence.ClaudeUnattendedLauncher)} {
 		if _, err := ClaudeLauncherEnvironment(home, launcher, executable); err == nil {
-			t.Fatalf("ClaudeLauncherEnvironment accepted launcher %q without governed protocol 3", launcher)
+			t.Fatalf("ClaudeLauncherEnvironment accepted launcher %q without governed protocol 4", launcher)
 		}
 	}
 	if _, err := ClaudeLauncherEnvironment(home, governedLauncherFile(t), executable); err != nil {
@@ -407,7 +411,7 @@ func TestClaudeCodeLauncherRefusesLauncherWithoutGovernedProtocol(t *testing.T) 
 		Prompt:    "execute the packet",
 		Now:       time.Date(2026, 12, 14, 21, 0, 0, 0, time.UTC),
 	})
-	if err == nil || !strings.Contains(err.Error(), "governed protocol 3") {
+	if err == nil || !strings.Contains(err.Error(), "governed protocol 4") {
 		t.Fatalf("Run error = %v, want an old launcher refusal", err)
 	}
 	for _, log := range []string{launcherLog, directLog} {

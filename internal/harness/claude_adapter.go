@@ -189,7 +189,7 @@ func (a *ClaudeAdapter) resolveRunInput(in RunInput, suppressRefusalEvidence boo
 	if normalize(tuple.Harness) != normalize(a.Name()) {
 		return RunInput{}, fmt.Errorf("%s adapter: launch profile %q belongs to harness %q", a.Name(), selector, tuple.Harness)
 	}
-	launch, err := routeevidence.ResolveLaneLaunch(a.Name(), tuple.Aliases)
+	launch, err := routeevidence.ResolveLaneLaunch(routeevidence.LaneRoute{Harness: a.Name(), ProviderRoute: tuple.ProviderRoute, CostClass: tuple.CostClass}, tuple.Aliases)
 	if err != nil {
 		return RunInput{}, fmt.Errorf("%s adapter: %w", a.Name(), err)
 	}
@@ -324,7 +324,7 @@ func (a *ClaudeAdapter) buildCmd(ctx context.Context, in RunInput) *exec.Cmd {
 	return cmd
 }
 
-const claudeLauncherGovernedProtocol = "\nGOVERNED_PROTOCOL = 3\n"
+const claudeLauncherGovernedProtocol = "\nGOVERNED_PROTOCOL = 4\n"
 
 func ClaudeLauncherEnvironment(homePath, launcher, executable string) (map[string]string, error) {
 	if err := verifyClaudeLauncherProtocol(launcher); err != nil {
@@ -377,7 +377,7 @@ func verifyClaudeLauncherProtocol(launcher string) error {
 		return fmt.Errorf("read claude-unattended launcher: %w", err)
 	}
 	if !strings.Contains(string(body), claudeLauncherGovernedProtocol) {
-		return fmt.Errorf("claude-unattended launcher %q does not support governed protocol 3", launcher)
+		return fmt.Errorf("claude-unattended launcher %q does not support governed protocol 4", launcher)
 	}
 	return nil
 }
