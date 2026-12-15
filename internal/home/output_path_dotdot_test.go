@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -71,7 +72,7 @@ func outputTree(t *testing.T, root string) []string {
 		switch {
 		case info.Mode()&fs.ModeSymlink != 0:
 			target, _ := os.Readlink(path)
-			entry += " -> " + target
+			entry += " -> " + strings.Replace(target, root, "ROOT", 1)
 		case info.Mode().IsRegular():
 			body, _ := os.ReadFile(path)
 			entry += " " + string(body)
