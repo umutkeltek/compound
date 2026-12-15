@@ -448,7 +448,18 @@ the four metadata bodies retain their separate 1 MiB limits outside that recover
 aggregate. Settled completed-result replay reports historical Git truth before
 new capacity admission; it neither repeats effects nor claims successful custody.
 Supported `sha256-file` recovery bytes enter private custody within those limits;
-missing, changed or unsupported recovery evidence refuses capture. Optional `action_intent_id` selects an earlier
+missing, changed or unsupported recovery evidence refuses capture.
+Apply first copies each recovery file to
+`COMPOUND_HOME/recovery/bundles/sha256/<sha256>.bundle` and makes the copy
+read-only and immutable (`chflags uchg` on macOS, `chattr +i` on Linux). When the
+flag cannot be set, apply reports `recovery_store_seal: unavailable` and changes
+nothing. Before apply removes the worktree, it moves the worktree into a
+quarantine folder. It refuses, and moves the worktree back, when `lsof` shows a
+process using the worktree, when `lsof` is missing, or when the index has
+assume-unchanged or skip-worktree entries. To release a stored copy on purpose,
+for example to free space after the restore is no longer needed, run
+`chflags nouchg <file>` on macOS or `chattr -i <file>` on Linux, then remove the file.
+Optional `action_intent_id` selects an earlier
 failed retirement action instead of the completed action. Its authentic failed
 receipt must precede the separately validated completion witness in the owned
 lifecycle and bind the same sealed plan/review. Each action needs its own operator

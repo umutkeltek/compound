@@ -51,7 +51,19 @@ func detachedRetirementFixture(t *testing.T) (retirementGitFixture, string, stri
 	return fixture, detached, home, paths, report
 }
 
-func TestApplyWorktreeRetirementStoredCopyCannotBeRemovedBeforeRefDeletion(t *testing.T) {
+func readOnlyStandsInForImmutableFlag(path string) (bool, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return false, err
+	}
+	return info.Mode().Perm()&0o222 == 0, nil
+}
+
+func useOnDiskRetirementSeal(t *testing.T) bool {
+	t.Helper()
+	previousSeal, previousCheck := sealRetirementStoredCopy, retirementStoredCopyIsImmutable
+	sealRetirementStoredCopy, retirementStoredCopyIsImmutable = sealRetirementStoredCopyOnDisk, retirementStoredCopyImmutable
+	t.Cleanup(func() { sealRetirementStoredCopy, retirementStoredCopyIsImmutable = previousSeal, previousCheck })
 	probe := filepath.Join(t.TempDir(), "probe")
 	if err := os.WriteFile(probe, []byte("probe"), 0o444); err != nil {
 		t.Fatal(err)
@@ -60,13 +72,11 @@ func TestApplyWorktreeRetirementStoredCopyCannotBeRemovedBeforeRefDeletion(t *te
 	if immutable {
 		t.Cleanup(func() { _ = unsealRetirementStoredCopyForTest(probe) })
 	}
-	if err != nil || !immutable {
-		t.Skipf("this filesystem or user cannot set the immutable flag: %v", err)
-	}
-	previous := sealRetirementStoredCopy
-	sealRetirementStoredCopy = sealRetirementStoredCopyOnDisk
-	t.Cleanup(func() { sealRetirementStoredCopy = previous })
+	return err == nil && immutable
+}
 
+func TestApplyWorktreeRetirementStoredCopyCannotBeRemovedBeforeRefDeletion(t *testing.T) {
+	sealable := useOnDiskRetirementSeal(t)
 	fixture := newRetirementGitFixture(t)
 	home, paths, report := authorizedRetirementFixture(t, fixture)
 	original := resolveRetirementTestProof(t, fixture.recoveryRef)
@@ -89,6 +99,21 @@ func TestApplyWorktreeRetirementStoredCopyCannotBeRemovedBeforeRefDeletion(t *te
 	}
 	records := 0
 	result, err := ApplyWorktreeRetirement(context.Background(), retirementApplyRequestForTest(home, paths, report, fixture.candidateTip), successfulRetirementApplyDependencies(runner, &records), time.Now())
+	if !sealable {
+		if err == nil || !strings.Contains(err.Error(), "recovery_store_seal: unavailable") || result.RecoveryStoreSeal != RetirementRecoverySealUnavailable {
+			t.Fatalf("apply without an immutable flag was not refused: result=%+v err=%v", result, err)
+		}
+		if fired || records != 0 {
+			t.Fatalf("apply without an immutable flag changed something: refDelete=%v records=%d", fired, records)
+		}
+		if !retirementGitRefExists(fixture.repo, fixture.candidateRef) {
+			t.Fatal("candidate ref deleted without an immutable stored copy")
+		}
+		if _, statErr := os.Stat(fixture.worktree); statErr != nil {
+			t.Fatalf("worktree removed without an immutable stored copy: %v", statErr)
+		}
+		return
+	}
 	if !fired {
 		t.Fatal("ref deletion never ran")
 	}
@@ -111,17 +136,19 @@ func TestVerifyRetirementStoredCopiesRefusesReplacedOrUnflaggedCopy(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	checked, sealing, err := storeWorktreeRetirementRecoveryProofs(context.Background(), home, plan)
+	checked, _, err := storeWorktreeRetirementRecoveryProofs(context.Background(), home, plan)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyRetirementStoredCopies(context.Background(), checked, sealing); err != nil {
+	if err := verifyRetirementStoredCopies(context.Background(), checked); err != nil {
 		t.Fatalf("fresh stored copy refused: %v", err)
 	}
-	if sealing != RetirementRecoverySealImmutable {
-		if err := verifyRetirementStoredCopies(context.Background(), checked, RetirementRecoverySealImmutable); err == nil || !strings.Contains(err.Error(), "immutable") {
-			t.Fatalf("copy without the immutable flag passed an immutable seal: %v", err)
-		}
+	previousCheck := retirementStoredCopyIsImmutable
+	retirementStoredCopyIsImmutable = retirementStoredCopyImmutable
+	err = verifyRetirementStoredCopies(context.Background(), checked)
+	retirementStoredCopyIsImmutable = previousCheck
+	if err == nil || !strings.Contains(err.Error(), "immutable") {
+		t.Fatalf("copy without the immutable flag passed: %v", err)
 	}
 	stored := checked.RecoveryProofs[0].Path
 	_ = unsealRetirementStoredCopyForTest(stored)
@@ -131,7 +158,7 @@ func TestVerifyRetirementStoredCopiesRefusesReplacedOrUnflaggedCopy(t *testing.T
 	if err := os.WriteFile(stored, []byte("garbage"), 0o444); err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyRetirementStoredCopies(context.Background(), checked, RetirementRecoverySealReadOnly); err == nil {
+	if err := verifyRetirementStoredCopies(context.Background(), checked); err == nil {
 		t.Fatal("replaced stored copy passed the pre-mutation check")
 	}
 }

@@ -302,6 +302,9 @@ func BuildWorktreeRetirementPlan(ctx context.Context, req WorktreeRetirementPlan
 			if !worktree.Clean {
 				block("worktree_dirty")
 			}
+			if worktree.HiddenIndexEntries {
+				block("worktree_hidden_index_entries")
+			}
 			switch worktree.Liveness.State {
 			case WorktreeLivenessUnused:
 			case WorktreeLivenessActive:
@@ -804,6 +807,10 @@ func inspectRetirementWorktree(ctx context.Context, deps WorktreeRetirementDepen
 		return nil, false, fmt.Errorf("inspect candidate cleanliness: %w", err)
 	}
 	observed.Clean = strings.TrimSpace(status) == ""
+	observed.HiddenIndexEntries, err = retirementHiddenIndexEntries(ctx, deps.Git, path)
+	if err != nil {
+		return nil, false, fmt.Errorf("inspect candidate index flags: %w", err)
+	}
 	observed.Liveness = deps.Liveness.Observe(ctx, path)
 	return observed, true, nil
 }

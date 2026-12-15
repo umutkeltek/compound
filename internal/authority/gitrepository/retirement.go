@@ -89,6 +89,8 @@ type WorktreeRetirementWorktree struct {
 	Prunable   bool                        `json:"prunable"`
 	Clean      bool                        `json:"clean"`
 	Liveness   WorktreeLivenessObservation `json:"liveness"`
+
+	HiddenIndexEntries bool `json:"hidden_index_entries,omitempty"`
 }
 
 type WorktreeRetirementPlan struct {

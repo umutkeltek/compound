@@ -158,6 +158,10 @@ func ApplyWorktreeRetirement(ctx context.Context, req WorktreeRetirementApplyReq
 	if err != nil {
 		return WorktreeRetirementResult{}, fmt.Errorf("worktree retirement recovery evidence invalid before apply/resume: %w", err)
 	}
+	if sealing != RetirementRecoverySealImmutable {
+		return WorktreeRetirementResult{RecoveryStoreSeal: RetirementRecoverySealUnavailable}, fmt.Errorf(
+			"recovery_store_seal: %s: stored recovery copies could not be made immutable (chflags uchg / chattr +i), so retirement changes nothing", RetirementRecoverySealUnavailable)
+	}
 	if err := VerifyWorktreeRetirementRecoveryProofs(ctx, checked.RecoveryProofs, deps.RecoveryResolver); err != nil {
 		return WorktreeRetirementResult{}, fmt.Errorf("worktree retirement recovery evidence invalid before apply/resume: %w", err)
 	}
@@ -334,12 +338,16 @@ func ApplyWorktreeRetirement(ctx context.Context, req WorktreeRetirementApplyReq
 		if err := verifyRetirementMutationBoundary(ctx, deps, checked, true, now); err != nil {
 			return recordWorktreeRetirementFailure(deps, plan, report, pending, baseResult, resultPath, false, "retirement authority changed before worktree removal", err, now)
 		}
-		if err := verifyRetirementStoredCopies(ctx, checked, sealing); err != nil {
+		if err := verifyRetirementStoredCopies(ctx, checked); err != nil {
 			return recordWorktreeRetirementFailure(deps, plan, report, pending, baseResult, resultPath, false, "stored recovery copy changed before worktree removal", err, now)
 		}
 		quarantine, err := quarantineRetirementWorktree(ctx, deps.Git, checked)
 		if err != nil {
 			return recordWorktreeRetirementFailure(deps, plan, report, pending, baseResult, resultPath, false, "worktree could not be moved into quarantine", err, now)
+		}
+		if err := retirementQuarantineHolders(ctx, quarantine, checked.Worktree.Path); err != nil {
+			restoreErr := restoreRetirementQuarantine(ctx, deps.Git, checked, quarantine)
+			return recordWorktreeRetirementFailure(deps, plan, report, pending, baseResult, resultPath, restoreErr != nil, "a process still uses the worktree", errors.Join(err, restoreErr), now)
 		}
 		if err := verifyRetirementWorktreeHeadUnmoved(ctx, deps.Git, checked, quarantine); err != nil {
 			restoreErr := restoreRetirementQuarantine(ctx, deps.Git, checked, quarantine)
@@ -397,7 +405,7 @@ func ApplyWorktreeRetirement(ctx context.Context, req WorktreeRetirementApplyReq
 		if err := verifyRetirementMutationBoundary(ctx, deps, checked, false, now); err != nil {
 			return recordWorktreeRetirementFailure(deps, plan, report, pending, baseResult, resultPath, baseResult.WorktreeRemoved, "retirement authority changed before ref deletion", err, now)
 		}
-		if err := verifyRetirementStoredCopies(ctx, checked, sealing); err != nil {
+		if err := verifyRetirementStoredCopies(ctx, checked); err != nil {
 			return recordWorktreeRetirementFailure(deps, plan, report, pending, baseResult, resultPath, baseResult.WorktreeRemoved, "stored recovery copy changed before ref deletion", err, now)
 		}
 		if _, err := deps.Git.Run(ctx, plan.RepoRoot, "update-ref", "-d", "--no-deref", plan.CandidateRef, plan.CandidateTip); err != nil {
@@ -719,6 +727,20 @@ func verifyRetirementWorktreeHeadUnmoved(ctx context.Context, git WorktreeRetire
 		}
 		if head != plan.Worktree.Head {
 			return fmt.Errorf("worktree %s HEAD moved from %s to %s", at, plan.Worktree.Head, head)
+		}
+		status, err := git.Run(ctx, at, "status", "--porcelain=v1", "--untracked-files=all")
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(status) != "" {
+			return fmt.Errorf("worktree %s is no longer clean", at)
+		}
+		hidden, err := retirementHiddenIndexEntries(ctx, git, at)
+		if err != nil {
+			return err
+		}
+		if hidden {
+			return fmt.Errorf("worktree %s has assume-unchanged or skip-worktree index entries", at)
 		}
 		return nil
 	}

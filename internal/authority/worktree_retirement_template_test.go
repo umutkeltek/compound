@@ -24,7 +24,8 @@ var (
 )
 
 func TestMain(m *testing.M) {
-	sealRetirementStoredCopy = func(string) (bool, error) { return false, nil }
+	sealRetirementStoredCopy = func(string) (bool, error) { return true, nil }
+	retirementStoredCopyIsImmutable = readOnlyStandsInForImmutableFlag
 	code := m.Run()
 	removeLaunchdFixtureRoot()
 	if retirementGitTemplateState.root != "" {

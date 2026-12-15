@@ -13,13 +13,14 @@ import (
 )
 
 const (
-	RetirementRecoverySealImmutable = "immutable"
-	RetirementRecoverySealReadOnly  = "read_only_no_immutable_flag"
+	RetirementRecoverySealImmutable   = "immutable"
+	RetirementRecoverySealUnavailable = "unavailable"
 )
 
 var (
-	sealRetirementStoredCopy = sealRetirementStoredCopyOnDisk
-	syncRetirementStoreDir   = syncRetirementPath
+	sealRetirementStoredCopy        = sealRetirementStoredCopyOnDisk
+	retirementStoredCopyIsImmutable = retirementStoredCopyImmutable
+	syncRetirementStoreDir          = syncRetirementPath
 )
 
 func WorktreeRetirementRecoveryStoreDir(homePath string) string {
@@ -103,7 +104,7 @@ func storeWorktreeRetirementRecoveryProofs(ctx context.Context, homePath string,
 			return plan, "", err
 		}
 		if !immutable {
-			sealing = RetirementRecoverySealReadOnly
+			sealing = RetirementRecoverySealUnavailable
 		}
 		byDigest[hexDigest] = WorktreeRetirementRecoveryProof{
 			Reference: "sha256-file:" + hexDigest + ":" + target,
@@ -193,7 +194,7 @@ func storeRetirementRecoveryFile(ctx context.Context, source, target, hexDigest 
 }
 
 func finishRetirementStoredCopy(target string, info os.FileInfo) (bool, error) {
-	immutable, err := retirementStoredCopyImmutable(target)
+	immutable, err := retirementStoredCopyIsImmutable(target)
 	if err != nil {
 		return false, fmt.Errorf("observe stored recovery bundle %s: %w", target, err)
 	}
@@ -216,7 +217,7 @@ func finishRetirementStoredCopy(target string, info os.FileInfo) (bool, error) {
 	return immutable, nil
 }
 
-func verifyRetirementStoredCopies(ctx context.Context, plan WorktreeRetirementPlan, sealing string) error {
+func verifyRetirementStoredCopies(ctx context.Context, plan WorktreeRetirementPlan) error {
 	for _, proof := range plan.RecoveryProofs {
 		info, err := os.Lstat(proof.Path)
 		if err != nil {
@@ -225,14 +226,12 @@ func verifyRetirementStoredCopies(ctx context.Context, plan WorktreeRetirementPl
 		if !info.Mode().IsRegular() || info.Mode().Perm()&0o222 != 0 {
 			return fmt.Errorf("stored recovery bundle %s is no longer a read-only regular file", proof.Path)
 		}
-		if sealing == RetirementRecoverySealImmutable {
-			immutable, err := retirementStoredCopyImmutable(proof.Path)
-			if err != nil {
-				return fmt.Errorf("stored recovery bundle %s: %w", proof.Path, err)
-			}
-			if !immutable {
-				return fmt.Errorf("stored recovery bundle %s lost its immutable flag", proof.Path)
-			}
+		immutable, err := retirementStoredCopyIsImmutable(proof.Path)
+		if err != nil {
+			return fmt.Errorf("stored recovery bundle %s: %w", proof.Path, err)
+		}
+		if !immutable {
+			return fmt.Errorf("stored recovery bundle %s lost its immutable flag", proof.Path)
 		}
 		got, err := hashRetirementRecoveryFile(ctx, proof.Path)
 		if err != nil {
