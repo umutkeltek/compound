@@ -684,17 +684,22 @@ func TestTmuxRunnerVanishedSessionNeverRespawnsAPrefixSibling(t *testing.T) {
 
 func restartTmuxServerWithStranger(t *testing.T, sock, wantID string) string {
 	t.Helper()
+	return restartTmuxServerWithNamedStranger(t, sock, "stranger", wantID)
+}
+
+func restartTmuxServerWithNamedStranger(t *testing.T, sock, name, wantID string) string {
+	t.Helper()
 	if err := runTmux(sock, "kill-server"); err != nil {
 		t.Fatalf("stop the tmux server: %v", err)
 	}
-	out, err := exec.Command("tmux", "-f", "/dev/null", "-S", sock, "new-session", "-d", "-s", "stranger", "-P", "-F", "#{session_id}", "/bin/sh", "-c", "sleep 60").CombinedOutput()
+	out, err := exec.Command("tmux", "-f", "/dev/null", "-S", sock, "new-session", "-d", "-s", name, "-P", "-F", "#{session_id}", "/bin/sh", "-c", "sleep 60").CombinedOutput()
 	if err != nil {
 		t.Fatalf("start a new tmux server with a stranger session: %v: %s", err, out)
 	}
 	if got := strings.TrimSpace(string(out)); got != wantID {
 		t.Fatalf("stranger session id = %q, want the reused id %q", got, wantID)
 	}
-	pid, err := runTmuxCapture(sock, "list-panes", "-t", "=stranger", "-F", "#{pane_pid}")
+	pid, err := runTmuxCapture(sock, "list-panes", "-t", "="+name, "-F", "#{pane_pid}")
 	if err != nil {
 		t.Fatalf("stranger pane: %v", err)
 	}
@@ -768,17 +773,89 @@ func TestTmuxRunnerKillLaunchedRemovesOnlyItsOwnLaunch(t *testing.T) {
 }
 
 func TestTmuxRunnerRestartedServerRollbackNeverKillsTheReusedSessionID(t *testing.T) {
-	sock := newPrivateTmuxServer(t)
-	cr := newCapturingRunner(t, sock)
-	if err := cr.Create("sess-restart-rollback", t.TempDir(), "/bin/cat", nil); err != nil {
-		t.Fatalf("create: %v", err)
+	for _, finalizer := range []string{"direct", "spawn-failure", "launch-evidence"} {
+		t.Run(finalizer, func(t *testing.T) {
+			sock := newPrivateTmuxServer(t)
+			cr := newCapturingRunner(t, sock)
+			const name = "sess-restart-rollback"
+			if err := cr.Create(name, t.TempDir(), "/bin/cat", nil); err != nil {
+				t.Fatalf("create: %v", err)
+			}
+			before := restartTmuxServerWithNamedStranger(t, sock, name, launchSessionID(t, cr))
+			var err error
+			switch finalizer {
+			case "direct":
+				err = killDefinitelyOwnedSession(cr, name)
+			case "spawn-failure":
+				s := newExperimentalDelegateStore(t)
+				wID := prepareClaimedWork(t, s, "codex", "", "")
+				out := DelegateResult{WorkID: wID}
+				b := &DelegateBinding{Session: name, Harness: "codex", RunAttemptID: "ratt_rollback"}
+				err = s.finalizeSpawnFailureAfterBinding(&out, cr, wID, b, "codex", "claimed", errors.New("spawn evidence failed"), false, false, fixedNow)
+				if out.Status != "spawned" || out.Binding != b {
+					t.Fatalf("spawn-failure finalizer result = %+v, want the live binding kept", out)
+				}
+			case "launch-evidence":
+				s := newExperimentalDelegateStore(t)
+				wID := prepareClaimedWork(t, s, "codex", "", "")
+				b := &DelegateBinding{Session: name, Harness: "codex", RunAttemptID: "ratt_rollback"}
+				var out DelegateResult
+				out, err = s.finalizeLaunchEvidenceFailure(DelegateResult{WorkID: wID}, cr, b, "codex", "claimed", errors.New("launch evidence failed"), false, fixedNow)
+				if out.Status != "spawned" || out.Binding != b {
+					t.Fatalf("launch-evidence finalizer result = %+v, want the live binding kept", out)
+				}
+			}
+			if err == nil {
+				t.Fatal("rollback reported success although its tmux server was replaced")
+			}
+			after, perr := runTmuxCapture(sock, "list-panes", "-t", "="+name, "-F", "#{pane_pid}")
+			if perr != nil || after != before {
+				t.Fatalf("stranger pane changed from %q to %q (%v): the rollback hit a session that reused the name and id", before, after, perr)
+			}
+		})
 	}
-	before := restartTmuxServerWithStranger(t, sock, launchSessionID(t, cr))
-	if err := killDefinitelyOwnedSession(cr, "sess-restart-rollback"); err == nil {
-		t.Fatal("rollback reported success although its tmux server was replaced")
-	}
-	after, err := runTmuxCapture(sock, "list-panes", "-t", "=stranger", "-F", "#{pane_pid}")
-	if err != nil || after != before {
-		t.Fatalf("stranger pane changed from %q to %q (%v): the rollback hit a reused session id", before, after, err)
+}
+
+func TestTmuxRunnerRefusesARelaunchUntilTheEarlierLaunchIsResolved(t *testing.T) {
+	for _, resolve := range []string{"release", "kill", "kill-launched"} {
+		t.Run(resolve, func(t *testing.T) {
+			sock := newPrivateTmuxServer(t)
+			cr := newCapturingRunner(t, sock)
+			const name = "sess-relaunch"
+			t.Cleanup(func() { _ = runTmux(sock, "kill-session", "-t", "="+name) })
+			if err := cr.Create(name, t.TempDir(), "/bin/cat", nil); err != nil {
+				t.Fatalf("create: %v", err)
+			}
+			if err := runTmux(sock, "kill-session", "-t", "="+name); err != nil {
+				t.Fatalf("remove the session outside the runner: %v", err)
+			}
+			if err := cr.Create(name, t.TempDir(), "/bin/cat", nil); err == nil {
+				t.Fatal("create reused a name whose earlier launch was never committed or rolled back")
+			}
+			if err := cr.Create(name, t.TempDir(), "/bin/cat", nil); err == nil {
+				t.Fatal("a second refused create cleared the earlier launch")
+			}
+			switch resolve {
+			case "release":
+				cr.ReleaseLaunch(name)
+			case "kill", "kill-launched":
+				cr.ReleaseLaunch(name)
+				if err := cr.Create(name, t.TempDir(), "/bin/cat", nil); err != nil {
+					t.Fatalf("relaunch after release: %v", err)
+				}
+				var kerr error
+				if resolve == "kill" {
+					kerr = cr.Kill(name)
+				} else {
+					kerr = cr.KillLaunched(name)
+				}
+				if kerr != nil {
+					t.Fatalf("%s: %v", resolve, kerr)
+				}
+			}
+			if err := cr.Create(name, t.TempDir(), "/bin/cat", nil); err != nil {
+				t.Fatalf("relaunch after %s: %v", resolve, err)
+			}
+		})
 	}
 }

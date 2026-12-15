@@ -171,11 +171,9 @@ type SessionRunner interface {
 	AttachArgv(name string) []string
 }
 
-// SessionEnvironmentRunner is the supervised-launch extension used when a
-// delegated run carries canonical execution identity. Values remain argv/data
-// at the runner boundary and are never rendered into a shell command.
 type SessionLaunchKiller interface {
 	KillLaunched(name string) error
+	ReleaseLaunch(name string)
 }
 
 func killDefinitelyOwnedSession(runner SessionRunner, name string) error {
@@ -185,6 +183,15 @@ func killDefinitelyOwnedSession(runner SessionRunner, name string) error {
 	return runner.Kill(name)
 }
 
+func releaseOwnedLaunch(runner SessionRunner, name string) {
+	if killer, ok := runner.(SessionLaunchKiller); ok {
+		killer.ReleaseLaunch(name)
+	}
+}
+
+// SessionEnvironmentRunner is the supervised-launch extension used when a
+// delegated run carries canonical execution identity. Values remain argv/data
+// at the runner boundary and are never rendered into a shell command.
 type SessionEnvironmentRunner interface {
 	CreateWithEnvironment(name, dir, command string, args []string, environment map[string]string) error
 }
@@ -2418,6 +2425,7 @@ func (s *Store) Delegate(opts DelegateOptions, runner SessionRunner) (DelegateRe
 	}, opts.Now); advanceErr != nil {
 		return out, s.finalizeSpawnFailureAfterBinding(&out, runner, out.WorkID, binding, holder, w.State, advanceErr, true, opts.Confirm, opts.Now)
 	}
+	releaseOwnedLaunch(runner, binding.Session)
 	out.Status = "spawned"
 	out.Binding = binding
 	out.EventID = evID

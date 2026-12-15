@@ -277,6 +277,12 @@ func (r *TmuxRunner) CreateWithEnvironmentChecked(name, dir, command string, arg
 	if _, err := exec.LookPath("tmux"); err != nil {
 		return fmt.Errorf("tmux is unavailable: %w", err)
 	}
+	r.launchMu.Lock()
+	_, unresolved := r.launches[name]
+	r.launchMu.Unlock()
+	if unresolved {
+		return errors.New("tmux session has an earlier launch that is not yet committed or rolled back")
+	}
 	// 1. Create the empty detached session (real command MUST NOT launch
 	//    here: it would race remain-on-exit).
 	windowName, err := tmuxLaunchWindowName()
@@ -367,12 +373,20 @@ func (r *TmuxRunner) KillLaunched(name string) error {
 	if err := r.killLaunchedSession(launch); err != nil {
 		return err
 	}
+	r.forgetLaunch(name, &launch)
+	return nil
+}
+
+func (r *TmuxRunner) ReleaseLaunch(name string) {
+	r.forgetLaunch(strings.TrimSpace(name), nil)
+}
+
+func (r *TmuxRunner) forgetLaunch(name string, only *tmuxLaunchTarget) {
 	r.launchMu.Lock()
-	if current, ok := r.launches[name]; ok && current == launch {
+	defer r.launchMu.Unlock()
+	if current, ok := r.launches[name]; ok && (only == nil || current == *only) {
 		delete(r.launches, name)
 	}
-	r.launchMu.Unlock()
-	return nil
 }
 
 type SessionPreStartRefusedError struct {
@@ -601,6 +615,7 @@ func (r *TmuxRunner) Kill(name string) error {
 	if err := r.tmuxRunOpaque("kill-session", "-t", name); err != nil {
 		return fmt.Errorf("tmux kill-session failed: %s", opaqueOneLiner(err))
 	}
+	r.forgetLaunch(name, nil)
 	return nil
 }
 
