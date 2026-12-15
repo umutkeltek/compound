@@ -306,10 +306,6 @@ func seededDirectorHome(t *testing.T) string {
 	return home
 }
 
-// seedDirectorApplyGrant records an active director-apply grant decision
-// record (grants-as-gates, 2026-07-10) so `Propose(home, Options{Apply:
-// true})` — which now refuses without one — can run in tests exercising
-// apply-mode behavior other than the grant gate itself.
 func seedDirectorApplyGrant(t *testing.T, home string, now time.Time) {
 	t.Helper()
 	memStore, err := mem.Open(home)

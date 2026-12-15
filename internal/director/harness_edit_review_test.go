@@ -10,9 +10,6 @@ import (
 	"compound/internal/reviewartifact"
 )
 
-// seedHarnessEditCard writes a realistic propose-only harness-edit card (the
-// same struct + writer the director scanner emits) under
-// reviews/harness-edit-proposals/ and returns its absolute JSON path.
 func seedHarnessEditCard(t *testing.T, home, id, surface string) string {
 	t.Helper()
 	card := harnessEditProposalCard{
@@ -39,9 +36,6 @@ func seedHarnessEditCard(t *testing.T, home, id, surface string) string {
 	return paths.PlanPath
 }
 
-// queueHarnessEdit runs the production read pipeline for the harness-edit area:
-// Queue -> AnnotateHarnessEditProposalQueue -> Recount, so a test sees exactly
-// what the workbench review queue projects.
 func queueHarnessEdit(t *testing.T, home string) reviewartifact.QueueReport {
 	t.Helper()
 	report, err := reviewartifact.Queue(home, reviewartifact.QueueOptions{Area: harnessEditReviewArea}, directorTestNow)
@@ -94,14 +88,11 @@ func harnessEditSidecarFiles(t *testing.T, home string) []string {
 	return out
 }
 
-// --- B1: whitelist writes the registry and bands the card out; re-run is
-// idempotent (no duplicate registry entry, no second sidecar). ---
 func TestHarnessEditReviewWhitelistWritesRegistryAndBandsOut(t *testing.T) {
 	home := t.TempDir()
 	surface := "capability_edges"
 	cardPath := seedHarnessEditCard(t, home, "dirprop_b1fixture", surface)
 
-	// Precondition: registry empty; the open card already carries the one action.
 	open := findHarnessEditItem(t, queueHarnessEdit(t, home), "dirprop_b1fixture")
 	if len(open.Actions) != 1 {
 		t.Fatalf("open card must carry exactly one whitelist action pre-decision, got %d", len(open.Actions))
@@ -120,7 +111,6 @@ func TestHarnessEditReviewWhitelistWritesRegistryAndBandsOut(t *testing.T) {
 		t.Fatalf("report should record whitelist decision on %q, got %+v", surface, rep)
 	}
 
-	// Registry now contains the surface, active.
 	reg, _, err := policy.LoadEditableSurfaces(home)
 	if err != nil {
 		t.Fatal(err)
@@ -132,7 +122,6 @@ func TestHarnessEditReviewWhitelistWritesRegistryAndBandsOut(t *testing.T) {
 		t.Fatalf("exactly one surface should be active, got %d", reg.ActiveCount())
 	}
 
-	// The card is banded OUT of needs-you: no action, filed band, no needs-you group.
 	report := queueHarnessEdit(t, home)
 	resolved := findHarnessEditItem(t, report, "dirprop_b1fixture")
 	if len(resolved.Actions) != 0 {
@@ -145,7 +134,6 @@ func TestHarnessEditReviewWhitelistWritesRegistryAndBandsOut(t *testing.T) {
 		t.Fatalf("resolved card must not appear in any review group (banded out of needs-you)")
 	}
 
-	// Idempotent re-run: exit 0, byte-identical registry, one active entry, one sidecar.
 	regPath := policy.EditableSurfacesPath(home)
 	before, err := os.ReadFile(regPath)
 	if err != nil {
@@ -175,8 +163,6 @@ func TestHarnessEditReviewWhitelistWritesRegistryAndBandsOut(t *testing.T) {
 	}
 }
 
-// --- B2: reject records the decline + rationale but writes NOTHING to the
-// registry; the card still leaves needs-you. ---
 func TestHarnessEditReviewRejectLeavesRegistryUnchanged(t *testing.T) {
 	home := t.TempDir()
 	cardPath := seedHarnessEditCard(t, home, "dirprop_b2fixture", "capability_edges")
@@ -197,12 +183,10 @@ func TestHarnessEditReviewRejectLeavesRegistryUnchanged(t *testing.T) {
 		t.Fatalf("report should record reject, got %+v", rep)
 	}
 
-	// Registry STILL absent — reject writes no registry byte.
 	if _, err := os.Stat(regPath); !os.IsNotExist(err) {
 		t.Fatalf("reject must not create the editable-surfaces registry; stat err=%v", err)
 	}
 
-	// Sidecar recorded with the decline + rationale.
 	sidecars := harnessEditSidecarFiles(t, home)
 	if len(sidecars) != 1 {
 		t.Fatalf("reject must record exactly one sidecar, got %d", len(sidecars))
@@ -215,7 +199,6 @@ func TestHarnessEditReviewRejectLeavesRegistryUnchanged(t *testing.T) {
 		t.Fatalf("sidecar must carry the decline + rationale, got %+v", loaded)
 	}
 
-	// Card leaves needs-you.
 	report := queueHarnessEdit(t, home)
 	item := findHarnessEditItem(t, report, "dirprop_b2fixture")
 	if len(item.Actions) != 0 {
@@ -226,11 +209,7 @@ func TestHarnessEditReviewRejectLeavesRegistryUnchanged(t *testing.T) {
 	}
 }
 
-// --- B2b: whitelist opens the editable-surfaces registry, so it refuses
-// without explicit operator provenance on the reviewer (the operator-console
-// default can never open a surface); reject keeps the default reviewer. ---
 func TestHarnessEditReviewWhitelistRequiresOperatorProvenance(t *testing.T) {
-	// No reviewer at all: the default must not satisfy a whitelist.
 	home := t.TempDir()
 	cardPath := seedHarnessEditCard(t, home, "dirprop_b2b_default", "capability_edges")
 	if _, err := RecordHarnessEditReview(home, HarnessEditReviewInput{
@@ -247,7 +226,6 @@ func TestHarnessEditReviewWhitelistRequiresOperatorProvenance(t *testing.T) {
 		t.Fatalf("refused whitelist must write no sidecar, got %v", got)
 	}
 
-	// A non-operator reviewer (an executor identity) is refused the same way.
 	cardPath2 := seedHarnessEditCard(t, home, "dirprop_b2b_executor", "capability_edges")
 	if _, err := RecordHarnessEditReview(home, HarnessEditReviewInput{
 		CardPath:   cardPath2,
@@ -261,7 +239,6 @@ func TestHarnessEditReviewWhitelistRequiresOperatorProvenance(t *testing.T) {
 		t.Fatalf("refused whitelist must not write the registry; stat err=%v", err)
 	}
 
-	// An explicit operator-provenance reviewer whitelists.
 	rep, err := RecordHarnessEditReview(home, HarnessEditReviewInput{
 		CardPath:   cardPath2,
 		Decision:   HarnessEditDecisionWhitelist,
@@ -275,7 +252,6 @@ func TestHarnessEditReviewWhitelistRequiresOperatorProvenance(t *testing.T) {
 		t.Fatalf("whitelist report = %+v", rep)
 	}
 
-	// Reject still tolerates the default reviewer (it writes no registry byte).
 	cardPath3 := seedHarnessEditCard(t, home, "dirprop_b2b_reject", "capability_edges")
 	rep, err = RecordHarnessEditReview(home, HarnessEditReviewInput{
 		CardPath:  cardPath3,
@@ -290,12 +266,9 @@ func TestHarnessEditReviewWhitelistRequiresOperatorProvenance(t *testing.T) {
 	}
 }
 
-// --- B3: every refusal path exits non-zero and writes NOTHING (registry stays
-// absent, card byte-identical, no sidecar). ---
 func TestHarnessEditReviewRefusesAndWritesNothing(t *testing.T) {
 	validCardID := "dirprop_b3fixture"
 
-	// A card carrying the wrong schema — used by the "schema-invalid" case.
 	writeSchemaInvalidCard := func(t *testing.T, home string) string {
 		t.Helper()
 		dir := filepath.Join(home, "reviews", harnessEditReviewArea)
@@ -364,7 +337,6 @@ func TestHarnessEditReviewRefusesAndWritesNothing(t *testing.T) {
 			home := t.TempDir()
 			input := tc.setup(t, home)
 
-			// Snapshot the card bytes (if a card exists under reviews) before the refusal.
 			var cardBefore []byte
 			if strings.HasPrefix(filepath.ToSlash(input.CardPath), filepath.ToSlash(filepath.Join(home, "reviews"))) {
 				cardBefore, _ = os.ReadFile(input.CardPath)
@@ -374,15 +346,12 @@ func TestHarnessEditReviewRefusesAndWritesNothing(t *testing.T) {
 				t.Fatalf("%s: expected a refusal, got nil error", tc.name)
 			}
 
-			// Registry never created.
 			if _, err := os.Stat(policy.EditableSurfacesPath(home)); !os.IsNotExist(err) {
 				t.Fatalf("%s: refusal must not write the registry; stat err=%v", tc.name, err)
 			}
-			// No sidecar written.
 			if got := harnessEditSidecarFiles(t, home); len(got) != 0 {
 				t.Fatalf("%s: refusal must write no sidecar, got %v", tc.name, got)
 			}
-			// The card (when present under reviews) is byte-identical.
 			if cardBefore != nil {
 				after, err := os.ReadFile(input.CardPath)
 				if err != nil {
@@ -396,8 +365,6 @@ func TestHarnessEditReviewRefusesAndWritesNothing(t *testing.T) {
 	}
 }
 
-// --- B4: the annotator gives an open card EXACTLY one whitelist action (exact
-// argv, never --rationale), and a resolved card none. ---
 func TestHarnessEditAnnotatorActionShape(t *testing.T) {
 	home := t.TempDir()
 	cardPath := seedHarnessEditCard(t, home, "dirprop_b4fixture", "capability_edges")
@@ -430,12 +397,10 @@ func TestHarnessEditAnnotatorActionShape(t *testing.T) {
 	if act.Command != wantCommand {
 		t.Fatalf("action command = %q, want %q", act.Command, wantCommand)
 	}
-	// The card path threaded into argv is the card we seeded.
 	if item.JSONPath != cardPath {
 		t.Fatalf("annotator argv should carry the card path %q, got %q", cardPath, item.JSONPath)
 	}
 
-	// A resolved card carries NO action.
 	if _, err := RecordHarnessEditReview(home, HarnessEditReviewInput{
 		CardPath:  cardPath,
 		Decision:  HarnessEditDecisionReject,

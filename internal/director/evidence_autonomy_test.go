@@ -215,8 +215,6 @@ func TestJobHealthEvidenceThresholdAutonomyAdmitsAndRetainsExactProofs(t *testin
 		}
 	}
 
-	// The same run may still suggest other classes, but the first autonomy
-	// grant is intentionally class-scoped: review_debt remains preview-only.
 	review := findProposalByKind(report, "review_debt")
 	if review == nil {
 		t.Fatalf("missing review_debt control proposal: %+v", report.Proposals)
@@ -410,14 +408,14 @@ func TestJobHealthEvidenceAutonomyWritesOnlyAdmissionSurfaces(t *testing.T) {
 		"artifacts/autonomy-eligibility/",
 		"create-plans/",
 		"events/",
-		"lock/capability-lifecycle-work-admission/", // shared CreatePlan admission serialization
+		"lock/capability-lifecycle-work-admission/",
 		"projections/director/",
 		"work/action-contexts/",
-		"work/leases/", // enclosing Director run only; job lease absence is asserted above
+		"work/leases/",
 		"work/work/",
-		"run_attempts/",         // C1: every claim mints a RunAttempt; the enclosing Director run claims, so a run-attempt write is legitimate, not an escape
-		"lock/runattempts.lock", // v0.1 compatibility fence for old and new RunAttempt writers
-		"lock/runattempts/",     // validated per-attempt companion beneath the compatibility fence
+		"run_attempts/",
+		"lock/runattempts.lock",
+		"lock/runattempts/",
 	}
 	var escaped []string
 	for _, rel := range writeSet {

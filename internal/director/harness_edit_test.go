@@ -16,8 +16,6 @@ import (
 	"compound/internal/work"
 )
 
-// --- seeding helpers ---
-
 func seedBenchReport(t *testing.T, home, suite string, absent []string, splits map[string]bench.Metrics) {
 	t.Helper()
 	report := bench.Report{
@@ -46,9 +44,6 @@ func seedBenchReport(t *testing.T, home, suite string, absent []string, splits m
 	}
 }
 
-// seedNonActionableBenchReport writes a bench report explicitly marked actionable=false — the shape
-// `bench run --no-actionable` produces for a synthetic/diagnostic suite — so a test can assert the
-// director refuses to mine it.
 func seedNonActionableBenchReport(t *testing.T, home, suite string, absent []string, splits map[string]bench.Metrics) {
 	t.Helper()
 	actionable := false
@@ -164,8 +159,6 @@ func harnessEditProposals(report Report) []Proposal {
 	return out
 }
 
-// --- Falsifier 1: the scanner emits harness_edit candidates carrying a target
-// surface and non-empty evidence refs from all three seeded signals. ---
 func TestHarnessEditScannerEmitsTargetedCandidatesFromEverySignal(t *testing.T) {
 	home := seededDirectorHome(t)
 	seedBenchReport(t, home, "capability-suite", []string{"capability://skill:missing-node"}, nil)
@@ -199,16 +192,11 @@ func TestHarnessEditScannerEmitsTargetedCandidatesFromEverySignal(t *testing.T) 
 			t.Fatalf("expected a harness_edit proposal for surface %q, got surfaces %v", want, surfaceKeys(surfaces))
 		}
 	}
-	// Each candidate cites its own signal source, not a generic marker.
 	assertHasRef(t, surfaces["capability_edges"].EvidenceRefs, "bench_report:capability-suite")
 	assertHasPrefix(t, surfaces["skill_descriptions"].EvidenceRefs, "capability_usage_never_fired:")
 	assertHasRef(t, surfaces["steering_config"].EvidenceRefs, "route_remorse_review:ror_synthetic_remorse")
 }
 
-// TestHarnessEditIgnoresNonActionableBenchReports is the synthetic-fixture falsifier: a bench
-// report marked actionable=false (synthetic_fixture / diagnostic) must NOT seed harness-edit
-// candidates even when it reports absent graph nodes — fixture noise must not become suggested work.
-// The same gap in an actionable report (the back-compat default) still seeds its candidate.
 func TestHarnessEditIgnoresNonActionableBenchReports(t *testing.T) {
 	home := seededDirectorHome(t)
 	seedNonActionableBenchReport(t, home, "synthetic-fixture", []string{"capability://skill:fixture-gap"}, nil)
@@ -223,7 +211,6 @@ func TestHarnessEditIgnoresNonActionableBenchReports(t *testing.T) {
 		}
 	}
 
-	// Control: an actionable report carrying the same gap DOES seed an absent_from_graph candidate.
 	seedBenchReport(t, home, "real-suite", []string{"capability://skill:real-gap"}, nil)
 	report, err = Propose(home, Options{Now: directorTestNow})
 	if err != nil {
@@ -252,14 +239,8 @@ func anyProposalRefsContain(ps []Proposal, needle string) bool {
 	return false
 }
 
-// --- Falsifier 2: the scanner REFUSES to construct a candidate targeting a
-// hard-deny-core surface even when a signal tempts it (a misfiring eval/judge
-// capability maps to the evaluator core surface); a non-core sibling signal in
-// the same receipt still produces its candidate, proving the refusal is specific
-// to core surfaces, not a blanket drop. ---
 func TestHarnessEditRefusesHardDenyCoreSurfaceAtConstruction(t *testing.T) {
 	home := seededDirectorHome(t)
-	// eval:* tempts the evaluator core surface; tool:* is an ordinary edge.
 	seedUsageReceipt(t, home, "tempt01", nil, nil, []string{
 		"capability://eval:panel-judge",
 		"capability://tool:example-linter",
@@ -289,9 +270,6 @@ func TestHarnessEditRefusesHardDenyCoreSurfaceAtConstruction(t *testing.T) {
 	}
 }
 
-// --- Falsifier 3 (companion to the boundary allowlist extension): a harness-edit
-// --apply writes exactly one propose-only operator card under
-// reviews/harness-edit-proposals/ and NOTHING escapes the extended allowlist. ---
 func TestHarnessEditProposeApplyWritesCardConfined(t *testing.T) {
 	home := seededDirectorHome(t)
 	seedDirectorApplyGrant(t, home, directorTestNow)
@@ -314,21 +292,11 @@ func TestHarnessEditProposeApplyWritesCardConfined(t *testing.T) {
 		"work/leases/",
 		"work/action-contexts/",
 		"events/",
-		"reviews/harness-edit-proposals/", // the harness-edit operator card
-		"run_attempts/",                   // C1: every claim mints a RunAttempt; harness-edit --apply claims, so a run-attempt write is legitimate, not an escape
-		"lock/runattempts.lock",           // v0.1 compatibility fence for old and new RunAttempt writers
-		"lock/runattempts/",               // validated per-attempt companions beneath the compatibility fence
-		// DELIBERATE allowlist extension (REL-P0-004 adoption, 2026-09-04): the shared
-		// work-admission lock (internal/home/work_admission_lock.go) pins one flocked
-		// file per work id under this directory; like lock/runattempts/ it is a lock,
-		// not a proposal surface.
+		"reviews/harness-edit-proposals/",
+		"run_attempts/",
+		"lock/runattempts.lock",
+		"lock/runattempts/",
 		"lock/capability-lifecycle-work-admission/",
-		// DELIBERATE allowlist extension (W5 J9-R3G, 2026-09-04): a starved-product
-		// draft candidate is a parked product_hypothesis with a placeholder
-		// expected_effect. The director mints exactly ONE per starved product in
-		// apply mode; the draft is review-gated by construction (verdict=park,
-		// BuildHypothesisPlan refuses to invent causality), never touches a
-		// ProductSignal, and never invents a metric value.
 		"inbox/product-hypotheses/",
 	}
 	var escaped, sawCard []string
@@ -347,7 +315,6 @@ func TestHarnessEditProposeApplyWritesCardConfined(t *testing.T) {
 		t.Fatalf("expected an operator card under reviews/harness-edit-proposals/; write set: %v", writeSet)
 	}
 
-	// The written card carries a valid operator card + honest admission state.
 	data, err := os.ReadFile(filepath.Join(home, filepath.FromSlash(sawCard[0])))
 	if err != nil {
 		t.Fatal(err)
@@ -366,18 +333,11 @@ func TestHarnessEditProposeApplyWritesCardConfined(t *testing.T) {
 	if payload["target_surface"] != "capability_edges" {
 		t.Fatalf("card target_surface = %v, want capability_edges", payload["target_surface"])
 	}
-	// No whitelist installed in this home ⇒ admission is honestly reported blocked,
-	// but the proposal is still emitted (state is information, not suppression).
 	if payload["admission_status"] != "blocked_until_operator_whitelists_surface" {
 		t.Fatalf("card admission_status = %v, want blocked_until_operator_whitelists_surface", payload["admission_status"])
 	}
 }
 
-// --- Falsifier 4: a director-emitted harness-edit proposal, once its create-plan
-// is admitted into a proposed WorkEnvelope, cannot AdmitAuto while its surface is
-// unwhitelisted (fail-closed). Once whitelisted it reaches the next gate and is
-// still refused because the first evidence-autonomy grant is job_health-only.
-// Red without TargetSurface threading: an untargeted work would fail-open. ---
 func TestHarnessEditProposalGatedByEditableSurfacesWhitelist(t *testing.T) {
 	home := seededDirectorHome(t)
 	seedBenchReport(t, home, "capability-suite", []string{"capability://skill:missing-node"}, nil)
@@ -393,7 +353,6 @@ func TestHarnessEditProposalGatedByEditableSurfacesWhitelist(t *testing.T) {
 
 	eligible := work.AutoAdmitInput{By: "director"}
 
-	// Registry absent ⇒ fail-closed deny.
 	res, err := store.AdmitAuto(workID, eligible, directorTestNow.Add(2*time.Minute))
 	if err == nil || res.Admitted {
 		t.Fatalf("unwhitelisted harness-edit proposal must be denied: err=%v res=%+v", err, res)
@@ -405,8 +364,6 @@ func TestHarnessEditProposalGatedByEditableSurfacesWhitelist(t *testing.T) {
 		t.Fatalf("denied harness-edit proposal must stay proposed, got %q", got.State)
 	}
 
-	// Operator whitelists the surface ⇒ the editable-surface denial clears, but
-	// harness_edit still has no enabled class-scoped autonomy slice.
 	if err := policy.WriteEditableSurfaces(home, policy.EditableSurfaces{Entries: []policy.EditableSurface{
 		{Surface: surface, ProposalClass: "local_reversible", Status: policy.EditableSurfaceStatusActive},
 	}}); err != nil {
@@ -421,21 +378,17 @@ func TestHarnessEditProposalGatedByEditableSurfacesWhitelist(t *testing.T) {
 	}
 }
 
-// --- Falsifier 5: the kill-switch halts admission of a director harness-edit
-// proposal even WHEN its surface is actively whitelisted (halt wins). ---
 func TestHarnessEditProposalHaltWinsOverWhitelist(t *testing.T) {
 	home := seededDirectorHome(t)
 	seedBenchReport(t, home, "capability-suite", []string{"capability://skill:missing-node"}, nil)
 
 	store, workID, surface := applyAndAdmitHarnessEditProposal(t, home)
 
-	// Surface actively whitelisted...
 	if err := policy.WriteEditableSurfaces(home, policy.EditableSurfaces{Entries: []policy.EditableSurface{
 		{Surface: surface, ProposalClass: "local_reversible", Status: policy.EditableSurfaceStatusActive},
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	// ...but the global autonomy halt is engaged.
 	if err := policy.WriteAutonomyHalt(home, policy.AutonomyHalt{Global: true, Reason: "incident review"}); err != nil {
 		t.Fatal(err)
 	}
@@ -452,9 +405,6 @@ func TestHarnessEditProposalHaltWinsOverWhitelist(t *testing.T) {
 	}
 }
 
-// --- Falsifier 7: a real harness-edit operator card passes the grammar, and a
-// card the writer cannot fill (empty template hook) FAILS rather than emitting
-// mush. ---
 func TestHarnessEditOperatorCardGrammar(t *testing.T) {
 	good := harnessEditProposalCard{
 		TargetSurface: "capability_edges",
@@ -490,8 +440,6 @@ func TestHarnessEditOperatorCardGrammar(t *testing.T) {
 	}
 }
 
-// --- Falsifier 8: the harness-edit scanner is deterministic — the same seeded
-// home yields an identical proposal set across runs. ---
 func TestHarnessEditProposalsAreDeterministic(t *testing.T) {
 	home := seededDirectorHome(t)
 	seedBenchReport(t, home, "capability-suite", []string{"capability://skill:missing-node", "capability://tool:absent-tool"}, map[string]bench.Metrics{
@@ -525,9 +473,6 @@ func TestHarnessEditProposalsAreDeterministic(t *testing.T) {
 	}
 }
 
-// applyAndAdmitHarnessEditProposal runs a --apply propose, admits the emitted
-// harness-edit proposal's create-plan into a proposed WorkEnvelope (operator
-// provenance), and returns the store, work id, and target surface.
 func applyAndAdmitHarnessEditProposal(t *testing.T, home string) (*work.Store, string, string) {
 	t.Helper()
 	seedDirectorApplyGrant(t, home, directorTestNow)

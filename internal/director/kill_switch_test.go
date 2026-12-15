@@ -8,10 +8,6 @@ import (
 	"compound/internal/work"
 )
 
-// TestKillSwitchHaltsDirectorAutoAdmit wires the halt to the real typed
-// job_health path: even a threshold-met class grant stays proposed while the
-// halt is engaged, then a fresh evaluation at the clearing instant reconsiders
-// and admits the same proposed WorkEnvelope.
 func TestKillSwitchHaltsDirectorAutoAdmit(t *testing.T) {
 	home := seededDirectorHome(t)
 	now := directorTestNow.Add(96 * time.Hour)
@@ -43,8 +39,6 @@ func TestKillSwitchHaltsDirectorAutoAdmit(t *testing.T) {
 		t.Fatalf("halted director work must stay proposed, got %q", got.State)
 	}
 
-	// Halt cleared: Director recompiles eligibility at the new instant and
-	// reconsiders the same proposed WorkEnvelope.
 	if err := policy.WriteAutonomyHalt(home, policy.AutonomyHalt{}); err != nil {
 		t.Fatalf("clear halt: %v", err)
 	}

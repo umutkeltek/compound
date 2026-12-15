@@ -1093,16 +1093,6 @@ internal/decisions/standing_law.go	55
 internal/decisions/standing_law_test.go	15
 internal/decisions/worktree_keep.go	27
 internal/decisions/worktree_keep_test.go	19
-internal/director/director_slice3_test.go	20
-internal/director/director_supersession_test.go	58
-internal/director/director_test.go	4
-internal/director/evidence_autonomy_test.go	7
-internal/director/grant.go	32
-internal/director/grant_test.go	15
-internal/director/harness_edit.go	120
-internal/director/harness_edit_review_test.go	35
-internal/director/harness_edit_test.go	58
-internal/director/kill_switch_test.go	6
 internal/distiller/concurrence_runner.go	36
 internal/distiller/concurrence_runner_test.go	10
 internal/distiller/distiller.go	84

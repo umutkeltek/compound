@@ -85,10 +85,6 @@ func TestResolveApplyGrantRejectsPersistedNonOperatorAuthority(t *testing.T) {
 	}
 }
 
-// TestDirectorApplyRefusesWithoutGrant is falsifier a (red half): director
-// --apply with no active director-apply grant record is refused BEFORE
-// filing anything, naming the missing grant. Dry-run stays unaffected — only
-// --apply requires the grant.
 func TestDirectorApplyRefusesWithoutGrant(t *testing.T) {
 	home := seededDirectorHome(t)
 	seedReviewDebt(t, home, "synthetic-review-debt", "review-debt-grant-01")
@@ -113,7 +109,6 @@ func TestDirectorApplyRefusesWithoutGrant(t *testing.T) {
 		t.Fatalf("refused apply must file nothing, found %d work item(s)", len(works))
 	}
 
-	// Dry-run never requires a grant.
 	dry, dryErr := Propose(home, Options{Apply: false, Now: directorTestNow})
 	if dryErr != nil {
 		t.Fatalf("dry run must not require a grant: %v", dryErr)
@@ -123,11 +118,6 @@ func TestDirectorApplyRefusesWithoutGrant(t *testing.T) {
 	}
 }
 
-// TestDirectorApplyWithGrantRunsAndCitesIt is falsifier a (green half): once
-// an active director-apply grant record exists, --apply runs and cites the
-// grant — in the report and in the run WorkEnvelope's evidence refs. This
-// broad filing grant is deliberately NOT an autonomy grant; a review_debt
-// proposal receives no AutoAdmitInput.
 func TestDirectorApplyWithGrantRunsAndCitesIt(t *testing.T) {
 	home := seededDirectorHome(t)
 	seedReviewDebt(t, home, "synthetic-review-debt", "review-debt-grant-02")
@@ -166,8 +156,6 @@ func TestDirectorApplyWithGrantRunsAndCitesIt(t *testing.T) {
 		t.Fatalf("director-apply grant must not masquerade as class autonomy: %+v", proposal)
 	}
 
-	// The grant is also cited in the run's own WorkEnvelope evidence, not just
-	// the JSON report — a real receipt, not a dead struct.
 	store, err := work.Open(home)
 	if err != nil {
 		t.Fatal(err)
@@ -187,9 +175,6 @@ func TestDirectorApplyWithGrantRunsAndCitesIt(t *testing.T) {
 	}
 }
 
-// TestDirectorApplyGrantMustNotBeSuperseded proves an undone (superseded)
-// grant no longer satisfies apply — the operator must record a fresh grant
-// (falsifier c wired through director consumption).
 func TestDirectorApplyGrantMustNotBeSuperseded(t *testing.T) {
 	home := seededDirectorHome(t)
 	seedReviewDebt(t, home, "synthetic-review-debt", "review-debt-grant-03")
