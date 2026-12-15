@@ -223,28 +223,35 @@ func (w *outputWalk) walk(steps []outputStep) error {
 	return nil
 }
 
-func startOutputWalk(path string, perm os.FileMode) (*outputWalk, string, error) {
+func startOutputWalk(path string, perm os.FileMode) (*outputWalk, error) {
 	w := &outputWalk{path: path, fd: -1, perm: uint32(perm.Perm()), protected: protectedOutputIdentities(), names: protectedOutputNames()}
-	full := path
-	if !strings.HasPrefix(path, "/") {
-		wd, err := os.Getwd()
-		if err != nil {
-			return nil, "", err
+	if strings.HasPrefix(path, "/") {
+		if err := w.restartAtRoot(); err != nil {
+			return nil, err
 		}
-		full = wd + "/" + path
+		return w, nil
 	}
-	if err := w.restartAtRoot(); err != nil {
-		return nil, "", err
-	}
-	return w, full, nil
-}
-
-func walkOutputDir(path string, create bool, perm os.FileMode) (*outputWalk, error) {
-	w, full, err := startOutputWalk(path, perm)
+	fd, err := unix.Open(".", outputDirHoldFlag|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, err
 	}
-	if err := w.walk(outputSteps(full, create)); err != nil {
+	wd, err := unix.Getwd()
+	if err != nil {
+		unix.Close(fd)
+		return nil, err
+	}
+	if err := w.hold(fd, wd); err != nil {
+		return nil, err
+	}
+	return w, nil
+}
+
+func walkOutputDir(path string, create bool, perm os.FileMode) (*outputWalk, error) {
+	w, err := startOutputWalk(path, perm)
+	if err != nil {
+		return nil, err
+	}
+	if err := w.walk(outputSteps(path, create)); err != nil {
 		w.close()
 		return nil, err
 	}
