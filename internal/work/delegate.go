@@ -863,8 +863,8 @@ func completeDelegateReadinessSnapshot(readiness DelegateHarnessReadinessResult,
 	return finalizeDelegateReadinessSnapshot(readiness)
 }
 
-func finalizeDelegateReadinessSnapshot(readiness DelegateHarnessReadinessResult) (DelegateHarnessReadinessResult, error) {
-	evidence := append([]DelegateHarnessReadinessEvidence(nil), readiness.Evidence...)
+func sortedDelegateReadinessEvidence(in []DelegateHarnessReadinessEvidence) []DelegateHarnessReadinessEvidence {
+	evidence := append([]DelegateHarnessReadinessEvidence(nil), in...)
 	sort.Slice(evidence, func(i, j int) bool {
 		if evidence[i].Kind != evidence[j].Kind {
 			return evidence[i].Kind < evidence[j].Kind
@@ -874,6 +874,11 @@ func finalizeDelegateReadinessSnapshot(readiness DelegateHarnessReadinessResult)
 		}
 		return evidence[i].Revision < evidence[j].Revision
 	})
+	return evidence
+}
+
+func finalizeDelegateReadinessSnapshot(readiness DelegateHarnessReadinessResult) (DelegateHarnessReadinessResult, error) {
+	evidence := sortedDelegateReadinessEvidence(readiness.Evidence)
 	details := append([]string(nil), readiness.Details...)
 	sort.Strings(details)
 	var executionProfile *DelegateExecutionProfileReadiness
@@ -3351,11 +3356,12 @@ var delegateStartEvidenceKinds = map[string]bool{
 	"permission_posture":         true,
 	"blocking_hook_plan":         true,
 	"blocking_hook_installation": true,
+	"instruction_pack":           true,
 }
 
 func delegateStartEvidence(evidence []DelegateHarnessReadinessEvidence) []DelegateHarnessReadinessEvidence {
 	kept := []DelegateHarnessReadinessEvidence{}
-	for _, item := range evidence {
+	for _, item := range sortedDelegateReadinessEvidence(evidence) {
 		if delegateStartEvidenceKinds[item.Kind] {
 			kept = append(kept, item)
 		}

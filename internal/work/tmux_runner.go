@@ -273,7 +273,8 @@ func (r *TmuxRunner) CreateWithEnvironmentChecked(name, dir, command string, arg
 	}
 	// 1. Create the empty detached session (real command MUST NOT launch
 	//    here: it would race remain-on-exit).
-	if err := r.tmuxRunOpaque("new-session", "-d", "-s", name, "-c", dir); err != nil {
+	sessionID, err := r.tmuxOutputOpaque("new-session", "-d", "-s", name, "-c", dir, "-P", "-F", "#{session_id}")
+	if err != nil {
 		return fmt.Errorf("tmux new-session failed: %s", opaqueOneLiner(err))
 	}
 	// 2. Install remain-on-exit BEFORE the real command runs.
@@ -317,7 +318,7 @@ func (r *TmuxRunner) CreateWithEnvironmentChecked(name, dir, command string, arg
 	}
 	if beforeStart != nil {
 		if err := beforeStart(); err != nil {
-			return &SessionPreStartRefusedError{Cause: err, CleanupErr: r.Kill(name)}
+			return &SessionPreStartRefusedError{Cause: err, CleanupErr: r.killSessionID(sessionID)}
 		}
 	}
 	// 3. respawn-pane -k with the user's exact argv behind the sh
@@ -396,8 +397,29 @@ func (r *TmuxRunner) startPaneCapture(session string) error {
 // stderr text -- NEVER the user-side argv. Used for Create / Kill /
 // Has / list-panes -- NOT SendKeys, which receives operator text and
 // must keep any failure message argv-free / prompt-free.
-func (r *TmuxRunner) tmuxRunOpaque(argv ...string) error {
+func (r *TmuxRunner) tmuxOutputOpaque(argv ...string) (string, error) {
 	cmd := r.tmuxExec(argv...)
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	err := r.runOpaque(cmd, argv[0])
+	return strings.TrimSpace(stdout.String()), err
+}
+
+func (r *TmuxRunner) killSessionID(id string) error {
+	if !strings.HasPrefix(id, "$") || strings.ContainsAny(id, " \t\n:.") {
+		return fmt.Errorf("tmux session id %q is not usable for cleanup", id)
+	}
+	if err := r.tmuxRunOpaque("kill-session", "-t", id); err != nil {
+		return fmt.Errorf("tmux kill-session failed: %s", opaqueOneLiner(err))
+	}
+	return nil
+}
+
+func (r *TmuxRunner) tmuxRunOpaque(argv ...string) error {
+	return r.runOpaque(r.tmuxExec(argv...), argv[0])
+}
+
+func (r *TmuxRunner) runOpaque(cmd *exec.Cmd, sub string) error {
 	cmd.Stderr = &bytes.Buffer{}
 	if err := cmd.Run(); err == nil {
 		return nil
@@ -409,9 +431,9 @@ func (r *TmuxRunner) tmuxRunOpaque(argv ...string) error {
 				stderr = strings.TrimSpace(b.String())
 			}
 			if stderr != "" {
-				return &tmuxOpaqueErr{sub: argv[0], exitCode: exitErr.ExitCode(), stderr: stderr}
+				return &tmuxOpaqueErr{sub: sub, exitCode: exitErr.ExitCode(), stderr: stderr}
 			}
-			return &tmuxOpaqueErr{sub: argv[0], exitCode: exitErr.ExitCode()}
+			return &tmuxOpaqueErr{sub: sub, exitCode: exitErr.ExitCode()}
 		}
 		// Non-exit errors (PathError etc.) propagate directly -- these
 		// can include the tmux binary path, which is NOT user argv.

@@ -563,3 +563,25 @@ func TestTmuxRunnerCreateCheckedRefusesBeforeRespawn(t *testing.T) {
 		t.Fatal("empty session still exists after the refusal")
 	}
 }
+
+func TestTmuxRunnerPreStartRefusalNeverKillsAPrefixSibling(t *testing.T) {
+	sock := newPrivateTmuxServer(t)
+	cr := newCapturingRunner(t, sock)
+	if err := runTmux(sock, "new-session", "-d", "-s", "sess-gone-sibling", "/bin/sh", "-c", "sleep 60"); err != nil {
+		t.Fatalf("sibling session: %v", err)
+	}
+	t.Cleanup(func() { _ = cr.Kill("sess-gone-sibling") })
+	err := cr.CreateWithEnvironmentChecked("sess-gone", t.TempDir(), "/bin/cat", nil, nil, func() error {
+		if err := runTmux(sock, "kill-session", "-t", "=sess-gone"); err != nil {
+			t.Errorf("remove the new session during the check: %v", err)
+		}
+		return errors.New("launcher environment changed before start")
+	})
+	var refused *SessionPreStartRefusedError
+	if !errors.As(err, &refused) || refused.CleanupErr == nil {
+		t.Fatalf("refusal = %#v, want a refusal whose cleanup reports the vanished session", err)
+	}
+	if exists, hasErr := cr.Has("sess-gone-sibling"); hasErr != nil || !exists {
+		t.Fatalf("refusal cleanup removed a different session with the same prefix: exists=%v err=%v", exists, hasErr)
+	}
+}

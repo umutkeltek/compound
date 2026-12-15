@@ -154,6 +154,18 @@ func TestDelegateLauncherRechecksEnvironmentRightBeforeStart(t *testing.T) {
 	}
 }
 
+func collectedStartEvidence(posture string) []DelegateHarnessReadinessEvidence {
+	return []DelegateHarnessReadinessEvidence{
+		{Kind: "executable", Ref: "/opt/fixture/bin/claude", Revision: "sha256:executable"},
+		{Kind: "permission_posture", Ref: "harness-posture://claude_code", Revision: posture},
+		{Kind: "permission_authority", Ref: "authority://claude_code", Revision: "sha256:authority"},
+		{Kind: "blocking_hook_plan", Ref: "hook-plan://claude_code", Revision: "sha256:plan"},
+		{Kind: "blocking_hook_installation", Ref: "hook://claude_code", Revision: "sha256:hook"},
+		{Kind: "instruction_pack", Ref: "pack://claude_code", Revision: "sha256:pack"},
+		{Kind: "activation_argv", Ref: "argv://claude_code", Revision: "sha256:argv"},
+	}
+}
+
 func TestDelegateLauncherRefusesSettingsSwapRightBeforeStart(t *testing.T) {
 	calls := 0
 	result, runner := delegateThroughLauncherWithReadiness(t, "/opt/fixture/bin/claude", fixtureLauncherEnvironment, func(DelegateHarnessReadinessRequest) (DelegateHarnessReadinessResult, error) {
@@ -162,11 +174,7 @@ func TestDelegateLauncherRefusesSettingsSwapRightBeforeStart(t *testing.T) {
 		if calls > 2 {
 			posture = "sha256:settings-replaced-at-same-path"
 		}
-		return DelegateHarnessReadinessResult{Ready: true, Evidence: []DelegateHarnessReadinessEvidence{
-			{Kind: "permission_authority", Ref: "authority://claude_code", Revision: "sha256:authority"},
-			{Kind: "permission_posture", Ref: "harness-posture://claude_code", Revision: posture},
-			{Kind: "blocking_hook_installation", Ref: "hook://claude_code", Revision: "sha256:hook"},
-		}}, nil
+		return DelegateHarnessReadinessResult{Ready: true, Evidence: collectedStartEvidence(posture)}, nil
 	})
 	if calls < 3 {
 		t.Fatalf("readiness evidence was not rechecked at the start boundary (calls=%d)", calls)
@@ -183,12 +191,15 @@ func TestDelegateLauncherRefusesSettingsSwapRightBeforeStart(t *testing.T) {
 }
 
 func TestDelegateLauncherStartsWhenStartEvidenceIsUnchanged(t *testing.T) {
+	calls := 0
 	result, runner := delegateThroughLauncherWithReadiness(t, "/opt/fixture/bin/claude", fixtureLauncherEnvironment, func(DelegateHarnessReadinessRequest) (DelegateHarnessReadinessResult, error) {
-		return DelegateHarnessReadinessResult{Ready: true, Evidence: []DelegateHarnessReadinessEvidence{
-			{Kind: "permission_posture", Ref: "harness-posture://claude_code", Revision: "sha256:same"},
-		}}, nil
+		calls++
+		return DelegateHarnessReadinessResult{Ready: true, Evidence: collectedStartEvidence("sha256:settings-readiness-checked")}, nil
 	})
+	if calls < 3 {
+		t.Fatalf("readiness evidence was not rechecked at the start boundary (calls=%d)", calls)
+	}
 	if result.Status != "spawned" || len(runner.creates) != 1 {
-		t.Fatalf("unchanged start evidence did not spawn: %+v creates=%d", result, len(runner.creates))
+		t.Fatalf("unchanged start evidence did not spawn: %+v refusal=%+v creates=%d", result, result.Refusal, len(runner.creates))
 	}
 }
