@@ -529,7 +529,7 @@ func TestPrepareProofCheckSealedWorkspaceRejectsEscapingSymlinks(t *testing.T) {
 			if err := os.MkdirAll(linkDir, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Symlink(tc.target(t, linkDir), filepath.Join(linkDir, "escape")); err != nil {
+			if err := os.Symlink(tc.target(t, linkDir), filepath.Join(linkDir, "escape.md")); err != nil {
 				t.Fatal(err)
 			}
 			sealedRepo, leftOut, cleanup, err := prepareProofCheckSealedWorkspace(t.Context(), repo, source)
@@ -537,10 +537,10 @@ func TestPrepareProofCheckSealedWorkspaceRejectsEscapingSymlinks(t *testing.T) {
 				t.Fatalf("a link leaving docs_private/plan stopped the proof: %v", err)
 			}
 			defer cleanup()
-			if _, err := os.Lstat(filepath.Join(sealedRepo, "docs_private", "plan", "escape")); !os.IsNotExist(err) {
+			if _, err := os.Lstat(filepath.Join(sealedRepo, "docs_private", "plan", "escape.md")); !os.IsNotExist(err) {
 				t.Fatalf("escaping symlink admitted into sealed workspace %s: %v", sealedRepo, err)
 			}
-			if len(leftOut) != 1 || !strings.Contains(leftOut[0], "docs_private/plan/escape -> ") {
+			if len(leftOut) != 1 || !strings.Contains(leftOut[0], "docs_private/plan/escape.md -> ") {
 				t.Fatalf("left-out record = %q, want the escaping link named", leftOut)
 			}
 		})

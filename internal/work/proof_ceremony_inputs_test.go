@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -186,6 +187,8 @@ func TestCopyProofCeremonyInputsCopiesOnlyThePlanFilesTheProofReads(t *testing.T
 		"reports/run/summary.md",
 		"tools/check.py",
 		"product-loop/artifacts/goal.png",
+		"export-public.tar.gz",
+		"CODEX-WORKLOG.md.bak-20261214",
 		"stage/row.md",
 		"packets/archive/old.md",
 		"packets/notes.txt",
@@ -234,6 +237,68 @@ func TestCopyProofCeremonyInputsCopiesOnlyThePlanFilesTheProofReads(t *testing.T
 	}
 	if _, err := os.Lstat(filepath.Join(sealedPlan, "stage")); !os.IsNotExist(err) {
 		t.Fatalf("a folder with no selected file reached the sealed copy: %v", err)
+	}
+}
+
+func TestCopyProofCeremonyInputsFollowsPlanFolderLinksThatStayInThePlan(t *testing.T) {
+	source, sealed := t.TempDir(), t.TempDir()
+	plan := filepath.Join(source, "docs_private", "plan")
+	writeCeremonyInput(t, filepath.Join(plan, "shared", "tools", "publish-public-rules.tsv"), "verify\tlabel\tx\n")
+	writeCeremonyInput(t, filepath.Join(plan, "shared", "packets", "2026-12-15-row.md"), "packet\n")
+	outside := t.TempDir()
+	writeCeremonyInput(t, filepath.Join(outside, "lane-goal.md"), "outside goal\n")
+	for name, target := range map[string]string{
+		"tools":         filepath.Join("shared", "tools"),
+		"packets":       filepath.Join("shared", "packets"),
+		"shared/loop":   "..",
+		"lanes":         outside,
+		"shared/broken": "missing-folder",
+	} {
+		if err := os.Symlink(target, filepath.Join(plan, filepath.FromSlash(name))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := syscall.Mkfifo(filepath.Join(plan, "shared", "pipe"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	left, err := CopyProofCeremonyInputs(context.Background(), source, sealed, exec.CommandContext)
+	if err != nil {
+		t.Fatalf("copy through plan folder links: %v", err)
+	}
+	if len(left) != 0 {
+		t.Fatalf("left-out list = %q, want none: no selected file leaves the plan", left)
+	}
+	sealedPlan := filepath.Join(sealed, "docs_private", "plan")
+	for name, want := range map[string]string{
+		"tools/publish-public-rules.tsv": "verify\tlabel\tx\n",
+		"packets/2026-12-15-row.md":      "packet\n",
+	} {
+		info, err := os.Lstat(filepath.Join(sealedPlan, filepath.FromSlash(name)))
+		if err != nil || !info.Mode().IsRegular() {
+			t.Fatalf("sealed %s = %v (err %v), want a regular file", name, info, err)
+		}
+		got, err := os.ReadFile(filepath.Join(sealedPlan, filepath.FromSlash(name)))
+		if err != nil || string(got) != want {
+			t.Fatalf("sealed %s = %q (err %v), want %q", name, got, err, want)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(sealedPlan, "lanes")); !os.IsNotExist(err) {
+		t.Fatalf("a folder link that leaves the plan reached the sealed copy: %v", err)
+	}
+}
+
+func TestCopyProofCeremonyInputsRefusesASelectedSpecialFile(t *testing.T) {
+	source, sealed := t.TempDir(), t.TempDir()
+	plan := filepath.Join(source, "docs_private", "plan")
+	if err := os.MkdirAll(filepath.Join(plan, "notes"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(plan, "notes", "review-prompt.md"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := CopyProofCeremonyInputs(context.Background(), source, sealed, exec.CommandContext)
+	if err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Fatalf("copy error = %v, want a refusal of the selected special file", err)
 	}
 }
 

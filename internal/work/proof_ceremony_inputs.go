@@ -57,7 +57,7 @@ func CopyProofCeremonyInputs(
 			continue
 		}
 		if selected := proofCeremonySelectedInputs[relativePath]; selected != nil {
-			left, err := copyProofCeremonySelection(ctx, sourcePath, sealedRepo, relativePath, selected, command)
+			left, err := copyProofCeremonySelection(ctx, sourcePath, sealedRepo, relativePath, selected)
 			if err != nil {
 				return nil, err
 			}
