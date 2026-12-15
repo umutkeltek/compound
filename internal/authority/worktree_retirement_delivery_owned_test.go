@@ -163,10 +163,10 @@ func buildOwnedRetirementFixture(t *testing.T, homePath, gitRoot, failure, actor
 		if err == nil || first.ReceiptID == "" || first.TransitionID == "" {
 			t.Fatalf("failed retirement did not preserve its authentic outcome: %+v, %v", first, err)
 		}
-		if failure == "remove" && (!errors.Is(err, injected) || first.Status != "failed" || first.WorktreeRemoved) {
+		if failure == "remove" && (!errors.Is(err, injected) || first.Status != "failed" || first.CheckoutRetired()) {
 			t.Fatalf("unexpected removal failure: %+v, %v", first, err)
 		}
-		if failure != "remove" && (!finalBoundaryReached || first.Status != "partial" || !first.WorktreeRemoved || !first.RefDeleted) {
+		if failure != "remove" && (!finalBoundaryReached || first.Status != "partial" || !first.CheckoutRetired() || !first.RefDeleted) {
 			t.Fatalf("unexpected final verification failure: %+v, %v", first, err)
 		}
 		req.OwnerProof = retirementTestOwner(t, s, w.ID)

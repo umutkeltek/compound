@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -16,6 +17,8 @@ const (
 	RetirementRecoverySealImmutable   = "immutable"
 	RetirementRecoverySealUnavailable = "unavailable"
 )
+
+var errRetirementSealUnavailable = errors.New("recovery_store_seal: unavailable")
 
 var (
 	sealRetirementStoredCopy        = sealRetirementStoredCopyOnDisk
@@ -89,6 +92,7 @@ func storeWorktreeRetirementRecoveryProofs(ctx context.Context, homePath string,
 		return plan, "", err
 	}
 	sealing := RetirementRecoverySealImmutable
+	var sealCause error
 	byDigest := map[string]WorktreeRetirementRecoveryProof{}
 	for _, proof := range plan.RecoveryProofs {
 		hexDigest, ok := strings.CutPrefix(proof.Digest, "sha256:")
@@ -100,6 +104,9 @@ func storeWorktreeRetirementRecoveryProofs(ctx context.Context, homePath string,
 		}
 		target := filepath.Join(dir, hexDigest+".bundle")
 		immutable, err := storeRetirementRecoveryFile(ctx, proof.Path, target, hexDigest)
+		if errors.Is(err, errRetirementSealUnavailable) {
+			sealCause, immutable, err = errors.Join(sealCause, err), false, nil
+		}
 		if err != nil {
 			return plan, "", err
 		}
@@ -126,7 +133,7 @@ func storeWorktreeRetirementRecoveryProofs(ctx context.Context, homePath string,
 	for _, proof := range stored.RecoveryProofs {
 		stored.RecoveryRefs = append(stored.RecoveryRefs, proof.Reference)
 	}
-	return stored, sealing, nil
+	return stored, sealing, sealCause
 }
 
 func storeRetirementRecoveryFile(ctx context.Context, source, target, hexDigest string) (bool, error) {
@@ -206,7 +213,7 @@ func finishRetirementStoredCopy(target string, info os.FileInfo) (bool, error) {
 		}
 		immutable, err = sealRetirementStoredCopy(target)
 		if err != nil {
-			return false, fmt.Errorf("seal stored recovery bundle %s: %w", target, err)
+			return false, fmt.Errorf("%w: seal stored recovery bundle %s: %v", errRetirementSealUnavailable, target, err)
 		}
 	} else if info.Mode().Perm()&0o222 != 0 {
 		return false, fmt.Errorf("stored recovery bundle %s is immutable but writable", target)

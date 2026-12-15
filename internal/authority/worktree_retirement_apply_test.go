@@ -39,7 +39,7 @@ func TestApplyWorktreeRetirementRemovesNonForceThenCASDeletesAndIsIdempotent(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Status != "completed" || !result.WorktreeRemoved || !result.RefDeleted || result.ReceiptID != "rec_retirement" || result.TransitionID != "tr_retirement" {
+	if result.Status != "completed" || !result.CheckoutRetired() || !result.RefDeleted || result.ReceiptID != "rec_retirement" || result.TransitionID != "tr_retirement" {
 		t.Fatalf("apply result = %+v", result)
 	}
 	if _, err := os.Stat(fixture.worktree); !os.IsNotExist(err) {
@@ -101,7 +101,7 @@ func TestApplyWorktreeRetirementResumesAfterPersistedWorktreeRemoval(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resumed.Status != "completed" || !resumed.WorktreeRemoved || !resumed.RefDeleted || records != 1 {
+	if resumed.Status != "completed" || !resumed.CheckoutRetired() || !resumed.RefDeleted || records != 1 {
 		t.Fatalf("resumed result=%+v records=%d", resumed, records)
 	}
 	if runner.worktreeRemoveCount() != 1 || runner.refDeleteCount() != 1 {
@@ -154,8 +154,8 @@ func TestApplyWorktreeRetirementPersistsStartedPhaseBeforeWorktreeMutationAndRec
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resumed.Status != "completed" || runner.worktreeRemoveCount != 1 || runner.refDeleteCount != 1 || records != 1 {
-		t.Fatalf("resume result=%+v remove=%d delete=%d records=%d", resumed, runner.worktreeRemoveCount, runner.refDeleteCount, records)
+	if resumed.Status != "completed" || !resumed.CheckoutRetired() || runner.worktreeRemoveCount != 3 || runner.refDeleteCount != 1 || records != 1 {
+		t.Fatalf("resume result=%+v moves=%d delete=%d records=%d", resumed, runner.worktreeRemoveCount, runner.refDeleteCount, records)
 	}
 }
 
@@ -376,7 +376,7 @@ func TestApplyWorktreeRetirementRecordsPolicyDeniedPartialMutationAndCanRetry(t 
 	if err == nil || !strings.Contains(strings.ToLower(err.Error()), "policy") {
 		t.Fatalf("partial policy result=%+v err=%v", partial, err)
 	}
-	if partial.Status != "partial" || !partial.WorktreeRemoved || partial.RefDeleted || partial.PolicyDecisionID != allowedPolicyID || partial.ReceiptID == "" || partial.TransitionID == "" {
+	if partial.Status != "partial" || !partial.CheckoutRetired() || partial.RefDeleted || partial.PolicyDecisionID != allowedPolicyID || partial.ReceiptID == "" || partial.TransitionID == "" {
 		t.Fatalf("partial result=%+v allowed_policy=%s", partial, allowedPolicyID)
 	}
 	if runner.worktreeRemoveCount() != 1 || runner.refDeleteCount() != 0 || records != 1 || !retirementGitRefExists(fixture.repo, fixture.candidateRef) {
@@ -411,7 +411,7 @@ func TestApplyWorktreeRetirementRetriesTransientWorktreeRemovalWithSelfCausedOwn
 		Actor: "codex:test", OwnerProof: validRetirementOwnerProof(), SourceProof: validRetirementSourceProof(fixture.candidateTip),
 	}
 	first, err := ApplyWorktreeRetirement(context.Background(), req, deps, time.Now())
-	if !errors.Is(err, injected) || first.Status != "failed" || first.WorkDigest == "" || first.WorktreeRemoved {
+	if !errors.Is(err, injected) || first.Status != "failed" || first.WorkDigest == "" || first.CheckoutRetired() {
 		t.Fatalf("first removal result=%+v err=%v", first, err)
 	}
 	if _, err := os.Stat(fixture.worktree); err != nil {
@@ -440,7 +440,7 @@ func TestApplyWorktreeRetirementCASDriftLeavesRefAndRecordsPartialOutcome(t *tes
 		HomePath: home, PlanPath: paths.PlanPath, ReviewReportPath: report.ReviewPath,
 		Actor: "codex:test", OwnerProof: validRetirementOwnerProof(), SourceProof: validRetirementSourceProof(fixture.candidateTip),
 	}, deps, time.Now())
-	if err == nil || result.Status != "partial" || !result.WorktreeRemoved || result.RefDeleted {
+	if err == nil || result.Status != "partial" || !result.CheckoutRetired() || result.RefDeleted {
 		t.Fatalf("CAS drift result=%+v err=%v", result, err)
 	}
 	if got := retirementGitOutput(t, fixture.repo, "rev-parse", fixture.candidateRef); got != fixture.mainTip {
@@ -767,7 +767,7 @@ type failOnceWorktreeRemoveGit struct {
 }
 
 func (r *failOnceWorktreeRemoveGit) Run(ctx context.Context, repo string, args ...string) (string, error) {
-	if len(args) >= 2 && args[0] == "worktree" && args[1] == "remove" {
+	if len(args) >= 2 && args[0] == "worktree" && args[1] == "move" {
 		r.removeCalls++
 		if !r.failed {
 			r.failed = true
@@ -805,7 +805,7 @@ func (r *controlledRetirementRecoveryResolver) Resolve(ctx context.Context, refe
 }
 
 func (r *phaseAssertingRetirementGit) Run(ctx context.Context, repo string, args ...string) (string, error) {
-	if len(args) >= 2 && args[0] == "worktree" && args[1] == "remove" {
+	if len(args) >= 2 && args[0] == "worktree" && args[1] == "move" {
 		r.assertPendingPhase(WorktreeRetirementPhaseWorktreeRemovalStarted)
 		r.worktreeRemoveCount++
 	}
@@ -825,7 +825,7 @@ func (r *phaseAssertingRetirementGit) assertPendingPhase(want string) {
 }
 
 func (r *failOnceRefDeleteGit) Run(ctx context.Context, repo string, args ...string) (string, error) {
-	if len(args) >= 2 && args[0] == "worktree" && args[1] == "remove" {
+	if len(args) >= 2 && args[0] == "worktree" && args[1] == "move" {
 		r.removeCalls++
 	}
 	if len(args) >= 2 && args[0] == "update-ref" && args[1] == "-d" {
@@ -849,7 +849,7 @@ func (r *recordingRetirementGit) mutationCount() int {
 func (r *recordingRetirementGit) worktreeRemoveCount() int {
 	n := 0
 	for _, call := range r.calls {
-		if len(call.args) >= 2 && call.args[0] == "worktree" && call.args[1] == "remove" {
+		if len(call.args) >= 2 && call.args[0] == "worktree" && call.args[1] == "move" {
 			n++
 		}
 	}
@@ -927,7 +927,7 @@ func retirementGitRefExists(repo, ref string) bool {
 
 func assertRetirementMutationArgv(t *testing.T, calls []retirementGitCall, fixture retirementGitFixture) {
 	t.Helper()
-	var remove, delete bool
+	var delete bool
 	quarantine := ""
 	for _, call := range calls {
 		joined := strings.Join(call.args, " ")
@@ -947,14 +947,14 @@ func assertRetirementMutationArgv(t *testing.T, calls []retirementGitCall, fixtu
 		if len(call.args) == 4 && call.args[0] == "worktree" && call.args[1] == "move" && call.args[2] == fixture.worktree {
 			quarantine = call.args[3]
 		}
-		if len(call.args) == 3 && call.args[0] == "worktree" && call.args[1] == "remove" && quarantine != "" && call.args[2] == quarantine {
-			remove = true
+		if len(call.args) > 1 && call.args[0] == "worktree" && call.args[1] == "remove" {
+			t.Fatalf("apply removed a checkout: git %s", joined)
 		}
 		if len(call.args) == 5 && call.args[0] == "update-ref" && call.args[1] == "-d" && call.args[2] == "--no-deref" && call.args[3] == fixture.candidateRef && call.args[4] == fixture.candidateTip {
 			delete = true
 		}
 	}
-	if !remove || !delete {
+	if quarantine == "" || !delete {
 		t.Fatalf("missing non-force/CAS mutation argv: %+v", calls)
 	}
 }

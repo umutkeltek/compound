@@ -326,7 +326,6 @@ cmd/compound/workbench_authority_test.go	4
 cmd/compound/workbench_cli.go	71
 cmd/compound/workbench_cli_test.go	20
 cmd/compound/workbench_meter_reuse_test.go	10
-cmd/compound/worktree_retirement_cli.go	7
 cmd/compound/worktree_retirement_cli_test.go	2
 cmd/compound/worktree_retirement_preflight_cli_test.go	2
 cmd/compound/zsh_special_params_test.go	54

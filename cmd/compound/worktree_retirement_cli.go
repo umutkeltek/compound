@@ -24,7 +24,7 @@ import (
 var worktreeRetirementCLILiveness authority.WorktreeRetirementLiveness = authority.LSOFWorktreeRetirementLiveness{}
 var worktreeRetirementCLIGit authority.WorktreeRetirementGit = authority.ExecWorktreeRetirementGit{}
 
-const authorityWorktreeRetireUsage = "usage: compound authority worktree-retire <plan --repo ROOT [--worktree PATH] [--ref refs/heads/NAME] --authority-ref refs/heads/main [--publication-ref refs/remotes/origin/main] --owner-work WORK --source-work WORK --recovery-ref REF... [--json] | review REVIEW.yaml --decision authorize_retirement|authorize_retirement_and_close --rationale TEXT --reviewed-by operator:ID [--json] | review-closure PLAN.json --action ACT --delivery-evidence REF [--binding-actor ACTOR] --reviewed-by operator:ID --rationale TEXT | apply PLAN.json --actor LEASE_HOLDER [--json] | finish PLAN.json --actor LEASE_HOLDER [--delivery-evidence REF] [--json]>"
+const authorityWorktreeRetireUsage = "usage: compound authority worktree-retire <plan --repo ROOT [--worktree PATH] [--ref refs/heads/NAME] --authority-ref refs/heads/main [--publication-ref refs/remotes/origin/main] --owner-work WORK --source-work WORK --recovery-ref REF... [--json] | review REVIEW.yaml --decision authorize_retirement|authorize_retirement_and_close --rationale TEXT --reviewed-by operator:ID [--json] | review-closure PLAN.json --action ACT --delivery-evidence REF [--binding-actor ACTOR] --reviewed-by operator:ID --rationale TEXT | apply PLAN.json --actor LEASE_HOLDER [--json] | finish PLAN.json --actor LEASE_HOLDER [--delivery-evidence REF] [--json] | sweep --work WORK --actor LEASE_HOLDER [--min-age 14d]>"
 
 func runAuthorityWorktreeRetire(homePath string, args []string, stdout, stderr io.Writer, now time.Time) int {
 	if len(args) == 0 {
@@ -68,9 +68,6 @@ func runAuthorityWorktreeRetire(homePath string, args []string, stdout, stderr i
 			fmt.Fprintln(stderr, "authority worktree-retire plan:", err)
 			return 1
 		}
-		// Compose operator keep-decisions from the decisions reader; authority stays
-		// mem-free. Fail closed: an unreadable reader marks the request so the gate
-		// blocks (it cannot prove no keep pins the target).
 		keepDecisions, keepsUnreadable := loadWorktreeRetirementKeepDecisions(homePath)
 		plan, err := authority.BuildWorktreeRetirementPlan(context.Background(), authority.WorktreeRetirementPlanRequest{
 			RepoRoot: values["--repo"], WorktreePath: values["--worktree"], CandidateRef: values["--ref"],
@@ -234,7 +231,7 @@ func runAuthorityWorktreeRetire(homePath string, args []string, stdout, stderr i
 				if jsonOut {
 					writeWorktreeRetirementJSON(stdout, map[string]any{"retirement": result, "closure": closed})
 				} else {
-					fmt.Fprintf(stdout, "worktree-retire %s removed and closed work %s receipt=%s\n", plan.ID, closed.Work.ID, closed.Receipt.ID)
+					fmt.Fprintf(stdout, "worktree-retire %s quarantined the checkout and closed work %s receipt=%s\n", plan.ID, closed.Work.ID, closed.Receipt.ID)
 				}
 				return 0
 			}
@@ -246,6 +243,15 @@ func runAuthorityWorktreeRetire(homePath string, args []string, stdout, stderr i
 		}
 		if applyErr != nil {
 			fmt.Fprintln(stderr, "authority worktree-retire apply:", applyErr)
+			return 1
+		}
+		return 0
+
+	case "sweep":
+		report, err := authority.SweepWorktreeRetirementQuarantinesFromArgs(context.Background(), homePath, args[1:], worktreeRetirementCLIGit, now)
+		writeWorktreeRetirementJSON(stdout, report)
+		if err != nil {
+			fmt.Fprintln(stderr, "authority worktree-retire sweep:", err)
 			return 1
 		}
 		return 0
@@ -289,10 +295,6 @@ func parseWorktreeRetirementFlags(args []string, allowed map[string]bool, repeat
 	return values, repeated, jsonOut, nil
 }
 
-// loadWorktreeRetirementKeepDecisions projects active operator worktree-keep
-// records into the mem-free shape the retirement gate consumes. The second
-// return is the fail-closed "keeps unreadable" flag: true when the decisions
-// reader could not be read at all (the gate then blocks keep_records_unreadable).
 func loadWorktreeRetirementKeepDecisions(homePath string) (map[string]authority.WorktreeKeepRecord, bool) {
 	keeps, ok := decisions.ActiveWorktreeKeeps(homePath)
 	if !ok {

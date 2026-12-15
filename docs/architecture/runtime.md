@@ -453,10 +453,23 @@ Apply first copies each recovery file to
 `COMPOUND_HOME/recovery/bundles/sha256/<sha256>.bundle` and makes the copy
 read-only and immutable (`chflags uchg` on macOS, `chattr +i` on Linux). When the
 flag cannot be set, apply reports `recovery_store_seal: unavailable` and changes
-nothing. Before apply removes the worktree, it moves the worktree into a
-quarantine folder. It refuses, and moves the worktree back, when `lsof` shows a
-process using the worktree, when `lsof` is missing, or when the index has
-assume-unchanged or skip-worktree entries. To release a stored copy on purpose,
+nothing (a seal error gives the same result). Apply never deletes a checkout. It
+moves the worktree into a quarantine folder, detaches its HEAD at the same commit,
+records a snapshot (HEAD, index hash, `git status --porcelain=v2` hash, HEAD log
+hash, path list and newest change time), CAS-deletes the branch ref and stops with
+`checkout_state: checkout_quarantined` and the quarantine path. It refuses, and
+moves the worktree back, when `lsof` shows a process using the worktree, when
+`lsof` is missing, fails or runs past 30 seconds, or when the checkout is not
+clean or has assume-unchanged or skip-worktree entries. The pending phase names
+`worktree_removal_started` and `worktree_removed` keep their old spelling and now
+mean the quarantine step. `authority worktree-retire sweep --work WORK --actor
+HOLDER [--min-age 14d]` removes quarantined checkouts, governed like apply (one
+ActionIntent, PolicyDecision and receipt on WORK per removal). For each checkout
+older than the minimum age it takes the snapshot again and keeps the checkout,
+and reports why, when anything differs, when any process holds it, when `lsof`
+fails or times out, or when a sealed recovery copy is missing or unsealed. Only
+an unchanged checkout is removed with `git worktree remove`; a removal that fails
+midway leaves the rest in quarantine. Nothing schedules the sweep yet. To release a stored copy on purpose,
 for example to free space after the restore is no longer needed, run
 `chflags nouchg <file>` on macOS or `chattr -i <file>` on Linux, then remove the file.
 Optional `action_intent_id` selects an earlier

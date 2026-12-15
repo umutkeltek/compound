@@ -178,6 +178,30 @@ type WorktreeRetirementResult struct {
 	Replayed            bool     `json:"replayed,omitempty"`
 	RecoveryStoreRefs   []string `json:"recovery_store_refs,omitempty"`
 	RecoveryStoreSeal   string   `json:"recovery_store_seal,omitempty"`
+	CheckoutState       string   `json:"checkout_state,omitempty"`
+	QuarantinePath      string   `json:"quarantine_path,omitempty"`
+
+	QuarantineSnapshot *WorktreeRetirementQuarantineSnapshot `json:"quarantine_snapshot,omitempty"`
+}
+
+const WorktreeRetirementCheckoutQuarantined = "checkout_quarantined"
+
+type WorktreeRetirementQuarantineSnapshot struct {
+	Head          string `json:"head"`
+	IndexSHA256   string `json:"index_sha256"`
+	StatusSHA256  string `json:"status_sha256"`
+	HeadLogSHA256 string `json:"head_log_sha256"`
+	PathsSHA256   string `json:"paths_sha256"`
+	PathCount     int    `json:"path_count"`
+	NewestModTime string `json:"newest_mod_time"`
+	TakenAt       string `json:"taken_at"`
+}
+
+func (r WorktreeRetirementResult) CheckoutRetired() bool {
+	if r.WorktreeRemoved {
+		return true
+	}
+	return r.CheckoutState == WorktreeRetirementCheckoutQuarantined && r.QuarantinePath != "" && r.QuarantineSnapshot != nil
 }
 
 func WorktreeRetirementPlanID(plan WorktreeRetirementPlan) string {

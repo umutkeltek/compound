@@ -186,10 +186,11 @@ func TestApplyWorktreeRetirementMovesDetachedWorktreeOutOfReachBeforeHeadCheck(t
 	if err != nil || result.Status != "completed" {
 		t.Fatalf("apply result=%+v err=%v", result, err)
 	}
-	for _, path := range []string{detached, quarantine} {
-		if _, statErr := os.Lstat(path); !os.IsNotExist(statErr) {
-			t.Fatalf("%s still exists after retirement: %v", path, statErr)
-		}
+	if _, statErr := os.Lstat(detached); !os.IsNotExist(statErr) {
+		t.Fatalf("%s still exists after retirement: %v", detached, statErr)
+	}
+	if result.QuarantinePath != quarantine || retirementGitOutput(t, quarantine, "rev-parse", "HEAD") != fixture.candidateTip {
+		t.Fatalf("checkout not kept in quarantine at the sealed HEAD: %+v", result)
 	}
 }
 
@@ -215,7 +216,7 @@ func TestApplyWorktreeRetirementRestoresQuarantinedWorktreeThatMoved(t *testing.
 	if quarantine == "" || raceCommit == "" {
 		t.Fatal("quarantine commit never happened")
 	}
-	if err == nil || result.Status == "completed" || result.WorktreeRemoved {
+	if err == nil || result.Status == "completed" || result.CheckoutRetired() {
 		t.Fatalf("apply accepted a worktree that moved in quarantine: result=%+v err=%v", result, err)
 	}
 	if got := retirementGitOutput(t, detached, "rev-parse", "HEAD"); got != raceCommit {
@@ -233,7 +234,7 @@ type stuckQuarantineGit struct {
 }
 
 func (g *stuckQuarantineGit) Run(ctx context.Context, repo string, args ...string) (string, error) {
-	if len(args) >= 2 && args[0] == "worktree" && args[1] == "remove" {
+	if len(args) >= 3 && args[0] == "update-ref" && args[1] == "--no-deref" && repo != g.worktree {
 		return "", g.err
 	}
 	if len(args) == 4 && args[0] == "worktree" && args[1] == "move" && args[2] != g.worktree {
@@ -249,7 +250,7 @@ func TestApplyWorktreeRetirementResumeReturnsStuckQuarantineBeforeRemoval(t *tes
 	records := 0
 	req := retirementApplyRequestForTest(home, paths, report, fixture.candidateTip)
 	first, err := ApplyWorktreeRetirement(context.Background(), req, successfulRetirementApplyDependencies(&stuckQuarantineGit{delegate: ExecWorktreeRetirementGit{}, worktree: fixture.worktree, err: injected}, &records), time.Now())
-	if !errors.Is(err, injected) || first.Status == "completed" || first.WorktreeRemoved {
+	if !errors.Is(err, injected) || first.Status == "completed" || first.CheckoutRetired() {
 		t.Fatalf("first attempt result=%+v err=%v", first, err)
 	}
 	if _, statErr := os.Lstat(fixture.worktree); !os.IsNotExist(statErr) {
@@ -264,8 +265,8 @@ func TestApplyWorktreeRetirementResumeReturnsStuckQuarantineBeforeRemoval(t *tes
 		t.Fatalf("resume result=%+v err=%v", second, err)
 	}
 	out := retirementGitOutput(t, fixture.repo, "worktree", "list", "--porcelain")
-	if strings.Contains(out, "compound-retirement-quarantine") {
-		t.Fatalf("quarantine still registered after resume:\n%s", out)
+	if second.QuarantinePath == "" || !strings.Contains(out, second.QuarantinePath) || retirementGitRefExists(fixture.repo, fixture.candidateRef) {
+		t.Fatalf("resume did not finish with the checkout in quarantine: %+v\n%s", second, out)
 	}
 }
 

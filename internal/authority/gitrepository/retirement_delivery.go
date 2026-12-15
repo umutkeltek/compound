@@ -104,7 +104,7 @@ func ValidateRetirementDelivery(planBody, reportBody, reviewedYAML, resultBody [
 		return out, err
 	}
 	if out.Result.Status != "completed" || out.Result.Phase != "verified" || out.Result.Error != "" ||
-		out.Result.WorktreeRemoved != (out.Plan.Worktree != nil) || out.Result.RefDeleted != (out.Plan.CandidateRef != "") ||
+		out.Result.CheckoutRetired() != (out.Plan.Worktree != nil) || out.Result.RefDeleted != (out.Plan.CandidateRef != "") ||
 		out.Result.AuthorityTip != out.Plan.AuthorityTip || out.Result.PublicationTip != out.Plan.PublicationTip {
 		return out, fmt.Errorf("retirement result does not prove exact completed effect")
 	}

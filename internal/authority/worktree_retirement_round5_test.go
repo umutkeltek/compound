@@ -12,7 +12,7 @@ import (
 
 func assertRetirementWorktreeKept(t *testing.T, fixture retirementGitFixture, detached string, result WorktreeRetirementResult, err error) {
 	t.Helper()
-	if err == nil || result.Status == "completed" || result.WorktreeRemoved {
+	if err == nil || result.Status == "completed" || result.CheckoutRetired() {
 		t.Fatalf("apply was not refused: result=%+v err=%v", result, err)
 	}
 	if got := retirementGitOutput(t, detached, "rev-parse", "HEAD"); got != fixture.candidateTip {

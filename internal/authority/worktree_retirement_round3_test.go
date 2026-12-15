@@ -221,7 +221,7 @@ func TestApplyWorktreeRetirementRefusesDetachedWorktreeThatMovedBeforeRemoval(t 
 	if got := retirementGitOutput(t, detached, "rev-parse", "HEAD"); got != raceCommit {
 		t.Fatalf("detached HEAD lost: got %s want %s", got, raceCommit)
 	}
-	if err == nil || result.Status == "completed" || result.WorktreeRemoved {
+	if err == nil || result.Status == "completed" || result.CheckoutRetired() {
 		t.Fatalf("apply accepted a moved detached worktree: result=%+v err=%v", result, err)
 	}
 }

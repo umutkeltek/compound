@@ -5,15 +5,26 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 )
 
-var retirementLsofCandidates = []string{"lsof", "/usr/sbin/lsof", "/usr/bin/lsof"}
+var (
+	retirementLsofCandidates    = []string{"lsof", "/usr/sbin/lsof", "/usr/bin/lsof"}
+	retirementHolderScanTimeout = 30 * time.Second
+)
 
-func retirementQuarantineHolders(ctx context.Context, path, original string) error {
+func retirementQuarantineHolders(ctx context.Context, path string, others ...string) error {
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return fmt.Errorf("resolve worktree quarantine %s: %w", path, err)
+	}
+	roots := []string{real, path}
+	for _, other := range others {
+		if strings.TrimSpace(other) != "" {
+			roots = append(roots, other)
+		}
 	}
 	bin := ""
 	for _, candidate := range retirementLsofCandidates {
@@ -25,7 +36,14 @@ func retirementQuarantineHolders(ctx context.Context, path, original string) err
 	if bin == "" {
 		return fmt.Errorf("lsof is not available, so no process can be ruled out inside %s", path)
 	}
-	out, err := exec.CommandContext(ctx, bin, "-n", "-P", "-w", "-F", "pn").Output()
+	scanCtx, cancel := context.WithTimeout(ctx, retirementHolderScanTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(scanCtx, bin, "-n", "-P", "-w", "-F", "pn")
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	if scanCtx.Err() != nil {
+		return fmt.Errorf("lsof did not finish within %s, so no process can be ruled out inside %s", retirementHolderScanTimeout, path)
+	}
 	if err != nil {
 		return fmt.Errorf("lsof could not list open files, so no process can be ruled out inside %s: %w", path, err)
 	}
@@ -39,9 +57,13 @@ func retirementQuarantineHolders(ctx context.Context, path, original string) err
 		case 'p':
 			pid = line[1:]
 		case 'n':
-			name := line[1:]
-			if retirementPathWithin(name, real) || retirementPathWithin(name, path) || retirementPathWithin(name, original) {
-				holders = append(holders, "pid "+pid+" "+name)
+			raw := line[1:]
+			decoded := decodeRetirementLsofName(raw)
+			for _, root := range roots {
+				if retirementPathWithin(raw, root) || retirementPathWithin(decoded, root) {
+					holders = append(holders, "pid "+pid+" "+strconv.Quote(decoded))
+					break
+				}
 			}
 		}
 	}
@@ -52,6 +74,48 @@ func retirementQuarantineHolders(ctx context.Context, path, original string) err
 		return fmt.Errorf("processes still use the worktree: %s", strings.Join(holders, "; "))
 	}
 	return nil
+}
+
+func decodeRetirementLsofName(name string) string {
+	if !strings.Contains(name, `\`) {
+		return name
+	}
+	var out strings.Builder
+	for i := 0; i < len(name); i++ {
+		if name[i] != '\\' || i+1 >= len(name) {
+			out.WriteByte(name[i])
+			continue
+		}
+		switch next := name[i+1]; next {
+		case '\\':
+			out.WriteByte('\\')
+		case 't':
+			out.WriteByte('\t')
+		case 'n':
+			out.WriteByte('\n')
+		case 'r':
+			out.WriteByte('\r')
+		case 'b':
+			out.WriteByte('\b')
+		case 'f':
+			out.WriteByte('\f')
+		case 'x':
+			if i+3 < len(name) {
+				if value, err := strconv.ParseUint(name[i+2:i+4], 16, 8); err == nil {
+					out.WriteByte(byte(value))
+					i += 3
+					continue
+				}
+			}
+			out.WriteByte(name[i])
+			continue
+		default:
+			out.WriteByte(name[i])
+			continue
+		}
+		i++
+	}
+	return out.String()
 }
 
 func retirementPathWithin(name, root string) bool {
