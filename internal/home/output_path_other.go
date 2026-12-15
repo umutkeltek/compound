@@ -4,7 +4,14 @@ package home
 
 import "os"
 
-func openOutputFile(path string, flag int, perm os.FileMode, depth int) (*os.File, error) {
+func createOutputDir(dir string, perm os.FileMode) error {
+	if err := os.MkdirAll(dir, perm); err != nil {
+		return err
+	}
+	return GuardOutputPath(dir)
+}
+
+func openOutputFile(path string, flag int, perm os.FileMode) (*os.File, error) {
 	if err := GuardOutputPath(path); err != nil {
 		return nil, err
 	}

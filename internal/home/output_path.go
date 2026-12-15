@@ -72,13 +72,17 @@ func outputPathForms(path string) []string {
 	return out
 }
 
+func outputRefusal(path, root string) error {
+	return fmt.Errorf("%w: %s is inside %s; compound does not write command output into an AI tool's settings folder, so choose a path outside it", ErrOutputInProfile, path, root)
+}
+
 func GuardOutputPath(path string) error {
 	if strings.TrimSpace(path) == "" {
 		return nil
 	}
 	for _, form := range outputPathForms(path) {
 		if root, inside := AccountProfileLocation(form); inside {
-			return fmt.Errorf("%w: %s is inside %s; compound does not write command output into an AI tool's settings folder, so choose a path outside it", ErrOutputInProfile, path, root)
+			return outputRefusal(path, root)
 		}
 	}
 	return nil
@@ -88,14 +92,11 @@ func CreateOutputDir(dir string, perm os.FileMode) error {
 	if err := GuardOutputPath(dir); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dir, perm); err != nil {
-		return err
-	}
-	return GuardOutputPath(dir)
+	return createOutputDir(dir, perm)
 }
 
 func OpenOutputFile(path string, flag int, perm os.FileMode) (*os.File, error) {
-	return openOutputFile(path, flag, perm, 0)
+	return openOutputFile(path, flag, perm)
 }
 
 func WriteOutputFile(path string, data []byte, perm os.FileMode) error {
@@ -130,20 +131,4 @@ func splitOutputPath(path string) (string, string) {
 		return "/", path[1:]
 	}
 	return path[:i], path[i+1:]
-}
-
-func checkHeldOutputDir(dir *os.File, dirPath string) error {
-	real := physicalPath(dirPath)
-	if err := GuardOutputPath(real); err != nil {
-		return err
-	}
-	held, err := dir.Stat()
-	if err != nil {
-		return err
-	}
-	want, err := os.Stat(real)
-	if err != nil || !os.SameFile(held, want) {
-		return fmt.Errorf("%w: %s changed while compound checked it, so nothing was written", ErrOutputInProfile, dirPath)
-	}
-	return nil
 }

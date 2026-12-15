@@ -136,23 +136,6 @@ func TestOutputDoorRefusalLeavesProfileUntouched(t *testing.T) {
 	}
 }
 
-func TestOutputDoorRefusesADirectorySwappedAfterTheCheck(t *testing.T) {
-	a, _ := seededProfile(t)
-	profile := filepath.Join(a.home, ".claude")
-	outside := t.TempDir()
-	held, err := os.Open(profile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer held.Close()
-	if err := checkHeldOutputDir(held, outside); !errors.Is(err, ErrOutputInProfile) {
-		t.Fatalf("a held profile folder passed as %s: %v", outside, err)
-	}
-	if err := checkHeldOutputDir(held, profile); !errors.Is(err, ErrOutputInProfile) {
-		t.Fatalf("a held profile folder passed: %v", err)
-	}
-}
-
 func TestResolveHomeRefusesAnExplicitHomeInsideAProfile(t *testing.T) {
 	a, _ := seededProfile(t)
 	profile := filepath.Join(a.home, ".claude")
