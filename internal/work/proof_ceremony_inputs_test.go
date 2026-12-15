@@ -257,7 +257,6 @@ func TestCopyProofCeremonyInputsRefusesAFolderTheGatesReadThroughALink(t *testin
 		"packets pointing at nothing": {link: "packets", target: "missing"},
 		"configured packet folder":    {packetDir: "docs_private/plan/lanes/packets", link: "lanes", target: "shared"},
 		"packet named like a file":    {link: "packets/draft.md", target: filepath.Join("..", "shared")},
-		"goal note naming a folder":   {link: "notes/old-goal.md", target: filepath.Join("..", "shared")},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -680,5 +679,115 @@ func TestCopyProofCeremonyInputsKeepsWhatTheWorkbenchPacketReaderSees(t *testing
 	}
 	if want.Counts.Total != 3 || !reflect.DeepEqual(got.Counts, want.Counts) || len(got.Warnings) != len(want.Warnings) || len(got.Items) != len(want.Items) {
 		t.Fatalf("sealed packet surface counts %+v warnings %q, want the source surface %+v warnings %q", got.Counts, got.Warnings, want.Counts, want.Warnings)
+	}
+}
+
+func sealAndCompareReservation(t *testing.T, source, sealed string) []string {
+	t.Helper()
+	left, err := CopyProofCeremonyInputs(context.Background(), source, sealed, exec.CommandContext)
+	if err != nil {
+		t.Fatalf("copy: %v", err)
+	}
+	roots := slices.Clone(ProofCeremonyOwnedIgnoredInputs)
+	slices.Sort(roots)
+	reserved, _, err := remoteProofManifest(context.Background(), source, roots, exec.CommandContext)
+	if err != nil {
+		t.Fatalf("reserve manifest: %v", err)
+	}
+	archived, _, err := remoteProofManifest(context.Background(), sealed, roots, exec.CommandContext)
+	if err != nil {
+		t.Fatalf("sealed manifest: %v", err)
+	}
+	if !reflect.DeepEqual(reserved, archived) {
+		t.Fatalf("sealed manifest differs from the reservation:\nreserved %+v\nsealed   %+v", reserved, archived)
+	}
+	return left
+}
+
+func TestCopyProofCeremonyInputsCopiesALinkThatClimbsOutAndBackIntoThePlan(t *testing.T) {
+	source, sealed := t.TempDir(), t.TempDir()
+	plan := filepath.Join(source, "docs_private", "plan")
+	writeCeremonyInput(t, filepath.Join(plan, "notes", "draft.txt"), "## goal lanes\n")
+	if err := os.Symlink(filepath.Join("..", "plan", "notes", "draft.txt"), filepath.Join(plan, "review-goal.md")); err != nil {
+		t.Fatal(err)
+	}
+	if left := sealAndCompareReservation(t, source, sealed); len(left) != 0 {
+		t.Fatalf("left-out list = %q, want the in-plan link copied", left)
+	}
+	sealedGoal := filepath.Join(sealed, "docs_private", "plan", "review-goal.md")
+	info, err := os.Lstat(sealedGoal)
+	if err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("sealed review-goal.md = %v (err %v), want a regular file", info, err)
+	}
+	if body, err := os.ReadFile(sealedGoal); err != nil || string(body) != "## goal lanes\n" {
+		t.Fatalf("sealed review-goal.md = %q (err %v), want the bytes the link names", body, err)
+	}
+}
+
+func TestCopyProofCeremonyInputsKeepsEmptyFoldersTheGatesRead(t *testing.T) {
+	t.Setenv("COMPOUND_PACKET_DIR", "docs_private/plan/lanes/custom-packets")
+	source, sealed := t.TempDir(), t.TempDir()
+	plan := filepath.Join(source, "docs_private", "plan")
+	for _, dir := range []string{"packets", "tools", "lanes/custom-packets"} {
+		if err := os.MkdirAll(filepath.Join(plan, filepath.FromSlash(dir)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeCeremonyInput(t, filepath.Join(plan, "packets", "notes.txt"), "x\n")
+	sealAndCompareReservation(t, source, sealed)
+	for _, dir := range []string{"packets", "tools", "lanes/custom-packets"} {
+		if info, err := os.Stat(filepath.Join(sealed, "docs_private", "plan", filepath.FromSlash(dir))); err != nil || !info.IsDir() {
+			t.Fatalf("sealed %s = %v (err %v), want the folder kept even with no selected file", dir, info, err)
+		}
+	}
+}
+
+func TestCopyProofCeremonyInputsLeavesOutAGoalNoteThatLinksToAFolder(t *testing.T) {
+	source, sealed := t.TempDir(), t.TempDir()
+	plan := filepath.Join(source, "docs_private", "plan")
+	writeCeremonyInput(t, filepath.Join(plan, "shared", "a.txt"), "x\n")
+	writeCeremonyInput(t, filepath.Join(plan, "notes", "keep.txt"), "x\n")
+	for name, target := range map[string]string{"notes/old-goal.md": filepath.Join("..", "shared"), "draft.md": "shared"} {
+		if err := os.Symlink(target, filepath.Join(plan, filepath.FromSlash(name))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	left := sealAndCompareReservation(t, source, sealed)
+	joined := strings.Join(left, "\n")
+	if len(left) != 2 || !strings.Contains(joined, "notes/old-goal.md") || !strings.Contains(joined, "plan/draft.md") {
+		t.Fatalf("left-out list = %q, want both folder links named", left)
+	}
+}
+
+func TestCopyProofCeremonyInputsRefusesNamesThatDifferOnlyInCase(t *testing.T) {
+	source, sealed := t.TempDir(), t.TempDir()
+	plan := filepath.Join(source, "docs_private", "plan")
+	writeCeremonyInput(t, filepath.Join(plan, "Packets", "a.md"), "a\n")
+	writeCeremonyInput(t, filepath.Join(plan, "packets", "b.md"), "b\n")
+	entries, err := os.ReadDir(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 {
+		t.Skip("this volume folds case, so the two names are one folder")
+	}
+	_, err = CopyProofCeremonyInputs(context.Background(), source, sealed, exec.CommandContext)
+	if err == nil || !strings.Contains(err.Error(), "differ only in case") {
+		t.Fatalf("copy error = %v, want a refusal of names that differ only in case", err)
+	}
+	roots := slices.Clone(ProofCeremonyOwnedIgnoredInputs)
+	slices.Sort(roots)
+	if _, _, err := remoteProofManifest(context.Background(), source, roots, exec.CommandContext); err == nil || !strings.Contains(err.Error(), "differ only in case") {
+		t.Fatalf("reservation error = %v, want the same refusal", err)
+	}
+}
+
+func TestCopyProofCeremonyInputsRefusesAPacketFolderSpelledFromOutsideTheCheckout(t *testing.T) {
+	t.Setenv("COMPOUND_PACKET_DIR", "../repo/docs_private/plan/custom-packets")
+	source, sealed := t.TempDir(), t.TempDir()
+	writeCeremonyInput(t, filepath.Join(source, "docs_private", "plan", "custom-packets", "row.md"), "row\n")
+	_, err := CopyProofCeremonyInputs(context.Background(), source, sealed, exec.CommandContext)
+	if err == nil || !strings.Contains(err.Error(), "COMPOUND_PACKET_DIR") {
+		t.Fatalf("copy error = %v, want a refusal that names COMPOUND_PACKET_DIR", err)
 	}
 }
