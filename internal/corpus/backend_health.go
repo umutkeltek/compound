@@ -37,7 +37,7 @@ type BackendCheck struct {
 
 func CheckBackends(ctx context.Context, homePath string, lanes []LaneConfig) BackendHealth {
 	report := BackendHealth{Status: "ready", Backends: []BackendCheck{}, IndexingIssues: []string{}}
-	report.IndexingStatus, report.Indexing = indexingHealth(homePath, lanes, time.Now())
+	report.IndexingStatus, report.Indexing = indexingHealth(ctx, homePath, lanes, time.Now())
 	report.IndexingRecheck = report.IndexingStatus == "stale"
 	for _, lane := range report.Indexing {
 		if lane.Problem != "" {

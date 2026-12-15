@@ -43,12 +43,12 @@ func TestIndexingHealthDuringRefresh(t *testing.T) {
 			called := false
 			report := Refresh(context.Background(), hp, lanes, func(l LaneConfig) (Embedder, error) {
 				called = true
-				overall, checks := indexingHealth(hp, lanes, now.Add(time.Second))
+				overall, checks := indexingHealth(t.Context(), hp, lanes, now.Add(time.Second))
 				got := checks[0]
 				if overall != tc.want || got.Status != "refreshing" || got.IndexedAt != tc.prior.IndexedAt || got.MissingFiles != tc.prior.MissingFiles {
 					t.Errorf("during refresh: overall=%s, want %s, lane=%+v", overall, tc.want, got)
 				}
-				overall, checks = indexingHealth(hp, lanes, now.Add(RefreshTimeout))
+				overall, checks = indexingHealth(t.Context(), hp, lanes, now.Add(RefreshTimeout))
 				if overall != "degraded" || checks[0].Status != "interrupted" {
 					t.Errorf("expired: %s, %+v", overall, checks[0])
 				}
@@ -57,7 +57,7 @@ func TestIndexingHealthDuringRefresh(t *testing.T) {
 			if !called || report.Failed() {
 				t.Fatalf("fixture did not complete: %+v", report)
 			}
-			overall, checks := indexingHealth(hp, lanes, now.Add(time.Second))
+			overall, checks := indexingHealth(t.Context(), hp, lanes, now.Add(time.Second))
 			if overall != "ready" || checks[0].Status != "ok" {
 				t.Fatalf("after completion: %s, %+v", overall, checks[0])
 			}
@@ -77,7 +77,7 @@ func TestLegacyRefreshMarkerRequiresPreviousResult(t *testing.T) {
 	if err := writeJSONFile(path, marker); err != nil {
 		t.Fatal(err)
 	}
-	overall, checks := indexingHealth(hp, []LaneConfig{lane}, now)
+	overall, checks := indexingHealth(t.Context(), hp, []LaneConfig{lane}, now)
 	if overall != "degraded" || checks[0].Status != "refreshing" {
 		t.Fatalf("legacy marker certified previous result: %s, %+v", overall, checks[0])
 	}

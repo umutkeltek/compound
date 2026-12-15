@@ -1,10 +1,12 @@
 package corpus
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"time"
 )
 
@@ -48,27 +50,74 @@ const indexingHealthStaleAfter = 15 * time.Minute
 
 const indexingBacklogGrace = 2 * time.Hour
 
-func indexingHealth(homePath string, lanes []LaneConfig, now time.Time) (string, []IndexingHealth) {
+const indexingReadTimeout = 3 * time.Second
+
+func readIndexingReceipt(path string) IndexingHealth {
+	check := IndexingHealth{Status: "never_refreshed"}
+	f, err := os.Open(path)
+	if os.IsNotExist(err) {
+		return check
+	}
+	if err != nil {
+		return IndexingHealth{Status: "coverage_unavailable"}
+	}
+	raw, readErr := io.ReadAll(io.LimitReader(f, (1<<20)+1))
+	closeErr := f.Close()
+	if readErr != nil || closeErr != nil || len(raw) > 1<<20 || json.Unmarshal(raw, &check) != nil {
+		return IndexingHealth{Status: "coverage_unavailable"}
+	}
+	return check
+}
+
+func indexingReceipts(ctx context.Context, homePath string, lanes []LaneConfig) map[int]IndexingHealth {
+	type result struct {
+		index int
+		check IndexingHealth
+	}
+	results := make(chan result, len(lanes))
+	pending := 0
+	for i, lane := range lanes {
+		if lane.Source == nil || ctx.Err() != nil {
+			continue
+		}
+		pending++
+		go func() {
+			results <- result{i, readIndexingReceipt(refreshPath(homePath, lane))}
+		}()
+	}
+	receipts := make(map[int]IndexingHealth, pending)
+	for range pending {
+		select {
+		case r := <-results:
+			receipts[r.index] = r.check
+		case <-ctx.Done():
+			return receipts
+		}
+	}
+	return receipts
+}
+
+func indexingHealth(ctx context.Context, homePath string, lanes []LaneConfig, now time.Time) (string, []IndexingHealth) {
+	ctx, cancel := context.WithTimeout(ctx, indexingReadTimeout)
+	defer cancel()
+	receipts := indexingReceipts(ctx, homePath, lanes)
 	overall := "ready"
 	checks := []IndexingHealth{}
-	for _, lane := range lanes {
+	for i, lane := range lanes {
 		if lane.Source == nil {
 			continue
 		}
-		check := IndexingHealth{Lane: lane.Lane, Status: "never_refreshed", Freshness: "unknown",
-			IngestionLagBasis: "time_since_last_successful_index", IngestionLagStatus: "unknown", CostStatus: "unknown"}
-		f, err := os.Open(refreshPath(homePath, lane))
-		if err != nil {
-			if !os.IsNotExist(err) {
-				check.Status = "coverage_unavailable"
+		check, ok := receipts[i]
+		if !ok {
+			reason := "timed out"
+			if ctx.Err() == context.Canceled {
+				reason = "cancelled"
 			}
-		} else {
-			raw, readErr := io.ReadAll(io.LimitReader(f, (1<<20)+1))
-			closeErr := f.Close()
-			if readErr != nil || closeErr != nil || len(raw) > 1<<20 || json.Unmarshal(raw, &check) != nil {
-				check = IndexingHealth{Lane: lane.Lane, Status: "coverage_unavailable", Freshness: "unknown",
-					IngestionLagBasis: "time_since_last_successful_index", IngestionLagStatus: "unknown", CostStatus: "unknown"}
-			}
+			checks = append(checks, IndexingHealth{Lane: lane.Lane, Status: "coverage_unavailable", Freshness: "unknown",
+				IngestionLagBasis: "time_since_last_successful_index", IngestionLagStatus: "unknown", CostStatus: "unknown",
+				Problem: fmt.Sprintf("reading refresh.json in %s %s", filepath.Dir(refreshPath(homePath, lane)), reason)})
+			overall = "degraded"
+			continue
 		}
 		check.Lane = lane.Lane
 		check.IngestionLagBasis = "time_since_last_successful_index"

@@ -56,7 +56,7 @@ func TestOnePassCarryOverIsNotDegraded(t *testing.T) {
 	if first.PendingFiles != 1 || first.Status != "backfilling" || first.BacklogSince != first.CheckedAt {
 		t.Fatalf("first pass did not date its carry-over: pending=%d status=%s since=%q checked=%q", first.PendingFiles, first.Status, first.BacklogSince, first.CheckedAt)
 	}
-	overall, checks := indexingHealth(hp, lanes, start.Add(4*time.Minute))
+	overall, checks := indexingHealth(t.Context(), hp, lanes, start.Add(4*time.Minute))
 	if overall != "ready" || checks[0].Problem != "" {
 		t.Fatalf("a carry-over four minutes old read %s: %+v", overall, checks[0])
 	}
@@ -66,7 +66,7 @@ func TestOnePassCarryOverIsNotDegraded(t *testing.T) {
 
 	next := start.Add(5 * time.Minute)
 	second := backlogPass(t, hp, lane, next, func() {
-		overall, checks := indexingHealth(hp, lanes, next.Add(time.Second))
+		overall, checks := indexingHealth(t.Context(), hp, lanes, next.Add(time.Second))
 		if overall != "ready" || checks[0].Status != "refreshing" || checks[0].PendingFiles != 1 {
 			t.Errorf("during the next pass: %s, %+v", overall, checks[0])
 		}
@@ -74,7 +74,7 @@ func TestOnePassCarryOverIsNotDegraded(t *testing.T) {
 	if second.PendingFiles != 0 || second.Status != "ok" || second.BacklogSince != "" {
 		t.Fatalf("second pass did not clear the carry-over: %+v", second)
 	}
-	overall, checks = indexingHealth(hp, lanes, next.Add(time.Second))
+	overall, checks = indexingHealth(t.Context(), hp, lanes, next.Add(time.Second))
 	if overall != "ready" || checks[0].BacklogSince != "" || checks[0].BacklogAgeSeconds != nil {
 		t.Fatalf("after the backlog cleared: %s, %+v", overall, checks[0])
 	}
@@ -96,7 +96,7 @@ func TestLastingBacklogStaysDegradedAndIsNamed(t *testing.T) {
 		if pass.PendingFiles == 0 || pass.BacklogSince != began || began == "" {
 			t.Fatalf("round %d lost the start of the backlog: pending=%d since=%q began=%q", round, pass.PendingFiles, pass.BacklogSince, began)
 		}
-		overall, checks := indexingHealth(hp, lanes, at.Add(time.Second))
+		overall, checks := indexingHealth(t.Context(), hp, lanes, at.Add(time.Second))
 		if offset <= indexingBacklogGrace {
 			if overall != "ready" {
 				t.Fatalf("round %d, backlog %s old, read %s: %+v", round, offset, overall, checks[0])
@@ -174,7 +174,7 @@ func TestIndexingHealthExcusesOnlyADatedRecentBacklog(t *testing.T) {
 			if err := os.WriteFile(refreshPath(hp, lane), body, 0600); err != nil {
 				t.Fatal(err)
 			}
-			overall, checks := indexingHealth(hp, []LaneConfig{lane}, now)
+			overall, checks := indexingHealth(t.Context(), hp, []LaneConfig{lane}, now)
 			if overall != tc.want || checks[0].Problem != tc.problem {
 				t.Fatalf("indexing %s, problem %q; want %s, %q: %+v", overall, checks[0].Problem, tc.want, tc.problem, checks[0])
 			}

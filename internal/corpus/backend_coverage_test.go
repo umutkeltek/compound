@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -44,7 +46,7 @@ func TestIndexingHealthReportsCoverageCostAgeAndUnknownsWithoutIndexReads(t *tes
 			}
 			_ = os.WriteFile(filepath.Join(dir, "vectors.json"), []byte("not vectors"), 0600)
 			_ = os.WriteFile(filepath.Join(dir, "manifest.json"), []byte("not a manifest"), 0600)
-			status, checks := indexingHealth(hp, []LaneConfig{lane}, now)
+			status, checks := indexingHealth(t.Context(), hp, []LaneConfig{lane}, now)
 			if status != tc.want || len(checks) != 1 || checks[0].Lane != lane.Lane || checks[0].Status != tc.status {
 				t.Fatalf("%s %+v", status, checks)
 			}
@@ -61,11 +63,11 @@ func TestIndexingHealthReportsCoverageCostAgeAndUnknownsWithoutIndexReads(t *tes
 		})
 	}
 	_ = os.Remove(refreshPath(hp, lane))
-	if status, checks := indexingHealth(hp, []LaneConfig{lane}, now); status != "stale" || checks[0].Status != "never_refreshed" {
+	if status, checks := indexingHealth(t.Context(), hp, []LaneConfig{lane}, now); status != "stale" || checks[0].Status != "never_refreshed" {
 		t.Fatalf("%s %+v", status, checks)
 	}
 	_ = os.WriteFile(refreshPath(hp, lane), []byte("{broken"), 0600)
-	if status, checks := indexingHealth(hp, []LaneConfig{lane}, now); status != "degraded" || checks[0].Status != "coverage_unavailable" {
+	if status, checks := indexingHealth(t.Context(), hp, []LaneConfig{lane}, now); status != "degraded" || checks[0].Status != "coverage_unavailable" {
 		t.Fatalf("%s %+v", status, checks)
 	}
 }
@@ -128,7 +130,7 @@ func TestIndexingHealthCarriesAllowedCaptureLimitsAndKeepsHardFailures(t *testin
 			if err := os.WriteFile(refreshPath(hp, lane), body, 0600); err != nil {
 				t.Fatal(err)
 			}
-			status, checks := indexingHealth(hp, []LaneConfig{lane}, now)
+			status, checks := indexingHealth(t.Context(), hp, []LaneConfig{lane}, now)
 			if status != c.want || len(checks) != 1 || checks[0].Status != c.report["status"] {
 				t.Fatalf("indexing %s, want %s: %+v", status, c.want, checks)
 			}
@@ -144,5 +146,64 @@ func TestIndexingHealthCarriesAllowedCaptureLimitsAndKeepsHardFailures(t *testin
 				}
 			}
 		})
+	}
+}
+
+func TestBackendHealthBoundsBlockedIndexReads(t *testing.T) {
+	hp := t.TempDir()
+	var lanes []LaneConfig
+	for _, name := range []string{"blocked-open", "fresh", "blocked-read"} {
+		lane := LaneConfig{Lane: name, Source: &SourceConfig{}, Embedder: EmbedderConfig{Provider: "fixture"}}
+		lanes = append(lanes, lane)
+		path := refreshPath(hp, lane)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if name == "fresh" {
+			body := `{"status":"empty","checked_at":"` + time.Now().UTC().Format(time.RFC3339Nano) + `"}`
+			if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		if err := syscall.Mkfifo(path, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if name == "blocked-open" {
+			t.Cleanup(func() {
+				f, err := os.OpenFile(path, os.O_RDWR, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.Close()
+			})
+		} else {
+			writer, err := os.OpenFile(path, os.O_RDWR, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { writer.Close() })
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	done := make(chan BackendHealth, 1)
+	go func() { done <- CheckBackends(ctx, hp, lanes) }()
+	select {
+	case report := <-done:
+		if report.Status != "ready" || report.IndexingStatus != "degraded" || report.IndexingRecheck ||
+			len(report.IndexingIssues) != 2 || len(report.Indexing) != 3 || report.Indexing[1].Freshness != "fresh" {
+			t.Fatalf("%+v", report)
+		}
+		for i, pos := range []int{0, 2} {
+			check := report.Indexing[pos]
+			if check.Status != "coverage_unavailable" || !strings.Contains(check.Problem, filepath.Dir(refreshPath(hp, lanes[pos]))) ||
+				!strings.Contains(check.Problem, "timed out") || report.IndexingIssues[i] != lanes[pos].Lane+": "+check.Problem {
+				t.Fatalf("%+v", report)
+			}
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("backend health blocked past the caller deadline")
 	}
 }
