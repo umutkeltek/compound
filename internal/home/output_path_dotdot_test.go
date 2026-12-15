@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -197,6 +198,68 @@ func TestOutputDoorKeepsPlainAllowedPaths(t *testing.T) {
 				}
 				if want, got := outputTree(t, plainRoot), outputTree(t, doorRoot); !slices.Equal(want, got) {
 					t.Fatalf("door changed an allowed path:\nplain %v\ndoor  %v", want, got)
+				}
+			})
+		}
+	}
+}
+
+func TestOutputDoorWritesIntoAWriteOnlyFolderLikeThePlainWrite(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores folder permissions")
+	}
+	_, _ = seededProfile(t)
+	for _, w := range outputWriters {
+		t.Run(w.name, func(t *testing.T) {
+			doorRoot, plainRoot := t.TempDir(), t.TempDir()
+			for _, root := range []string{doorRoot, plainRoot} {
+				if err := os.Mkdir(root+"/noread", 0o300); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(root+"/noread", 0o700) })
+			}
+			plainErr := w.plain(plainRoot+"/noread", "out")
+			doorErr := w.door(doorRoot+"/noread", "out")
+			if (plainErr == nil) != (doorErr == nil) {
+				t.Fatalf("plain write err %v, door err %v", plainErr, doorErr)
+			}
+			for _, root := range []string{doorRoot, plainRoot} {
+				if err := os.Chmod(root+"/noread", 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if want, got := outputTree(t, plainRoot), outputTree(t, doorRoot); !slices.Equal(want, got) {
+				t.Fatalf("door differs from the plain write:\nplain %v\ndoor  %v", want, got)
+			}
+		})
+	}
+}
+
+func TestOutputDoorFollowsLongSymlinkChainsLikeThePlainWrite(t *testing.T) {
+	_, _ = seededProfile(t)
+	for _, w := range outputWriters[:2] {
+		for _, links := range []int{9, 30} {
+			t.Run(w.name+" "+strconv.Itoa(links), func(t *testing.T) {
+				doorRoot, plainRoot := t.TempDir(), t.TempDir()
+				for _, root := range []string{doorRoot, plainRoot} {
+					if err := os.WriteFile(root+"/target", []byte("old\n"), 0o644); err != nil {
+						t.Fatal(err)
+					}
+					next := "target"
+					for i := links - 1; i >= 0; i-- {
+						name := "link" + strconv.Itoa(i)
+						symlink(t, next, root+"/"+name)
+						next = name
+					}
+				}
+				if err := w.plain(plainRoot, "link0"); err != nil {
+					t.Fatalf("plain write: %v", err)
+				}
+				if err := w.door(doorRoot, "link0"); err != nil {
+					t.Fatalf("door write: %v", err)
+				}
+				if want, got := outputTree(t, plainRoot), outputTree(t, doorRoot); !slices.Equal(want, got) {
+					t.Fatalf("door differs from the plain write:\nplain %v\ndoor  %v", want, got)
 				}
 			})
 		}

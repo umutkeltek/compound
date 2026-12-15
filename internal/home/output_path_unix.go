@@ -16,16 +16,17 @@ func openOutputFile(path string, flag int, perm os.FileMode, depth int) (*os.Fil
 		return nil, err
 	}
 	dirPath, base := splitOutputPath(path)
-	dir, err := os.Open(dirPath)
+	dirfd, err := unix.Open(dirPath, outputDirHoldFlag|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return nil, err
+		return nil, &os.PathError{Op: "open", Path: dirPath, Err: err}
 	}
+	dir := os.NewFile(uintptr(dirfd), dirPath)
 	defer dir.Close()
 	if err := checkHeldOutputDir(dir, dirPath); err != nil {
 		return nil, err
 	}
 	fd, err := unix.Openat(int(dir.Fd()), base, flag|unix.O_NOFOLLOW|unix.O_CLOEXEC, uint32(perm.Perm()))
-	if errors.Is(err, unix.ELOOP) && flag&os.O_EXCL == 0 && depth < 8 {
+	if errors.Is(err, unix.ELOOP) && flag&os.O_EXCL == 0 && depth < outputSymlinkLimit {
 		link, readErr := readOutputLink(int(dir.Fd()), base)
 		if readErr != nil {
 			return nil, &os.PathError{Op: "readlink", Path: path, Err: readErr}
