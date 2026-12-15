@@ -100,7 +100,10 @@ func remoteProofGitFixture(t *testing.T) (string, RemoteProofRequest) {
 	if err := os.WriteFile(filepath.Join(owned, "config"), []byte("opaque fixture bytes\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(".git/config", filepath.Join(filepath.Dir(owned), "pointer")); err != nil {
+	if err := os.WriteFile(filepath.Join(filepath.Dir(owned), "old-goal.md"), []byte("opaque fixture bytes\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("old-goal.md", filepath.Join(filepath.Dir(owned), "latest-goal.md")); err != nil {
 		t.Fatal(err)
 	}
 	request := RemoteProofRequest{HeadSHA: git("rev-parse", "HEAD"), SourceTree: git("rev-parse", "HEAD^{tree}"), InputRoots: slices.Clone(ProofCeremonyOwnedIgnoredInputs)}
@@ -158,21 +161,19 @@ func TestRemoteProofRealBundleArchivePreservesOwnedInputs(t *testing.T) {
 			if err := json.NewDecoder(tr).Decode(&got); err != nil || !reflect.DeepEqual(got, request) {
 				t.Fatalf("request changed: %v", err)
 			}
-		case "inputs/docs_private/plan/archived/.git/config":
+		case "inputs/docs_private/plan/archived/old-goal.md", "inputs/docs_private/plan/archived/latest-goal.md":
 			body, err := io.ReadAll(tr)
-			if err != nil || string(body) != "opaque fixture bytes\n" {
-				t.Fatal("nested metadata changed")
+			if err != nil || h.Typeflag != tar.TypeReg || string(body) != "opaque fixture bytes\n" {
+				t.Fatal("selected plan file changed", h.Name)
 			}
-		case "inputs/docs_private/plan/archived/pointer":
-			if h.Typeflag != tar.TypeSymlink || h.Linkname != ".git/config" {
-				t.Fatal("link changed")
-			}
+		case "inputs/docs_private/plan/archived/.git/config":
+			t.Fatal("a plan file the proof does not read reached the archive")
 		}
 		if h.Name != "request.json" && h.Name != "source.bundle" && !strings.HasPrefix(h.Name, "inputs/") {
 			t.Fatal("unexpected archive namespace", h.Name)
 		}
 	}
-	for _, name := range []string{"request.json", "source.bundle", "inputs/docs_private/plan/archived/.git/config", "inputs/docs_private/plan/archived/pointer"} {
+	for _, name := range []string{"request.json", "source.bundle", "inputs/docs_private/plan/archived/old-goal.md", "inputs/docs_private/plan/archived/latest-goal.md"} {
 		if !seen[name] {
 			t.Fatal("missing", name)
 		}
@@ -185,7 +186,7 @@ func TestRemoteProofRealBundleArchivePreservesOwnedInputs(t *testing.T) {
 	if !reflect.DeepEqual(before, after) {
 		t.Fatal("source Git metadata changed")
 	}
-	if err := os.WriteFile(filepath.Join(repo, "docs_private/plan/archived/.git/config"), []byte("changed"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, "docs_private/plan/archived/old-goal.md"), []byte("changed"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, _, _, err := remoteProofArchive(context.Background(), repo, request, exec.CommandContext); err == nil {

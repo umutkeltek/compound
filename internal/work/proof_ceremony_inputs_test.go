@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -319,5 +321,144 @@ func TestProofCeremonyLinkLeavesNamesALinkThroughAnotherLink(t *testing.T) {
 	}
 	if got := proofCeremonyLinkLeaves(resolved, filepath.Join(root, "x"), "../outside"); got != "target does not resolve" {
 		t.Fatalf("reason = %q", got)
+	}
+}
+
+func TestCopyProofCeremonyInputsFollowsAncestorAliasesTheGatesRead(t *testing.T) {
+	source, sealed := t.TempDir(), t.TempDir()
+	plan := filepath.Join(source, "docs_private", "plan")
+	writeCeremonyInput(t, filepath.Join(plan, "HANDOFF.md"), "handoff\n")
+	writeCeremonyInput(t, filepath.Join(plan, "publish-public-rules.tsv"), "verify\tlabel\tx\n")
+	for _, name := range []string{"packets", "tools"} {
+		if err := os.Symlink(".", filepath.Join(plan, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := CopyProofCeremonyInputs(context.Background(), source, sealed, exec.CommandContext); err != nil {
+		t.Fatalf("copy through ancestor aliases: %v", err)
+	}
+	sealedPlan := filepath.Join(sealed, "docs_private", "plan")
+	for name, want := range map[string]string{
+		"HANDOFF.md":                     "handoff\n",
+		"packets/HANDOFF.md":             "handoff\n",
+		"tools/publish-public-rules.tsv": "verify\tlabel\tx\n",
+	} {
+		got, err := os.ReadFile(filepath.Join(sealedPlan, filepath.FromSlash(name)))
+		if err != nil || string(got) != want {
+			t.Fatalf("sealed %s = %q (err %v), want %q", name, got, err, want)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(sealedPlan, "publish-public-rules.tsv")); !os.IsNotExist(err) {
+		t.Fatalf("a top-level file no gate reads reached the sealed copy: %v", err)
+	}
+}
+
+func TestCopyProofCeremonyInputsCopiesTheConfiguredPacketFolder(t *testing.T) {
+	for _, configured := range []string{"", "docs_private/plan/custom-packets"} {
+		t.Run("packet dir "+configured, func(t *testing.T) {
+			t.Setenv("COMPOUND_PACKET_DIR", configured)
+			source, sealed := t.TempDir(), t.TempDir()
+			plan := filepath.Join(source, "docs_private", "plan")
+			writeCeremonyInput(t, filepath.Join(plan, "custom-packets", "lane.md"), "lane\n")
+			if _, err := CopyProofCeremonyInputs(context.Background(), source, sealed, exec.CommandContext); err != nil {
+				t.Fatal(err)
+			}
+			_, err := os.Stat(filepath.Join(sealed, "docs_private", "plan", "custom-packets", "lane.md"))
+			if copied := err == nil; copied != (configured != "") {
+				t.Fatalf("custom packet copied = %v (err %v) with COMPOUND_PACKET_DIR=%q", copied, err, configured)
+			}
+		})
+	}
+}
+
+func TestCopyProofCeremonyInputsRefusesASourceSwappedOutsideThePlan(t *testing.T) {
+	for _, swap := range []string{"folder", "file"} {
+		t.Run(swap, func(t *testing.T) {
+			source, sealed, outside := t.TempDir(), t.TempDir(), t.TempDir()
+			plan := filepath.Join(source, "docs_private", "plan")
+			writeCeremonyInput(t, filepath.Join(plan, "swap", "review-goal.md"), "inside\n")
+			writeCeremonyInput(t, filepath.Join(outside, "review-goal.md"), "outside secret\n")
+			swapped := false
+			proofCeremonyBeforeOpen = func(relative string) {
+				if swapped || relative != "swap/review-goal.md" {
+					return
+				}
+				swapped = true
+				from, to := filepath.Join(plan, "swap"), outside
+				if swap == "file" {
+					from, to = filepath.Join(plan, "swap", "review-goal.md"), filepath.Join(outside, "review-goal.md")
+				}
+				if err := os.Rename(from, from+".moved"); err != nil {
+					t.Error(err)
+				}
+				if err := os.Symlink(to, from); err != nil {
+					t.Error(err)
+				}
+			}
+			t.Cleanup(func() { proofCeremonyBeforeOpen = func(string) {} })
+			_, err := CopyProofCeremonyInputs(context.Background(), source, sealed, exec.CommandContext)
+			if !swapped {
+				t.Fatal("the swap never ran")
+			}
+			if err == nil {
+				t.Fatal("a source swapped to a path outside the plan was accepted")
+			}
+			got, _ := os.ReadFile(filepath.Join(sealed, "docs_private", "plan", "swap", "review-goal.md"))
+			if strings.Contains(string(got), "outside secret") {
+				t.Fatal("bytes from outside the plan reached the sealed copy")
+			}
+		})
+	}
+}
+
+func TestRemoteProofManifestOfTheSealedPlanMatchesTheReservation(t *testing.T) {
+	source, sealed, outside := t.TempDir(), t.TempDir(), t.TempDir()
+	plan := filepath.Join(source, "docs_private", "plan")
+	writeCeremonyInput(t, filepath.Join(plan, "HANDOFF.md"), "handoff\n")
+	writeCeremonyInput(t, filepath.Join(plan, "notes", "review-prompt.md"), "prompt\n")
+	writeCeremonyInput(t, filepath.Join(plan, "shared", "packets", "row.md"), "row\n")
+	writeCeremonyInput(t, filepath.Join(plan, "reports", "big.json"), "{}\n")
+	writeCeremonyInput(t, filepath.Join(outside, "lane-goal.md"), "outside\n")
+	for name, target := range map[string]string{
+		"packets":              filepath.Join("shared", "packets"),
+		"notes/latest-goal.md": filepath.Join(outside, "lane-goal.md"),
+		"notes/same-prompt.md": "review-prompt.md",
+	} {
+		if err := os.Symlink(target, filepath.Join(plan, filepath.FromSlash(name))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := CopyProofCeremonyInputs(context.Background(), source, sealed, exec.CommandContext); err != nil {
+		t.Fatal(err)
+	}
+	roots := slices.Clone(ProofCeremonyOwnedIgnoredInputs)
+	slices.Sort(roots)
+	reserved, _, err := remoteProofManifest(context.Background(), source, roots, exec.CommandContext)
+	if err != nil {
+		t.Fatalf("reserve manifest: %v", err)
+	}
+	archived, _, err := remoteProofManifest(context.Background(), sealed, roots, exec.CommandContext)
+	if err != nil {
+		t.Fatalf("sealed manifest: %v", err)
+	}
+	if !reflect.DeepEqual(reserved, archived) {
+		t.Fatalf("sealed manifest differs from the reservation:\nreserved %+v\nsealed   %+v", reserved, archived)
+	}
+	var plans []string
+	for _, entry := range reserved {
+		if strings.HasPrefix(entry.Path, "docs_private/plan/") {
+			plans = append(plans, entry.Path+" "+entry.Kind)
+		}
+	}
+	want := []string{
+		"docs_private/plan/HANDOFF.md file",
+		"docs_private/plan/notes directory",
+		"docs_private/plan/notes/review-prompt.md file",
+		"docs_private/plan/notes/same-prompt.md file",
+		"docs_private/plan/packets directory",
+		"docs_private/plan/packets/row.md file",
+	}
+	if !reflect.DeepEqual(plans, want) {
+		t.Fatalf("reserved plan entries = %q, want %q", plans, want)
 	}
 }

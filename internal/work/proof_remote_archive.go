@@ -134,6 +134,14 @@ func remoteProofManifest(ctx context.Context, repo string, roots []string, comma
 			return nil, nil, err
 		}
 		locations[root] = source
+		if selector := proofCeremonySelectedInputs[root]; selector != nil {
+			selectedEntries, err := remoteProofSelectedManifest(ctx, source, root, selector())
+			if err != nil {
+				return nil, nil, err
+			}
+			entries = append(entries, selectedEntries...)
+			continue
+		}
 		err = filepath.WalkDir(source, func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
