@@ -35,6 +35,9 @@ var (
 // file) after a power loss while WriteFileAtomic reported success. This mirrors the
 // artifact store's publication (Put in artifact_store.go).
 func WriteFileAtomic(path string, body []byte, perm os.FileMode) error {
+	if err := GuardProfileWrite(path); err != nil {
+		return err
+	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err

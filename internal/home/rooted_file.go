@@ -66,6 +66,9 @@ func RootedDirectoryExists(homePath, path, kind string) (bool, error) {
 // EnsureRootedDirectoryDurable creates and syncs an owned directory hierarchy
 // without traversing symbolic links or accepting an ambiguous EEXIST race.
 func EnsureRootedDirectoryDurable(homePath, path, kind string, perm os.FileMode) error {
+	if err := GuardProfileWrite(path); err != nil {
+		return err
+	}
 	root, relativePath, displayPath, err := openRootedPath(homePath, path, kind)
 	if err != nil {
 		return err
@@ -159,6 +162,9 @@ func WriteRootedImmutableFileDurable(homePath, path, kind string, data []byte, p
 }
 
 func writeRootedNewFileDurable(homePath, path, kind string, data []byte, perm os.FileMode, acceptIdentical bool) error {
+	if err := GuardProfileWrite(path); err != nil {
+		return err
+	}
 	root, relativePath, displayPath, err := openRootedPath(homePath, path, kind)
 	if err != nil {
 		return err
@@ -301,6 +307,9 @@ var removeRootedBeforeQuarantinePublish func(quarantinePath string) error
 // The final unlink re-verifies the quarantined inode identity: a foreign file
 // swapped onto the quarantine pathname after validation is never deleted.
 func RemoveRootedRegularFileDurableValidated(homePath, path, kind string, validator func([]byte) error) error {
+	if err := GuardProfileWrite(path); err != nil {
+		return err
+	}
 	root, relativePath, displayPath, err := openRootedPath(homePath, path, kind)
 	if err != nil {
 		return err
@@ -314,6 +323,9 @@ func RemoveRootedRegularFileIfCurrent(root *os.Root, leaf, kind string, expected
 		return fmt.Errorf("%s removal requires a rooted regular-file preimage", kind)
 	}
 	if err := validateRootedCASLeaf(leaf); err != nil {
+		return err
+	}
+	if err := GuardProfileWrite(filepath.Join(root.Name(), leaf)); err != nil {
 		return err
 	}
 	return removeRootedRegularFileDurableValidatedAt(root, leaf, filepath.Join(root.Name(), leaf), kind, func(body []byte) error {
@@ -335,6 +347,9 @@ func RemoveRootedRegularFileIfCurrent(root *os.Root, leaf, kind string, expected
 // mean the prior attempt unlinked the final quarantine before its parent sync
 // failed. Recovery re-syncs the pinned parent before reporting success.
 func RecoverRootedRegularFileRemovalDurableValidated(homePath, path, kind string, validator func([]byte) error) error {
+	if err := GuardProfileWrite(path); err != nil {
+		return err
+	}
 	root, relativePath, displayPath, err := openRootedPath(homePath, path, kind)
 	if err != nil {
 		return err

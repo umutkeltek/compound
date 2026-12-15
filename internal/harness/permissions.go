@@ -428,6 +428,9 @@ func ApplyPermissions(homePath string, approved PermissionRender, action envelop
 	if !validPermissionLeaf(harnessName) {
 		return PermissionRender{}, fmt.Errorf("permission apply harness must be a local leaf")
 	}
+	if err := homepkg.GuardProfileWrite(approved.TargetPath); err != nil {
+		return PermissionRender{}, err
+	}
 	var render PermissionRender
 	err := withPermissionApplyLock(homePath, func() error {
 		recovered, ok, err := recoverPermissionApplyPending(homePath, harnessName, abort, finalize, checkReservation)
@@ -585,6 +588,9 @@ func recoverPermissionApplyPending(homePath, harness string, abort PermissionApp
 	}
 	outcome, err := validatePermissionApplyPending(homePath, harness, pending)
 	if err != nil {
+		return zero, false, err
+	}
+	if err := homepkg.GuardProfileWrite(pending.TargetPath); err != nil {
 		return zero, false, err
 	}
 	current, _, readErr := readPermissionTargetSnapshot(pending.TargetPath)
@@ -868,6 +874,9 @@ func readPermissionTargetSnapshot(path string) ([]byte, os.FileInfo, error) {
 }
 
 func cleanupPublishedPermissionRecovery(pending permissionApplyPending) error {
+	if err := homepkg.GuardProfileWrite(pending.TargetPath); err != nil {
+		return err
+	}
 	if err := validatePermissionRecoveryNames(pending); err != nil {
 		return err
 	}
@@ -900,6 +909,9 @@ func cleanupPublishedPermissionRecovery(pending permissionApplyPending) error {
 }
 
 func cleanupUnusedPermissionRecovery(pending permissionApplyPending) error {
+	if err := homepkg.GuardProfileWrite(pending.TargetPath); err != nil {
+		return err
+	}
 	if err := validatePermissionRecoveryNames(pending); err != nil {
 		return err
 	}
@@ -924,6 +936,9 @@ func cleanupUnusedPermissionRecovery(pending permissionApplyPending) error {
 }
 
 func cleanupInterruptedPermissionCreation(pending permissionApplyPending, canonicalPresent bool) error {
+	if err := homepkg.GuardProfileWrite(pending.TargetPath); err != nil {
+		return err
+	}
 	if err := validatePermissionRecoveryNames(pending); err != nil {
 		return err
 	}
@@ -991,6 +1006,9 @@ func cleanupInterruptedPermissionCreation(pending permissionApplyPending, canoni
 }
 
 func quarantineAndRemovePermissionLeaf(root *os.Root, parent, name string, expectedInfo os.FileInfo, expectedContent []byte, afterQuarantine func()) error {
+	if err := homepkg.GuardProfileWrite(filepath.Join(parent, name)); err != nil {
+		return err
+	}
 	quarantineName := fmt.Sprintf(".%s.%d.%d.permission-cleanup", name, os.Getpid(), time.Now().UnixNano())
 	if !validPermissionLeaf(quarantineName) {
 		return fmt.Errorf("permission cleanup quarantine name is invalid")
@@ -1091,6 +1109,9 @@ func (p *permissionTargetPublication) State() homepkg.RootedFileCASState {
 }
 
 func beginPermissionTargetPublication(render PermissionRender, recoveryName string) (*permissionTargetPublication, error) {
+	if err := homepkg.GuardProfileWrite(render.TargetPath); err != nil {
+		return nil, err
+	}
 	parent := filepath.Dir(render.TargetPath)
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return nil, err
@@ -1130,6 +1151,9 @@ func beginPermissionTargetPublication(render PermissionRender, recoveryName stri
 }
 
 func beginPermissionRecoveryPublication(pending permissionApplyPending, current []byte) (*permissionTargetPublication, error) {
+	if err := homepkg.GuardProfileWrite(pending.TargetPath); err != nil {
+		return nil, err
+	}
 	root, err := os.OpenRoot(filepath.Dir(pending.TargetPath))
 	if err != nil {
 		return nil, err
@@ -1154,6 +1178,9 @@ func beginPermissionRecoveryPublication(pending permissionApplyPending, current 
 }
 
 func writePermissionRootedReplacement(root *os.Root, name string, body []byte, currentInfo os.FileInfo) (os.FileInfo, error) {
+	if err := homepkg.GuardProfileWrite(filepath.Join(root.Name(), name)); err != nil {
+		return nil, err
+	}
 	mode := os.FileMode(0o644)
 	if currentInfo != nil {
 		mode = currentInfo.Mode().Perm()
@@ -1373,6 +1400,9 @@ func writePermissionPrivateFileAtomic(path string, body []byte) error {
 }
 
 func writePermissionFileAtomicMode(path string, body []byte, defaultMode os.FileMode) error {
+	if err := homepkg.GuardProfileWrite(path); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}

@@ -42,6 +42,9 @@ func (m *fileArtifactMutation) open(create bool) error {
 		return errors.New("file-artifact adapter requires target.path")
 	}
 	if create {
+		if err := home.GuardProfileWrite(m.target.Path); err != nil {
+			return err
+		}
 		if err := os.MkdirAll(filepath.Dir(m.target.Path), 0o755); err != nil {
 			return err
 		}
@@ -145,6 +148,9 @@ func (m *fileArtifactMutation) restorePreImage(target envelope.ActionTarget, ima
 	m.removalStarted = true
 	if m.beforeInfo == nil {
 		return m.requireAbsent()
+	}
+	if err := home.GuardProfileWrite(m.target.Path); err != nil {
+		return err
 	}
 	if err := m.targetFile.verifyParent(); err != nil {
 		return err

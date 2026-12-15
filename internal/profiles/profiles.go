@@ -197,6 +197,9 @@ func Sync(roles []Role, targets Targets, opts SyncOptions) (SyncReport, error) {
 				report.Summary = append(report.Summary, fmt.Sprintf("DRIFT %s/%s — generated file differs from source", harness, role.ID))
 				continue
 			}
+			if err := home.GuardProfileWrite(path); err != nil {
+				return report, err
+			}
 			if err := os.WriteFile(path, []byte(want), 0o644); err != nil {
 				return report, fmt.Errorf("write %s: %w", path, err)
 			}
@@ -229,6 +232,9 @@ func Sync(roles []Role, targets Targets, opts SyncOptions) (SyncReport, error) {
 			if opts.Check {
 				report.Summary = append(report.Summary, fmt.Sprintf("STALE %s/%s — generated file has no source role", harness, id))
 				continue
+			}
+			if err := home.GuardProfileWrite(path); err != nil {
+				return report, err
 			}
 			if err := os.Remove(path); err != nil {
 				return report, fmt.Errorf("prune %s: %w", path, err)

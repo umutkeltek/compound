@@ -187,6 +187,9 @@ func (m *configKeyMutation) publish(body []byte) error {
 }
 
 func (m *configKeyMutation) publishMode(body []byte, mode os.FileMode) error {
+	if err := home.GuardProfileWrite(filepath.Join(m.dir, m.name)); err != nil {
+		return err
+	}
 	current, info, err := m.snapshot()
 	if m.beforeInfo == nil {
 		if !errors.Is(err, os.ErrNotExist) {

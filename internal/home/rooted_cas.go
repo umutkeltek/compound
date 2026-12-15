@@ -95,6 +95,11 @@ func beginRootedFileCAS(
 	requiredMode os.FileMode,
 	requireMode bool,
 ) (*RootedFileCAS, error) {
+	if root != nil {
+		if err := GuardProfileWrite(filepath.Join(root.Name(), canonicalName)); err != nil {
+			return nil, err
+		}
+	}
 	publication := &RootedFileCAS{
 		root:            root,
 		canonicalName:   canonicalName,

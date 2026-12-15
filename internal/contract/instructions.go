@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"compound/internal/envelope"
+	"compound/internal/home"
 )
 
 const (
@@ -204,6 +205,9 @@ func materializeInstructionBlockWithFS(
 		return report, nil
 	}
 
+	if err := home.GuardProfileWrite(render.TargetPath); err != nil {
+		return report, err
+	}
 	dir := filepath.Dir(render.TargetPath)
 	temp, err := fsOps.createTemp(dir, ".compound-instructions-*")
 	if err != nil {
