@@ -114,10 +114,22 @@ func WriteOutputFileWithParents(path string, data []byte, perm os.FileMode) erro
 	if err := GuardOutputPath(path); err != nil {
 		return err
 	}
-	if err := CreateOutputDir(filepath.Dir(path), 0o755); err != nil {
+	dir, _ := splitOutputPath(path)
+	if err := CreateOutputDir(dir, 0o755); err != nil {
 		return err
 	}
 	return WriteOutputFile(path, data, perm)
+}
+
+func splitOutputPath(path string) (string, string) {
+	i := strings.LastIndex(path, "/")
+	switch {
+	case i < 0:
+		return ".", path
+	case i == 0:
+		return "/", path[1:]
+	}
+	return path[:i], path[i+1:]
 }
 
 func checkHeldOutputDir(dir *os.File, dirPath string) error {
