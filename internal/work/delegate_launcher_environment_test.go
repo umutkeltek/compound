@@ -10,6 +10,13 @@ type launcherEnvironmentFunc func(homePath, launcher, executable string) (map[st
 
 func delegateThroughLauncher(t *testing.T, executable string, environment launcherEnvironmentFunc) (DelegateResult, *fakeSessionRunner) {
 	t.Helper()
+	return delegateThroughLauncherWithReadiness(t, executable, environment, func(DelegateHarnessReadinessRequest) (DelegateHarnessReadinessResult, error) {
+		return DelegateHarnessReadinessResult{Ready: true}, nil
+	})
+}
+
+func delegateThroughLauncherWithReadiness(t *testing.T, executable string, environment launcherEnvironmentFunc, readiness DelegateHarnessReadinessFunc) (DelegateResult, *fakeSessionRunner) {
+	t.Helper()
 	installTestDelegateExecutionProfileHarnessTupleWithRouteKind(t, "fixture/model", "auto/build", "", "switchback")
 	fixtureResolver := DelegateHarnessResolver
 	originalReadiness := DelegateHarnessReadiness
@@ -26,9 +33,7 @@ func delegateThroughLauncher(t *testing.T, executable string, environment launch
 		resolution.LauncherExecutable = executable
 		return resolution, err
 	}
-	DelegateHarnessReadiness = func(DelegateHarnessReadinessRequest) (DelegateHarnessReadinessResult, error) {
-		return DelegateHarnessReadinessResult{Ready: true}, nil
-	}
+	DelegateHarnessReadiness = readiness
 	LaneCapacityGuard = fakeGuard(false, false, "ready", "ok")
 	DelegateLauncherEnvironment = environment
 
@@ -143,5 +148,47 @@ func TestDelegateLauncherRechecksEnvironmentRightBeforeStart(t *testing.T) {
 	}
 	if len(runner.creates) != 0 || result.Status == "spawned" {
 		t.Fatalf("started after the launcher environment changed at the start boundary: %+v creates=%d", result, len(runner.creates))
+	}
+	if result.Refusal == nil || result.Refusal.Reason != "prestart_refused" {
+		t.Fatalf("refusal = %+v, want prestart_refused", result.Refusal)
+	}
+}
+
+func TestDelegateLauncherRefusesSettingsSwapRightBeforeStart(t *testing.T) {
+	calls := 0
+	result, runner := delegateThroughLauncherWithReadiness(t, "/opt/fixture/bin/claude", fixtureLauncherEnvironment, func(DelegateHarnessReadinessRequest) (DelegateHarnessReadinessResult, error) {
+		calls++
+		posture := "sha256:settings-readiness-checked"
+		if calls > 2 {
+			posture = "sha256:settings-replaced-at-same-path"
+		}
+		return DelegateHarnessReadinessResult{Ready: true, Evidence: []DelegateHarnessReadinessEvidence{
+			{Kind: "permission_authority", Ref: "authority://claude_code", Revision: "sha256:authority"},
+			{Kind: "permission_posture", Ref: "harness-posture://claude_code", Revision: posture},
+			{Kind: "blocking_hook_installation", Ref: "hook://claude_code", Revision: "sha256:hook"},
+		}}, nil
+	})
+	if calls < 3 {
+		t.Fatalf("readiness evidence was not rechecked at the start boundary (calls=%d)", calls)
+	}
+	if len(runner.creates) != 0 || result.Status == "spawned" {
+		t.Fatalf("started after settings changed at the same path: %+v creates=%d", result, len(runner.creates))
+	}
+	if result.Refusal == nil || result.Refusal.Reason != "prestart_refused" || !strings.Contains(result.Refusal.Message, "permission or blocking-hook evidence changed") {
+		t.Fatalf("refusal = %+v, want prestart_refused for changed permission evidence", result.Refusal)
+	}
+	if result.RunAttemptID == "" {
+		t.Fatal("prestart refusal lost its run attempt id")
+	}
+}
+
+func TestDelegateLauncherStartsWhenStartEvidenceIsUnchanged(t *testing.T) {
+	result, runner := delegateThroughLauncherWithReadiness(t, "/opt/fixture/bin/claude", fixtureLauncherEnvironment, func(DelegateHarnessReadinessRequest) (DelegateHarnessReadinessResult, error) {
+		return DelegateHarnessReadinessResult{Ready: true, Evidence: []DelegateHarnessReadinessEvidence{
+			{Kind: "permission_posture", Ref: "harness-posture://claude_code", Revision: "sha256:same"},
+		}}, nil
+	})
+	if result.Status != "spawned" || len(runner.creates) != 1 {
+		t.Fatalf("unchanged start evidence did not spawn: %+v creates=%d", result, len(runner.creates))
 	}
 }

@@ -145,7 +145,7 @@ func (f *fakeSessionRunner) CreateWithEnvironment(name, dir, command string, arg
 func (f *fakeSessionRunner) CreateWithEnvironmentChecked(name, dir, command string, args []string, environment map[string]string, beforeStart func() error) error {
 	if beforeStart != nil {
 		if err := beforeStart(); err != nil {
-			return err
+			return &SessionPreStartRefusedError{Cause: err}
 		}
 	}
 	return f.create(name, dir, command, args, environment)

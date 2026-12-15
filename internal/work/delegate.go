@@ -2285,7 +2285,7 @@ func (s *Store) Delegate(opts DelegateOptions, runner SessionRunner) (DelegateRe
 						if !reflect.DeepEqual(current, launcherEnvironment) {
 							return errors.New("launcher environment changed before start")
 						}
-						return nil
+						return recheckDelegateStartEvidence(readinessGuard, readinessRequest, readiness.Evidence)
 					},
 				)
 			} else {
@@ -2315,6 +2315,24 @@ func (s *Store) Delegate(opts DelegateOptions, runner SessionRunner) (DelegateRe
 			// a durable binding. The cleanup helper preserves a binding instead
 			// of terminalizing if it cannot prove the session stopped.
 			return s.finalizeLaunchEvidenceFailure(out, runner, binding, holder, w.State, createErr, opts.Confirm, opts.Now)
+		}
+		var preStartRefused *SessionPreStartRefusedError
+		if errors.As(createErr, &preStartRefused) && preStartRefused.CleanupErr == nil {
+			if _, terr := raStore.Complete(runAttemptID, runattempt.StatusFailed, opts.Now); terr != nil {
+				return out, terr
+			}
+			msg := "the final check before start refused the launch: " + preStartRefused.Cause.Error()
+			evID, eerr := s.recordDelegateRefused(out.WorkID, resolvedHarness, laneForGuard, holder, "prestart_refused", msg, opts.Now)
+			if eerr != nil {
+				return out, eerr
+			}
+			if err := s.appendDelegateLifecycleEvent(out.WorkID, w.State, holder, evID, "delegate refused reason=prestart_refused", opts.Now); err != nil {
+				return out, err
+			}
+			out.EventID = evID
+			out.RunAttemptID = runAttemptID
+			out.Refusal = &DelegateRefusal{Reason: "prestart_refused", Message: msg}
+			return out, nil
 		}
 		// Create failed. Probe to detect partial / ambiguous: if the
 		// session exists on the server we DO NOT kill it (it may be a
@@ -3325,4 +3343,39 @@ func (s *Store) workspaceLiveOccupant(workspace, selfWorkID string) (runattempt.
 		}
 	}
 	return runattempt.RunAttempt{}, false, nil
+}
+
+var delegateStartEvidenceKinds = map[string]bool{
+	"executable":                 true,
+	"permission_authority":       true,
+	"permission_posture":         true,
+	"blocking_hook_plan":         true,
+	"blocking_hook_installation": true,
+}
+
+func delegateStartEvidence(evidence []DelegateHarnessReadinessEvidence) []DelegateHarnessReadinessEvidence {
+	kept := []DelegateHarnessReadinessEvidence{}
+	for _, item := range evidence {
+		if delegateStartEvidenceKinds[item.Kind] {
+			kept = append(kept, item)
+		}
+	}
+	return kept
+}
+
+func recheckDelegateStartEvidence(guard DelegateHarnessReadinessFunc, request DelegateHarnessReadinessRequest, attested []DelegateHarnessReadinessEvidence) error {
+	if guard == nil {
+		return errors.New("no delegate harness readiness guard is installed")
+	}
+	current, err := guard(request)
+	if err != nil {
+		return fmt.Errorf("harness readiness revalidation failed before start: %w", err)
+	}
+	if !current.Ready {
+		return errors.New("harness readiness is no longer satisfied before start")
+	}
+	if !reflect.DeepEqual(delegateStartEvidence(current.Evidence), delegateStartEvidence(attested)) {
+		return errors.New("permission or blocking-hook evidence changed before start")
+	}
+	return nil
 }

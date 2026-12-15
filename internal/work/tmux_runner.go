@@ -317,7 +317,7 @@ func (r *TmuxRunner) CreateWithEnvironmentChecked(name, dir, command string, arg
 	}
 	if beforeStart != nil {
 		if err := beforeStart(); err != nil {
-			return fmt.Errorf("tmux pre-start check failed: %w", err)
+			return &SessionPreStartRefusedError{Cause: err, CleanupErr: r.Kill(name)}
 		}
 	}
 	// 3. respawn-pane -k with the user's exact argv behind the sh
@@ -336,6 +336,20 @@ func (r *TmuxRunner) CreateWithEnvironmentChecked(name, dir, command string, arg
 	}
 	return nil
 }
+
+type SessionPreStartRefusedError struct {
+	Cause      error
+	CleanupErr error
+}
+
+func (e *SessionPreStartRefusedError) Error() string {
+	if e.CleanupErr != nil {
+		return fmt.Sprintf("pre-start check refused the launch: %v; the empty session could not be removed: %v", e.Cause, e.CleanupErr)
+	}
+	return fmt.Sprintf("pre-start check refused the launch: %v", e.Cause)
+}
+
+func (e *SessionPreStartRefusedError) Unwrap() error { return e.Cause }
 
 func validSupervisedEnvironmentKey(key string) bool {
 	if key == "" || len(key) > 128 {

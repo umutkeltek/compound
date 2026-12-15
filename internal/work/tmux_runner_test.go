@@ -548,9 +548,18 @@ func TestTmuxRunnerCreateCheckedRefusesBeforeRespawn(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "launcher environment changed before start") {
 		t.Fatalf("create error = %v, want the pre-start refusal", err)
 	}
+	killed := false
 	for _, call := range cr.recorded() {
 		if call[0] == "respawn-pane" {
 			t.Fatalf("respawn-pane ran after the pre-start check refused: %+v", cr.recorded())
 		}
+		killed = killed || call[0] == "kill-session"
+	}
+	var refused *SessionPreStartRefusedError
+	if !errors.As(err, &refused) || refused.CleanupErr != nil || !killed {
+		t.Fatalf("pre-start refusal = %#v killed=%v, want a clean refusal that removed the empty session", err, killed)
+	}
+	if exists, _ := cr.Has("sess-checked"); exists {
+		t.Fatal("empty session still exists after the refusal")
 	}
 }
