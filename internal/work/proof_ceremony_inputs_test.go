@@ -839,7 +839,7 @@ func TestCopyProofCeremonyInputsLeavesOutALinkThatStepsThroughAFile(t *testing.T
 	plan := filepath.Join(source, "docs_private", "plan")
 	writeCeremonyInput(t, filepath.Join(plan, "notes", "draft.txt"), "draft\n")
 	writeCeremonyInput(t, filepath.Join(plan, "notes", "body.md"), "## goal body\n")
-	if err := os.Symlink(filepath.Join("draft.txt", "..", "body.md"), filepath.Join(plan, "notes", "review-goal.md")); err != nil {
+	if err := os.Symlink("draft.txt/../body.md", filepath.Join(plan, "notes", "review-goal.md")); err != nil {
 		t.Fatal(err)
 	}
 	left := sealAndCompareReservation(t, source, sealed)
