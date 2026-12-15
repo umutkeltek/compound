@@ -12,11 +12,6 @@ package eventstore
 //     file (a name no reader parses as a segment), copy the plain mtime onto
 //     it, fsync it.
 //  2. Verify: inflate the temp file and require the same length and SHA-256.
-//  3. Under the family append lock, re-list the family, re-check that the
-//     segment is still sealed, unchanged (same file, size, mtime) and has no
-//     compressed sibling; journal the intent; rename the temp into
-//     <stem>.jsonl.gz; fsync the directory; remove <stem>.jsonl; fsync the
-//     directory; journal the commit.
 //
 // A crash before the rename leaves only a stale temp file: the next run
 // removes it (one compaction runs at a time, held by .compact.lock, so a temp

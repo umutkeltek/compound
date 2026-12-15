@@ -315,9 +315,6 @@ func TestReaderWaitsForSegmentPublication(t *testing.T) {
 	}
 }
 
-// Lockless readers racing a live compaction never see a failure: the
-// rename-then-unlink window is ridden out by re-listing, and a stale listing
-// resolves to the sibling file.
 func TestReadersSurviveConcurrentCompaction(t *testing.T) {
 	store, _, ids := multiDayStore(t)
 	want := viewStore(t, store, ids)

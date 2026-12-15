@@ -100,7 +100,7 @@ func proofCheckTempAdmissionSnapshot(t *testing.T, root string) map[string]strin
 
 func proofCheckTempAdmissionRunChild(t *testing.T, homePath string, temp *string, args []string) proofCheckTempAdmissionRun {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestProofCheckTempAdmissionChild$")
 	var env []string
