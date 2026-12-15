@@ -462,14 +462,15 @@ moves the worktree back, when `lsof` shows a process using the worktree, when
 `lsof` is missing, fails or runs past 30 seconds, or when the checkout is not
 clean or has assume-unchanged or skip-worktree entries. The pending phase names
 `worktree_removal_started` and `worktree_removed` keep their old spelling and now
-mean the quarantine step. `authority worktree-retire sweep --work WORK --actor
-HOLDER [--min-age 14d]` removes quarantined checkouts, governed like apply (one
-ActionIntent, PolicyDecision and receipt on WORK per removal). For each checkout
-older than the minimum age it takes the snapshot again and keeps the checkout,
-and reports why, when anything differs, when any process holds it, when `lsof`
-fails or times out, or when a sealed recovery copy is missing or unsealed. Only
-an unchanged checkout is removed with `git worktree remove`; a removal that fails
-midway leaves the rest in quarantine. Nothing schedules the sweep yet. To release a stored copy on purpose,
+mean the quarantine step. Quarantined checkouts stay on disk: nothing in this
+tool removes them. A separate, later tool (row C-574) will reclaim them. A resume
+that finds the checkout in quarantine, detached at exactly the sealed commit,
+continues from there without touching HEAD: it checks for processes, a clean
+status and no hidden index entries, then goes on to the ref deletion. Any other
+detached HEAD makes it refuse and keep the checkout in quarantine. A checkout
+still on its branch in quarantine (a stop before the detach) is moved back and
+checked again, as before.
+To release a stored copy on purpose,
 for example to free space after the restore is no longer needed, run
 `chflags nouchg <file>` on macOS or `chattr -i <file>` on Linux, then remove the file.
 Optional `action_intent_id` selects an earlier

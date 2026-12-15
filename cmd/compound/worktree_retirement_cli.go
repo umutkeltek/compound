@@ -24,7 +24,7 @@ import (
 var worktreeRetirementCLILiveness authority.WorktreeRetirementLiveness = authority.LSOFWorktreeRetirementLiveness{}
 var worktreeRetirementCLIGit authority.WorktreeRetirementGit = authority.ExecWorktreeRetirementGit{}
 
-const authorityWorktreeRetireUsage = "usage: compound authority worktree-retire <plan --repo ROOT [--worktree PATH] [--ref refs/heads/NAME] --authority-ref refs/heads/main [--publication-ref refs/remotes/origin/main] --owner-work WORK --source-work WORK --recovery-ref REF... [--json] | review REVIEW.yaml --decision authorize_retirement|authorize_retirement_and_close --rationale TEXT --reviewed-by operator:ID [--json] | review-closure PLAN.json --action ACT --delivery-evidence REF [--binding-actor ACTOR] --reviewed-by operator:ID --rationale TEXT | apply PLAN.json --actor LEASE_HOLDER [--json] | finish PLAN.json --actor LEASE_HOLDER [--delivery-evidence REF] [--json] | sweep --work WORK --actor LEASE_HOLDER [--min-age 14d]>"
+const authorityWorktreeRetireUsage = "usage: compound authority worktree-retire <plan --repo ROOT [--worktree PATH] [--ref refs/heads/NAME] --authority-ref refs/heads/main [--publication-ref refs/remotes/origin/main] --owner-work WORK --source-work WORK --recovery-ref REF... [--json] | review REVIEW.yaml --decision authorize_retirement|authorize_retirement_and_close --rationale TEXT --reviewed-by operator:ID [--json] | review-closure PLAN.json --action ACT --delivery-evidence REF [--binding-actor ACTOR] --reviewed-by operator:ID --rationale TEXT | apply PLAN.json --actor LEASE_HOLDER [--json] | finish PLAN.json --actor LEASE_HOLDER [--delivery-evidence REF] [--json]>"
 
 func runAuthorityWorktreeRetire(homePath string, args []string, stdout, stderr io.Writer, now time.Time) int {
 	if len(args) == 0 {
@@ -243,15 +243,6 @@ func runAuthorityWorktreeRetire(homePath string, args []string, stdout, stderr i
 		}
 		if applyErr != nil {
 			fmt.Fprintln(stderr, "authority worktree-retire apply:", applyErr)
-			return 1
-		}
-		return 0
-
-	case "sweep":
-		report, err := authority.SweepWorktreeRetirementQuarantinesFromArgs(context.Background(), homePath, args[1:], worktreeRetirementCLIGit, now)
-		writeWorktreeRetirementJSON(stdout, report)
-		if err != nil {
-			fmt.Fprintln(stderr, "authority worktree-retire sweep:", err)
 			return 1
 		}
 		return 0

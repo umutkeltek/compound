@@ -101,29 +101,6 @@ func retirementTreeDigest(root string) (string, int, time.Time, error) {
 	return hex.EncodeToString(sum[:]), len(lines), newest, nil
 }
 
-func retirementSnapshotDifferences(sealed, fresh WorktreeRetirementQuarantineSnapshot) []string {
-	var changed []string
-	if sealed.Head != fresh.Head {
-		changed = append(changed, "HEAD")
-	}
-	if sealed.IndexSHA256 != fresh.IndexSHA256 {
-		changed = append(changed, "index")
-	}
-	if sealed.StatusSHA256 != fresh.StatusSHA256 {
-		changed = append(changed, "status")
-	}
-	if sealed.HeadLogSHA256 != fresh.HeadLogSHA256 {
-		changed = append(changed, "HEAD log")
-	}
-	if sealed.PathsSHA256 != fresh.PathsSHA256 || sealed.PathCount != fresh.PathCount {
-		changed = append(changed, "paths")
-	}
-	if sealed.NewestModTime != fresh.NewestModTime {
-		changed = append(changed, "newest change time")
-	}
-	return changed
-}
-
 func verifyRetirementSnapshotMatchesPlan(ctx context.Context, git WorktreeRetirementGit, plan WorktreeRetirementPlan, path string, snapshot WorktreeRetirementQuarantineSnapshot, status string) error {
 	if snapshot.Head != plan.Worktree.Head {
 		return fmt.Errorf("quarantined checkout HEAD %s is not the sealed HEAD %s", snapshot.Head, plan.Worktree.Head)

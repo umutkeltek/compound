@@ -154,7 +154,7 @@ func TestApplyWorktreeRetirementPersistsStartedPhaseBeforeWorktreeMutationAndRec
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resumed.Status != "completed" || !resumed.CheckoutRetired() || runner.worktreeRemoveCount != 3 || runner.refDeleteCount != 1 || records != 1 {
+	if resumed.Status != "completed" || !resumed.CheckoutRetired() || runner.worktreeRemoveCount != 1 || runner.refDeleteCount != 1 || records != 1 {
 		t.Fatalf("resume result=%+v moves=%d delete=%d records=%d", resumed, runner.worktreeRemoveCount, runner.refDeleteCount, records)
 	}
 }

@@ -48,32 +48,8 @@ func restoreRetirementQuarantine(ctx context.Context, git WorktreeRetirementGit,
 	if _, err := os.Lstat(plan.Worktree.Path); err == nil || !os.IsNotExist(err) {
 		return fmt.Errorf("worktree kept in quarantine at %s: original path %s is occupied", quarantine, plan.Worktree.Path)
 	}
-	if err := reattachRetirementQuarantineHead(ctx, git, plan, quarantine); err != nil {
-		return fmt.Errorf("worktree kept in quarantine at %s: %w", quarantine, err)
-	}
 	if _, err := git.Run(ctx, plan.RepoRoot, "worktree", "move", quarantine, plan.Worktree.Path); err != nil {
 		return fmt.Errorf("worktree kept in quarantine at %s: move back failed: %w", quarantine, err)
-	}
-	return nil
-}
-
-func reattachRetirementQuarantineHead(ctx context.Context, git WorktreeRetirementGit, plan WorktreeRetirementPlan, quarantine string) error {
-	if plan.Worktree.BranchRef == "" {
-		return nil
-	}
-	if _, err := git.Run(ctx, quarantine, "symbolic-ref", "-q", "HEAD"); err == nil {
-		return nil
-	}
-	head, err := git.Run(ctx, quarantine, "rev-parse", "--verify", "HEAD")
-	if err != nil || head != plan.Worktree.Head {
-		return nil
-	}
-	branch, err := git.Run(ctx, quarantine, "rev-parse", "--verify", plan.Worktree.BranchRef+"^{commit}")
-	if err != nil || branch != plan.Worktree.Head {
-		return nil
-	}
-	if _, err := git.Run(ctx, quarantine, "symbolic-ref", "-m", "compound worktree-retire: restored", "HEAD", plan.Worktree.BranchRef); err != nil {
-		return fmt.Errorf("re-attach HEAD to %s: %w", plan.Worktree.BranchRef, err)
 	}
 	return nil
 }

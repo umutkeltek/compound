@@ -210,7 +210,7 @@ func ApplyWorktreeRetirement(ctx context.Context, req WorktreeRetirementApplyReq
 	if err != nil {
 		return WorktreeRetirementResult{}, err
 	}
-	resumeNeedsPolicyRefreshBeforeRef := false
+	resumeNeedsPolicyRefreshBeforeRef, continuedFromQuarantine := false, false
 	if pendingExists {
 		if err := validateWorktreeRetirementPending(pending, plan, report, actor); err != nil {
 			return WorktreeRetirementResult{}, err
@@ -232,11 +232,15 @@ func ApplyWorktreeRetirement(ctx context.Context, req WorktreeRetirementApplyReq
 				return WorktreeRetirementResult{}, fmt.Errorf("worktree retirement state drift before prepared resume: %w", err)
 			}
 		case WorktreeRetirementPhaseWorktreeRemovalStarted:
-			removed, err := reconcileRetirementWorktreeRemovalStarted(ctx, deps, checked, req, now)
+			removed, quarantine, snapshot, err := reconcileRetirementWorktreeRemovalStarted(ctx, deps, checked, req, now)
 			if err != nil {
 				return WorktreeRetirementResult{}, err
 			}
 			if removed {
+				if quarantine != "" {
+					pending.QuarantinePath, pending.QuarantineSnapshot = quarantine, snapshot
+					continuedFromQuarantine = true
+				}
 				pending.Phase = WorktreeRetirementPhaseWorktreeRemoved
 				if err := persistWorktreeRetirementPending(pendingPath, &pending, now); err != nil {
 					return WorktreeRetirementResult{}, err
@@ -258,7 +262,7 @@ func ApplyWorktreeRetirement(ctx context.Context, req WorktreeRetirementApplyReq
 				return WorktreeRetirementResult{}, err
 			}
 		}
-		resumeNeedsPolicyRefreshBeforeRef = plan.Worktree != nil && (pending.Phase == WorktreeRetirementPhasePrepared || pending.Phase == WorktreeRetirementPhaseWorktreeRemovalStarted)
+		resumeNeedsPolicyRefreshBeforeRef = plan.Worktree != nil && (continuedFromQuarantine || pending.Phase == WorktreeRetirementPhasePrepared || pending.Phase == WorktreeRetirementPhaseWorktreeRemovalStarted)
 		if previousResult != nil {
 			pending.Action = newWorktreeRetirementActionForAttempt(plan, report, actor, now, previousResult.ResultDigest)
 		}
@@ -538,25 +542,25 @@ func compareRetirementPlanState(sealed, fresh WorktreeRetirementPlan) error {
 	return nil
 }
 
-func reconcileRetirementWorktreeRemovalStarted(ctx context.Context, deps WorktreeRetirementApplyDependencies, plan WorktreeRetirementPlan, req WorktreeRetirementApplyRequest, now time.Time) (bool, error) {
+func reconcileRetirementWorktreeRemovalStarted(ctx context.Context, deps WorktreeRetirementApplyDependencies, plan WorktreeRetirementPlan, req WorktreeRetirementApplyRequest, now time.Time) (bool, string, *WorktreeRetirementQuarantineSnapshot, error) {
 	if plan.Worktree == nil {
-		return false, fmt.Errorf("worktree removal started without a sealed worktree")
+		return false, "", nil, fmt.Errorf("worktree removal started without a sealed worktree")
 	}
 	if err := verifyRetirementStableRefs(ctx, deps.Git, plan, "before worktree removal resume"); err != nil {
-		return false, err
+		return false, "", nil, err
 	}
 	out, err := deps.Git.Run(ctx, plan.RepoRoot, "worktree", "list", "--porcelain")
 	if err != nil {
-		return false, err
+		return false, "", nil, err
 	}
 	records, err := parseRetirementWorktrees(out)
 	if err != nil {
-		return false, err
+		return false, "", nil, err
 	}
 	registered, quarantined := false, ""
 	_, candidates, err := retirementQuarantineCandidates(ctx, deps.Git, plan)
 	if err != nil {
-		return false, err
+		return false, "", nil, err
 	}
 	for _, record := range records {
 		if sameRetirementPath(record.Path, plan.Worktree.Path) {
@@ -570,23 +574,30 @@ func reconcileRetirementWorktreeRemovalStarted(ctx context.Context, deps Worktre
 	}
 	if quarantined != "" {
 		if registered {
-			return false, fmt.Errorf("worktree removal started state is ambiguous: registered at %s and in quarantine at %s", plan.Worktree.Path, quarantined)
+			return false, "", nil, fmt.Errorf("worktree removal started state is ambiguous: registered at %s and in quarantine at %s", plan.Worktree.Path, quarantined)
+		}
+		if _, attachedErr := deps.Git.Run(ctx, quarantined, "symbolic-ref", "-q", "HEAD"); attachedErr != nil {
+			snapshot, err := continueRetirementFromQuarantine(ctx, deps.Git, plan, quarantined, now)
+			if err != nil {
+				return false, "", nil, fmt.Errorf("worktree kept in quarantine at %s: %w", quarantined, err)
+			}
+			return true, quarantined, &snapshot, nil
 		}
 		if err := restoreRetirementQuarantine(ctx, deps.Git, plan, quarantined); err != nil {
-			return false, err
+			return false, "", nil, err
 		}
 		registered = true
 	}
 	if !registered {
 		if _, statErr := os.Stat(plan.Worktree.Path); os.IsNotExist(statErr) {
 			if err := retirementQuarantineAbsent(ctx, deps.Git, plan, records); err != nil {
-				return false, err
+				return false, "", nil, err
 			}
-			return true, nil
+			return true, "", nil, nil
 		} else if statErr != nil {
-			return false, fmt.Errorf("observe worktree path after started removal: %w", statErr)
+			return false, "", nil, fmt.Errorf("observe worktree path after started removal: %w", statErr)
 		}
-		return false, fmt.Errorf("worktree removal started state is ambiguous: path exists but is not registered")
+		return false, "", nil, fmt.Errorf("worktree removal started state is ambiguous: path exists but is not registered")
 	}
 	fresh, err := BuildWorktreeRetirementPlan(ctx, WorktreeRetirementPlanRequest{
 		RepoRoot: plan.RepoRoot, WorktreePath: retirementWorktreePath(plan), CandidateRef: plan.CandidateRef,
@@ -594,12 +605,33 @@ func reconcileRetirementWorktreeRemovalStarted(ctx context.Context, deps Worktre
 		OwnerProof: plan.OwnerProof, SourceProof: req.SourceProof, RecoveryRefs: plan.RecoveryRefs,
 	}, WorktreeRetirementDependencies{Git: deps.Git, Liveness: deps.Liveness, RecoveryResolver: deps.RecoveryResolver, RecoveryInventoryPreflight: deps.RecoveryInventoryPreflight}, now)
 	if err != nil {
-		return false, err
+		return false, "", nil, err
 	}
 	if err := compareRetirementPlanState(plan, fresh); err != nil {
-		return false, fmt.Errorf("worktree retirement state drift before retrying started removal: %w", err)
+		return false, "", nil, fmt.Errorf("worktree retirement state drift before retrying started removal: %w", err)
 	}
-	return false, nil
+	return false, "", nil, nil
+}
+
+func continueRetirementFromQuarantine(ctx context.Context, git WorktreeRetirementGit, plan WorktreeRetirementPlan, quarantine string, now time.Time) (WorktreeRetirementQuarantineSnapshot, error) {
+	head, err := git.Run(ctx, quarantine, "rev-parse", "--verify", "HEAD")
+	if err != nil {
+		return WorktreeRetirementQuarantineSnapshot{}, fmt.Errorf("read quarantined checkout HEAD: %w", err)
+	}
+	if head != plan.Worktree.Head {
+		return WorktreeRetirementQuarantineSnapshot{}, fmt.Errorf("quarantined checkout HEAD %s is not the sealed HEAD %s", head, plan.Worktree.Head)
+	}
+	if err := retirementQuarantineHolders(ctx, quarantine, plan.Worktree.Path); err != nil {
+		return WorktreeRetirementQuarantineSnapshot{}, err
+	}
+	snapshot, status, err := takeRetirementQuarantineSnapshot(ctx, git, quarantine, now)
+	if err != nil {
+		return WorktreeRetirementQuarantineSnapshot{}, err
+	}
+	if err := verifyRetirementSnapshotMatchesPlan(ctx, git, plan, quarantine, snapshot, status); err != nil {
+		return WorktreeRetirementQuarantineSnapshot{}, err
+	}
+	return snapshot, nil
 }
 
 func reconcileRetirementRefDeletionStarted(ctx context.Context, git WorktreeRetirementGit, plan WorktreeRetirementPlan) (bool, error) {

@@ -11,57 +11,7 @@ import (
 	"time"
 
 	"compound/internal/authority/gitrepository"
-	"compound/internal/envelope"
-	"compound/internal/policy"
 )
-
-func quarantinedRetirementFixture(t *testing.T) (retirementGitFixture, string, string, WorktreeRetirementResult) {
-	t.Helper()
-	fixture, detached, home, paths, report := detachedRetirementFixture(t)
-	records := 0
-	result, err := ApplyWorktreeRetirement(context.Background(), retirementApplyRequestForTest(home, paths, report, fixture.candidateTip), successfulRetirementApplyDependencies(ExecWorktreeRetirementGit{}, &records), time.Now())
-	if err != nil || result.Status != "completed" || result.CheckoutState != gitrepository.WorktreeRetirementCheckoutQuarantined || result.QuarantinePath == "" || result.QuarantineSnapshot == nil {
-		t.Fatalf("apply did not quarantine the checkout: result=%+v err=%v", result, err)
-	}
-	return fixture, detached, home, result
-}
-
-func retirementSweepDependenciesForTest(records *int) WorktreeRetirementSweepDependencies {
-	return WorktreeRetirementSweepDependencies{
-		Git: ExecWorktreeRetirementGit{},
-		Evaluate: func(action envelope.ActionIntent, now time.Time) (envelope.PolicyDecision, error) {
-			return policy.Evaluate(action, policy.DefaultConfig(), now), nil
-		},
-		RecordOutcome: func(outcome WorktreeRetirementActionOutcome, _ time.Time) (WorktreeRetirementActionProof, error) {
-			*records++
-			return WorktreeRetirementActionProof{ActionIntentID: outcome.Action.ID, PolicyDecisionID: outcome.Decision.ID, ReceiptID: "rec_sweep"}, nil
-		},
-	}
-}
-
-func sweepRetirementForTest(t *testing.T, home string, records *int, at time.Time) WorktreeRetirementSweepEntry {
-	t.Helper()
-	report, err := SweepWorktreeRetirementQuarantines(context.Background(), WorktreeRetirementSweepRequest{
-		HomePath: home, Actor: "codex:test", WorkID: validRetirementOwnerProof().WorkID, MinAge: WorktreeRetirementSweepDefaultMinAge,
-	}, retirementSweepDependenciesForTest(records), at)
-	if err != nil {
-		t.Fatalf("sweep failed: %v report=%+v", err, report)
-	}
-	if len(report.Entries) != 1 {
-		t.Fatalf("sweep saw %d quarantines, want 1: %+v", len(report.Entries), report)
-	}
-	return report.Entries[0]
-}
-
-func assertRetirementQuarantineKept(t *testing.T, entry WorktreeRetirementSweepEntry, quarantine, reason string, records int) {
-	t.Helper()
-	if entry.Outcome != WorktreeRetirementSweepKept || !strings.Contains(entry.Reason, reason) || records != 0 {
-		t.Fatalf("sweep did not keep the quarantine for %q: entry=%+v records=%d", reason, entry, records)
-	}
-	if info, err := os.Stat(quarantine); err != nil || !info.IsDir() {
-		t.Fatalf("quarantined checkout gone after a keep: %v", err)
-	}
-}
 
 func TestApplyWorktreeRetirementLeavesCheckoutInQuarantineAndLateCommitSurvives(t *testing.T) {
 	fixture, detached, home, paths, report := detachedRetirementFixture(t)
@@ -103,89 +53,7 @@ func TestApplyWorktreeRetirementLeavesCheckoutInQuarantineAndLateCommitSurvives(
 	if body, err := os.ReadFile(filepath.Join(quarantine, "late.txt")); err != nil || string(body) != "late work\n" {
 		t.Fatalf("late file lost: %q %v", body, err)
 	}
-	sweepRecords := 0
-	entry := sweepRetirementForTest(t, home, &sweepRecords, time.Now().Add(15*24*time.Hour))
-	assertRetirementQuarantineKept(t, entry, quarantine, "HEAD", sweepRecords)
 	retirementRunGit(t, fixture.repo, "cat-file", "-e", lateCommit+"^{commit}")
-}
-
-func TestSweepWorktreeRetirementRemovesUntouchedOldQuarantine(t *testing.T) {
-	fixture, _, home, result := quarantinedRetirementFixture(t)
-	records := 0
-	young := sweepRetirementForTest(t, home, &records, time.Now().Add(time.Hour))
-	if young.Outcome != WorktreeRetirementSweepWaiting || records != 0 {
-		t.Fatalf("young quarantine not left waiting: %+v records=%d", young, records)
-	}
-	if _, err := os.Stat(result.QuarantinePath); err != nil {
-		t.Fatalf("young quarantine removed: %v", err)
-	}
-	entry := sweepRetirementForTest(t, home, &records, time.Now().Add(15*24*time.Hour))
-	if entry.Outcome != WorktreeRetirementSweepRemoved || entry.ReceiptID != "rec_sweep" || records != 1 {
-		t.Fatalf("untouched old quarantine not removed: %+v records=%d", entry, records)
-	}
-	if _, err := os.Lstat(result.QuarantinePath); !os.IsNotExist(err) {
-		t.Fatalf("quarantine still on disk: %v", err)
-	}
-	if list := retirementGitOutput(t, fixture.repo, "worktree", "list", "--porcelain"); strings.Contains(list, result.QuarantinePath) {
-		t.Fatalf("quarantine still registered:\n%s", list)
-	}
-	again := sweepRetirementForTest(t, home, &records, time.Now().Add(16*24*time.Hour))
-	if again.Outcome != WorktreeRetirementSweepAlreadyRemoved || records != 1 {
-		t.Fatalf("second sweep did not see the earlier removal: %+v records=%d", again, records)
-	}
-}
-
-func TestSweepWorktreeRetirementKeepsChangedQuarantine(t *testing.T) {
-	cases := map[string]struct {
-		change func(t *testing.T, quarantine string)
-		reason string
-	}{
-		"untracked file": {func(t *testing.T, quarantine string) {
-			if err := os.WriteFile(filepath.Join(quarantine, "notes.txt"), []byte("keep me\n"), 0o644); err != nil {
-				t.Fatal(err)
-			}
-		}, "status"},
-		"detached commit": {func(t *testing.T, quarantine string) {
-			retirementRunGit(t, quarantine, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "late")
-		}, "HEAD"},
-		"skip-worktree edit": {func(t *testing.T, quarantine string) {
-			tracked := strings.Split(retirementGitOutput(t, quarantine, "ls-files"), "\n")[0]
-			retirementRunGit(t, quarantine, "update-index", "--skip-worktree", tracked)
-			if err := os.WriteFile(filepath.Join(quarantine, tracked), []byte("hidden late edit\n"), 0o644); err != nil {
-				t.Fatal(err)
-			}
-		}, "index"},
-		"ignored file": {func(t *testing.T, quarantine string) {
-			if err := os.WriteFile(filepath.Join(quarantine, ".git", "..", "build.out"), []byte("x"), 0o644); err != nil {
-				t.Fatal(err)
-			}
-		}, "paths"},
-	}
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			_, _, home, result := quarantinedRetirementFixture(t)
-			tc.change(t, result.QuarantinePath)
-			records := 0
-			entry := sweepRetirementForTest(t, home, &records, time.Now().Add(15*24*time.Hour))
-			assertRetirementQuarantineKept(t, entry, result.QuarantinePath, tc.reason, records)
-		})
-	}
-}
-
-func TestSweepWorktreeRetirementKeepsQuarantineWithHolder(t *testing.T) {
-	_, _, home, result := quarantinedRetirementFixture(t)
-	holder := exec.Command("sleep", "120")
-	holder.Dir = result.QuarantinePath
-	if err := holder.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_ = holder.Process.Kill()
-		_ = holder.Wait()
-	})
-	records := 0
-	entry := sweepRetirementForTest(t, home, &records, time.Now().Add(15*24*time.Hour))
-	assertRetirementQuarantineKept(t, entry, result.QuarantinePath, "process", records)
 }
 
 func fakeRetirementLsof(t *testing.T, body string) {
@@ -199,33 +67,103 @@ func fakeRetirementLsof(t *testing.T, body string) {
 	t.Cleanup(func() { retirementLsofCandidates = previous })
 }
 
-func TestSweepWorktreeRetirementKeepsQuarantineOnLsofTimeout(t *testing.T) {
-	_, _, home, result := quarantinedRetirementFixture(t)
+func TestRetirementQuarantineHoldersRefusesOnLsofTimeout(t *testing.T) {
+	dir := t.TempDir()
 	fakeRetirementLsof(t, "exec sleep 30\n")
 	previous := retirementHolderScanTimeout
 	retirementHolderScanTimeout = 300 * time.Millisecond
 	t.Cleanup(func() { retirementHolderScanTimeout = previous })
-	records := 0
 	started := time.Now()
-	entry := sweepRetirementForTest(t, home, &records, time.Now().Add(15*24*time.Hour))
+	err := retirementQuarantineHolders(context.Background(), dir)
 	if elapsed := time.Since(started); elapsed > 10*time.Second {
-		t.Fatalf("sweep waited %s for a stuck lsof", elapsed)
+		t.Fatalf("holder scan waited %s for a stuck lsof", elapsed)
 	}
-	assertRetirementQuarantineKept(t, entry, result.QuarantinePath, "did not finish", records)
+	if err == nil || !strings.Contains(err.Error(), "did not finish") {
+		t.Fatalf("stuck lsof not refused: %v", err)
+	}
 }
 
-func TestSweepWorktreeRetirementKeepsQuarantineWithoutSeal(t *testing.T) {
-	_, _, home, result := quarantinedRetirementFixture(t)
-	paths, err := filepath.Glob(filepath.Join(retirementStoreDirForTest(t, home), "*.bundle"))
-	if err != nil || len(paths) == 0 {
-		t.Fatalf("no stored copy: %v", err)
-	}
-	if err := os.Chmod(paths[0], 0o644); err != nil {
-		t.Fatal(err)
-	}
+func crashedInQuarantineRetirement(t *testing.T) (retirementGitFixture, WorktreeRetirementApplyRequest, string, *int) {
+	t.Helper()
+	fixture := newRetirementGitFixture(t)
+	home, paths, report := authorizedRetirementFixture(t, fixture)
+	crash := errors.New("injected crash after quarantine")
 	records := 0
-	entry := sweepRetirementForTest(t, home, &records, time.Now().Add(15*24*time.Hour))
-	assertRetirementQuarantineKept(t, entry, result.QuarantinePath, "seal missing", records)
+	deps := successfulRetirementApplyDependencies(ExecWorktreeRetirementGit{}, &records)
+	deps.AfterGitMutation = func(phase string) error {
+		if phase == WorktreeRetirementPhaseWorktreeRemovalStarted {
+			return crash
+		}
+		return nil
+	}
+	req := retirementApplyRequestForTest(home, paths, report, fixture.candidateTip)
+	result, err := ApplyWorktreeRetirement(context.Background(), req, deps, time.Now())
+	if !errors.Is(err, crash) || result.QuarantinePath == "" {
+		t.Fatalf("crash did not leave the checkout in quarantine: result=%+v err=%v", result, err)
+	}
+	return fixture, req, result.QuarantinePath, &records
+}
+
+func assertRetirementResumeKeptDetachedCommit(t *testing.T, fixture retirementGitFixture, quarantine, late string, result WorktreeRetirementResult, err error, records int) {
+	t.Helper()
+	if err == nil || result.Status == "completed" || records != 0 {
+		t.Fatalf("resume accepted a quarantined checkout with a new commit: result=%+v err=%v records=%d", result, err, records)
+	}
+	if got := retirementGitOutput(t, quarantine, "rev-parse", "HEAD"); got != late {
+		t.Fatalf("detached commit displaced: HEAD %s want %s", got, late)
+	}
+	if _, statErr := os.Lstat(fixture.worktree); !os.IsNotExist(statErr) {
+		t.Fatalf("checkout moved out of quarantine: %v", statErr)
+	}
+	if !retirementGitRefExists(fixture.repo, fixture.candidateRef) {
+		t.Fatal("candidate ref deleted after a refused resume")
+	}
+}
+
+func TestApplyWorktreeRetirementResumeContinuesFromQuarantineWithoutMovingHead(t *testing.T) {
+	fixture, req, quarantine, records := crashedInQuarantineRetirement(t)
+	runner := &recordingRetirementGit{delegate: ExecWorktreeRetirementGit{}}
+	resumed, err := ApplyWorktreeRetirement(context.Background(), req, successfulRetirementApplyDependencies(runner, records), time.Now().Add(time.Minute))
+	if err != nil || resumed.Status != "completed" || resumed.QuarantinePath != quarantine || resumed.QuarantineSnapshot == nil || *records != 1 {
+		t.Fatalf("resume did not finish from quarantine: result=%+v err=%v records=%d", resumed, err, *records)
+	}
+	for _, call := range runner.calls {
+		if len(call.args) > 0 && (call.args[0] == "symbolic-ref" && call.args[1] != "-q" || call.args[0] == "worktree" && len(call.args) > 1 && call.args[1] != "list") {
+			t.Fatalf("resume changed the checkout: git %s", strings.Join(call.args, " "))
+		}
+	}
+	if retirementGitRefExists(fixture.repo, fixture.candidateRef) {
+		t.Fatal("candidate ref kept after a completed resume")
+	}
+	if got := retirementGitOutput(t, quarantine, "rev-parse", "HEAD"); got != fixture.candidateTip {
+		t.Fatalf("quarantined HEAD moved: %s", got)
+	}
+}
+
+func TestApplyWorktreeRetirementResumeRefusesDetachedCommitMadeBeforeResume(t *testing.T) {
+	fixture, req, quarantine, records := crashedInQuarantineRetirement(t)
+	retirementRunGit(t, quarantine, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "late")
+	late := retirementGitOutput(t, quarantine, "rev-parse", "HEAD")
+	result, err := ApplyWorktreeRetirement(context.Background(), req, successfulRetirementApplyDependencies(ExecWorktreeRetirementGit{}, records), time.Now().Add(time.Minute))
+	assertRetirementResumeKeptDetachedCommit(t, fixture, quarantine, late, result, err, *records)
+}
+
+func TestApplyWorktreeRetirementResumeRefusesDetachedCommitMadeDuringResume(t *testing.T) {
+	fixture, req, quarantine, records := crashedInQuarantineRetirement(t)
+	runner := &hookedRetirementGit{delegate: ExecWorktreeRetirementGit{}}
+	late := ""
+	runner.after = func(repo string, args []string) {
+		if late != "" || repo != quarantine || len(args) != 3 || args[0] != "symbolic-ref" || args[1] != "-q" {
+			return
+		}
+		retirementRunGit(t, quarantine, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "late during resume")
+		late = retirementGitOutput(t, quarantine, "rev-parse", "HEAD")
+	}
+	result, err := ApplyWorktreeRetirement(context.Background(), req, successfulRetirementApplyDependencies(runner, records), time.Now().Add(time.Minute))
+	if late == "" {
+		t.Fatal("resume never inspected the quarantined HEAD")
+	}
+	assertRetirementResumeKeptDetachedCommit(t, fixture, quarantine, late, result, err, *records)
 }
 
 func TestDecodeRetirementLsofName(t *testing.T) {
