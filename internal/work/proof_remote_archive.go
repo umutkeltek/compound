@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -77,7 +78,7 @@ func SealRemoteProofProfile(ctx context.Context, profile ProofResourceProfile, r
 	}
 	roots := append([]string{}, ProofCeremonyOwnedIgnoredInputs...)
 	slices.Sort(roots)
-	entries, _, err := remoteProofReservedManifest(ctx, profile.Repo, roots, command)
+	entries, _, err := remoteProofManifest(ctx, profile.Repo, roots, command)
 	if err != nil {
 		return profile, err
 	}
@@ -97,15 +98,7 @@ func SealRemoteProofProfile(ctx context.Context, profile ProofResourceProfile, r
 	profile.RemoteGoTest = &d
 	return normalizeProofResourceProfile(profile)
 }
-func remoteProofReservedManifest(ctx context.Context, repo string, roots []string, command RemoteProofCommand) ([]RemoteProofInput, map[string]string, error) {
-	return remoteProofManifestOf(ctx, repo, roots, command, true)
-}
-
 func remoteProofManifest(ctx context.Context, repo string, roots []string, command RemoteProofCommand) ([]RemoteProofInput, map[string]string, error) {
-	return remoteProofManifestOf(ctx, repo, roots, command, false)
-}
-
-func remoteProofManifestOf(ctx context.Context, repo string, roots []string, command RemoteProofCommand, selectInputs bool) ([]RemoteProofInput, map[string]string, error) {
 	if err := validateRemoteProofRoots(roots); err != nil {
 		return nil, nil, err
 	}
@@ -142,13 +135,15 @@ func remoteProofManifestOf(ctx context.Context, repo string, roots []string, com
 			return nil, nil, err
 		}
 		locations[root] = source
-		if selector := proofCeremonySelectedInputs[root]; selectInputs && selector != nil {
+		if selector := proofCeremonySelectedInputs[root]; selector != nil {
 			selectedEntries, err := remoteProofSelectedManifest(ctx, source, root, selector())
-			if err != nil {
+			if err == nil {
+				entries = append(entries, selectedEntries...)
+				continue
+			}
+			if !errors.Is(err, errProofCeremonyNeedsFullCopy) {
 				return nil, nil, err
 			}
-			entries = append(entries, selectedEntries...)
-			continue
 		}
 		err = filepath.WalkDir(source, func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {

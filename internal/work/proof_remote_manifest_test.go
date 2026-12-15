@@ -106,7 +106,7 @@ func remoteProofGitFixture(t *testing.T) (string, RemoteProofRequest) {
 	request := RemoteProofRequest{HeadSHA: git("rev-parse", "HEAD"), SourceTree: git("rev-parse", "HEAD^{tree}"), InputRoots: slices.Clone(ProofCeremonyOwnedIgnoredInputs)}
 	slices.Sort(request.InputRoots)
 	var err error
-	request.Inputs, _, err = remoteProofReservedManifest(context.Background(), repo, request.InputRoots, exec.CommandContext)
+	request.Inputs, _, err = remoteProofManifest(context.Background(), repo, request.InputRoots, exec.CommandContext)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,8 +164,9 @@ func TestRemoteProofRealBundleArchivePreservesOwnedInputs(t *testing.T) {
 				t.Fatal("selected plan file changed")
 			}
 		case "inputs/docs_private/plan/archived/latest-goal.md":
-			if h.Typeflag != tar.TypeSymlink || h.Linkname != "old-goal.md" {
-				t.Fatal("link changed")
+			body, err := io.ReadAll(tr)
+			if err != nil || h.Typeflag != tar.TypeReg || string(body) != "opaque fixture bytes\n" {
+				t.Fatal("selected plan link must reach the remote as the file it names")
 			}
 		}
 		if h.Name != "request.json" && h.Name != "source.bundle" && !strings.HasPrefix(h.Name, "inputs/") {
