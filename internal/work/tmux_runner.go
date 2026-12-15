@@ -36,8 +36,10 @@ type TmuxRunner struct {
 	// capture (the historical behavior).
 	logDir string
 
-	launchMu sync.Mutex
-	launches map[string]tmuxLaunchTarget
+	launchMu  sync.Mutex
+	startMu   sync.Mutex
+	launchSeq uint64
+	launches  map[string]tmuxLaunchRecord
 }
 
 func NewTmuxRunner() *TmuxRunner { return &TmuxRunner{} }
@@ -277,13 +279,14 @@ func (r *TmuxRunner) CreateWithEnvironmentChecked(name, dir, command string, arg
 	if _, err := exec.LookPath("tmux"); err != nil {
 		return fmt.Errorf("tmux is unavailable: %w", err)
 	}
-	if !r.reserveLaunch(name) {
+	token := r.reserveLaunch(name)
+	if token == 0 {
 		return errors.New("tmux session has an earlier launch that is not yet committed or rolled back")
 	}
 	committed := false
 	defer func() {
 		if !committed {
-			r.forgetLaunch(name, &tmuxLaunchTarget{})
+			r.forgetLaunch(name, token)
 		}
 	}()
 	// 1. Create the empty detached session (real command MUST NOT launch
@@ -352,54 +355,72 @@ func (r *TmuxRunner) CreateWithEnvironmentChecked(name, dir, command string, arg
 	respawnArgv := append([]string{
 		"respawn-pane", "-k", "-c", dir, "-t", launch.window, "--",
 		"/bin/sh", "-c", `cd -- "$0" && exec "$@"`, dir, command}, args...)
+	r.startMu.Lock()
+	defer r.startMu.Unlock()
+	if !r.launchHeld(name, token) {
+		return &SessionPreStartRefusedError{Cause: errors.New("tmux launch reservation was released before the start"), CleanupErr: r.killLaunchedSession(launch)}
+	}
 	if err := r.tmuxRunGuarded(launch, respawnArgv...); err != nil {
 		// NO KILL: same contract as the set-option branch above.
 		return fmt.Errorf("tmux respawn-pane failed: %s", opaqueExitOnly(err))
 	}
 	r.launchMu.Lock()
-	if current, ok := r.launches[name]; ok && current == (tmuxLaunchTarget{}) {
-		r.launches[name] = launch
-		committed = true
-	}
+	r.launches[name] = tmuxLaunchRecord{token: token, target: launch}
 	r.launchMu.Unlock()
-	if !committed {
-		return &SessionPreStartRefusedError{Cause: errors.New("tmux launch reservation was released during the launch"), CleanupErr: r.killLaunchedSession(launch)}
-	}
+	committed = true
 	return nil
 }
 
-func (r *TmuxRunner) reserveLaunch(name string) bool {
+type tmuxLaunchRecord struct {
+	token  uint64
+	target tmuxLaunchTarget
+}
+
+func (r *TmuxRunner) reserveLaunch(name string) uint64 {
 	r.launchMu.Lock()
 	defer r.launchMu.Unlock()
 	if _, unresolved := r.launches[name]; unresolved {
-		return false
+		return 0
 	}
 	if r.launches == nil {
-		r.launches = map[string]tmuxLaunchTarget{}
+		r.launches = map[string]tmuxLaunchRecord{}
 	}
-	r.launches[name] = tmuxLaunchTarget{}
-	return true
+	r.launchSeq++
+	r.launches[name] = tmuxLaunchRecord{token: r.launchSeq}
+	return r.launchSeq
+}
+
+func (r *TmuxRunner) launchHeld(name string, token uint64) bool {
+	r.launchMu.Lock()
+	defer r.launchMu.Unlock()
+	current, ok := r.launches[name]
+	return ok && current.token == token
+}
+
+func (r *TmuxRunner) launchRecord(name string) (tmuxLaunchRecord, bool) {
+	r.launchMu.Lock()
+	defer r.launchMu.Unlock()
+	current, ok := r.launches[name]
+	return current, ok
 }
 
 func (r *TmuxRunner) KillLaunched(name string) error {
 	name = strings.TrimSpace(name)
-	r.launchMu.Lock()
-	launch, ok := r.launches[name]
-	r.launchMu.Unlock()
+	rec, ok := r.launchRecord(name)
 	if !ok {
 		return errors.New("tmux session was not launched by this runner")
 	}
-	if launch == (tmuxLaunchTarget{}) {
+	if rec.target == (tmuxLaunchTarget{}) {
 		return errors.New("tmux session launch is still in progress")
 	}
-	if err := r.tmuxRunGuarded(launch, "kill-session", "-t", launch.session); err != nil {
+	if err := r.tmuxRunGuarded(rec.target, "kill-session", "-t", rec.target.session); err != nil {
 		if !tmuxLaunchGone(err) {
 			return fmt.Errorf("tmux kill-session failed: %s", opaqueOneLiner(err))
 		}
-		r.forgetLaunch(name, &launch)
+		r.retireLaunch(name, rec.token)
 		return fmt.Errorf("tmux launch is already gone, nothing was killed: %s", opaqueOneLiner(err))
 	}
-	r.forgetLaunch(name, &launch)
+	r.retireLaunch(name, rec.token)
 	return nil
 }
 
@@ -408,18 +429,32 @@ func tmuxLaunchGone(err error) bool {
 	if !errors.As(err, &oe) || oe.exitCode != 1 {
 		return false
 	}
-	return tmuxTargetMissing(oe.stderr) || strings.Contains(strings.ToLower(oe.stderr), "no current target") ||
-		strings.Contains(strings.ToLower(oe.stderr), "error connecting to")
+	lower := strings.ToLower(oe.stderr)
+	if strings.Contains(lower, "error connecting to") {
+		return strings.Contains(lower, "no such file or directory") || strings.Contains(lower, "connection refused")
+	}
+	return tmuxTargetMissing(oe.stderr) || strings.Contains(lower, "no current target")
 }
 
 func (r *TmuxRunner) ReleaseLaunch(name string) {
-	r.forgetLaunch(strings.TrimSpace(name), nil)
+	name = strings.TrimSpace(name)
+	r.startMu.Lock()
+	defer r.startMu.Unlock()
+	if rec, ok := r.launchRecord(name); ok {
+		r.forgetLaunch(name, rec.token)
+	}
 }
 
-func (r *TmuxRunner) forgetLaunch(name string, only *tmuxLaunchTarget) {
+func (r *TmuxRunner) retireLaunch(name string, token uint64) {
+	r.startMu.Lock()
+	defer r.startMu.Unlock()
+	r.forgetLaunch(name, token)
+}
+
+func (r *TmuxRunner) forgetLaunch(name string, token uint64) {
 	r.launchMu.Lock()
 	defer r.launchMu.Unlock()
-	if current, ok := r.launches[name]; ok && (only == nil || current == *only) {
+	if current, ok := r.launches[name]; ok && current.token == token {
 		delete(r.launches, name)
 	}
 }
@@ -647,10 +682,13 @@ func (r *TmuxRunner) Kill(name string) error {
 	if name == "" {
 		return errors.New("tmux session is required")
 	}
+	rec, known := r.launchRecord(name)
 	if err := r.tmuxRunOpaque("kill-session", "-t", name); err != nil {
 		return fmt.Errorf("tmux kill-session failed: %s", opaqueOneLiner(err))
 	}
-	r.forgetLaunch(name, nil)
+	if known {
+		r.retireLaunch(name, rec.token)
+	}
 	return nil
 }
 

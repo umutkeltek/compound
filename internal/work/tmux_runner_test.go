@@ -943,3 +943,88 @@ func TestTmuxRunnerKillLaunchedRetiresALaunchThatIsAlreadyGone(t *testing.T) {
 		})
 	}
 }
+
+func TestTmuxRunnerReleaseBeforeTheStartNeverStartsAndKeepsTheNewerReservation(t *testing.T) {
+	sock := newPrivateTmuxServer(t)
+	cr := newCapturingRunner(t, sock)
+	const name = "sess-released"
+	t.Cleanup(func() { _ = runTmux(sock, "kill-session", "-t", "="+name) })
+	var newer uint64
+	err := cr.CreateWithEnvironmentChecked(name, t.TempDir(), "/bin/cat", nil, nil, func() error {
+		cr.ReleaseLaunch(name)
+		newer = cr.reserveLaunch(name)
+		return nil
+	})
+	var refused *SessionPreStartRefusedError
+	if !errors.As(err, &refused) || refused.CleanupErr != nil {
+		t.Fatalf("a launch released before its start = %v, want a clean pre-start refusal", err)
+	}
+	for _, call := range cr.recorded() {
+		if len(call) > 0 && call[0] == "respawn-pane" {
+			t.Fatalf("a released launch still started its command: %q", call)
+		}
+	}
+	if newer == 0 || !cr.launchHeld(name, newer) {
+		t.Fatalf("the older launch consumed or erased the newer reservation %d", newer)
+	}
+	if err := cr.Create(name, t.TempDir(), "/bin/cat", nil); err == nil || !strings.Contains(err.Error(), "earlier launch") {
+		t.Fatalf("create over the newer reservation = %v, want an earlier-launch refusal", err)
+	}
+	cr.forgetLaunch(name, newer)
+	if err := cr.Create(name, t.TempDir(), "/bin/cat", nil); err != nil {
+		t.Fatalf("create after the newer reservation was dropped: %v", err)
+	}
+	if err := cr.KillLaunched(name); err != nil {
+		t.Fatalf("kill the launch: %v", err)
+	}
+}
+
+func TestTmuxRunnerKillByNameKeepsAReservationMadeWhileItRan(t *testing.T) {
+	sock := newPrivateTmuxServer(t)
+	r := &TmuxRunner{}
+	r.setTestSocketPrefix(sock)
+	const name = "sess-kill-race"
+	t.Cleanup(func() { _ = runTmux(sock, "kill-session", "-t", "="+name) })
+	var older, newer uint64
+	r.setTestCommandFactory(func(argv []string) *exec.Cmd {
+		if len(argv) > 0 && argv[0] == "kill-session" && newer == 0 {
+			r.forgetLaunch(name, older)
+			newer = r.reserveLaunch(name)
+		}
+		return exec.Command("tmux", append([]string{"-S", sock}, argv...)...)
+	})
+	if err := r.Create(name, t.TempDir(), "/bin/cat", nil); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	rec, ok := r.launchRecord(name)
+	if !ok {
+		t.Fatal("the launch was not recorded")
+	}
+	older = rec.token
+	if err := r.Kill(name); err != nil {
+		t.Fatalf("kill: %v", err)
+	}
+	if newer == 0 || !r.launchHeld(name, newer) {
+		t.Fatalf("Kill erased the reservation %d made while it ran", newer)
+	}
+}
+
+func TestTmuxLaunchGoneOnlyForAMissingTargetOrServer(t *testing.T) {
+	cases := map[string]bool{
+		"can't find session: $3":                 true,
+		"no server running on /tmp/tsx-1/t.sock": true,
+		"no current target":                      true,
+		"error connecting to /tmp/tsx-1/t.sock (No such file or directory)": true,
+		"error connecting to /tmp/tsx-1/t.sock (Connection refused)":        true,
+		"error connecting to /tmp/tsx-1/t.sock (Permission denied)":         false,
+		"server exited unexpectedly":                                        false,
+	}
+	for stderr, want := range cases {
+		if got := tmuxLaunchGone(&tmuxOpaqueErr{sub: "list-panes", exitCode: 1, stderr: stderr}); got != want {
+			t.Errorf("tmuxLaunchGone(%q) = %v, want %v", stderr, got, want)
+		}
+	}
+	if tmuxLaunchGone(&tmuxOpaqueErr{sub: "list-panes", exitCode: 2, stderr: "can't find session: $3"}) {
+		t.Error("a failure other than exit 1 was taken as a gone launch")
+	}
+}
