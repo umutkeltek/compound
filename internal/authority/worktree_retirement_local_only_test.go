@@ -167,7 +167,11 @@ func TestRetirementLocalOnlyRechecksAuthorityAtEffectAndResumeBoundaries(t *test
 				case "liveness":
 					live.state = WorktreeLivenessActive
 				case "recovery":
-					return os.WriteFile(strings.SplitN(f.recoveryRef, ":", 3)[2], []byte("changed recovery"), 0o600)
+					stored := filepath.Join(WorktreeRetirementRecoveryStoreDir(home), strings.SplitN(f.recoveryRef, ":", 3)[1]+".bundle")
+					if err := os.Chmod(stored, 0o600); err != nil {
+						return err
+					}
+					return os.WriteFile(stored, []byte("changed recovery"), 0o600)
 				case "target-ref":
 					retirementRunGit(t, f.repo, "update-ref", "refs/heads/main", f.candidateTip)
 				}

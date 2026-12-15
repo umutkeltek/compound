@@ -150,30 +150,31 @@ type WorktreeRetirementReviewReport struct {
 }
 
 type WorktreeRetirementResult struct {
-	SchemaVersion       string `json:"schema_version"`
-	ID                  string `json:"id"`
-	CreatedAt           string `json:"created_at"`
-	Status              string `json:"status"`
-	Phase               string `json:"phase"`
-	PlanID              string `json:"plan_id"`
-	PlanDigest          string `json:"plan_digest"`
-	AuthorizationDigest string `json:"authorization_digest"`
-	Actor               string `json:"actor"`
-	WorktreeRemoved     bool   `json:"worktree_removed"`
-	RefDeleted          bool   `json:"ref_deleted"`
-	AuthorityTip        string `json:"authority_tip"`
-	PublicationTip      string `json:"publication_tip"`
-	ActionIntentID      string `json:"action_intent_id,omitempty"`
-	PolicyDecisionID    string `json:"policy_decision_id,omitempty"`
-	ReceiptID           string `json:"receipt_id,omitempty"`
-	TransitionID        string `json:"transition_id,omitempty"`
-	LeaseWorkSHA256     string `json:"lease_work_sha256,omitempty"`
-	WorkDigest          string `json:"work_digest,omitempty"`
-	Error               string `json:"error,omitempty"`
-	PendingPath         string `json:"pending_path"`
-	ResultPath          string `json:"result_path"`
-	ResultDigest        string `json:"result_digest"`
-	Replayed            bool   `json:"replayed,omitempty"`
+	SchemaVersion       string   `json:"schema_version"`
+	ID                  string   `json:"id"`
+	CreatedAt           string   `json:"created_at"`
+	Status              string   `json:"status"`
+	Phase               string   `json:"phase"`
+	PlanID              string   `json:"plan_id"`
+	PlanDigest          string   `json:"plan_digest"`
+	AuthorizationDigest string   `json:"authorization_digest"`
+	Actor               string   `json:"actor"`
+	WorktreeRemoved     bool     `json:"worktree_removed"`
+	RefDeleted          bool     `json:"ref_deleted"`
+	AuthorityTip        string   `json:"authority_tip"`
+	PublicationTip      string   `json:"publication_tip"`
+	ActionIntentID      string   `json:"action_intent_id,omitempty"`
+	PolicyDecisionID    string   `json:"policy_decision_id,omitempty"`
+	ReceiptID           string   `json:"receipt_id,omitempty"`
+	TransitionID        string   `json:"transition_id,omitempty"`
+	LeaseWorkSHA256     string   `json:"lease_work_sha256,omitempty"`
+	WorkDigest          string   `json:"work_digest,omitempty"`
+	Error               string   `json:"error,omitempty"`
+	PendingPath         string   `json:"pending_path"`
+	ResultPath          string   `json:"result_path"`
+	ResultDigest        string   `json:"result_digest"`
+	Replayed            bool     `json:"replayed,omitempty"`
+	RecoveryStoreRefs   []string `json:"recovery_store_refs,omitempty"`
 }
 
 func WorktreeRetirementPlanID(plan WorktreeRetirementPlan) string {

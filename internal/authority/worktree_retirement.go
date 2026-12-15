@@ -5,8 +5,11 @@ import (
 	"compound/internal/authority/gitrepository"
 	"compound/internal/envelope"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -454,38 +457,107 @@ func verifyRetirementRecoveryBundles(ctx context.Context, git WorktreeRetirement
 		if !holdsTip {
 			return fmt.Errorf("%s does not hold candidate tip %s as a head", proof.Path, tip)
 		}
-		if _, err := git.Run(ctx, repo, "bundle", "verify", "--quiet", proof.Path); err != nil {
-			return fmt.Errorf("verify recovery bundle %s: %w", proof.Path, err)
+		objectFormat, err := retirementBundleObjectFormat(header)
+		if err != nil {
+			return fmt.Errorf("%s: %w", proof.Path, err)
 		}
-		if err := restoreRetirementRecoveryBundle(ctx, git, proof.Path, tip); err != nil {
+		if err := restoreRetirementRecoveryBundle(ctx, proof.Path, objectFormat, tip); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func restoreRetirementRecoveryBundle(ctx context.Context, git WorktreeRetirementGit, path, tip string) error {
+const retirementRecoveryRestoreTimeout = 10 * time.Minute
+
+var retirementRecoveryEvidenceLimit int64 = 1 << 30
+
+func restoreRetirementRecoveryBundle(ctx context.Context, path, objectFormat, tip string) error {
+	ctx, cancel := context.WithTimeout(ctx, retirementRecoveryRestoreTimeout)
+	defer cancel()
 	scratch, err := os.MkdirTemp("", "compound-retirement-restore-")
 	if err != nil {
 		return fmt.Errorf("restore recovery bundle %s: %w", path, err)
 	}
 	defer os.RemoveAll(scratch)
-	if _, err := git.Run(ctx, scratch, "init", "--bare", "--quiet", "."); err != nil {
+	repo := filepath.Join(scratch, "repo.git")
+	if _, err := runRetirementScratchGit(ctx, scratch, "init", "--bare", "--quiet", "--object-format="+objectFormat, repo); err != nil {
 		return fmt.Errorf("restore recovery bundle %s: %w", path, err)
 	}
-	if _, err := git.Run(ctx, scratch, "bundle", "unbundle", path); err != nil {
-		return fmt.Errorf("restore recovery bundle %s: %w", path, err)
+	if _, err := os.Lstat(filepath.Join(repo, "objects", "info", "alternates")); !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("restore recovery bundle %s: scratch repository has an alternates file", path)
 	}
-	if _, err := git.Run(ctx, scratch, "update-ref", "refs/restored/tip", tip); err != nil {
-		return fmt.Errorf("recovery bundle %s does not restore candidate tip %s: %w", path, tip, err)
+	steps := []struct {
+		args    []string
+		message string
+	}{
+		{[]string{"bundle", "verify", "--quiet", path}, "recovery bundle %s does not verify on its own"},
+		{[]string{"bundle", "unbundle", path}, "restore recovery bundle %s"},
+		{[]string{"update-ref", "refs/restored/tip", tip}, "recovery bundle %s does not restore candidate tip"},
+		{[]string{"rev-list", "--objects", "--missing=error", "--quiet", "refs/restored/tip"}, "recovery bundle %s does not restore every object of the candidate tip"},
+		{[]string{"fsck", "--connectivity-only", "--no-dangling", "--no-progress"}, "recovery bundle %s restores a broken history"},
 	}
-	if _, err := git.Run(ctx, scratch, "rev-list", "--objects", "--missing=error", "--quiet", "refs/restored/tip"); err != nil {
-		return fmt.Errorf("recovery bundle %s does not restore every object of candidate tip %s: %w", path, tip, err)
-	}
-	if _, err := git.Run(ctx, scratch, "fsck", "--connectivity-only", "--no-dangling", "--no-progress"); err != nil {
-		return fmt.Errorf("recovery bundle %s restores a broken history: %w", path, err)
+	for _, step := range steps {
+		if _, err := runRetirementScratchGit(ctx, repo, step.args...); err != nil {
+			return fmt.Errorf(step.message+": %w", path, err)
+		}
 	}
 	return nil
+}
+
+func runRetirementScratchGit(ctx context.Context, dir string, args ...string) (string, error) {
+	gitArgs := []string{"-c", "core.hooksPath=" + os.DevNull, "-C", dir}
+	cmd := exec.CommandContext(ctx, "git", append(gitArgs, args...)...)
+	cmd.Dir = dir
+	cmd.Env = retirementScratchGitEnv(dir)
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if err != nil {
+		exitCode := -1
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			exitCode = exitErr.ExitCode()
+		}
+		return strings.TrimSpace(string(out)), &WorktreeRetirementCommandError{
+			Argv:     append([]string{"git"}, append(gitArgs, args...)...),
+			ExitCode: exitCode,
+			Output:   strings.TrimSpace(string(out)),
+		}
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+func retirementScratchGitEnv(dir string) []string {
+	env := []string{
+		"HOME=" + dir,
+		"XDG_CONFIG_HOME=" + dir,
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_GLOBAL=" + os.DevNull,
+		"GIT_TERMINAL_PROMPT=0",
+		"LC_ALL=C",
+	}
+	if path, ok := os.LookupEnv("PATH"); ok {
+		env = append(env, "PATH="+path)
+	}
+	if tmp, ok := os.LookupEnv("TMPDIR"); ok {
+		env = append(env, "TMPDIR="+tmp)
+	}
+	return env
+}
+
+func retirementBundleObjectFormat(header []string) (string, error) {
+	format := "sha1"
+	for _, line := range header {
+		if value, ok := strings.CutPrefix(line, "@object-format="); ok {
+			if value != "sha1" && value != "sha256" {
+				return "", fmt.Errorf("unsupported bundle object format %q", value)
+			}
+			format = value
+		}
+	}
+	return format, nil
 }
 
 func readRetirementBundleHeader(path string) ([]string, error) {
@@ -876,25 +948,58 @@ func (SHA256FileWorktreeRetirementRecoveryResolver) Resolve(ctx context.Context,
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return WorktreeRetirementRecoveryProof{}, fmt.Errorf("recovery reference path must be absolute and canonical")
 	}
-	info, err := os.Stat(path)
+	hexDigest, err := hashRetirementRecoveryFile(ctx, path)
 	if err != nil {
-		return WorktreeRetirementRecoveryProof{}, fmt.Errorf("stat recovery evidence: %w", err)
-	}
-	if !info.Mode().IsRegular() {
-		return WorktreeRetirementRecoveryProof{}, fmt.Errorf("recovery evidence must be a regular file")
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return WorktreeRetirementRecoveryProof{}, fmt.Errorf("read recovery evidence: %w", err)
-	}
-	if err := ctx.Err(); err != nil {
 		return WorktreeRetirementRecoveryProof{}, err
 	}
-	digest := "sha256:" + digestRetirementHex(data)
+	digest := "sha256:" + hexDigest
 	if digest != "sha256:"+rest[:64] {
 		return WorktreeRetirementRecoveryProof{}, fmt.Errorf("recovery evidence digest mismatch")
 	}
 	return WorktreeRetirementRecoveryProof{Reference: reference, Kind: "sha256-file", Digest: digest, Path: path}, nil
+}
+
+func hashRetirementRecoveryFile(ctx context.Context, path string) (string, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", fmt.Errorf("stat recovery evidence: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("recovery evidence must be a regular file")
+	}
+	if info.Size() > retirementRecoveryEvidenceLimit {
+		return "", fmt.Errorf("recovery evidence %s is %d bytes, over the %d byte limit", path, info.Size(), retirementRecoveryEvidenceLimit)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return "", fmt.Errorf("read recovery evidence: %w", err)
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil || !os.SameFile(info, opened) || opened.Size() > retirementRecoveryEvidenceLimit {
+		return "", fmt.Errorf("recovery evidence %s changed while it was opened", path)
+	}
+	hash := sha256.New()
+	copied, err := io.Copy(hash, io.LimitReader(contextReader{ctx: ctx, reader: file}, retirementRecoveryEvidenceLimit+1))
+	if err != nil {
+		return "", fmt.Errorf("read recovery evidence: %w", err)
+	}
+	if copied > retirementRecoveryEvidenceLimit {
+		return "", fmt.Errorf("recovery evidence %s grew over the %d byte limit", path, retirementRecoveryEvidenceLimit)
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+type contextReader struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+func (r contextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.reader.Read(p)
 }
 
 func ResolveWorktreeRetirementRecoveryProofs(ctx context.Context, references []string, resolver WorktreeRetirementRecoveryResolver) ([]WorktreeRetirementRecoveryProof, error) {
