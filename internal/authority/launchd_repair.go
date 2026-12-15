@@ -191,8 +191,12 @@ func validateLaunchdPath(env LaunchdEnvironment, path, label string) error {
 	if err != nil || resolved != path {
 		return fmt.Errorf("symlinked or escaping LaunchAgent refused")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
+	ctx := env.gitProbeContext
+	if ctx == nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+	}
 	cmd := exec.CommandContext(ctx, "git", "-C", filepath.Dir(path), "rev-parse", "--show-toplevel")
 	cmd.Env = gitrepository.ReadEnvironment()
 	output, gitErr := cmd.CombinedOutput()

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -68,16 +69,23 @@ func fakeRetirementLsof(t *testing.T, body string) {
 }
 
 func TestRetirementQuarantineHoldersRefusesOnLsofTimeout(t *testing.T) {
-	dir := t.TempDir()
+	fixture, detached, home, paths, report := detachedRetirementFixture(t)
 	fakeRetirementLsof(t, "exec sleep 30\n")
 	previous := retirementHolderScanTimeout
 	retirementHolderScanTimeout = 300 * time.Millisecond
 	t.Cleanup(func() { retirementHolderScanTimeout = previous })
-	started := time.Now()
-	err := retirementQuarantineHolders(context.Background(), dir)
-	if elapsed := time.Since(started); elapsed > 10*time.Second {
-		t.Fatalf("holder scan waited %s for a stuck lsof", elapsed)
+	records := 0
+	deps := successfulRetirementApplyDependencies(ExecWorktreeRetirementGit{}, &records)
+	deps.scanHolders = func(ctx context.Context, path string, others ...string) error {
+		started := time.Now()
+		err := retirementQuarantineHolders(ctx, path, others...)
+		if elapsed := time.Since(started); elapsed > 10*time.Second {
+			t.Fatalf("holder scan waited %s for a stuck lsof", elapsed)
+		}
+		return err
 	}
+	result, err := ApplyWorktreeRetirement(context.Background(), retirementApplyRequestForTest(home, paths, report, fixture.candidateTip), deps, time.Now())
+	assertRetirementWorktreeKept(t, fixture, detached, result, err)
 	if err == nil || !strings.Contains(err.Error(), "did not finish") {
 		t.Fatalf("stuck lsof not refused: %v", err)
 	}
@@ -196,7 +204,10 @@ func TestRetirementQuarantineHoldersFindsEscapedPath(t *testing.T) {
 		}
 	})
 	t.Run("live process", func(t *testing.T) {
-		holder := exec.Command("sleep", "120")
+		previous := retirementHolderScanTimeout
+		retirementHolderScanTimeout = 2 * time.Minute
+		t.Cleanup(func() { retirementHolderScanTimeout = previous })
+		holder := exec.Command("sleep", "300")
 		holder.Dir = dir
 		if err := holder.Start(); err != nil {
 			t.Fatal(err)
@@ -205,7 +216,7 @@ func TestRetirementQuarantineHoldersFindsEscapedPath(t *testing.T) {
 			_ = holder.Process.Kill()
 			_ = holder.Wait()
 		})
-		if err := retirementQuarantineHolders(context.Background(), dir); err == nil || !strings.Contains(err.Error(), "process") {
+		if err := retirementQuarantineHolders(context.Background(), dir); err == nil || !strings.Contains(err.Error(), "pid "+strconv.Itoa(holder.Process.Pid)+" ") {
 			t.Fatalf("live holder in a directory with a tab and a backslash missed: %v", err)
 		}
 	})

@@ -162,7 +162,7 @@ func adversarialLaunchdFixtureAt(t *testing.T, home string) *adversarialLaunchdF
 	}
 	f.before = map[string]any{"Label": adversarialLabel, "ProgramArguments": []any{exe, script, "run", "--hours", "5"}, "StartCalendarInterval": map[string]any{"Hour": 3, "Minute": 15}, "EnvironmentVariables": map[string]any{"EXAMPLE_MODE": "observe"}}
 	f.after = map[string]any{"Label": adversarialLabel, "ProgramArguments": []any{exe, script, "run", "--hours", "1", "--only", "example"}, "StartCalendarInterval": map[string]any{"Hour": 3, "Minute": 15}, "EnvironmentVariables": map[string]any{"EXAMPLE_MODE": "observe"}}
-	f.env = LaunchdEnvironment{UserHome: home, UID: os.Getuid(), Now: func() time.Time { return time.Now().UTC() }, Run: func(_ context.Context, exe string, args ...string) (LaunchdCommandResult, error) {
+	f.env = LaunchdEnvironment{gitProbeContext: t.Context(), UserHome: home, UID: os.Getuid(), Now: func() time.Time { return time.Now().UTC() }, Run: func(_ context.Context, exe string, args ...string) (LaunchdCommandResult, error) {
 		if exe == "/usr/bin/plutil" {
 			b, err := os.ReadFile(args[len(args)-1])
 			return LaunchdCommandResult{Stdout: string(b)}, err

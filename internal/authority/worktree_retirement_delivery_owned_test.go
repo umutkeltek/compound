@@ -124,7 +124,7 @@ func buildOwnedRetirementFixture(t *testing.T, homePath, gitRoot, failure, actor
 		t.Fatal(err)
 	}
 	req := WorktreeRetirementApplyRequest{HomePath: homePath, PlanPath: paths.PlanPath, ReviewReportPath: report.ReviewPath, Actor: actor, OwnerProof: planRequest.OwnerProof, SourceProof: planRequest.SourceProof}
-	deps := WorktreeRetirementApplyDependencies{RecoveryInventoryPreflight: work.PreflightRetirementRecoveryInventory,
+	deps := WorktreeRetirementApplyDependencies{scanHolders: noRetirementHolders, RecoveryInventoryPreflight: work.PreflightRetirementRecoveryInventory,
 		Git: ExecWorktreeRetirementGit{}, Liveness: staticRetirementLiveness{state: WorktreeLivenessUnused},
 		Evaluate: func(action envelope.ActionIntent, at time.Time) (envelope.PolicyDecision, error) {
 			return policy.Evaluate(action, policy.DefaultConfig(), at), nil

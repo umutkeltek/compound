@@ -59,6 +59,7 @@ type WorktreeRetirementActionProof struct {
 }
 
 type WorktreeRetirementApplyDependencies struct {
+	scanHolders                func(context.Context, string, ...string) error
 	Git                        WorktreeRetirementGit
 	Liveness                   WorktreeRetirementLiveness
 	RecoveryResolver           WorktreeRetirementRecoveryResolver
@@ -97,6 +98,9 @@ type WorktreeRetirementResult = gitrepository.WorktreeRetirementResult
 func ApplyWorktreeRetirement(ctx context.Context, req WorktreeRetirementApplyRequest, deps WorktreeRetirementApplyDependencies, now time.Time) (WorktreeRetirementResult, error) {
 	if now.IsZero() {
 		now = time.Now()
+	}
+	if deps.scanHolders == nil {
+		deps.scanHolders = retirementQuarantineHolders
 	}
 	if deps.Git == nil {
 		deps.Git = ExecWorktreeRetirementGit{}
@@ -355,7 +359,7 @@ func ApplyWorktreeRetirement(ctx context.Context, req WorktreeRetirementApplyReq
 		if err != nil {
 			return recordWorktreeRetirementFailure(deps, plan, report, pending, baseResult, resultPath, false, "worktree could not be moved into quarantine", err, now)
 		}
-		if err := retirementQuarantineHolders(ctx, quarantine, checked.Worktree.Path); err != nil {
+		if err := deps.scanHolders(ctx, quarantine, checked.Worktree.Path); err != nil {
 			restoreErr := restoreRetirementQuarantine(ctx, deps.Git, checked, quarantine)
 			return recordWorktreeRetirementFailure(deps, plan, report, pending, baseResult, resultPath, restoreErr != nil, "a process still uses the worktree", errors.Join(err, restoreErr), now)
 		}
@@ -581,7 +585,7 @@ func reconcileRetirementWorktreeRemovalStarted(ctx context.Context, deps Worktre
 			return false, "", nil, fmt.Errorf("worktree removal started state is ambiguous: registered at %s and in quarantine at %s", plan.Worktree.Path, quarantined)
 		}
 		if _, attachedErr := deps.Git.Run(ctx, quarantined, "symbolic-ref", "-q", "HEAD"); attachedErr != nil {
-			snapshot, err := continueRetirementFromQuarantine(ctx, deps.Git, plan, quarantined, now)
+			snapshot, err := continueRetirementFromQuarantine(ctx, deps, plan, quarantined, now)
 			if err != nil {
 				return false, "", nil, fmt.Errorf("worktree kept in quarantine at %s: %w", quarantined, err)
 			}
@@ -617,7 +621,8 @@ func reconcileRetirementWorktreeRemovalStarted(ctx context.Context, deps Worktre
 	return false, "", nil, nil
 }
 
-func continueRetirementFromQuarantine(ctx context.Context, git WorktreeRetirementGit, plan WorktreeRetirementPlan, quarantine string, now time.Time) (WorktreeRetirementQuarantineSnapshot, error) {
+func continueRetirementFromQuarantine(ctx context.Context, deps WorktreeRetirementApplyDependencies, plan WorktreeRetirementPlan, quarantine string, now time.Time) (WorktreeRetirementQuarantineSnapshot, error) {
+	git := deps.Git
 	head, err := git.Run(ctx, quarantine, "rev-parse", "--verify", "HEAD")
 	if err != nil {
 		return WorktreeRetirementQuarantineSnapshot{}, fmt.Errorf("read quarantined checkout HEAD: %w", err)
@@ -625,7 +630,7 @@ func continueRetirementFromQuarantine(ctx context.Context, git WorktreeRetiremen
 	if head != plan.Worktree.Head {
 		return WorktreeRetirementQuarantineSnapshot{}, fmt.Errorf("quarantined checkout HEAD %s is not the sealed HEAD %s", head, plan.Worktree.Head)
 	}
-	if err := retirementQuarantineHolders(ctx, quarantine, plan.Worktree.Path); err != nil {
+	if err := deps.scanHolders(ctx, quarantine, plan.Worktree.Path); err != nil {
 		return WorktreeRetirementQuarantineSnapshot{}, err
 	}
 	snapshot, status, err := takeRetirementQuarantineSnapshot(ctx, git, quarantine, now)

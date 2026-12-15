@@ -13,12 +13,14 @@ import (
 	"compound/internal/policy"
 )
 
+func noRetirementHolders(context.Context, string, ...string) error { return nil }
+
 func TestApplyWorktreeRetirementRemovesNonForceThenCASDeletesAndIsIdempotent(t *testing.T) {
 	fixture := newRetirementGitFixture(t)
 	home, paths, report := authorizedRetirementFixture(t, fixture)
 	runner := &recordingRetirementGit{delegate: ExecWorktreeRetirementGit{}}
 	recorded := 0
-	deps := WorktreeRetirementApplyDependencies{RecoveryInventoryPreflight: testRetirementRecoveryPreflight,
+	deps := WorktreeRetirementApplyDependencies{scanHolders: noRetirementHolders, RecoveryInventoryPreflight: testRetirementRecoveryPreflight,
 		Git: runner, Liveness: staticRetirementLiveness{state: WorktreeLivenessUnused},
 		Evaluate: func(action envelope.ActionIntent, now time.Time) (envelope.PolicyDecision, error) {
 			return policy.Evaluate(action, policy.DefaultConfig(), now), nil
@@ -898,7 +900,7 @@ func authorizedRetirementRequestFixture(t *testing.T, req WorktreeRetirementPlan
 }
 
 func successfulRetirementApplyDependencies(runner WorktreeRetirementGit, records *int) WorktreeRetirementApplyDependencies {
-	return WorktreeRetirementApplyDependencies{RecoveryInventoryPreflight: testRetirementRecoveryPreflight,
+	return WorktreeRetirementApplyDependencies{scanHolders: noRetirementHolders, RecoveryInventoryPreflight: testRetirementRecoveryPreflight,
 		Git: runner, Liveness: staticRetirementLiveness{state: WorktreeLivenessUnused},
 		Evaluate: func(action envelope.ActionIntent, now time.Time) (envelope.PolicyDecision, error) {
 			return policy.Evaluate(action, policy.DefaultConfig(), now), nil

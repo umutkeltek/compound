@@ -20,10 +20,11 @@ type LaunchdCommandResult struct {
 }
 type LaunchdCommandRunner func(context.Context, string, ...string) (LaunchdCommandResult, error)
 type LaunchdEnvironment struct {
-	UserHome string
-	UID      int
-	Run      LaunchdCommandRunner
-	Now      func() time.Time
+	gitProbeContext context.Context
+	UserHome        string
+	UID             int
+	Run             LaunchdCommandRunner
+	Now             func() time.Time
 	// Checkpoint is a fault-injection seam, never installed by the CLI.
 	Checkpoint func(string) error
 }

@@ -2,8 +2,8 @@ package authority
 
 import (
 	"context"
+	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -26,29 +26,21 @@ func assertRetirementWorktreeKept(t *testing.T, fixture retirementGitFixture, de
 
 func TestApplyWorktreeRetirementRefusesWhileProcessUsesWorktree(t *testing.T) {
 	fixture, detached, home, paths, report := detachedRetirementFixture(t)
-	holder := exec.Command("sleep", "120")
-	holder.Dir = detached
-	if err := holder.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_ = holder.Process.Kill()
-		_ = holder.Wait()
-	})
-	runner := &hookedRetirementGit{delegate: ExecWorktreeRetirementGit{}}
-	moved := false
-	runner.after = func(_ string, args []string) {
-		if len(args) == 4 && args[0] == "worktree" && args[1] == "move" && args[2] == detached {
-			moved = true
-		}
-	}
 	records := 0
-	result, err := ApplyWorktreeRetirement(context.Background(), retirementApplyRequestForTest(home, paths, report, fixture.candidateTip), successfulRetirementApplyDependencies(runner, &records), time.Now())
-	if !moved {
-		t.Fatalf("worktree was never quarantined: result=%+v err=%v", result, err)
+	deps := successfulRetirementApplyDependencies(ExecWorktreeRetirementGit{}, &records)
+	held := errors.New("processes still use the worktree: pid 4242")
+	deps.scanHolders = func(_ context.Context, quarantine string, others ...string) error {
+		if quarantine == detached || len(others) != 1 || others[0] != detached {
+			t.Fatalf("unexpected holder roots: %s %v", quarantine, others)
+		}
+		if got := retirementGitOutput(t, quarantine, "rev-parse", "HEAD"); got != fixture.candidateTip {
+			t.Fatalf("wrong quarantined HEAD: %s", got)
+		}
+		return held
 	}
-	if err == nil || !strings.Contains(err.Error(), "process") {
-		t.Fatalf("apply ignored a process inside the worktree: result=%+v err=%v", result, err)
+	result, err := ApplyWorktreeRetirement(context.Background(), retirementApplyRequestForTest(home, paths, report, fixture.candidateTip), deps, time.Now())
+	if !errors.Is(err, held) {
+		t.Fatalf("holder was not reported: result=%+v err=%v", result, err)
 	}
 	assertRetirementWorktreeKept(t, fixture, detached, result, err)
 }
@@ -59,7 +51,9 @@ func TestApplyWorktreeRetirementRefusesWithoutLsof(t *testing.T) {
 	retirementLsofCandidates = []string{filepath.Join(t.TempDir(), "no-lsof")}
 	t.Cleanup(func() { retirementLsofCandidates = previous })
 	records := 0
-	result, err := ApplyWorktreeRetirement(context.Background(), retirementApplyRequestForTest(home, paths, report, fixture.candidateTip), successfulRetirementApplyDependencies(ExecWorktreeRetirementGit{}, &records), time.Now())
+	deps := successfulRetirementApplyDependencies(ExecWorktreeRetirementGit{}, &records)
+	deps.scanHolders = nil
+	result, err := ApplyWorktreeRetirement(context.Background(), retirementApplyRequestForTest(home, paths, report, fixture.candidateTip), deps, time.Now())
 	if err == nil || !strings.Contains(err.Error(), "lsof is not available") {
 		t.Fatalf("apply without lsof was not refused for that reason: result=%+v err=%v", result, err)
 	}
