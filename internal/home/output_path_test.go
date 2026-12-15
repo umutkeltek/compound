@@ -227,6 +227,8 @@ var outputFlagNonWriters = map[string]string{
 	"internal/authority/gitrepository/committed_content_compat.go committedDiffCheckOlderGit": "--absolute-git-dir is a git argument",
 	"internal/authority/gitrepository/index_lock.go readIndexLockFile":                        "--absolute-git-dir is a git argument",
 	"internal/contract/repo_kind_worktree.go readRegularGitMetadata":                          "--absolute-git-dir is a git argument",
+	"internal/tooldoor/gateway.go CallWithImages":                                             "--output is an mcporter argument; the image folder comes from the tool door, not a command flag",
+	"internal/tooldoor/pin.go pin":                                                            "--root is an mcporter argument; the root is the tool door's own folder",
 	"internal/work/work.go Open":                                                              "opens the work store under the resolved Compound home",
 }
 
