@@ -3,6 +3,8 @@ package work
 import (
 	"bufio"
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -273,7 +275,11 @@ func (r *TmuxRunner) CreateWithEnvironmentChecked(name, dir, command string, arg
 	}
 	// 1. Create the empty detached session (real command MUST NOT launch
 	//    here: it would race remain-on-exit).
-	created, err := r.tmuxOutputOpaque("new-session", "-d", "-s", name, "-c", dir, "-P", "-F", tmuxSessionIDTag+"#{session_id}")
+	windowName, err := tmuxLaunchWindowName()
+	if err != nil {
+		return err
+	}
+	created, err := r.tmuxOutputOpaque("new-session", "-d", "-s", name, "-n", windowName, "-c", dir, "-P", "-F", tmuxSessionIDTag+"#{session_id}")
 	if err != nil {
 		return fmt.Errorf("tmux new-session failed: %s", opaqueOneLiner(err))
 	}
@@ -281,8 +287,9 @@ func (r *TmuxRunner) CreateWithEnvironmentChecked(name, dir, command string, arg
 	if err != nil {
 		return err
 	}
+	launch := tmuxLaunchTarget{session: sessionID, window: sessionID + ":=" + windowName}
 	// 2. Install remain-on-exit BEFORE the real command runs.
-	if err := r.tmuxRunOpaque("set-option", "-t", sessionID, "remain-on-exit", "on"); err != nil {
+	if err := r.tmuxRunGuarded(launch, "set-option", "-t", sessionID, "remain-on-exit", "on"); err != nil {
 		// NO KILL: orchestrator probes after any Create error and may
 		// classify the partial session as ambiguous. Returning the
 		// opaque error is the entire contract.
@@ -300,7 +307,7 @@ func (r *TmuxRunner) CreateWithEnvironmentChecked(name, dir, command string, arg
 	//     that cannot be observed is the failure mode this whole change
 	//     exists to remove, so silently continuing without capture would
 	//     reintroduce it under a green result.
-	if err := r.startPaneCapture(name, sessionID); err != nil {
+	if err := r.startPaneCapture(name, launch); err != nil {
 		// NO KILL: same contract as the set-option branch above.
 		return err
 	}
@@ -316,13 +323,13 @@ func (r *TmuxRunner) CreateWithEnvironmentChecked(name, dir, command string, arg
 	}
 	sort.Strings(environmentKeys)
 	for _, key := range environmentKeys {
-		if err := r.tmuxRunOpaque("set-environment", "-t", sessionID, key, environment[key]); err != nil {
+		if err := r.tmuxRunGuarded(launch, "set-environment", "-t", sessionID, key, environment[key]); err != nil {
 			return fmt.Errorf("tmux set-environment failed: %s", opaqueExitOnly(err))
 		}
 	}
 	if beforeStart != nil {
 		if err := beforeStart(); err != nil {
-			return &SessionPreStartRefusedError{Cause: err, CleanupErr: r.killSessionID(sessionID)}
+			return &SessionPreStartRefusedError{Cause: err, CleanupErr: r.killLaunchedSession(launch)}
 		}
 	}
 	// 3. respawn-pane -k with the user's exact argv behind the sh
@@ -330,9 +337,9 @@ func (r *TmuxRunner) CreateWithEnvironmentChecked(name, dir, command string, arg
 	//    wedged server). $0 is the workspace, "$@" is the verbatim
 	//    command+args — no shell quoting of caller argv ever happens.
 	respawnArgv := append([]string{
-		"respawn-pane", "-k", "-c", dir, "-t", sessionID, "--",
+		"respawn-pane", "-k", "-c", dir, "-t", launch.window, "--",
 		"/bin/sh", "-c", `cd -- "$0" && exec "$@"`, dir, command}, args...)
-	if err := r.tmuxRunOpaque(respawnArgv...); err != nil {
+	if err := r.tmuxRunGuarded(launch, respawnArgv...); err != nil {
 		// NO KILL: same contract as the set-option branch above.
 		return fmt.Errorf("tmux respawn-pane failed: %s", opaqueExitOnly(err))
 	}
@@ -374,7 +381,7 @@ func validSupervisedEnvironmentKey(key string) bool {
 // only. Session names are validated by tmux itself and the path is
 // derived from an operator-configured directory plus that name, so no
 // caller argv ever reaches this string.
-func (r *TmuxRunner) startPaneCapture(session, target string) error {
+func (r *TmuxRunner) startPaneCapture(session string, launch tmuxLaunchTarget) error {
 	logPath := r.PaneLogPath(session)
 	if logPath == "" {
 		return nil
@@ -386,7 +393,7 @@ func (r *TmuxRunner) startPaneCapture(session, target string) error {
 	// single-quoted path guards spaces. Appending (>>) keeps a respawn
 	// of the same session name from truncating earlier evidence.
 	shellCmd := "cat >> '" + strings.ReplaceAll(logPath, "'", `'\''`) + "'"
-	if err := r.tmuxRunOpaque("pipe-pane", "-o", "-t", target, shellCmd); err != nil {
+	if err := r.tmuxRunGuarded(launch, "pipe-pane", "-o", "-t", launch.window, shellCmd); err != nil {
 		return fmt.Errorf("tmux pipe-pane failed: %s", opaqueOneLiner(err))
 	}
 	return nil
@@ -421,16 +428,16 @@ func validTmuxSessionID(id string) bool {
 }
 
 func taggedTmuxSessionID(output string) (string, error) {
-	found := ""
+	found, seen := "", false
 	for _, line := range strings.Split(output, "\n") {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, tmuxSessionIDTag) {
 			continue
 		}
-		if found != "" {
+		if seen {
 			return "", errors.New("tmux new-session reported more than one session id")
 		}
-		found = strings.TrimPrefix(line, tmuxSessionIDTag)
+		found, seen = strings.TrimPrefix(line, tmuxSessionIDTag), true
 	}
 	if !validTmuxSessionID(found) {
 		return "", errors.New("tmux new-session did not report a usable session id")
@@ -438,11 +445,28 @@ func taggedTmuxSessionID(output string) (string, error) {
 	return found, nil
 }
 
-func (r *TmuxRunner) killSessionID(id string) error {
-	if !validTmuxSessionID(id) {
-		return fmt.Errorf("tmux session id %q is not usable for cleanup", id)
+type tmuxLaunchTarget struct {
+	session string
+	window  string
+}
+
+func tmuxLaunchWindowName() (string, error) {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("tmux launch window name: %w", err)
 	}
-	if err := r.tmuxRunOpaque("kill-session", "-t", id); err != nil {
+	return "compound-launch-" + hex.EncodeToString(b[:]), nil
+}
+
+func (r *TmuxRunner) tmuxRunGuarded(launch tmuxLaunchTarget, argv ...string) error {
+	if !validTmuxSessionID(launch.session) || !strings.HasPrefix(launch.window, launch.session+":=compound-launch-") {
+		return fmt.Errorf("tmux launch target %q is not usable", launch.window)
+	}
+	return r.runOpaque(r.tmuxExec(append([]string{"list-panes", "-t", launch.window, "-F", "", ";"}, argv...)...), argv[0])
+}
+
+func (r *TmuxRunner) killLaunchedSession(launch tmuxLaunchTarget) error {
+	if err := r.tmuxRunGuarded(launch, "kill-session", "-t", launch.session); err != nil {
 		return fmt.Errorf("tmux kill-session failed: %s", opaqueOneLiner(err))
 	}
 	return nil

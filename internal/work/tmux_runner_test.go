@@ -29,6 +29,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -136,6 +137,7 @@ type capturingRunner struct {
 	sock     string
 	mu       sync.Mutex
 	calls    [][]string
+	guards   []string
 	failStep map[string]bool
 }
 
@@ -160,10 +162,15 @@ func newCapturingRunner(t *testing.T, sock string) *capturingRunner {
 		// applied `-S <sock>` to the *exec.Cmd path but not to the
 		// factory's argv so asserts on production ordering stay simple.
 		cr.mu.Lock()
-		cr.calls = append(cr.calls, append([]string(nil), argv...))
+		step, guard := argv, ""
+		if len(argv) > 6 && argv[0] == "list-panes" && argv[1] == "-t" && argv[3] == "-F" && argv[5] == ";" {
+			step, guard = argv[6:], argv[2]
+		}
+		cr.calls = append(cr.calls, append([]string(nil), step...))
+		cr.guards = append(cr.guards, guard)
 		sub := ""
-		if len(argv) > 0 {
-			sub = argv[0]
+		if len(step) > 0 {
+			sub = step[0]
 		}
 		fail := cr.failStep[sub]
 		cr.mu.Unlock()
@@ -193,6 +200,12 @@ func (cr *capturingRunner) recorded() [][]string {
 	return out
 }
 
+func (cr *capturingRunner) recordedGuards() []string {
+	cr.mu.Lock()
+	defer cr.mu.Unlock()
+	return append([]string(nil), cr.guards...)
+}
+
 func TestTmuxRunnerCreateLaunchOrderAgainstProduction(t *testing.T) {
 	sock := newPrivateTmuxServer(t)
 	cr := newCapturingRunner(t, sock)
@@ -207,7 +220,7 @@ func TestTmuxRunnerCreateLaunchOrderAgainstProduction(t *testing.T) {
 		t.Fatalf("captured %d tmux calls, want >=3: %+v", len(calls), calls)
 	}
 	first := calls[0]
-	if first[0] != "new-session" || first[1] != "-d" || first[2] != "-s" || first[3] != "sess-launch-order" || first[4] != "-c" || first[5] != dir {
+	if first[0] != "new-session" || first[1] != "-d" || first[2] != "-s" || first[3] != "sess-launch-order" || first[4] != "-n" || !strings.HasPrefix(first[5], "compound-launch-") || first[6] != "-c" || first[7] != dir {
 		t.Fatalf("new-session argv wrong (production): %v", first)
 	}
 	for _, tok := range first {
@@ -219,6 +232,16 @@ func TestTmuxRunnerCreateLaunchOrderAgainstProduction(t *testing.T) {
 	if second[0] != "set-option" || second[1] != "-t" || !validTmuxSessionID(second[2]) || second[3] != "remain-on-exit" || second[4] != "on" {
 		t.Fatalf("set-option argv wrong (production): %v", second)
 	}
+	guards := cr.recordedGuards()
+	launchWindow := second[2] + ":=" + first[5]
+	if guards[0] != "" {
+		t.Fatalf("new-session ran behind a guard: %q", guards[0])
+	}
+	for i := 1; i < len(calls); i++ {
+		if guards[i] != launchWindow {
+			t.Fatalf("%s ran behind guard %q, want %q", calls[i][0], guards[i], launchWindow)
+		}
+	}
 	third := calls[2]
 	// The sh cd-guard is a regression tripwire, not style: without it a
 	// wedged tmux server (deleted server cwd, observed 2026-07-24)
@@ -227,7 +250,7 @@ func TestTmuxRunnerCreateLaunchOrderAgainstProduction(t *testing.T) {
 	// RunAttempt rots in `running`. $0 must be the workspace and the
 	// caller argv must follow verbatim after the script.
 	want := []string{
-		"respawn-pane", "-k", "-c", dir, "-t", second[2], "--",
+		"respawn-pane", "-k", "-c", dir, "-t", launchWindow, "--",
 		"/bin/sh", "-c", `cd -- "$0" && exec "$@"`, dir, "/bin/cat"}
 	if len(third) != len(want) {
 		t.Fatalf("respawn-pane argv wrong (cd-guard or verbatim args missing): got %v want %v", third, want)
@@ -384,7 +407,7 @@ func TestTmuxRunnerRespawnFailureNeverEchoesCommandArguments(t *testing.T) {
 	r := NewTmuxRunner()
 	const privateArg = "SYNTHETIC-PRIVATE-UTTERANCE"
 	r.setTestCommandFactory(func(argv []string) *exec.Cmd {
-		if len(argv) > 0 && argv[0] == "respawn-pane" {
+		if slices.Contains(argv, "respawn-pane") {
 			return exec.Command("sh", "-c", "echo "+privateArg+" >&2; exit 1")
 		}
 		return exec.Command("tmux", append([]string{"-S", sock}, argv...)...)
@@ -596,7 +619,8 @@ func TestTaggedTmuxSessionIDNeedsOneTaggedID(t *testing.T) {
 		"compound-session-id:sess-1": "",
 		"compound-session-id:$1\ncompound-session-id:$2": "",
 		"compound-session-id:$1:0.0":                     "",
-		"":                                               "",
+		"compound-session-id:\ncompound-session-id:$2":   "",
+		"": "",
 	} {
 		got, err := taggedTmuxSessionID(output)
 		if want == "" {
@@ -652,8 +676,73 @@ func TestTmuxRunnerVanishedSessionNeverRespawnsAPrefixSibling(t *testing.T) {
 		t.Fatalf("sibling pane changed from %q to %q (%v): the respawn hit a different session", before, after, err)
 	}
 	for _, call := range cr.recorded() {
-		if call[0] == "respawn-pane" && !validTmuxSessionID(call[5]) {
-			t.Fatalf("respawn-pane targeted %q, not a session id", call[5])
+		if call[0] == "respawn-pane" && !strings.Contains(call[5], ":=compound-launch-") {
+			t.Fatalf("respawn-pane targeted %q, not the launch window", call[5])
 		}
+	}
+}
+
+func restartTmuxServerWithStranger(t *testing.T, sock, wantID string) string {
+	t.Helper()
+	if err := runTmux(sock, "kill-server"); err != nil {
+		t.Fatalf("stop the tmux server: %v", err)
+	}
+	out, err := exec.Command("tmux", "-f", "/dev/null", "-S", sock, "new-session", "-d", "-s", "stranger", "-P", "-F", "#{session_id}", "/bin/sh", "-c", "sleep 60").CombinedOutput()
+	if err != nil {
+		t.Fatalf("start a new tmux server with a stranger session: %v: %s", err, out)
+	}
+	if got := strings.TrimSpace(string(out)); got != wantID {
+		t.Fatalf("stranger session id = %q, want the reused id %q", got, wantID)
+	}
+	pid, err := runTmuxCapture(sock, "list-panes", "-t", "=stranger", "-F", "#{pane_pid}")
+	if err != nil {
+		t.Fatalf("stranger pane: %v", err)
+	}
+	return pid
+}
+
+func launchSessionID(t *testing.T, cr *capturingRunner) string {
+	t.Helper()
+	for _, guard := range cr.recordedGuards() {
+		if guard != "" {
+			return strings.SplitN(guard, ":", 2)[0]
+		}
+	}
+	t.Fatal("no guarded tmux step was recorded")
+	return ""
+}
+
+func TestTmuxRunnerRestartedServerNeverRespawnsTheReusedSessionID(t *testing.T) {
+	sock := newPrivateTmuxServer(t)
+	cr := newCapturingRunner(t, sock)
+	before := ""
+	err := cr.CreateWithEnvironmentChecked("sess-restart", t.TempDir(), "/bin/cat", nil, nil, func() error {
+		before = restartTmuxServerWithStranger(t, sock, launchSessionID(t, cr))
+		return nil
+	})
+	if err == nil {
+		t.Fatal("create succeeded although its tmux server was replaced before start")
+	}
+	after, err := runTmuxCapture(sock, "list-panes", "-t", "=stranger", "-F", "#{pane_pid}")
+	if err != nil || after != before {
+		t.Fatalf("stranger pane changed from %q to %q (%v): the respawn hit a reused session id", before, after, err)
+	}
+}
+
+func TestTmuxRunnerRestartedServerRefusalNeverKillsTheReusedSessionID(t *testing.T) {
+	sock := newPrivateTmuxServer(t)
+	cr := newCapturingRunner(t, sock)
+	before := ""
+	err := cr.CreateWithEnvironmentChecked("sess-restart-refused", t.TempDir(), "/bin/cat", nil, nil, func() error {
+		before = restartTmuxServerWithStranger(t, sock, launchSessionID(t, cr))
+		return errors.New("launcher environment changed before start")
+	})
+	var refused *SessionPreStartRefusedError
+	if !errors.As(err, &refused) || refused.CleanupErr == nil {
+		t.Fatalf("refusal = %#v, want a refusal whose cleanup reports the replaced session", err)
+	}
+	after, err := runTmuxCapture(sock, "list-panes", "-t", "=stranger", "-F", "#{pane_pid}")
+	if err != nil || after != before {
+		t.Fatalf("stranger pane changed from %q to %q (%v): the cleanup hit a reused session id", before, after, err)
 	}
 }
