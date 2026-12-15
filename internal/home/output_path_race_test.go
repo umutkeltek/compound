@@ -18,7 +18,12 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const outputRaceRun = 2 * time.Second
+const (
+	outputRaceRun      = 2 * time.Second
+	outputRaceDeadline = 60 * time.Second
+)
+
+var outputRaceFloor = outputRaceCount{tries: 1000, flips: 1}
 
 func TestOutputWalkRefusesAHeldProfileFolderWhateverItsName(t *testing.T) {
 	a, _ := seededProfile(t)
@@ -38,7 +43,15 @@ type outputRaceCount struct {
 	tries, landed, refused, flips int64
 }
 
-func outputRace(t *testing.T, root string, allowed []string, flip func(), writers ...func(i int) error) outputRaceCount {
+func (c *outputRaceCount) load() outputRaceCount {
+	return outputRaceCount{tries: atomic.LoadInt64(&c.tries), landed: atomic.LoadInt64(&c.landed), refused: atomic.LoadInt64(&c.refused), flips: atomic.LoadInt64(&c.flips)}
+}
+
+func (c outputRaceCount) reaches(need outputRaceCount) bool {
+	return c.tries >= need.tries && c.landed >= need.landed && c.refused >= need.refused && c.flips >= need.flips
+}
+
+func outputRace(t *testing.T, root string, allowed []string, need outputRaceCount, flip func(), writers ...func(i int) error) outputRaceCount {
 	t.Helper()
 	var c outputRaceCount
 	var stop atomic.Bool
@@ -66,12 +79,19 @@ func outputRace(t *testing.T, root string, allowed []string, flip func(), writer
 			}
 		}()
 	}
-	time.Sleep(outputRaceRun)
+	start := time.Now()
+	for {
+		time.Sleep(10 * time.Millisecond)
+		took := time.Since(start)
+		if took >= outputRaceDeadline || (took >= outputRaceRun && c.load().reaches(need)) {
+			break
+		}
+	}
 	stop.Store(true)
 	wg.Wait()
-	t.Logf("%d tries, %d landed, %d refused, %d flips", c.tries, c.landed, c.refused, c.flips)
-	if c.tries < 1000 || c.flips < 1 {
-		t.Errorf("the race was too slow to prove anything: %d tries, %d flips; want at least 1000 tries and 1 flip", c.tries, c.flips)
+	t.Logf("%d tries, %d landed, %d refused, %d flips in %s", c.tries, c.landed, c.refused, c.flips, time.Since(start).Round(time.Millisecond))
+	if !c.reaches(need) {
+		t.Errorf("the race did not reach its minimums within %s: got %+v, want %+v", outputRaceDeadline, c, need)
 	}
 	outputRaceNoLeak(t, root, allowed)
 	return c
@@ -162,7 +182,7 @@ func TestOutputDoorHoldsAgainstAFolderSwapRace(t *testing.T) {
 		_ = os.Symlink(profile, slot)
 		time.Sleep(100 * time.Microsecond)
 	}
-	c := outputRace(t, filepath.Dir(a.home), []string{root}, flip,
+	outputRace(t, filepath.Dir(a.home), []string{root}, outputRaceCount{tries: 1000, flips: 1, landed: 1, refused: 1}, flip,
 		stableAfter(func(i int) error { return outputRaceWrite(slot + "/w" + strconv.Itoa(i)) }),
 		stableAfter(func(i int) error { return outputRaceOpen(slot + "/o" + strconv.Itoa(i)) }),
 		stableAfter(func(i int) error { return CreateOutputDir(slot+"/d"+strconv.Itoa(i)+"/e", 0o755) }),
@@ -170,9 +190,6 @@ func TestOutputDoorHoldsAgainstAFolderSwapRace(t *testing.T) {
 	)
 	if stableErr != nil {
 		t.Errorf("the stable allowed path failed during the race: %v", stableErr)
-	}
-	if c.landed < 1 || c.refused < 1 {
-		t.Errorf("the race never saw both sides of the swap: %d landed, %d refused", c.landed, c.refused)
 	}
 	expectProfileUnchanged(t, profile, before)
 }
@@ -189,7 +206,7 @@ func TestOutputDoorHoldsWhenTheFinalNameFlipsToASettingsLink(t *testing.T) {
 		_ = os.Symlink(settings, final)
 		time.Sleep(100 * time.Microsecond)
 	}
-	outputRace(t, filepath.Dir(a.home), []string{slot}, flip,
+	outputRace(t, filepath.Dir(a.home), []string{slot}, outputRaceFloor, flip,
 		func(int) error { return outputRaceWrite(final) },
 		func(int) error { return outputRaceOpen(final) },
 	)
@@ -211,7 +228,7 @@ func TestOutputDoorHoldsWhenALinkTargetFlips(t *testing.T) {
 		_ = os.Symlink(profile, alias)
 		time.Sleep(100 * time.Microsecond)
 	}
-	outputRace(t, filepath.Dir(a.home), []string{allowed, alias}, flip,
+	outputRace(t, filepath.Dir(a.home), []string{allowed, alias}, outputRaceFloor, flip,
 		func(i int) error { return outputRaceWrite(filepath.Join(alias, "f"+strconv.Itoa(i))) },
 		func(i int) error { return CreateOutputDir(filepath.Join(alias, "d"+strconv.Itoa(i)), 0o755) },
 	)
@@ -227,7 +244,7 @@ func TestOutputDoorHoldsWhileTheProfileIsRenamedAwayAndBack(t *testing.T) {
 		_ = os.Rename(away, profile)
 		time.Sleep(100 * time.Microsecond)
 	}
-	outputRace(t, filepath.Dir(a.home), []string{slot}, flip,
+	outputRace(t, filepath.Dir(a.home), []string{slot}, outputRaceFloor, flip,
 		func(i int) error { return outputRaceWrite(filepath.Join(slot, "f"+strconv.Itoa(i))) },
 		func(i int) error { return outputRaceParents(filepath.Join(slot, "p"+strconv.Itoa(i), "f")) },
 		func(i int) error { return CreateOutputDir(filepath.Join(slot, "d"+strconv.Itoa(i)), 0o755) },
@@ -248,7 +265,7 @@ func TestOutputDoorHoldsWhileTheProfileIsCreatedDuringTheLoop(t *testing.T) {
 		_ = os.WriteFile(filepath.Join(profile, "settings.json"), []byte(seed), 0o600)
 		time.Sleep(100 * time.Microsecond)
 	}
-	outputRace(t, filepath.Dir(a.home), []string{slot}, flip,
+	outputRace(t, filepath.Dir(a.home), []string{slot}, outputRaceFloor, flip,
 		func(i int) error { return outputRaceWrite(filepath.Join(slot, "f"+strconv.Itoa(i))) },
 		func(i int) error { return outputRaceParents(filepath.Join(slot, "p"+strconv.Itoa(i), "f")) },
 	)
@@ -276,7 +293,7 @@ func TestOutputDoorHoldsWhileMissingParentsSwap(t *testing.T) {
 		_ = os.Symlink(profile, mp)
 		time.Sleep(100 * time.Microsecond)
 	}
-	outputRace(t, filepath.Dir(a.home), []string{slot}, flip,
+	outputRace(t, filepath.Dir(a.home), []string{slot}, outputRaceFloor, flip,
 		func(i int) error { return CreateOutputDir(filepath.Join(mp, "a", "b", "c"+strconv.Itoa(i)), 0o755) },
 		func(i int) error { return outputRaceParents(filepath.Join(mp, "x", "y", "f"+strconv.Itoa(i))) },
 	)
@@ -298,7 +315,7 @@ func TestOutputDoorCreateRetryStaysInTheHeldFolder(t *testing.T) {
 		_ = os.RemoveAll(mid)
 		time.Sleep(100 * time.Microsecond)
 	}
-	outputRace(t, filepath.Dir(a.home), []string{slot}, flip,
+	outputRace(t, filepath.Dir(a.home), []string{slot}, outputRaceFloor, flip,
 		func(int) error { return outputRaceWrite(target) },
 		func(i int) error { return outputRaceWrite(filepath.Join(mid, "m"+strconv.Itoa(i))) },
 		func(int) error { return outputRaceOpen(target) },
