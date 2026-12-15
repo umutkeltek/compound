@@ -2,6 +2,7 @@ package act
 
 import (
 	"bufio"
+	"compound/internal/home"
 	"crypto/hmac"
 	"crypto/pbkdf2"
 	"crypto/rand"
@@ -466,6 +467,11 @@ func (a devDatabaseAdapter) restorePreImage(target envelope.ActionTarget, preIma
 }
 
 func MergeEnvFile(path, backup string, values map[string]string, keys []string) (string, error) {
+	for _, target := range []string{path, backup} {
+		if err := home.GuardOutputPath(target); err != nil {
+			return "", err
+		}
+	}
 	data, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", err
@@ -493,10 +499,10 @@ func MergeEnvFile(path, backup string, values map[string]string, keys []string) 
 	}
 	if len(data) == 0 {
 		backup = ""
-	} else if err := os.WriteFile(backup, data, 0o600); err != nil {
+	} else if err := home.WriteOutputFile(backup, data, 0o600); err != nil {
 		return "", err
 	}
-	return backup, os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+	return backup, home.WriteOutputFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
 }
 
 func ReadDevDatabaseCustody(path string) (map[string]string, []string, error) {

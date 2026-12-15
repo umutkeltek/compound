@@ -1,6 +1,7 @@
 package main
 
 import (
+	"compound/internal/home"
 	"errors"
 	"fmt"
 	"io"
@@ -26,7 +27,7 @@ func consolePairOutput(args []string, stdout *os.File) (io.Writer, func(), error
 	if len(args) != 2 || args[0] != "--out" || strings.TrimSpace(args[1]) == "" {
 		return nil, nil, errors.New("usage: compound console pair [--out NEW_PRIVATE_FILE]")
 	}
-	output, err := os.OpenFile(args[1], os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	output, err := home.OpenOutputFile(args[1], os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return nil, nil, err
 	}

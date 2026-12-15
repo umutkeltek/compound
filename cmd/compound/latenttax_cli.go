@@ -283,10 +283,7 @@ func latentTaxOutPath(outFlag, homeFlag string, now time.Time, label, ext string
 }
 
 func writeLatentTaxFile(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(path, data, 0o644)
+	return home.WriteOutputFileWithParents(path, data, 0o644)
 }
 
 func taskSetIDFromRuns(runs []latenttax.RunRecord) string {

@@ -3391,13 +3391,16 @@ func prepareArchiveTarget(homePath, targetPath string, include func(string, fs.F
 }
 
 func beginArchivePublication(homePath, targetPath string) (*archivePublication, error) {
+	if err := GuardOutputPath(targetPath); err != nil {
+		return nil, err
+	}
 	if exportRel, ok, err := exportTargetParentRel(homePath, targetPath); err != nil {
 		return nil, err
 	} else if ok {
 		return beginRootedExportArchivePublication(homePath, targetPath, exportRel)
 	}
 	parent := filepath.Dir(targetPath)
-	if err := os.MkdirAll(parent, 0o755); err != nil {
+	if err := CreateOutputDir(parent, 0o755); err != nil {
 		return nil, err
 	}
 	if err := archiveParentSync(parent); err != nil {

@@ -2,6 +2,7 @@ package release
 
 import (
 	"archive/tar"
+	"compound/internal/home"
 	"compress/gzip"
 	"context"
 	"fmt"
@@ -54,7 +55,10 @@ func ExportPublic(ctx context.Context, opts PublicExportOptions, now time.Time) 
 		return PublicExportReport{}, err
 	}
 	prefix := normalizePrefix(opts.Prefix)
-	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+	if err := home.GuardOutputPath(target); err != nil {
+		return PublicExportReport{}, err
+	}
+	if err := home.CreateOutputDir(filepath.Dir(target), 0o755); err != nil {
 		return PublicExportReport{}, err
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(target), ".compound-public-export-*.tar.gz")

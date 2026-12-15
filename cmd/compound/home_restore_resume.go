@@ -25,7 +25,7 @@ func printHomeRestoreResumeEvidence(r home.RestoreReport) {
 }
 
 func writeNewFile(path string, data []byte) error {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	f, err := home.OpenOutputFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}

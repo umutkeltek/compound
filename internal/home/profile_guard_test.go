@@ -202,7 +202,6 @@ var unguardedWriters = map[string]string{
 	"internal/hookplan/delivery.go writePrivateJSONAtomic":     "writes Compound home delivery state and roster records",
 	"internal/hookplan/owned_file.go readOwnedFile":            "opens read-only",
 	"internal/act/config_key_mutation.go snapshot":             "opens read-only",
-	"internal/harness/permissions.go withPermissionApplyLock":  "locks a file under the Compound home",
 	"internal/harness/permissions.go removePermissionPending":  "removes the pending record under the Compound home",
 	"internal/hookplan/skill_bundles.go installSkillBundle":    "writes inside the root that openSkillsTarget opens only after GuardProfileWrite",
 	"internal/hookplan/skill_bundles.go lockSkillsTarget":      "writes inside the root that openSkillsTarget opens only after GuardProfileWrite",
@@ -218,12 +217,14 @@ type writerScan struct {
 	guarded   map[string]bool
 }
 
+var guardCalls = []string{"GuardProfileWrite", "GuardOutputPath", "CreateOutputDir", "OpenOutputFile", "WriteOutputFile", "WriteOutputFileWithParents"}
+
 func isGuardCall(call *ast.CallExpr) bool {
 	switch fn := call.Fun.(type) {
 	case *ast.Ident:
-		return fn.Name == "GuardProfileWrite"
+		return slices.Contains(guardCalls, fn.Name)
 	case *ast.SelectorExpr:
-		return fn.Sel.Name == "GuardProfileWrite"
+		return slices.Contains(guardCalls, fn.Sel.Name)
 	}
 	return false
 }

@@ -176,6 +176,11 @@ func runExperientialSmoke(opts experientialSmokeOptions) (experientialSmokeRepor
 	if err != nil {
 		return experientialSmokeReport{}, err
 	}
+	for _, path := range []string{root, opts.BaselinePath} {
+		if err := home.GuardOutputPath(path); err != nil {
+			return experientialSmokeReport{}, err
+		}
+	}
 
 	// 1. Isolated, disposable replay home — the "isolated instance".
 	replayHome, err := os.MkdirTemp("", "compound-experiential-smoke-home-*")
@@ -268,7 +273,7 @@ func runExperientialSmoke(opts experientialSmokeOptions) (experientialSmokeRepor
 	stamp := now.UTC().Format("20060102T150405Z")
 	runDir := filepath.ToSlash(filepath.Join("state", "runs", "experiential-smoke-"+stamp))
 	runDirAbs := filepath.Join(root, filepath.FromSlash(runDir))
-	if err := os.MkdirAll(runDirAbs, 0o755); err != nil {
+	if err := home.CreateOutputDir(runDirAbs, 0o755); err != nil {
 		return report, err
 	}
 	report.RunDir = runDir
@@ -564,10 +569,7 @@ func writeExperientialJSONFile(path string, v any) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(path, append(data, '\n'), 0o644)
+	return home.WriteOutputFileWithParents(path, append(data, '\n'), 0o644)
 }
 
 func writeFrictionsJSONL(path string, receipts []frictionReceipt) error {
@@ -580,10 +582,7 @@ func writeFrictionsJSONL(path string, receipts []frictionReceipt) error {
 		b.Write(line)
 		b.WriteByte('\n')
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(path, []byte(b.String()), 0o644)
+	return home.WriteOutputFileWithParents(path, []byte(b.String()), 0o644)
 }
 
 func printExperientialSmoke(r experientialSmokeReport) {

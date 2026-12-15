@@ -3,6 +3,7 @@ package release
 import (
 	"archive/tar"
 	"bytes"
+	"compound/internal/home"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -64,7 +65,10 @@ func ExportPrivateAudit(ctx context.Context, opts PrivateAuditExportOptions, now
 		return PrivateAuditExportReport{}, err
 	}
 	prefix := normalizePrivatePrefix(opts.Prefix)
-	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+	if err := home.GuardOutputPath(target); err != nil {
+		return PrivateAuditExportReport{}, err
+	}
+	if err := home.CreateOutputDir(filepath.Dir(target), 0o755); err != nil {
 		return PrivateAuditExportReport{}, err
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(target), ".compound-private-audit-*.tar.gz")

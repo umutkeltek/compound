@@ -545,12 +545,15 @@ func (s *ArtifactStore) Materialize(ref, targetPath string, mode os.FileMode) (i
 	if mode == 0 {
 		return 0, false, fmt.Errorf("artifact materialize mode required")
 	}
+	if err := GuardOutputPath(targetPath); err != nil {
+		return 0, false, err
+	}
 	if n, exists, err := verifyExistingMaterializedTarget(targetPath, hexDigest, ref, mode, expectedBytes); exists || err != nil {
 		return n, exists && err == nil, err
 	}
 
 	dir := filepath.Dir(targetPath)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := CreateOutputDir(dir, 0o755); err != nil {
 		return 0, false, err
 	}
 	source, err := OpenStoreFile(s.home, filepath.Join(s.dir, hexDigest))

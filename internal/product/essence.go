@@ -1,6 +1,7 @@
 package product
 
 import (
+	"compound/internal/home"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -606,15 +607,15 @@ func RunEssenceCLI(args []string, store *mem.Store, stdout, stderr io.Writer) in
 		}
 		out = filepath.Join(checkout, ".agents", "product-marketing.md")
 	}
+	if err := home.GuardOutputPath(out); err != nil {
+		fmt.Fprintln(stderr, "product render-marketing:", err)
+		return 1
+	}
 	if existing, err := os.ReadFile(out); err == nil && !force && !strings.HasPrefix(string(existing), marketingRenderMarker) {
 		fmt.Fprintf(stderr, "product render-marketing: %s exists and was not rendered by compound; move its content into the product essence or pass --force\n", out)
 		return 1
 	}
-	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
-		fmt.Fprintln(stderr, "product render-marketing:", err)
-		return 1
-	}
-	if err := os.WriteFile(out, []byte(body), 0o644); err != nil {
+	if err := home.WriteOutputFileWithParents(out, []byte(body), 0o644); err != nil {
 		fmt.Fprintln(stderr, "product render-marketing:", err)
 		return 1
 	}

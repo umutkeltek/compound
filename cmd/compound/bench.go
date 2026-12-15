@@ -133,7 +133,7 @@ func runBenchConvert(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "error:", err)
 		return 1
 	}
-	if err := os.WriteFile(outPath, out, 0o644); err != nil {
+	if err := home.WriteOutputFile(outPath, out, 0o644); err != nil {
 		fmt.Fprintln(stderr, "error:", err)
 		return 1
 	}

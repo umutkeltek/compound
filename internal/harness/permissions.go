@@ -530,6 +530,9 @@ func ApplyPermissions(homePath string, approved PermissionRender, action envelop
 }
 
 func withPermissionApplyLock(homePath string, fn func() error) error {
+	if err := homepkg.GuardOutputPath(homePath); err != nil {
+		return err
+	}
 	legacyPath := filepath.Join(homePath, "locks", "harness-permissions.lock")
 	legacyFile, err := os.OpenFile(legacyPath, os.O_RDWR, 0)
 	if err == nil {

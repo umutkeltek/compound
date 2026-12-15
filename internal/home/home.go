@@ -140,18 +140,27 @@ func Resolve(flagHome string) (string, error) {
 // non-authoritative compatibility API.
 func ResolveHome(flagHome string) (Resolution, error) {
 	if s := strings.TrimSpace(flagHome); s != "" {
-		p, err := filepath.Abs(s)
-		return Resolution{Path: p, Source: ResolutionSourceFlag}, err
+		return explicitHome(s, ResolutionSourceFlag)
 	}
 	if s := strings.TrimSpace(os.Getenv("COMPOUND_HOME")); s != "" {
-		p, err := filepath.Abs(s)
-		return Resolution{Path: p, Source: ResolutionSourceEnvironment}, err
+		return explicitHome(s, ResolutionSourceEnvironment)
 	}
 	h, err := os.UserHomeDir()
 	if err != nil {
 		return Resolution{}, err
 	}
 	return Resolution{Path: filepath.Join(h, ".compound"), Source: ResolutionSourceGlobalDefault}, nil
+}
+
+func explicitHome(path string, source ResolutionSource) (Resolution, error) {
+	p, err := filepath.Abs(path)
+	if err != nil {
+		return Resolution{Path: p, Source: source}, err
+	}
+	if err := GuardOutputPath(p); err != nil {
+		return Resolution{}, fmt.Errorf("compound home: %w", err)
+	}
+	return Resolution{Path: p, Source: source}, nil
 }
 
 // DiscoverAncestorHome returns the nearest ancestor .compound/manifest.yaml

@@ -1,0 +1,137 @@
+package home
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+var ErrOutputInProfile = errors.New("output path is inside an AI tool profile")
+
+func ExpandOutputPath(path string) string {
+	if path != "~" && !strings.HasPrefix(path, "~/") {
+		return path
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(home) == "" {
+		return path
+	}
+	return filepath.Join(home, strings.TrimPrefix(path, "~"))
+}
+
+func physicalPath(path string) string {
+	abs := path
+	if !filepath.IsAbs(abs) {
+		wd, err := os.Getwd()
+		if err != nil {
+			return RealPath(path)
+		}
+		abs = wd + string(filepath.Separator) + path
+	}
+	volume := filepath.VolumeName(abs)
+	cur := volume + string(filepath.Separator)
+	missing := false
+	for _, part := range strings.Split(filepath.ToSlash(abs[len(volume):]), "/") {
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			cur = filepath.Dir(cur)
+			continue
+		}
+		next := filepath.Join(cur, part)
+		if !missing {
+			if resolved, err := filepath.EvalSymlinks(next); err == nil {
+				next = resolved
+			} else {
+				missing = true
+			}
+		}
+		cur = next
+	}
+	return cur
+}
+
+func outputPathForms(path string) []string {
+	forms := []string{path}
+	if trimmed := strings.TrimSpace(path); trimmed != path {
+		forms = append(forms, trimmed)
+	}
+	for _, form := range forms {
+		if expanded := ExpandOutputPath(strings.TrimSpace(form)); expanded != strings.TrimSpace(form) {
+			forms = append(forms, expanded)
+			break
+		}
+	}
+	out := make([]string, 0, 2*len(forms))
+	for _, form := range forms {
+		out = append(out, form, physicalPath(form))
+	}
+	return out
+}
+
+func GuardOutputPath(path string) error {
+	if strings.TrimSpace(path) == "" {
+		return nil
+	}
+	for _, form := range outputPathForms(path) {
+		if root, inside := AccountProfileLocation(form); inside {
+			return fmt.Errorf("%w: %s is inside %s; compound does not write command output into an AI tool's settings folder, so choose a path outside it", ErrOutputInProfile, path, root)
+		}
+	}
+	return nil
+}
+
+func CreateOutputDir(dir string, perm os.FileMode) error {
+	if err := GuardOutputPath(dir); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, perm); err != nil {
+		return err
+	}
+	return GuardOutputPath(dir)
+}
+
+func OpenOutputFile(path string, flag int, perm os.FileMode) (*os.File, error) {
+	return openOutputFile(path, flag, perm, 0)
+}
+
+func WriteOutputFile(path string, data []byte, perm os.FileMode) error {
+	f, err := OpenOutputFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	return err
+}
+
+func WriteOutputFileWithParents(path string, data []byte, perm os.FileMode) error {
+	if err := GuardOutputPath(path); err != nil {
+		return err
+	}
+	if err := CreateOutputDir(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return WriteOutputFile(path, data, perm)
+}
+
+func checkHeldOutputDir(dir *os.File, dirPath string) error {
+	real := physicalPath(dirPath)
+	if err := GuardOutputPath(real); err != nil {
+		return err
+	}
+	held, err := dir.Stat()
+	if err != nil {
+		return err
+	}
+	want, err := os.Stat(real)
+	if err != nil || !os.SameFile(held, want) {
+		return fmt.Errorf("%w: %s changed while compound checked it, so nothing was written", ErrOutputInProfile, dirPath)
+	}
+	return nil
+}

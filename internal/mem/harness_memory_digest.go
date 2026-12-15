@@ -18,6 +18,7 @@
 package mem
 
 import (
+	"compound/internal/home"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -266,7 +267,10 @@ func WriteHarnessDigestAtomic(path string, body []byte) error {
 	if strings.TrimSpace(path) == "" {
 		return fmt.Errorf("path required")
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := home.GuardOutputPath(path); err != nil {
+		return err
+	}
+	if err := home.CreateOutputDir(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")

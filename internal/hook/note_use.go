@@ -2,6 +2,7 @@ package hook
 
 import (
 	"bufio"
+	"compound/internal/home"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -427,7 +428,7 @@ func RunNoteUse(args []string, homePath string, now time.Time, stdout, stderr io
 		set, gone := BuildMustSeeExport(homePath, report, now)
 		data, err := json.MarshalIndent(set, "", "  ")
 		if err == nil {
-			err = os.WriteFile(opts.export, append(data, '\n'), 0o600)
+			err = home.WriteOutputFile(opts.export, append(data, '\n'), 0o600)
 		}
 		if err != nil {
 			fmt.Fprintln(stderr, "error: export must-see:", err)

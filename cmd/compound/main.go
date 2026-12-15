@@ -3514,6 +3514,11 @@ func recordReviewFinding(in recordReviewFindingInput, now time.Time) (reviewFind
 	}
 	artifactPath := filepath.Join(root, filepath.FromSlash(target))
 	markdownPath := strings.TrimSuffix(artifactPath, filepath.Ext(artifactPath)) + ".md"
+	for _, path := range []string{artifactPath, markdownPath} {
+		if err := home.GuardOutputPath(path); err != nil {
+			return reviewFindingRecord{}, err
+		}
+	}
 	sourceArtifacts, sourceEvidenceRefs, err := reviewFindingSourceArtifacts(root, in.SourceArtifactPaths)
 	if err != nil {
 		return reviewFindingRecord{}, err
@@ -5037,14 +5042,14 @@ func cmdSchema(args []string) {
 				printJSON(all)
 				return
 			}
-			die(os.MkdirAll(dir, 0o755))
+			die(home.CreateOutputDir(dir, 0o755))
 			for _, c := range schema.Contracts() {
 				doc, err := schema.Export(c.Name)
 				die(err)
 				b, err := json.MarshalIndent(doc, "", "  ")
 				die(err)
 				path := filepath.Join(dir, c.Name+".schema.json")
-				die(os.WriteFile(path, append(b, '\n'), 0o644))
+				die(home.WriteOutputFile(path, append(b, '\n'), 0o644))
 				fmt.Printf("- %s\n", path)
 			}
 			return
