@@ -22,7 +22,6 @@ const proofCheckTempAdmissionChildEnv = "COMPOUND_SYNTHETIC_TEMP_ADMISSION_CHILD
 type proofCheckTempAdmissionRun struct {
 	exitCode int
 	output   string
-	elapsed  time.Duration
 }
 
 func TestProofCheckTempAdmissionChild(t *testing.T) {
@@ -116,9 +115,8 @@ func proofCheckTempAdmissionRunChild(t *testing.T, homePath string, temp *string
 		env = append(env, "TMPDIR="+*temp)
 	}
 	command.Env = env
-	started := time.Now()
 	output, err := command.CombinedOutput()
-	run := proofCheckTempAdmissionRun{output: string(output), elapsed: time.Since(started)}
+	run := proofCheckTempAdmissionRun{output: string(output)}
 	var exit *exec.ExitError
 	switch {
 	case err == nil:
@@ -142,9 +140,6 @@ func proofCheckTempAdmissionRequireRefusal(t *testing.T, temp *string, component
 			run := proofCheckTempAdmissionRunChild(t, homePath, temp, args)
 			if run.exitCode != 2 || !strings.Contains(run.output, "is refused before any gate") || !strings.Contains(run.output, component) || !strings.Contains(run.output, "TMPDIR") {
 				t.Fatalf("temp folder not refused at admission: exit=%d output=%s", run.exitCode, run.output)
-			}
-			if run.elapsed >= 5*time.Second {
-				t.Fatalf("refusal took %s, want under 5s", run.elapsed)
 			}
 			if after := proofCheckTempAdmissionSnapshot(t, homePath); !reflect.DeepEqual(before, after) {
 				t.Fatalf("refusal changed the home:\nbefore=%v\nafter=%v", before, after)
@@ -179,7 +174,12 @@ func proofCheckTempAdmissionRefusalUnder(t *testing.T, temp string) error {
 	original := os.Getenv("TMPDIR")
 	t.Setenv("TMPDIR", temp)
 	defer os.Setenv("TMPDIR", original)
-	return proofCheckTempFolderRefusal()
+	started := time.Now()
+	err := proofCheckTempFolderRefusal()
+	if elapsed := time.Since(started); elapsed >= 5*time.Second {
+		t.Fatalf("refusal took %s, want under 5s", elapsed)
+	}
+	return err
 }
 
 func TestProofCheckTempAdmissionRefusesUnsetTMPDIROnDarwin(t *testing.T) {

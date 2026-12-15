@@ -535,10 +535,18 @@ func (e *engine) compactOne(c compactionCandidate, dryRun bool, journal func(Seg
 	if err := journal(step); err != nil {
 		return fail(fmt.Errorf("durable intent receipt: %w", err))
 	}
+	publication, err := e.lockSegmentPublication(c.dir, syscall.LOCK_EX)
+	if err != nil {
+		return fail(err)
+	}
+	defer publication.Close()
 	if err := os.Rename(tmpPath, target); err != nil {
 		return fail(err)
 	}
 	committed = true
+	if e.onPublication != nil {
+		e.onPublication(c.dir, true)
+	}
 	if err := syncDirectory(c.dir); err != nil {
 		return fail(err)
 	}

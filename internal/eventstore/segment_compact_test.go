@@ -267,6 +267,54 @@ func TestCompactionIsSingleRun(t *testing.T) {
 	}
 }
 
+func TestReaderWaitsForSegmentPublication(t *testing.T) {
+	store, _, _ := multiDayStore(t)
+	want, err := store.Read("rec_d0_0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	published := make(chan struct{})
+	resume := make(chan struct{})
+	var first sync.Once
+	var contended sync.Once
+	store.engine.onPublication = func(dir string, exclusive bool) {
+		if filepath.Base(dir) != "receipt" {
+			return
+		}
+		if exclusive {
+			first.Do(func() {
+				close(published)
+				<-resume
+			})
+			return
+		}
+		contended.Do(func() { close(resume) })
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := store.CompactSegments(SegmentCompactionOptions{OlderThan: compactionAge, Now: compactionNow, Workers: 1})
+		done <- err
+	}()
+	select {
+	case <-published:
+	case err := <-done:
+		t.Fatalf("compaction never published a receipt: %v", err)
+	}
+	got, err := store.Read("rec_d0_0")
+	contended.Do(func() {
+		close(resume)
+		t.Error("reader did not wait for the in-progress publication")
+	})
+	if err != nil {
+		t.Error(err)
+	} else if !bytes.Equal(got.Bytes, want.Bytes) {
+		t.Error("receipt bytes changed during publication")
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Lockless readers racing a live compaction never see a failure: the
 // rename-then-unlink window is ridden out by re-listing, and a stale listing
 // resolves to the sibling file.

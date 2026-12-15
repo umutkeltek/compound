@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -51,6 +52,7 @@ type engine struct {
 	sourceHashMu    sync.Mutex
 	sourceHashes    map[string]cachedSourceHash
 	appendShards    *shardedAppendLock
+	onPublication   func(dir string, exclusive bool)
 }
 
 type putMode uint8
@@ -170,26 +172,40 @@ func notifyFamilyInventory(family string) {
 func (e *engine) familySegments(family string) ([]segmentFile, error) {
 	notifyFamilyInventory(family)
 	dir := filepath.Join(e.segRoot, family)
-	// A plain+compressed pair is visible to a lockless reader only inside
-	// compaction's rename-then-unlink window (both steps run under the family
-	// append lock). Re-list a few times across that window; a pair that
-	// survives it is corruption and fails closed, never a silent merge.
-	for attempt := 0; ; attempt++ {
-		segments, conflicts, err := listFamilySegments(dir)
-		if err != nil {
-			return nil, err
-		}
-		if len(conflicts) == 0 {
-			return segments, nil
-		}
-		if attempt >= len(segmentConflictRelistDelays) {
-			return nil, conflicts[0]
-		}
-		time.Sleep(segmentConflictRelistDelays[attempt])
+	segments, conflicts, err := listFamilySegments(dir)
+	if err != nil || len(conflicts) == 0 {
+		return segments, err
 	}
+	lock, err := e.lockSegmentPublication(dir, syscall.LOCK_SH)
+	if err != nil {
+		return nil, err
+	}
+	defer lock.Close()
+	segments, conflicts, err = listFamilySegments(dir)
+	if len(conflicts) != 0 {
+		return nil, conflicts[0]
+	}
+	return segments, err
 }
 
-var segmentConflictRelistDelays = []time.Duration{10 * time.Millisecond, 40 * time.Millisecond, 150 * time.Millisecond}
+func (e *engine) lockSegmentPublication(dir string, mode int) (*os.File, error) {
+	file, err := os.Open(dir)
+	if err != nil {
+		return nil, err
+	}
+	err = syscall.Flock(int(file.Fd()), mode|syscall.LOCK_NB)
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		if mode == syscall.LOCK_SH && e.onPublication != nil {
+			e.onPublication(dir, false)
+		}
+		err = syscall.Flock(int(file.Fd()), mode)
+	}
+	if err != nil {
+		file.Close()
+		return nil, fmt.Errorf("lock segment publication in %s: %w", dir, err)
+	}
+	return file, nil
+}
 
 // listFamilySegments lists one family directory newest-first and reports, as
 // conflicts, every logical segment present in both plain and compressed form.

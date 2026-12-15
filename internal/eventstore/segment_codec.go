@@ -13,8 +13,7 @@ package eventstore
 // repair coordinates, and no reader can tell the two forms apart.
 //
 // Both forms present for one segment is never merged: familySegments fails
-// with *SegmentConflictError (after a short bounded re-list that rides out
-// compaction's own rename-then-unlink window), and compaction's recovery pass
+// with *SegmentConflictError, and compaction's recovery pass
 // is the only thing that resolves it.
 
 import (
