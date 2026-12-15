@@ -40,7 +40,7 @@ const (
 		"  sets Compound up for this user: creates the Compound home if it is missing, wires the hooks of every\n" +
 		"  supported harness found here (Claude Code, Codex, OpenCode, oh-my-pi), and checks that `compound` is on PATH.\n" +
 		"  COMPOUND_HOME must be DIR/.compound for the --base DIR it wires (default: your home folder), and only the\n" +
-		"  installed compound (~/.local/bin/compound or the one on PATH) changes your own profiles; --force does either anyway.\n" +
+		"  installed compound (~/.local/bin/compound) changes your own profiles; --force allows only the first, for a temporary --base.\n" +
 		"  --check only reports; it changes nothing and exits 1 when something still needs `compound init`\n" +
 		"  or a wired harness reports that it did not load Compound (the same rows `compound harness check` prints).\n" +
 		"  --plugin leaves Claude Code to the Compound plugin and saves that choice: no direct Claude Code connection is\n" +
@@ -160,7 +160,7 @@ func RunInstallCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "error:", err)
 		return 2
 	}
-	if err := guardProfileWrite(o, "", false); err != nil {
+	if err := guardProfileWrite(o, "", false, strings.TrimSpace(*configDir)); err != nil {
 		fmt.Fprintln(stderr, "error:", err)
 		return 2
 	}
@@ -208,7 +208,7 @@ func RunUninstallCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "error: --harness must be claude-code, claude-zai, claude-minimax, claude-qwen, claude-unattended, %s, codex, opencode, oh-my-pi, or all\n%s\n", hookplan.ProviderLanesHarness, HookUninstallUsage)
 		return 2
 	}
-	if err := guardProfileWrite(o, "", false); err != nil {
+	if err := guardProfileWrite(o, "", false, strings.TrimSpace(*configDir)); err != nil {
 		fmt.Fprintln(stderr, "error:", err)
 		return 2
 	}
@@ -339,7 +339,7 @@ func RunInitCommand(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if !*viaPlugin {
-		if err := guardProfileWrite(o, homePath, true); err != nil {
+		if err := guardProfileWrite(o, homePath, true, ""); err != nil {
 			fmt.Fprintln(stderr, "error:", err)
 			return 2
 		}

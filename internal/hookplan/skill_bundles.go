@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"compound/internal/harness"
+	"compound/internal/home"
 	"compound/skills"
 )
 
@@ -375,6 +376,9 @@ func skillsTargetDir(set skillsSetting, req skillsRequest) (string, string, bool
 }
 
 func openSkillsTarget(dir, claudeDir string, create bool) (skillsTarget, bool, error) {
+	if err := home.GuardProfileWrite(dir); err != nil {
+		return skillsTarget{}, false, err
+	}
 	info, err := os.Stat(dir)
 	switch {
 	case errors.Is(err, fs.ErrNotExist) && !create:

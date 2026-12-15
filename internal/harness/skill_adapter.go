@@ -439,6 +439,11 @@ func InstallSkillAdapters(skill string, adapters []HarnessAdapter, apply bool, n
 		// has no Browser entry (so writing creates a fresh dir); claude has
 		// one that may be a symlink (so we materialize a real dir).
 		parent := filepath.Dir(path)
+		if apply {
+			if err := home.GuardProfileWrite(path); err != nil {
+				return rep, err
+			}
+		}
 		replaced, repDetail, err := materializeSymlinkedParent(parent, apply)
 		if err != nil {
 			entry.Action = ActionSkip

@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"compound/internal/home"
 )
 
 const GenMarker = "compound-profile: generated"
@@ -160,6 +162,9 @@ func Sync(roles []Role, targets Targets, opts SyncOptions) (SyncReport, error) {
 			return report, fmt.Errorf("missing target dir for %s", harness)
 		}
 		if !opts.Check {
+			if err := home.GuardProfileWrite(dir); err != nil {
+				return report, err
+			}
 			if err := os.MkdirAll(dir, 0o755); err != nil {
 				return report, fmt.Errorf("create %s agents dir: %w", harness, err)
 			}

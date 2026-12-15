@@ -13,6 +13,7 @@ import (
 	"syscall"
 
 	"compound/internal/harness"
+	"compound/internal/home"
 	"compound/internal/lanemanifest"
 )
 
@@ -569,7 +570,12 @@ func closeProfileSettingsLocks(held []*os.File) {
 	}
 }
 
+var _ = home.RegisterProfileRoots(filepath.Join(".switchback", "config", "claude"), filepath.Join(".switchback", "config", "codex"))
+
 func lockProfileSettings(path string) (*os.File, error) {
+	if err := home.GuardProfileWrite(path); err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, err
 	}
@@ -1071,7 +1077,7 @@ func rollbackHookConfigs(configs []preparedHookConfig) error {
 			}
 			continue
 		}
-		if err := os.Remove(config.path); err != nil && !os.IsNotExist(err) {
+		if err := removeHookConfig(config.path); err != nil && !os.IsNotExist(err) {
 			rollbackErr = errors.Join(
 				rollbackErr,
 				fmt.Errorf("rollback %s hook config %s: %w", config.harness, config.path, err),
@@ -1079,6 +1085,13 @@ func rollbackHookConfigs(configs []preparedHookConfig) error {
 		}
 	}
 	return rollbackErr
+}
+
+func removeHookConfig(path string) error {
+	if err := home.GuardProfileWrite(path); err != nil {
+		return err
+	}
+	return os.Remove(path)
 }
 
 func commitPreparedHookConfig(config preparedHookConfig) error {
@@ -1134,6 +1147,9 @@ func verifyHookConfigPreimage(config preparedHookConfig) error {
 }
 
 func writeHookConfigAtomically(path string, data []byte, mode os.FileMode) error {
+	if err := home.GuardProfileWrite(path); err != nil {
+		return err
+	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -1259,11 +1275,12 @@ func isCompoundSessionEndCommand(command string) bool {
 		if markerAt < 0 {
 			continue
 		}
+		executable := strings.TrimSpace(trimmed[:markerAt])
 		harnessName := strings.TrimSpace(trimmed[markerAt+len(marker):])
-		if strings.TrimSpace(trimmed[:markerAt]) == "" || harnessName == "" || strings.ContainsAny(harnessName, " \t") {
+		if c.claudeOnly && !isClaudeFamilyHarnessName(harnessName) {
 			continue
 		}
-		if c.claudeOnly && !isClaudeFamilyHarnessName(harnessName) {
+		if !isCompoundExecutableToken(executable) {
 			continue
 		}
 		return true
@@ -1282,6 +1299,26 @@ func isClaudeFamilyHarnessName(name string) bool {
 	default:
 		return false
 	}
+}
+
+func isCompoundExecutableToken(token string) bool {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return false
+	}
+	if strings.HasPrefix(token, "'") {
+		if !strings.HasSuffix(token, "'") || len(token) < 2 {
+			return false
+		}
+		decoded := strings.ReplaceAll(token[1:len(token)-1], `'\''`, `'`)
+		if shellQuote(decoded) != token {
+			return false
+		}
+		token = decoded
+	} else if strings.ContainsAny(token, " \t\r\n'\"`$;&|<>") {
+		return false
+	}
+	return filepath.Base(filepath.Clean(token)) == "compound"
 }
 
 func reconcileHookEventGroups(

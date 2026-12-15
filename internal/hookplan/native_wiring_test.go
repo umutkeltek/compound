@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"compound/internal/harness"
+	"compound/internal/home"
 )
 
 func TestScratchInstallThenRealInstallKeepsEachHookOnce(t *testing.T) {
@@ -23,13 +24,13 @@ func TestScratchInstallThenRealInstallKeepsEachHookOnce(t *testing.T) {
 			}
 			return installedSettings(t, base, name)
 		}
-		install("/scratch/compound-r3")
-		install("/scratch/compound-r3")
+		install("/scratch/compound")
+		install("/scratch/compound")
 		real := install("/opt/compound")
 		if again := install("/opt/compound"); !bytes.Equal(real, again) {
 			t.Fatalf("%s: a second real install changed the file:\n%s", name, again)
 		}
-		if bytes.Contains(real, []byte("compound-r3")) {
+		if bytes.Contains(real, []byte("/scratch/compound")) {
 			t.Fatalf("%s: the scratch program survived the real install:\n%s", name, real)
 		}
 		doc := readJSON(t, filepath.Join(base, ConfigRel(name, "global")))
@@ -54,20 +55,22 @@ func TestScratchInstallThenRealInstallKeepsEachHookOnce(t *testing.T) {
 	}
 }
 
-func TestSessionEndRecogniserIgnoresTheProgramName(t *testing.T) {
+func TestSessionEndRecogniserKeepsForeignWrappers(t *testing.T) {
 	for _, command := range []string{
-		"/scratch/compound-r3 hook session-end-adapter --live --harness claude_code",
-		"'/tmp/a b/compound-dev' hook session-end-adapter --live --harness claude_code",
-		"wrapper hook session-end --live --harness codex",
+		"/scratch/compound hook session-end-adapter --live --harness claude_code",
+		"'/tmp/a b/compound' hook session-end-adapter --live --harness claude_code",
+		"compound hook session-end --live --harness codex",
 	} {
 		if !hookIsCompoundEvent(map[string]any{"command": command}, "SessionEnd") {
 			t.Errorf("not recognised: %q", command)
 		}
 	}
 	for _, command := range []string{
+		"foreign-wrapper hook session-end-adapter --live --harness claude_code",
+		"/scratch/compound-r3 hook session-end-adapter --live --harness claude_code",
+		"wrapper hook session-end --live --harness codex",
 		"hook session-end --live --harness codex",
-		"tool hook session-end-adapter --live --harness codex",
-		"tool hook session-end --live --harness codex --other",
+		"compound hook session-end-adapter --live --harness codex",
 		"tool session-end --live --harness codex",
 	} {
 		if hookIsCompoundEvent(map[string]any{"command": command}, "SessionEnd") {
@@ -352,4 +355,57 @@ func TestHarnessCheckCodexHooks(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.check("codex", "", false)
+}
+
+func TestHarnessCheckIgnoresPathAndGobinForTheInstalledCompound(t *testing.T) {
+	f := newDriftFixture(t)
+	scratchDir := filepath.Join(f.base, "scratch-bin")
+	scratch := filepath.Join(scratchDir, "compound")
+	if err := os.MkdirAll(scratchDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(scratch, []byte("scratch"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", scratchDir)
+	t.Setenv("GOBIN", scratchDir)
+	if _, err := InstallHooks(f.base, scratch, "global", []string{"claude-code"}, false); err != nil {
+		t.Fatal(err)
+	}
+	f.check("claude-code", "default", true, "runs "+scratch+", not the installed compound")
+	if _, err := InstallHooks(f.base, f.binary, "global", []string{"claude-code"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if row, _ := f.context("claude-code", "default"); row.Status != harness.WiringPass {
+		t.Fatalf("installed hooks with a scratch PATH and GOBIN: %+v", row)
+	}
+	path := filepath.Join(f.base, ConfigRel("claude-code", "global"))
+	data := bytes.ReplaceAll(installedSettings(t, f.base, "claude-code"), []byte("'"+f.binary+"'"), []byte("compound"))
+	if err := os.WriteFile(path, bytes.ReplaceAll(data, []byte(f.binary), []byte("compound")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if row, _ := f.context("claude-code", "default"); row.Status != harness.WiringFail || !strings.Contains(row.Found, "runs compound, not the installed compound") {
+		t.Fatalf("bare compound resolving to the scratch build: %+v", row)
+	}
+	if err := os.Remove(scratch); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(f.binary, scratch); err != nil {
+		t.Fatal(err)
+	}
+	if row, _ := f.context("claude-code", "default"); row.Status != harness.WiringPass {
+		t.Fatalf("installed hooks with a scratch PATH and GOBIN: %+v", row)
+	}
+}
+
+func TestHookplanRegistersTheSeatProfileRoots(t *testing.T) {
+	account := t.TempDir()
+	saved := home.AccountHome
+	t.Cleanup(func() { home.AccountHome = saved })
+	home.AccountHome = func() string { return account }
+	for _, rel := range []string{".switchback/config/claude/seat1/settings.json", ".switchback/config/codex/seat2/hooks.json", ".switchback/config/claude/_providers/kimi/settings.json"} {
+		if _, real := home.AccountProfileLocation(filepath.Join(account, filepath.FromSlash(rel))); !real {
+			t.Errorf("%s is not treated as a real profile", rel)
+		}
+	}
 }

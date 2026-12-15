@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"compound/internal/home"
 )
 
 const (
@@ -137,7 +139,11 @@ func SetClaudePluginOff(homePath, configDir string, now time.Time) error {
 }
 
 func ClearClaudePluginOff(homePath, configDir string) error {
-	err := os.Remove(ClaudePluginOffPath(homePath, configDir))
+	path := ClaudePluginOffPath(homePath, configDir)
+	if err := home.GuardProfileWrite(path); err != nil {
+		return err
+	}
+	err := os.Remove(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -153,6 +159,9 @@ func writeClaudePluginFile(homePath, configDir, name, content string) error {
 		return fmt.Errorf("the Claude config folder's name is too long to keep plugin state for it")
 	}
 	dir := ClaudePluginProfileDir(homePath, configDir)
+	if err := home.GuardProfileWrite(filepath.Join(dir, name)); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}

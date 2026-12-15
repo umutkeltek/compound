@@ -367,9 +367,9 @@ func TestInitGuardsTheAccountProfiles(t *testing.T) {
 	m := newSetupMachine(t)
 	m.withClaude(t)
 	m.withCommand(t, "codex")
-	saved := accountHome
-	t.Cleanup(func() { accountHome = saved })
-	accountHome = func() string { return m.userHome }
+	saved := home.AccountHome
+	t.Cleanup(func() { home.AccountHome = saved })
+	home.AccountHome = func() string { return m.userHome }
 	scratch := t.TempDir()
 	refused := func(cmd func([]string, *bytes.Buffer, *bytes.Buffer) int, want string, args ...string) {
 		t.Helper()
@@ -394,7 +394,40 @@ func TestInitGuardsTheAccountProfiles(t *testing.T) {
 
 	t.Setenv("COMPOUND_HOME", m.compoundHome)
 	refused(initCmd, "not the installed compound")
+	refused(initCmd, "even with --force", "--force")
 	refused(install, "not the installed compound", "--harness", "claude-code")
+	refused(install, "even with --force", "--harness", "claude-code", "--force")
+	testBinary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	scratchBin := filepath.Join(t.TempDir(), "bin")
+	if err := os.MkdirAll(scratchBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(testBinary, filepath.Join(scratchBin, "compound")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", scratchBin+string(os.PathListSeparator)+m.bin)
+	t.Setenv("GOBIN", scratchBin)
+	refused(initCmd, "not the installed compound")
+	t.Setenv("PATH", m.bin)
+	t.Setenv("GOBIN", "")
+	linkedProfile := filepath.Join(scratch, "linked-claude")
+	if err := os.Symlink(filepath.Join(m.userHome, ".claude"), linkedProfile); err != nil {
+		t.Fatal(err)
+	}
+	refused(install, "not the installed compound", "--harness", "claude-code", "--base", scratch, "--config-dir", linkedProfile)
+	refused(install, "not the installed compound", "--harness", "claude-code", "--base", scratch, "--config-dir", linkedProfile, "--force")
+	refused(install, "not the installed compound", "--harness", "claude-code", "--base", scratch, "--config-dir", filepath.Join(m.userHome, ".claude"))
+	linkedBase := filepath.Join(scratch, "linked-home")
+	if err := os.Symlink(m.userHome, linkedBase); err != nil {
+		t.Fatal(err)
+	}
+	refused(install, "not the installed compound", "--harness", "claude-code", "--base", linkedBase)
+	t.Setenv("COMPOUND_HOME", filepath.Join(linkedBase, ".compound"))
+	refused(initCmd, "not the installed compound", "--base", linkedBase, "--force")
+	t.Setenv("COMPOUND_HOME", m.compoundHome)
 
 	t.Setenv("COMPOUND_HOME", filepath.Join(scratch, ".compound"))
 	before := snapshotTree(t, m.userHome)
@@ -408,10 +441,17 @@ func TestInitGuardsTheAccountProfiles(t *testing.T) {
 		t.Fatal("isolated init changed the account profiles")
 	}
 
-	t.Setenv("COMPOUND_HOME", m.compoundHome)
-	if code, out, errOut := m.run(t, initCmd, "--force"); code != 0 {
-		t.Fatalf("--force exit %d: %s%s", code, out, errOut)
+	forced := t.TempDir()
+	if code, out, errOut := m.run(t, initCmd, "--base", forced, "--force"); code != 0 {
+		t.Fatalf("--force on a temporary base exit %d: %s%s", code, out, errOut)
 	}
+	if _, err := os.Stat(filepath.Join(forced, ".codex", "hooks.json")); err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(before, snapshotTree(t, m.userHome)) {
+		t.Fatal("--force on a temporary base changed the account profiles")
+	}
+	t.Setenv("COMPOUND_HOME", m.compoundHome)
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

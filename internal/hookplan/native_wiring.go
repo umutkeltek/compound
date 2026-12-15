@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"compound/internal/harness"
+	"compound/internal/home"
 )
 
 func compoundHookInvocation(command string) (event, program, runtime string) {
@@ -29,33 +30,15 @@ func compoundHookInvocation(command string) (event, program, runtime string) {
 	return "", "", ""
 }
 
-func InstalledCompoundCandidates(userHome string) []string {
-	var out []string
-	if strings.TrimSpace(userHome) != "" {
-		out = append(out, filepath.Join(userHome, ".local", "bin", "compound"))
-	}
-	if found, err := exec.LookPath("compound"); err == nil {
-		out = append(out, found)
-	}
-	if gobin := strings.TrimSpace(os.Getenv("GOBIN")); gobin != "" {
-		out = append(out, filepath.Join(gobin, "compound"))
-	}
-	return out
-}
-
 func IsInstalledCompound(program, userHome string) (installed, known bool) {
-	target, targetErr := os.Stat(program)
-	for _, candidate := range InstalledCompoundCandidates(userHome) {
-		info, err := os.Stat(candidate)
-		if err != nil || info.IsDir() {
-			continue
-		}
-		known = true
-		if targetErr == nil && os.SameFile(info, target) {
-			return true, true
-		}
+	installedPath := home.InstalledCompoundPath(userHome)
+	if installedPath == "" {
+		return false, false
 	}
-	return false, known
+	if info, err := os.Stat(installedPath); err != nil || info.IsDir() {
+		return false, false
+	}
+	return home.IsInstalledCompoundPath(program, userHome), true
 }
 
 func requiredNativeHookEvents(userHome, runtime string) ([]string, error) {

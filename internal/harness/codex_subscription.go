@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"compound/internal/home"
 )
 
 const maxCodexAuthBytes = 64 << 10
@@ -147,6 +149,9 @@ func writeCodexSubscriptionSnapshot(isolatedHome string) error {
 		return errCodexSubscriptionUnavailable
 	}
 	dest := filepath.Join(isolatedHome, "auth.json")
+	if err := home.GuardProfileWrite(dest); err != nil {
+		return err
+	}
 	out, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return errCodexSubscriptionUnavailable

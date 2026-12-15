@@ -2,56 +2,43 @@ package hook
 
 import (
 	"fmt"
-	"os"
-	"os/user"
 	"path/filepath"
 
-	"compound/internal/hookplan"
+	"compound/internal/home"
 )
 
-var accountHome = func() string {
-	if u, err := user.Current(); err == nil {
-		return u.HomeDir
-	}
-	return ""
-}
-
-var runningExecutable = os.Executable
-
-func resolvedPath(path string) string {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return filepath.Clean(path)
-	}
-	if real, err := filepath.EvalSymlinks(abs); err == nil {
-		return real
-	}
-	if parent, err := filepath.EvalSymlinks(filepath.Dir(abs)); err == nil {
-		return filepath.Join(parent, filepath.Base(abs))
-	}
-	return abs
-}
-
-func guardProfileWrite(o *setupOptions, homePath string, matchHome bool) error {
-	if o.check || o.force {
+func guardProfileWrite(o *setupOptions, homePath string, matchHome bool, configDir string) error {
+	if o.check {
 		return nil
 	}
-	if matchHome {
+	if matchHome && !o.force {
 		want := filepath.Join(o.base, ".compound")
-		if resolvedPath(homePath) != resolvedPath(want) {
+		if home.RealPath(homePath) != home.RealPath(want) {
 			return fmt.Errorf("COMPOUND_HOME is %s, but the profiles under %s belong to %s; set COMPOUND_HOME=%s with --base %s, use --check to read only, or pass --force", homePath, o.base, want, want, o.base)
 		}
 	}
-	account := accountHome()
-	if account == "" || resolvedPath(o.base) != resolvedPath(account) {
-		return nil
+	targets := []string{o.base}
+	if configDir != "" {
+		if filepath.IsAbs(configDir) {
+			targets = append(targets, configDir)
+		} else {
+			targets = append(targets, filepath.Join(o.base, configDir))
+		}
 	}
-	exe, err := runningExecutable()
-	if err != nil {
-		return fmt.Errorf("cannot tell which compound is running (%v), so it may not change the profiles under %s; pass --force to write anyway", err, o.base)
+	account := home.AccountHome()
+	for _, target := range targets {
+		_, real := home.AccountProfileLocation(target)
+		if !real && (account == "" || home.RealPath(target) != home.RealPath(account)) {
+			continue
+		}
+		installed, exe := home.RunningInstalledCompound()
+		if installed {
+			return nil
+		}
+		if exe == "" {
+			exe = "this program"
+		}
+		return fmt.Errorf("%s is not the installed compound (%s), so it may not change your own profiles under %s, even with --force; run the installed compound, or use --check to read only", exe, home.InstalledCompoundPath(account), target)
 	}
-	if installed, _ := hookplan.IsInstalledCompound(exe, account); installed {
-		return nil
-	}
-	return fmt.Errorf("%s is not the installed compound (%v), so it may not change your own profiles under %s; run the installed compound, use --check to read only, or pass --force", exe, hookplan.InstalledCompoundCandidates(account), o.base)
+	return nil
 }

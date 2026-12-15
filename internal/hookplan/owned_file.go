@@ -99,6 +99,9 @@ func readOwnedFile(target string) ([]byte, os.FileInfo, error) {
 }
 
 func publishOwnedFile(target string, before []byte, info os.FileInfo, after []byte) error {
+	if err := home.GuardProfileWrite(target); err != nil {
+		return err
+	}
 	dir := filepath.Dir(target)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -213,6 +216,9 @@ func (f ownedFile) uninstall(target string, check bool) (HookInstallEntry, error
 	if check {
 		entry.Action = "would remove"
 		return entry, nil
+	}
+	if err := home.GuardProfileWrite(target); err != nil {
+		return entry, err
 	}
 	root, err := os.OpenRoot(filepath.Dir(target))
 	if err != nil {
