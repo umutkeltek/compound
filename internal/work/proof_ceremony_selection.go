@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 var proofCeremonySelectedInputs = map[string]func() proofCeremonySelector{
@@ -37,8 +39,9 @@ func proofPlanInputSelector() proofCeremonySelector {
 		cleaned := strings.ToLower(filepath.ToSlash(filepath.Clean(dir)))
 		if relative, ok := strings.CutPrefix(cleaned, "docs_private/plan/"); ok {
 			packets = append(packets, relative)
-		} else if strings.HasPrefix(cleaned, "../") && strings.Contains(cleaned, "/docs_private/plan") {
-			refusal = fmt.Errorf("COMPOUND_PACKET_DIR %q leaves the checkout and comes back into the plan; spell it from the checkout root, like docs_private/plan/packets", dir)
+		}
+		if slices.Contains(strings.Split(filepath.ToSlash(dir), "/"), "..") && strings.Contains(cleaned, "docs_private/plan") {
+			refusal = fmt.Errorf("COMPOUND_PACKET_DIR %q steps through '..' to reach the plan; spell it from the checkout root without '..', like docs_private/plan/packets", dir)
 		}
 	}
 	return proofCeremonySelector{
@@ -155,10 +158,10 @@ func planProofCeremonySelection(
 	slices.Sort(plan.directories)
 	spellings := map[string]string{}
 	for _, name := range append(slices.Clone(plan.directories), plan.files...) {
-		folded := strings.ToLower(name)
+		folded := norm.NFC.String(strings.ToLower(name))
 		if other, seen := spellings[folded]; seen {
 			root.Close()
-			return nil, fmt.Errorf("select proof ceremony input %s: %s and %s differ only in case, and the sealed copy may live on a volume that cannot hold both", relativeRoot, other, name)
+			return nil, fmt.Errorf("select proof ceremony input %s: %s and %s differ only in case or Unicode form, and the sealed copy may live on a volume that cannot hold both", relativeRoot, other, name)
 		}
 		spellings[folded] = name
 	}
@@ -326,7 +329,12 @@ func (s *proofCeremonySelection) walk(logicalDir string, expected fs.FileInfo) e
 		switch {
 		case info.Mode()&os.ModeSymlink != 0:
 			if s.selector.leadsToFolder(logical) {
-				return fmt.Errorf("%s is a link: %w", logical, errProofCeremonyFolderLink)
+				if _, reason := s.resolveLink(logical); reason == "" {
+					return fmt.Errorf("%s is a link: %w", logical, errProofCeremonyFolderLink)
+				} else if err := s.leave(logical, reason); err != nil {
+					return err
+				}
+				break
 			}
 			if s.selector.selected(logical) {
 				if err := s.fileLink(logical); err != nil {
@@ -351,63 +359,76 @@ func (s *proofCeremonySelection) walk(logicalDir string, expected fs.FileInfo) e
 }
 
 func (s *proofCeremonySelection) fileLink(logical string) error {
-	source := logical
-	info, err := s.root.Stat(logical)
-	if err != nil {
-		target, readErr := s.root.Readlink(logical)
-		if readErr != nil {
-			return readErr
-		}
-		full := filepath.Join(s.sourceRoot, filepath.FromSlash(logical))
-		reason := proofCeremonyLinkLeaves(s.resolvedRoot, full, target)
-		if reason == "" {
-			source, err = s.insideTarget(full)
-			if err == nil {
-				info, err = s.root.Lstat(source)
+	source, reason := s.resolveLink(logical)
+	if reason == "" {
+		info, err := s.root.Lstat(source)
+		switch {
+		case err != nil:
+			reason = err.Error()
+		case info.Mode().IsRegular():
+			s.files = append(s.files, logical)
+			if source != logical {
+				s.sources[logical] = source
 			}
-			if err != nil {
-				reason = err.Error()
-			}
-		}
-		if reason != "" {
-			s.leave(logical, target, reason)
 			return nil
+		case info.IsDir() && slices.Contains(s.selector.packets, path.Dir(strings.ToLower(logical))):
+			return fmt.Errorf("%s is a link to a folder: %w", logical, errProofCeremonyFolderLink)
+		default:
+			reason = "does not lead to a regular file"
 		}
 	}
-	switch {
-	case info.Mode().IsRegular():
-		s.files = append(s.files, logical)
-		if source != logical {
-			s.sources[logical] = source
+	return s.leave(logical, reason)
+}
+
+func (s *proofCeremonySelection) resolveLink(logical string) (string, string) {
+	current := s.resolvedRoot
+	remaining := strings.Split(logical, "/")
+	for hops := 0; len(remaining) > 0; {
+		part := remaining[0]
+		remaining = remaining[1:]
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			current = filepath.Dir(current)
+			continue
 		}
-		return nil
-	case info.IsDir() && slices.Contains(s.selector.packets, path.Dir(strings.ToLower(logical))):
-		return fmt.Errorf("%s is a link to a folder: %w", logical, errProofCeremonyFolderLink)
+		next := filepath.Join(current, part)
+		info, err := os.Lstat(next)
+		if err != nil {
+			return "", "target does not resolve"
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			current = next
+			continue
+		}
+		if hops++; hops > 40 {
+			return "", "too many links"
+		}
+		target, err := os.Readlink(next)
+		if err != nil {
+			return "", err.Error()
+		}
+		if filepath.IsAbs(target) {
+			return "", "absolute target"
+		}
+		remaining = append(strings.Split(filepath.ToSlash(target), "/"), remaining...)
 	}
+	if !proofCeremonyPathInside(s.resolvedRoot, current) {
+		return "", "relative target escapes the input"
+	}
+	relative, err := filepath.Rel(s.resolvedRoot, current)
+	if err != nil {
+		return "", err.Error()
+	}
+	return filepath.ToSlash(relative), ""
+}
+
+func (s *proofCeremonySelection) leave(logical, reason string) error {
 	target, err := s.root.Readlink(logical)
 	if err != nil {
 		return err
 	}
-	s.leave(logical, target, "does not lead to a regular file")
-	return nil
-}
-
-func (s *proofCeremonySelection) insideTarget(full string) (string, error) {
-	resolved, err := filepath.EvalSymlinks(full)
-	if err != nil {
-		return "", err
-	}
-	relative, err := filepath.Rel(s.resolvedRoot, resolved)
-	if err != nil {
-		return "", err
-	}
-	if relative == "." || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-		return "", errors.New("target resolves outside the input")
-	}
-	return filepath.ToSlash(relative), nil
-}
-
-func (s *proofCeremonySelection) leave(logical, target, reason string) {
 	s.leftOut = append(s.leftOut, fmt.Sprintf(
 		"proof ceremony input link left out of the sealed copy: %s/%s -> %s (%s)",
 		s.relativeRoot,
@@ -415,4 +436,5 @@ func (s *proofCeremonySelection) leave(logical, target, reason string) {
 		target,
 		reason,
 	))
+	return nil
 }

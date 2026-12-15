@@ -250,13 +250,11 @@ func TestCopyProofCeremonyInputsRefusesAFolderTheGatesReadThroughALink(t *testin
 		link      string
 		target    string
 	}{
-		"tools inside the plan":       {link: "tools", target: filepath.Join("shared", "tools")},
-		"packets inside the plan":     {link: "packets", target: filepath.Join("shared", "packets")},
-		"packets alias of the plan":   {link: "packets", target: "."},
-		"packets outside the plan":    {link: "packets", target: "OUTSIDE"},
-		"packets pointing at nothing": {link: "packets", target: "missing"},
-		"configured packet folder":    {packetDir: "docs_private/plan/lanes/packets", link: "lanes", target: "shared"},
-		"packet named like a file":    {link: "packets/draft.md", target: filepath.Join("..", "shared")},
+		"tools inside the plan":     {link: "tools", target: filepath.Join("shared", "tools")},
+		"packets inside the plan":   {link: "packets", target: filepath.Join("shared", "packets")},
+		"packets alias of the plan": {link: "packets", target: "."},
+		"configured packet folder":  {packetDir: "docs_private/plan/lanes/packets", link: "lanes", target: "shared"},
+		"packet named like a file":  {link: "packets/draft.md", target: filepath.Join("..", "shared")},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -782,12 +780,85 @@ func TestCopyProofCeremonyInputsRefusesNamesThatDifferOnlyInCase(t *testing.T) {
 	}
 }
 
-func TestCopyProofCeremonyInputsRefusesAPacketFolderSpelledFromOutsideTheCheckout(t *testing.T) {
-	t.Setenv("COMPOUND_PACKET_DIR", "../repo/docs_private/plan/custom-packets")
+func TestCopyProofCeremonyInputsRefusesAPacketFolderSpelledWithDotDot(t *testing.T) {
+	for _, configured := range []string{"../repo/docs_private/plan/custom-packets", "docs_private/plan/staging/../custom-packets"} {
+		t.Run(configured, func(t *testing.T) {
+			refusesPacketFolderSpelling(t, configured)
+		})
+	}
+}
+
+func refusesPacketFolderSpelling(t *testing.T, configured string) {
+	t.Setenv("COMPOUND_PACKET_DIR", configured)
 	source, sealed := t.TempDir(), t.TempDir()
 	writeCeremonyInput(t, filepath.Join(source, "docs_private", "plan", "custom-packets", "row.md"), "row\n")
 	_, err := CopyProofCeremonyInputs(context.Background(), source, sealed, exec.CommandContext)
 	if err == nil || !strings.Contains(err.Error(), "COMPOUND_PACKET_DIR") {
 		t.Fatalf("copy error = %v, want a refusal that names COMPOUND_PACKET_DIR", err)
+	}
+}
+
+func TestCopyProofCeremonyInputsLeavesOutAGateFolderLinkTheOldCopyDropped(t *testing.T) {
+	for name, target := range map[string]string{"outside": "OUTSIDE", "nothing": "missing", "absolute": "ABSOLUTE"} {
+		t.Run(name, func(t *testing.T) {
+			source, sealed, outside := t.TempDir(), t.TempDir(), t.TempDir()
+			plan := filepath.Join(source, "docs_private", "plan")
+			writeCeremonyInput(t, filepath.Join(plan, "HANDOFF.md"), "handoff\n")
+			writeCeremonyInput(t, filepath.Join(plan, "shared", "row.md"), "row\n")
+			writeCeremonyInput(t, filepath.Join(outside, "row.md"), "outside\n")
+			switch target {
+			case "OUTSIDE":
+				target = outside
+			case "ABSOLUTE":
+				target = filepath.Join(plan, "shared")
+			}
+			if err := os.Symlink(target, filepath.Join(plan, "packets")); err != nil {
+				t.Fatal(err)
+			}
+			left := sealAndCompareReservation(t, source, sealed)
+			if len(left) != 1 || !strings.Contains(left[0], "docs_private/plan/packets -> ") {
+				t.Fatalf("left-out list = %q, want the packets link named", left)
+			}
+			if _, err := os.Lstat(filepath.Join(sealed, "docs_private", "plan", "packets")); !os.IsNotExist(err) {
+				t.Fatalf("a dropped packets link reached the sealed copy: %v", err)
+			}
+		})
+	}
+}
+
+func TestCopyProofCeremonyInputsLeavesOutALinkChainThroughAnAbsoluteLink(t *testing.T) {
+	source, sealed := t.TempDir(), t.TempDir()
+	plan := filepath.Join(source, "docs_private", "plan")
+	writeCeremonyInput(t, filepath.Join(plan, "notes", "draft.txt"), "## goal lanes\n")
+	if err := os.Symlink(filepath.Join(plan, "notes", "draft.txt"), filepath.Join(plan, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("alias", filepath.Join(plan, "extra-goal.md")); err != nil {
+		t.Fatal(err)
+	}
+	left := sealAndCompareReservation(t, source, sealed)
+	if len(left) != 1 || !strings.Contains(left[0], "extra-goal.md -> alias (absolute target)") {
+		t.Fatalf("left-out list = %q, want extra-goal.md left out as the old copy did", left)
+	}
+	if _, err := os.Lstat(filepath.Join(sealed, "docs_private", "plan", "extra-goal.md")); !os.IsNotExist(err) {
+		t.Fatalf("a chain through an absolute link reached the sealed copy: %v", err)
+	}
+}
+
+func TestCopyProofCeremonyInputsRefusesNamesThatDifferOnlyInUnicodeForm(t *testing.T) {
+	source, sealed := t.TempDir(), t.TempDir()
+	plan := filepath.Join(source, "docs_private", "plan")
+	writeCeremonyInput(t, filepath.Join(plan, "caf\u00e9", "a-goal.md"), "a\n")
+	writeCeremonyInput(t, filepath.Join(plan, "cafe\u0301", "b-goal.md"), "b\n")
+	entries, err := os.ReadDir(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 {
+		t.Skip("this volume folds Unicode forms, so the two names are one folder")
+	}
+	_, err = CopyProofCeremonyInputs(context.Background(), source, sealed, exec.CommandContext)
+	if err == nil || !strings.Contains(err.Error(), "differ only in case or Unicode form") {
+		t.Fatalf("copy error = %v, want a refusal of names that differ only in Unicode form", err)
 	}
 }
