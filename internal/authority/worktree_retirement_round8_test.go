@@ -2,6 +2,7 @@ package authority
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -125,8 +126,9 @@ func TestApplyWorktreeRetirementAbortsWhenReflogGainsCommitUnderLock(t *testing.
 			return
 		}
 		defer handle.Close()
-		line := fixture.candidateTip + " " + b + " t <t@example.invalid> 1765000000 +0000\tslipped in\n"
-		line += b + " " + fixture.candidateTip + " t <t@example.invalid> 1765000001 +0000\tback\n"
+		const stamp = 1_765_000_000
+		line := fmt.Sprintf("%s %s t <t@example.invalid> %d +0000\tslipped in\n", fixture.candidateTip, b, stamp)
+		line += fmt.Sprintf("%s %s t <t@example.invalid> %d +0000\tback\n", b, fixture.candidateTip, stamp+1)
 		if _, err := handle.WriteString(line); err != nil {
 			t.Error(err)
 		}
