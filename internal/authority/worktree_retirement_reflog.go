@@ -78,35 +78,62 @@ func readRetirementReflogCommits(path string) ([]string, error) {
 	return commits, nil
 }
 
-func retirementCommitIsAncestor(ctx context.Context, git WorktreeRetirementGit, repo, commit, tip string) (bool, error) {
-	_, err := git.Run(ctx, repo, "merge-base", "--is-ancestor", commit, tip)
-	if err == nil {
-		return true, nil
+func retirementSealedHistory(ctx context.Context, plan WorktreeRetirementPlan) (map[string]bool, error) {
+	if len(plan.RecoveryProofs) == 0 {
+		return nil, fmt.Errorf("no sealed recovery bundle to read the sealed history from")
 	}
-	var commandErr *WorktreeRetirementCommandError
-	if errors.As(err, &commandErr) && commandErr.ExitCode == 1 {
-		return false, nil
+	proof := plan.RecoveryProofs[0]
+	header, err := readRetirementBundleHeader(proof.Path)
+	if err != nil {
+		return nil, err
 	}
-	return false, fmt.Errorf("reflog commit %s cannot be checked against the sealed tip: %w", commit, err)
+	objectFormat, err := retirementBundleObjectFormat(header)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", proof.Path, err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, retirementRecoveryRestoreTimeout)
+	defer cancel()
+	scratch, err := os.MkdirTemp("", "compound-retirement-history-")
+	if err != nil {
+		return nil, fmt.Errorf("read sealed history: %w", err)
+	}
+	defer os.RemoveAll(scratch)
+	repo := filepath.Join(scratch, "repo.git")
+	if _, err := runRetirementScratchGit(ctx, scratch, "init", "--bare", "--quiet", "--object-format="+objectFormat, repo); err != nil {
+		return nil, fmt.Errorf("read sealed history: %w", err)
+	}
+	for _, args := range [][]string{
+		{"bundle", "unbundle", proof.Path},
+		{"update-ref", "refs/sealed/tip", plan.CandidateTip},
+	} {
+		if _, err := runRetirementScratchGit(ctx, repo, args...); err != nil {
+			return nil, fmt.Errorf("read sealed history from %s: %w", proof.Path, err)
+		}
+	}
+	out, err := runRetirementScratchGit(ctx, repo, "rev-list", "refs/sealed/tip")
+	if err != nil {
+		return nil, fmt.Errorf("read sealed history from %s: %w", proof.Path, err)
+	}
+	history := map[string]bool{}
+	for _, line := range strings.Split(out, "\n") {
+		if id := strings.TrimSpace(line); envelope.ValidFullGitObjectID(id) {
+			history[id] = true
+		}
+	}
+	if !history[plan.CandidateTip] {
+		return nil, fmt.Errorf("sealed history from %s does not hold the candidate tip", proof.Path)
+	}
+	return history, nil
 }
 
-func retirementReflogCommitsOffTip(ctx context.Context, git WorktreeRetirementGit, plan WorktreeRetirementPlan, commits []string, onTip map[string]bool) ([]string, error) {
+func retirementReflogCommitsOffHistory(commits []string, history map[string]bool) []string {
 	var off []string
 	for _, commit := range commits {
-		if onTip[commit] {
-			continue
+		if !history[commit] {
+			off = append(off, commit)
 		}
-		ancestor, err := retirementCommitIsAncestor(ctx, git, plan.RepoRoot, commit, plan.CandidateTip)
-		if err != nil {
-			return nil, err
-		}
-		if ancestor {
-			onTip[commit] = true
-			continue
-		}
-		off = append(off, commit)
 	}
-	return off, nil
+	return off
 }
 
 func pinRetirementReflogCommits(ctx context.Context, git WorktreeRetirementGit, plan WorktreeRetirementPlan, commits []string) ([]string, error) {
@@ -147,7 +174,7 @@ func storeRetirementReflogBundle(ctx context.Context, git WorktreeRetirementGit,
 	}
 	defer os.RemoveAll(scratch)
 	path := filepath.Join(scratch, "reflog.bundle")
-	if _, err := git.Run(ctx, plan.RepoRoot, append([]string{"bundle", "create", "--quiet", path}, pins...)...); err != nil {
+	if _, err := git.Run(ctx, plan.RepoRoot, append([]string{"--no-replace-objects", "bundle", "create", "--quiet", path}, pins...)...); err != nil {
 		return WorktreeRetirementRecoveryProof{}, fmt.Errorf("bundle reflog pins: %w", err)
 	}
 	header, err := readRetirementBundleHeader(path)
@@ -205,11 +232,11 @@ func deleteRetirementCandidateRef(ctx context.Context, git WorktreeRetirementGit
 	if err != nil {
 		return err
 	}
-	onTip := map[string]bool{plan.CandidateTip: true}
-	off, err := retirementReflogCommitsOffTip(ctx, git, plan, commits, onTip)
+	history, err := retirementSealedHistory(ctx, plan)
 	if err != nil {
 		return err
 	}
+	off := retirementReflogCommitsOffHistory(commits, history)
 	pinned := map[string]bool{}
 	if len(off) > 0 {
 		pins, err := pinRetirementReflogCommits(ctx, git, plan, off)
@@ -246,17 +273,9 @@ func deleteRetirementCandidateRef(ctx context.Context, git WorktreeRetirementGit
 			return err
 		}
 		for _, commit := range again {
-			if pinned[commit] || onTip[commit] {
-				continue
-			}
-			ancestor, err := retirementCommitIsAncestor(ctx, git, plan.RepoRoot, commit, plan.CandidateTip)
-			if err != nil {
-				return err
-			}
-			if !ancestor {
+			if !pinned[commit] && !history[commit] {
 				return fmt.Errorf("reflog of %s names commit %s that is neither in the sealed history nor pinned", plan.CandidateRef, commit)
 			}
-			onTip[commit] = true
 		}
 		return verifyRetirementReflogPins(ctx, git, plan, off)
 	}

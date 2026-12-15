@@ -165,7 +165,7 @@ func TestApplyWorktreeRetirementReflogFreeBranchIsUnchanged(t *testing.T) {
 		t.Fatalf("reflog-free branch produced pins: %q %+v", pins, result)
 	}
 	for _, call := range runner.calls {
-		if len(call.args) > 0 && call.args[0] == "bundle" {
+		if len(call.args) > 1 && (call.args[0] == "bundle" || call.args[1] == "bundle") {
 			t.Fatalf("reflog-free branch built a bundle: %v", call.args)
 		}
 	}
@@ -220,8 +220,12 @@ func reflogOnlyRetirementRepo(t *testing.T, initArgs ...string) (string, string,
 	return repo, a, b
 }
 
-func reflogOnlyRetirementPlan(repo, tip string) WorktreeRetirementPlan {
-	return WorktreeRetirementPlan{ID: "wtr_reflogtest01", RepoRoot: repo, CandidateRef: "refs/heads/candidate", CandidateTip: tip}
+func reflogOnlyRetirementPlan(t *testing.T, repo, tip string) WorktreeRetirementPlan {
+	t.Helper()
+	bundle := filepath.Join(t.TempDir(), "sealed.bundle")
+	retirementRunGit(t, repo, "bundle", "create", "--quiet", bundle, "refs/heads/candidate")
+	return WorktreeRetirementPlan{ID: "wtr_reflogtest01", RepoRoot: repo, CandidateRef: "refs/heads/candidate", CandidateTip: tip,
+		RecoveryProofs: []WorktreeRetirementRecoveryProof{{Kind: "sha256-file", Path: bundle}}}
 }
 
 func TestDeleteRetirementCandidateRefRefusesReftableBehindWorktreeConfig(t *testing.T) {
@@ -231,7 +235,7 @@ func TestDeleteRetirementCandidateRefRefusesReftableBehindWorktreeConfig(t *test
 	if got := retirementGitOutput(t, repo, "config", "--get", "extensions.refStorage"); got != "files" {
 		t.Fatalf("setup: config says %q", got)
 	}
-	plan := reflogOnlyRetirementPlan(repo, a)
+	plan := reflogOnlyRetirementPlan(t, repo, a)
 	pending := &WorktreeRetirementPending{}
 	err := deleteRetirementCandidateRef(context.Background(), ExecWorktreeRetirementGit{}, t.TempDir(), plan, pending, func() error { return nil })
 	if err == nil || !strings.Contains(err.Error(), "reftable") {
@@ -247,7 +251,7 @@ func TestDeleteRetirementCandidateRefAbortsWhenFormatChangesBeforeCommit(t *test
 	repo, a, _ := reflogOnlyRetirementRepo(t)
 	runner := &refFormatFlipGit{delegate: ExecWorktreeRetirementGit{}}
 	withRetirementPreparedHook(t, func(_, _ string) { runner.flipped = true })
-	plan := reflogOnlyRetirementPlan(repo, a)
+	plan := reflogOnlyRetirementPlan(t, repo, a)
 	pending := &WorktreeRetirementPending{}
 	err := deleteRetirementCandidateRef(context.Background(), runner, t.TempDir(), plan, pending, func() error { return nil })
 	if err == nil || !strings.Contains(err.Error(), "reftable") {
@@ -270,7 +274,7 @@ func TestDeleteRetirementCandidateRefAbortsAfterRealMigrationToReftable(t *testi
 		migrated = true
 		migrateOut, _ = exec.Command("git", "-C", dir, "refs", "migrate", "--ref-format=reftable").CombinedOutput()
 	}
-	plan := reflogOnlyRetirementPlan(repo, a)
+	plan := reflogOnlyRetirementPlan(t, repo, a)
 	pending := &WorktreeRetirementPending{}
 	err := deleteRetirementCandidateRef(context.Background(), runner, t.TempDir(), plan, pending, func() error { return nil })
 	if format := retirementGitOutput(t, repo, "rev-parse", "--show-ref-format"); format != "reftable" {
@@ -285,4 +289,93 @@ func TestDeleteRetirementCandidateRefAbortsAfterRealMigrationToReftable(t *testi
 	if got := retirementGitOutput(t, repo, "rev-parse", "--verify", retirementReflogPinRef(plan.ID, b)); got != b {
 		t.Fatalf("pin for B lost: %s", got)
 	}
+}
+
+func retirementUnrelatedCommit(t *testing.T, fixture retirementGitFixture) string {
+	t.Helper()
+	b := retirementGitOutput(t, fixture.repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+		"commit-tree", fixture.candidateTip+"^{tree}", "-m", "reflog only, made to look sealed")
+	retirementRunGit(t, fixture.repo, "update-ref", "-m", "writer moves to B", fixture.candidateRef, b, fixture.candidateTip)
+	retirementRunGit(t, fixture.repo, "update-ref", "-m", "writer moves back to A", fixture.candidateRef, fixture.candidateTip, b)
+	return b
+}
+
+func assertRetirementPinnedThroughHistorySurgery(t *testing.T, fixture retirementGitFixture, home string, paths WorktreeRetirementPlanPaths, report WorktreeRetirementReviewReport, b string, install, undo func()) {
+	t.Helper()
+	installed, undone, sawAncestor := false, false, false
+	runner := &hookedRetirementGit{delegate: ExecWorktreeRetirementGit{}}
+	runner.before = func(_ string, args []string) {
+		if installed || len(args) != 2 || args[0] != "rev-parse" || args[1] != "--show-ref-format" {
+			return
+		}
+		installed = true
+		install()
+		sawAncestor = exec.Command("git", "-C", fixture.repo, "merge-base", "--is-ancestor", b, fixture.candidateTip).Run() == nil
+	}
+	runner.after = func(_ string, args []string) {
+		if installed && !undone && len(args) > 1 && args[0] == "update-ref" && args[1] == "-d" {
+			undone = true
+			undo()
+		}
+	}
+	records := 0
+	deps := successfulRetirementApplyDependencies(runner, &records)
+	result, err := ApplyWorktreeRetirement(context.Background(), retirementApplyRequestForTest(home, paths, report, fixture.candidateTip), deps, time.Now())
+	if !installed || !undone || !sawAncestor {
+		t.Fatalf("setup: installed=%v undone=%v live repo saw B as ancestor=%v", installed, undone, sawAncestor)
+	}
+	if err != nil || result.Status != "completed" || !result.RefDeleted {
+		t.Fatalf("apply did not complete: result=%+v err=%v", result, err)
+	}
+	if len(result.ReflogPins) != 1 || result.ReflogPins[0] != b {
+		t.Fatalf("B not pinned although only the live repo calls it sealed: %v", result.ReflogPins)
+	}
+	if got := retirementGitOutput(t, fixture.repo, "rev-parse", "--verify", retirementReflogPinRef(result.PlanID, b)); got != b {
+		t.Fatalf("pin lost: %s", got)
+	}
+	parts := strings.SplitN(result.ReflogBundleRef, ":", 3)
+	if len(parts) != 3 {
+		t.Fatalf("no reflog bundle: %q", result.ReflogBundleRef)
+	}
+	if err := restoreRetirementRecoveryBundle(context.Background(), parts[2], "sha1", b); err != nil {
+		t.Fatalf("store alone cannot restore B: %v", err)
+	}
+}
+
+func TestApplyWorktreeRetirementPinsReflogCommitHiddenByGraft(t *testing.T) {
+	fixture := newRetirementGitFixture(t)
+	home, paths, report := authorizedRetirementFixture(t, fixture)
+	b := retirementUnrelatedCommit(t, fixture)
+	retirementRunGit(t, fixture.repo, "config", "advice.graftFileDeprecated", "false")
+	parents := strings.Fields(retirementGitOutput(t, fixture.repo, "rev-list", "--parents", "-n", "1", fixture.candidateTip))
+	grafts := retirementGitOutput(t, fixture.repo, "rev-parse", "--path-format=absolute", "--git-path", "info/grafts")
+	assertRetirementPinnedThroughHistorySurgery(t, fixture, home, paths, report, b, func() {
+		if err := os.MkdirAll(filepath.Dir(grafts), 0o755); err != nil {
+			t.Error(err)
+		}
+		if err := os.WriteFile(grafts, []byte(strings.Join(append(parents, b), " ")+"\n"), 0o644); err != nil {
+			t.Error(err)
+		}
+	}, func() {
+		if err := os.Remove(grafts); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+func TestApplyWorktreeRetirementPinsReflogCommitHiddenByReplace(t *testing.T) {
+	fixture := newRetirementGitFixture(t)
+	home, paths, report := authorizedRetirementFixture(t, fixture)
+	b := retirementUnrelatedCommit(t, fixture)
+	parents := strings.Fields(retirementGitOutput(t, fixture.repo, "rev-list", "--parents", "-n", "1", fixture.candidateTip))
+	assertRetirementPinnedThroughHistorySurgery(t, fixture, home, paths, report, b, func() {
+		args := append([]string{"-C", fixture.repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "replace", "--graft"}, append(parents, b)...)
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Errorf("git replace: %v %s", err, out)
+		}
+	}, func() {
+		if out, err := exec.Command("git", "-C", fixture.repo, "replace", "-d", fixture.candidateTip).CombinedOutput(); err != nil {
+			t.Errorf("git replace -d: %v %s", err, out)
+		}
+	})
 }

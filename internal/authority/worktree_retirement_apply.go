@@ -425,7 +425,7 @@ func ApplyWorktreeRetirement(ctx context.Context, req WorktreeRetirementApplyReq
 			return recordWorktreeRetirementFailure(deps, plan, report, pending, baseResult, resultPath, baseResult.CheckoutRetired(), "stored recovery copy changed before ref deletion", err, now)
 		}
 		persistPins := func() error { return persistWorktreeRetirementPending(pendingPath, &pending, now) }
-		if err := deleteRetirementCandidateRef(ctx, deps.Git, homePath, plan, &pending, persistPins); err != nil {
+		if err := deleteRetirementCandidateRef(ctx, deps.Git, homePath, checked, &pending, persistPins); err != nil {
 			setRetirementCheckoutResult(&baseResult, plan, pending)
 			return recordWorktreeRetirementFailure(deps, plan, report, pending, baseResult, resultPath, baseResult.CheckoutRetired(), "candidate ref CAS deletion failed", err, now)
 		}

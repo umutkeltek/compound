@@ -478,6 +478,9 @@ second full bundle in the sealed store; the result lists the pins and that bundl
 The delete is one `git update-ref --stdin` transaction: after `prepare` holds the
 ref lock, the tool checks the ref format again, reads the reflog again and commits only when every commit there
 is in the sealed history or pinned; otherwise it aborts and keeps the branch.
+"In the sealed history" means present in the sealed recovery bundle restored into an empty
+scratch repository, with grafts and replace refs off, so neither can make a commit look
+already kept.
 To release a stored copy on purpose,
 for example to free space after the restore is no longer needed, run
 `chflags nouchg <file>` on macOS or `chattr -i <file>` on Linux, then remove the file.
