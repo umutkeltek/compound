@@ -172,20 +172,24 @@ type SessionRunner interface {
 }
 
 type SessionLaunchKiller interface {
-	KillLaunched(name string) error
-	ReleaseLaunch(name string)
+	KillLaunched(name string, launch uint64) error
+	ReleaseLaunch(name string, launch uint64)
 }
 
-func killDefinitelyOwnedSession(runner SessionRunner, name string) error {
+type SessionLaunchCreator interface {
+	CreateLaunch(name, dir, command string, args []string, environment map[string]string, beforeStart func() error) (uint64, error)
+}
+
+func killDefinitelyOwnedSession(runner SessionRunner, b *DelegateBinding) error {
 	if killer, ok := runner.(SessionLaunchKiller); ok {
-		return killer.KillLaunched(name)
+		return killer.KillLaunched(b.Session, b.launch)
 	}
-	return runner.Kill(name)
+	return runner.Kill(b.Session)
 }
 
-func releaseOwnedLaunch(runner SessionRunner, name string) {
+func releaseOwnedLaunch(runner SessionRunner, b *DelegateBinding) {
 	if killer, ok := runner.(SessionLaunchKiller); ok {
-		killer.ReleaseLaunch(name)
+		killer.ReleaseLaunch(b.Session, b.launch)
 	}
 }
 
@@ -518,6 +522,7 @@ type DelegateBinding struct {
 	// and remain backward-compatible: recovery still returns the
 	// binding, sweep falls back to "no probe target".
 	RunAttemptID string `json:"run_attempt_id,omitempty"`
+	launch       uint64
 }
 
 type DelegateRefusal struct {
@@ -2285,7 +2290,10 @@ func (s *Store) Delegate(opts DelegateOptions, runner SessionRunner) (DelegateRe
 				launchEnvironment["SB_LAUNCH_CLIENT_PROFILE"] = launchProfile.ClientProfileID
 				launchEnvironment["COMPOUND_CLIENT_PROFILE_ID"] = launchProfile.ClientProfileID
 			}
-			if len(launcherEnvironment) == 0 {
+			launchCreator, tracksLaunch := runner.(SessionLaunchCreator)
+			if len(launcherEnvironment) == 0 && tracksLaunch {
+				binding.launch, err = launchCreator.CreateLaunch(sessionName, workspace, command, activationArgs, launchEnvironment, nil)
+			} else if len(launcherEnvironment) == 0 {
 				err = environmentRunner.CreateWithEnvironment(
 					sessionName,
 					workspace,
@@ -2294,23 +2302,21 @@ func (s *Store) Delegate(opts DelegateOptions, runner SessionRunner) (DelegateRe
 					launchEnvironment,
 				)
 			} else if checkedRunner, ok := runner.(SessionCheckedEnvironmentRunner); ok {
-				err = checkedRunner.CreateWithEnvironmentChecked(
-					sessionName,
-					workspace,
-					command,
-					activationArgs,
-					launchEnvironment,
-					func() error {
-						current, currentErr := delegateLauncherEnvironment(s.home, command, resolution.LauncherExecutable)
-						if currentErr != nil {
-							return fmt.Errorf("launcher environment revalidation failed before start: %w", currentErr)
-						}
-						if !reflect.DeepEqual(current, launcherEnvironment) {
-							return errors.New("launcher environment changed before start")
-						}
-						return recheckDelegateStartEvidence(readinessGuard, readinessRequest, readiness.Evidence)
-					},
-				)
+				beforeStart := func() error {
+					current, currentErr := delegateLauncherEnvironment(s.home, command, resolution.LauncherExecutable)
+					if currentErr != nil {
+						return fmt.Errorf("launcher environment revalidation failed before start: %w", currentErr)
+					}
+					if !reflect.DeepEqual(current, launcherEnvironment) {
+						return errors.New("launcher environment changed before start")
+					}
+					return recheckDelegateStartEvidence(readinessGuard, readinessRequest, readiness.Evidence)
+				}
+				if tracksLaunch {
+					binding.launch, err = launchCreator.CreateLaunch(sessionName, workspace, command, activationArgs, launchEnvironment, beforeStart)
+				} else {
+					err = checkedRunner.CreateWithEnvironmentChecked(sessionName, workspace, command, activationArgs, launchEnvironment, beforeStart)
+				}
 			} else {
 				err = errors.New("session runner cannot recheck the launcher environment before start")
 			}
@@ -2425,7 +2431,7 @@ func (s *Store) Delegate(opts DelegateOptions, runner SessionRunner) (DelegateRe
 	}, opts.Now); advanceErr != nil {
 		return out, s.finalizeSpawnFailureAfterBinding(&out, runner, out.WorkID, binding, holder, w.State, advanceErr, true, opts.Confirm, opts.Now)
 	}
-	releaseOwnedLaunch(runner, binding.Session)
+	releaseOwnedLaunch(runner, binding)
 	out.Status = "spawned"
 	out.Binding = binding
 	out.EventID = evID
@@ -2446,7 +2452,7 @@ func (s *Store) finalizeSpawnFailureAfterBinding(out *DelegateResult, runner Ses
 	killed := false
 	if runner == nil {
 		cleanupErrs = append(cleanupErrs, errors.New("delegate: definitely-owned session cleanup runner is unavailable"))
-	} else if killErr := killDefinitelyOwnedSession(runner, b.Session); killErr != nil {
+	} else if killErr := killDefinitelyOwnedSession(runner, b); killErr != nil {
 		cleanupErrs = append(cleanupErrs, fmt.Errorf("delegate: kill definitely-owned session %s: %w", b.Session, killErr))
 	} else {
 		killed = true
@@ -2521,7 +2527,7 @@ func (s *Store) finalizeLaunchEvidenceFailure(out DelegateResult, runner Session
 	killed := false
 	if runner == nil {
 		cleanupErrs = append(cleanupErrs, errors.New("delegate: definitely-owned session cleanup runner is unavailable"))
-	} else if killErr := killDefinitelyOwnedSession(runner, b.Session); killErr != nil {
+	} else if killErr := killDefinitelyOwnedSession(runner, b); killErr != nil {
 		cleanupErrs = append(cleanupErrs, fmt.Errorf("delegate: kill definitely-owned session %s: %w", b.Session, killErr))
 	} else {
 		killed = true

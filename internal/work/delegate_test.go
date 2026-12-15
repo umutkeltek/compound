@@ -3034,3 +3034,62 @@ func TestDelegateRefusesFrozenCloseBeforeMint(t *testing.T) {
 		t.Fatalf("delegate over frozen close changed RunAttempts\nbefore=%+v\nafter=%+v", beforeAttempts, afterAttempts)
 	}
 }
+
+type launchTrackingRunner struct {
+	*fakeSessionRunner
+	next     uint64
+	killed   []uint64
+	released []uint64
+}
+
+func (r *launchTrackingRunner) CreateLaunch(name, dir, command string, args []string, environment map[string]string, beforeStart func() error) (uint64, error) {
+	if err := r.CreateWithEnvironmentChecked(name, dir, command, args, environment, beforeStart); err != nil {
+		return 0, err
+	}
+	r.next += 7
+	return r.next, nil
+}
+
+func (r *launchTrackingRunner) KillLaunched(name string, launch uint64) error {
+	r.killed = append(r.killed, launch)
+	return r.Kill(name)
+}
+
+func (r *launchTrackingRunner) ReleaseLaunch(name string, launch uint64) {
+	r.released = append(r.released, launch)
+}
+
+func TestDelegatePassesTheExactLaunchToReleaseAndRollback(t *testing.T) {
+	origGuard := LaneCapacityGuard
+	LaneCapacityGuard = fakeGuard(false, false, "ok", "ok")
+	defer func() { LaneCapacityGuard = origGuard }()
+
+	s := newExperimentalDelegateStore(t)
+	wID := prepareClaimedWork(t, s, "orchestrator:test", "", "")
+	runner := &launchTrackingRunner{fakeSessionRunner: newFakeRunner()}
+	if _, err := s.Delegate(DelegateOptions{
+		WorkID: wID, Harness: "claude-zai", Command: "claude-zai",
+		Workspace: t.TempDir(), Now: fixedNow.Add(time.Minute),
+	}, runner); err != nil {
+		t.Fatalf("delegate: %v", err)
+	}
+	if len(runner.released) != 1 || runner.released[0] != 7 || len(runner.killed) != 0 {
+		t.Fatalf("a spawned launch released %v and killed %v, want release of launch 7 only", runner.released, runner.killed)
+	}
+
+	s2 := newExperimentalDelegateStore(t)
+	wID2 := prepareClaimedWork(t, s2, "orchestrator:test", "", "")
+	failing := &launchTrackingRunner{fakeSessionRunner: newFakeRunner(), next: 100}
+	origHook := advanceBeforeWorkCommit
+	advanceBeforeWorkCommit = func() { _ = os.Remove(s2.advancePendingPath(wID2)) }
+	defer func() { advanceBeforeWorkCommit = origHook }()
+	if _, err := s2.Delegate(DelegateOptions{
+		WorkID: wID2, Harness: "claude-zai", Command: "claude-zai",
+		Workspace: t.TempDir(), Now: fixedNow.Add(time.Minute),
+	}, failing); err == nil {
+		t.Fatal("injected Advance commit failure must surface")
+	}
+	if len(failing.killed) != 1 || failing.killed[0] != 107 || len(failing.released) != 0 {
+		t.Fatalf("rollback killed %v and released %v, want a kill of launch 107 only", failing.killed, failing.released)
+	}
+}

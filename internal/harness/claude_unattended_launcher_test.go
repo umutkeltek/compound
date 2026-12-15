@@ -14,7 +14,7 @@ import (
 	"compound/internal/work"
 )
 
-const governedLauncherHeader = "#!/bin/sh\n: <<'PROTOCOL'\nGOVERNED_PROTOCOL = 11\nPROTOCOL\n"
+const governedLauncherHeader = "#!/bin/sh\n: <<'PROTOCOL'\nGOVERNED_PROTOCOL = 12\nPROTOCOL\n"
 
 func governedLauncherScript(script string) []byte {
 	return []byte(strings.Replace(script, "#!/bin/sh\n", governedLauncherHeader, 1))
@@ -415,9 +415,13 @@ func TestClaudeLauncherEnvironmentRefusesLauncherWithoutGovernedProtocol(t *test
 	if err := os.WriteFile(roundFifteen, []byte("#!/bin/sh\n: <<'PROTOCOL'\nGOVERNED_PROTOCOL = 10\nPROTOCOL\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, launcher := range []string{old, roundSix, roundEight, roundNine, roundTen, roundEleven, roundTwelve, roundThirteen, roundFourteen, roundFifteen, routeevidence.ClaudeUnattendedLauncher, filepath.Join(t.TempDir(), routeevidence.ClaudeUnattendedLauncher)} {
+	roundSixteen := filepath.Join(t.TempDir(), routeevidence.ClaudeUnattendedLauncher)
+	if err := os.WriteFile(roundSixteen, []byte("#!/bin/sh\n: <<'PROTOCOL'\nGOVERNED_PROTOCOL = 11\nPROTOCOL\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, launcher := range []string{old, roundSix, roundEight, roundNine, roundTen, roundEleven, roundTwelve, roundThirteen, roundFourteen, roundFifteen, roundSixteen, routeevidence.ClaudeUnattendedLauncher, filepath.Join(t.TempDir(), routeevidence.ClaudeUnattendedLauncher)} {
 		if _, err := ClaudeLauncherEnvironment(home, launcher, executable); err == nil {
-			t.Fatalf("ClaudeLauncherEnvironment accepted launcher %q without governed protocol 11", launcher)
+			t.Fatalf("ClaudeLauncherEnvironment accepted launcher %q without governed protocol 12", launcher)
 		}
 	}
 	if _, err := ClaudeLauncherEnvironment(home, governedLauncherFile(t), executable); err != nil {
@@ -439,7 +443,7 @@ func TestClaudeCodeLauncherRefusesLauncherWithoutGovernedProtocol(t *testing.T) 
 		Prompt:    "execute the packet",
 		Now:       time.Date(2026, 12, 14, 21, 0, 0, 0, time.UTC),
 	})
-	if err == nil || !strings.Contains(err.Error(), "governed protocol 11") {
+	if err == nil || !strings.Contains(err.Error(), "governed protocol 12") {
 		t.Fatalf("Run error = %v, want an old launcher refusal", err)
 	}
 	for _, log := range []string{launcherLog, directLog} {

@@ -264,24 +264,29 @@ func (r *TmuxRunner) CreateWithEnvironment(name, dir, command string, args []str
 }
 
 func (r *TmuxRunner) CreateWithEnvironmentChecked(name, dir, command string, args []string, environment map[string]string, beforeStart func() error) error {
+	_, err := r.CreateLaunch(name, dir, command, args, environment, beforeStart)
+	return err
+}
+
+func (r *TmuxRunner) CreateLaunch(name, dir, command string, args []string, environment map[string]string, beforeStart func() error) (uint64, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return errors.New("tmux session is required")
+		return 0, errors.New("tmux session is required")
 	}
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
-		return errors.New("tmux workspace is required")
+		return 0, errors.New("tmux workspace is required")
 	}
 	command = strings.TrimSpace(command)
 	if command == "" {
-		return errors.New("tmux command is required")
+		return 0, errors.New("tmux command is required")
 	}
 	if _, err := exec.LookPath("tmux"); err != nil {
-		return fmt.Errorf("tmux is unavailable: %w", err)
+		return 0, fmt.Errorf("tmux is unavailable: %w", err)
 	}
 	token := r.reserveLaunch(name)
 	if token == 0 {
-		return errors.New("tmux session has an earlier launch that is not yet committed or rolled back")
+		return 0, errors.New("tmux session has an earlier launch that is not yet committed or rolled back")
 	}
 	committed := false
 	defer func() {
@@ -293,15 +298,15 @@ func (r *TmuxRunner) CreateWithEnvironmentChecked(name, dir, command string, arg
 	//    here: it would race remain-on-exit).
 	windowName, err := tmuxLaunchWindowName()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	created, err := r.tmuxOutputOpaque("new-session", "-d", "-s", name, "-n", windowName, "-c", dir, "-P", "-F", tmuxSessionIDTag+"#{session_id}")
 	if err != nil {
-		return fmt.Errorf("tmux new-session failed: %s", opaqueOneLiner(err))
+		return 0, fmt.Errorf("tmux new-session failed: %s", opaqueOneLiner(err))
 	}
 	sessionID, err := taggedTmuxSessionID(created)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	launch := tmuxLaunchTarget{session: sessionID, window: sessionID + ":=" + windowName}
 	// 2. Install remain-on-exit BEFORE the real command runs.
@@ -309,7 +314,7 @@ func (r *TmuxRunner) CreateWithEnvironmentChecked(name, dir, command string, arg
 		// NO KILL: orchestrator probes after any Create error and may
 		// classify the partial session as ambiguous. Returning the
 		// opaque error is the entire contract.
-		return fmt.Errorf("tmux set-option remain-on-exit failed: %s", opaqueOneLiner(err))
+		return 0, fmt.Errorf("tmux set-option remain-on-exit failed: %s", opaqueOneLiner(err))
 	}
 	// 2b. Install pane capture BEFORE the real command runs, so the very
 	//     first byte is recorded. Verified empirically: pipe-pane set
@@ -325,27 +330,27 @@ func (r *TmuxRunner) CreateWithEnvironmentChecked(name, dir, command string, arg
 	//     reintroduce it under a green result.
 	if err := r.startPaneCapture(name, launch); err != nil {
 		// NO KILL: same contract as the set-option branch above.
-		return err
+		return 0, err
 	}
 	environmentKeys := make([]string, 0, len(environment))
 	for key, value := range environment {
 		if !validSupervisedEnvironmentKey(key) {
-			return errors.New("tmux supervised environment has invalid key")
+			return 0, errors.New("tmux supervised environment has invalid key")
 		}
 		if strings.ContainsRune(value, '\x00') || len(value) > 4096 {
-			return errors.New("tmux supervised environment has invalid value")
+			return 0, errors.New("tmux supervised environment has invalid value")
 		}
 		environmentKeys = append(environmentKeys, key)
 	}
 	sort.Strings(environmentKeys)
 	for _, key := range environmentKeys {
 		if err := r.tmuxRunGuarded(launch, "set-environment", "-t", sessionID, key, environment[key]); err != nil {
-			return fmt.Errorf("tmux set-environment failed: %s", opaqueExitOnly(err))
+			return 0, fmt.Errorf("tmux set-environment failed: %s", opaqueExitOnly(err))
 		}
 	}
 	if beforeStart != nil {
 		if err := beforeStart(); err != nil {
-			return &SessionPreStartRefusedError{Cause: err, CleanupErr: r.killLaunchedSession(launch)}
+			return 0, &SessionPreStartRefusedError{Cause: err, CleanupErr: r.killLaunchedSession(launch)}
 		}
 	}
 	// 3. respawn-pane -k with the user's exact argv behind the sh
@@ -358,17 +363,17 @@ func (r *TmuxRunner) CreateWithEnvironmentChecked(name, dir, command string, arg
 	r.startMu.Lock()
 	defer r.startMu.Unlock()
 	if !r.launchHeld(name, token) {
-		return &SessionPreStartRefusedError{Cause: errors.New("tmux launch reservation was released before the start"), CleanupErr: r.killLaunchedSession(launch)}
+		return 0, &SessionPreStartRefusedError{Cause: errors.New("tmux launch reservation was released before the start"), CleanupErr: r.killLaunchedSession(launch)}
 	}
 	if err := r.tmuxRunGuarded(launch, respawnArgv...); err != nil {
 		// NO KILL: same contract as the set-option branch above.
-		return fmt.Errorf("tmux respawn-pane failed: %s", opaqueExitOnly(err))
+		return 0, fmt.Errorf("tmux respawn-pane failed: %s", opaqueExitOnly(err))
 	}
 	r.launchMu.Lock()
 	r.launches[name] = tmuxLaunchRecord{token: token, target: launch}
 	r.launchMu.Unlock()
 	committed = true
-	return nil
+	return token, nil
 }
 
 type tmuxLaunchRecord struct {
@@ -418,11 +423,11 @@ func (r *TmuxRunner) launchRecord(name string) (tmuxLaunchRecord, bool) {
 	return current, ok
 }
 
-func (r *TmuxRunner) KillLaunched(name string) error {
+func (r *TmuxRunner) KillLaunched(name string, launch uint64) error {
 	name = strings.TrimSpace(name)
 	rec, ok := r.launchRecord(name)
-	if !ok {
-		return errors.New("tmux session was not launched by this runner")
+	if !ok || launch == 0 || rec.token != launch {
+		return errors.New("tmux session was not launched by this runner, or its launch changed")
 	}
 	if rec.target == (tmuxLaunchTarget{}) {
 		return errors.New("tmux session launch is still in progress")
@@ -450,11 +455,11 @@ func tmuxLaunchGone(err error) bool {
 	return tmuxTargetMissing(oe.stderr) || strings.Contains(lower, "no current target")
 }
 
-func (r *TmuxRunner) ReleaseLaunch(name string) {
+func (r *TmuxRunner) ReleaseLaunch(name string, launch uint64) {
 	name = strings.TrimSpace(name)
 	r.startMu.Lock()
 	defer r.startMu.Unlock()
-	if rec, ok := r.launchRecord(name); ok && rec.target != (tmuxLaunchTarget{}) {
+	if rec, ok := r.launchRecord(name); ok && launch != 0 && rec.token == launch && rec.target != (tmuxLaunchTarget{}) {
 		r.forgetLaunch(name, rec.token)
 	}
 }

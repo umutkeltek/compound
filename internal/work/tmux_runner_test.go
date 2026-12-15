@@ -755,19 +755,23 @@ func TestTmuxRunnerRestartedServerRefusalNeverKillsTheReusedSessionID(t *testing
 func TestTmuxRunnerKillLaunchedRemovesOnlyItsOwnLaunch(t *testing.T) {
 	sock := newPrivateTmuxServer(t)
 	cr := newCapturingRunner(t, sock)
-	if err := cr.KillLaunched("sess-never-launched"); err == nil {
+	if err := cr.KillLaunched("sess-never-launched", 1); err == nil {
 		t.Fatal("KillLaunched accepted a session this runner never launched")
 	}
-	if err := cr.Create("sess-kill-launched", t.TempDir(), "/bin/cat", nil); err != nil {
+	launch, err := cr.CreateLaunch("sess-kill-launched", t.TempDir(), "/bin/cat", nil, nil, nil)
+	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if err := cr.KillLaunched("sess-kill-launched"); err != nil {
+	if err := cr.KillLaunched("sess-kill-launched", launch+1); err == nil {
+		t.Fatal("KillLaunched accepted another launch's identity")
+	}
+	if err := cr.KillLaunched("sess-kill-launched", launch); err != nil {
 		t.Fatalf("KillLaunched: %v", err)
 	}
 	if err := runTmux(sock, "has-session", "-t", "=sess-kill-launched"); err == nil {
 		t.Fatal("the launched session is still alive after KillLaunched")
 	}
-	if err := cr.KillLaunched("sess-kill-launched"); err == nil {
+	if err := cr.KillLaunched("sess-kill-launched", launch); err == nil {
 		t.Fatal("KillLaunched accepted a launch it had already removed")
 	}
 }
@@ -781,16 +785,17 @@ func TestTmuxRunnerRestartedServerRollbackNeverKillsTheReusedSessionID(t *testin
 			if err := cr.Create(name, t.TempDir(), "/bin/cat", nil); err != nil {
 				t.Fatalf("create: %v", err)
 			}
+			launch := mustLaunch(t, cr.TmuxRunner, name)
 			before := restartTmuxServerWithNamedStranger(t, sock, name, launchSessionID(t, cr))
 			var err error
 			switch finalizer {
 			case "direct":
-				err = killDefinitelyOwnedSession(cr, name)
+				err = killDefinitelyOwnedSession(cr, &DelegateBinding{Session: name, launch: launch})
 			case "spawn-failure":
 				s := newExperimentalDelegateStore(t)
 				wID := prepareClaimedWork(t, s, "codex", "", "")
 				out := DelegateResult{WorkID: wID}
-				b := &DelegateBinding{Session: name, Harness: "codex", RunAttemptID: "ratt_rollback"}
+				b := &DelegateBinding{Session: name, Harness: "codex", RunAttemptID: "ratt_rollback", launch: launch}
 				err = s.finalizeSpawnFailureAfterBinding(&out, cr, wID, b, "codex", "claimed", errors.New("spawn evidence failed"), false, false, fixedNow)
 				if out.Status != "spawned" || out.Binding != b {
 					t.Fatalf("spawn-failure finalizer result = %+v, want the live binding kept", out)
@@ -798,7 +803,7 @@ func TestTmuxRunnerRestartedServerRollbackNeverKillsTheReusedSessionID(t *testin
 			case "launch-evidence":
 				s := newExperimentalDelegateStore(t)
 				wID := prepareClaimedWork(t, s, "codex", "", "")
-				b := &DelegateBinding{Session: name, Harness: "codex", RunAttemptID: "ratt_rollback"}
+				b := &DelegateBinding{Session: name, Harness: "codex", RunAttemptID: "ratt_rollback", launch: launch}
 				var out DelegateResult
 				out, err = s.finalizeLaunchEvidenceFailure(DelegateResult{WorkID: wID}, cr, b, "codex", "claimed", errors.New("launch evidence failed"), false, fixedNow)
 				if out.Status != "spawned" || out.Binding != b {
@@ -823,7 +828,8 @@ func TestTmuxRunnerRefusesARelaunchUntilTheEarlierLaunchIsResolved(t *testing.T)
 			cr := newCapturingRunner(t, sock)
 			const name = "sess-relaunch"
 			t.Cleanup(func() { _ = runTmux(sock, "kill-session", "-t", "="+name) })
-			if err := cr.Create(name, t.TempDir(), "/bin/cat", nil); err != nil {
+			first, err := cr.CreateLaunch(name, t.TempDir(), "/bin/cat", nil, nil, nil)
+			if err != nil {
 				t.Fatalf("create: %v", err)
 			}
 			if err := runTmux(sock, "kill-session", "-t", "="+name); err != nil {
@@ -837,17 +843,18 @@ func TestTmuxRunnerRefusesARelaunchUntilTheEarlierLaunchIsResolved(t *testing.T)
 			}
 			switch resolve {
 			case "release":
-				cr.ReleaseLaunch(name)
+				cr.ReleaseLaunch(name, first)
 			case "kill", "kill-launched":
-				cr.ReleaseLaunch(name)
-				if err := cr.Create(name, t.TempDir(), "/bin/cat", nil); err != nil {
+				cr.ReleaseLaunch(name, first)
+				second, err := cr.CreateLaunch(name, t.TempDir(), "/bin/cat", nil, nil, nil)
+				if err != nil {
 					t.Fatalf("relaunch after release: %v", err)
 				}
 				var kerr error
 				if resolve == "kill" {
 					kerr = cr.Kill(name)
 				} else {
-					kerr = cr.KillLaunched(name)
+					kerr = cr.KillLaunched(name, second)
 				}
 				if kerr != nil {
 					t.Fatalf("%s: %v", resolve, kerr)
@@ -891,7 +898,7 @@ func TestTmuxRunnerConcurrentCreatesOfOneNameReserveItOnce(t *testing.T) {
 	if won != 1 {
 		t.Fatalf("concurrent creates of one name: %d launched, want exactly 1", won)
 	}
-	if err := cr.KillLaunched(name); err != nil {
+	if err := cr.KillLaunched(name, mustLaunch(t, cr.TmuxRunner, name)); err != nil {
 		t.Fatalf("kill the one launch: %v", err)
 	}
 	if err := cr.Create(name, t.TempDir(), "/bin/cat", nil); err != nil {
@@ -906,7 +913,8 @@ func TestTmuxRunnerKillLaunchedRetiresALaunchThatIsAlreadyGone(t *testing.T) {
 			cr := newCapturingRunner(t, sock)
 			const name = "sess-gone"
 			t.Cleanup(func() { _ = runTmux(sock, "kill-session", "-t", "="+name) })
-			if err := cr.Create(name, t.TempDir(), "/bin/cat", nil); err != nil {
+			launch, err := cr.CreateLaunch(name, t.TempDir(), "/bin/cat", nil, nil, nil)
+			if err != nil {
 				t.Fatalf("create: %v", err)
 			}
 			switch gone {
@@ -926,7 +934,7 @@ func TestTmuxRunnerKillLaunchedRetiresALaunchThatIsAlreadyGone(t *testing.T) {
 					t.Fatalf("start a stranger with the same name: %v", err)
 				}
 			}
-			if err := cr.KillLaunched(name); err == nil || !strings.Contains(err.Error(), "already gone") {
+			if err := cr.KillLaunched(name, launch); err == nil || !strings.Contains(err.Error(), "already gone") {
 				t.Fatalf("kill a launch that is already gone = %v, want an already-gone error", err)
 			}
 			if gone == "stranger" {
@@ -950,8 +958,9 @@ func TestTmuxRunnerReleaseBeforeTheStartLeavesTheLaunchInProgress(t *testing.T) 
 	const name = "sess-released"
 	t.Cleanup(func() { _ = runTmux(sock, "kill-session", "-t", "="+name) })
 	var during uint64
-	err := cr.CreateWithEnvironmentChecked(name, t.TempDir(), "/bin/cat", nil, nil, func() error {
-		cr.ReleaseLaunch(name)
+	launch, err := cr.CreateLaunch(name, t.TempDir(), "/bin/cat", nil, nil, func() error {
+		rec, _ := cr.launchRecord(name)
+		cr.ReleaseLaunch(name, rec.token)
 		during = cr.reserveLaunch(name)
 		return nil
 	})
@@ -964,7 +973,7 @@ func TestTmuxRunnerReleaseBeforeTheStartLeavesTheLaunchInProgress(t *testing.T) 
 	if rec, ok := cr.launchRecord(name); !ok || rec.target == (tmuxLaunchTarget{}) {
 		t.Fatalf("the launch was not recorded after a release before its start: %+v %v", rec, ok)
 	}
-	if err := cr.KillLaunched(name); err != nil {
+	if err := cr.KillLaunched(name, launch); err != nil {
 		t.Fatalf("kill the launch: %v", err)
 	}
 }
@@ -980,7 +989,7 @@ func TestTmuxRunnerDelayedKillNeverStopsANewerLaunchOfTheSameName(t *testing.T) 
 	r.setTestCommandFactory(func(argv []string) *exec.Cmd {
 		if armed {
 			armed = false
-			olderErr = r.KillLaunched(name)
+			olderErr = r.KillLaunched(name, mustLaunch(t, r, name))
 			newerErr = r.Create(name, t.TempDir(), "/bin/cat", nil)
 		}
 		return exec.Command("tmux", append([]string{"-S", sock}, argv...)...)
@@ -1007,7 +1016,7 @@ func TestTmuxRunnerDelayedKillNeverStopsANewerLaunchOfTheSameName(t *testing.T) 
 	if alive, err := r.Has(name); err != nil || !alive {
 		t.Fatalf("the newer session was stopped: alive=%v err=%v", alive, err)
 	}
-	if err := r.KillLaunched(name); err != nil {
+	if err := r.KillLaunched(name, newer.token); err != nil {
 		t.Fatalf("the newer launch cannot be stopped: %v", err)
 	}
 }
@@ -1094,7 +1103,8 @@ func TestTmuxRunnerReleaseDuringAKillByNameKeepsTheHold(t *testing.T) {
 	r.setTestCommandFactory(func(argv []string) *exec.Cmd {
 		if armed && len(argv) > 0 && argv[0] == "kill-session" {
 			armed = false
-			r.ReleaseLaunch(name)
+			hold, _ := r.launchRecord(name)
+			r.ReleaseLaunch(name, hold.token)
 			during = r.Create(name, t.TempDir(), "/bin/cat", nil)
 		}
 		return exec.Command("tmux", append([]string{"-S", sock}, argv...)...)
@@ -1107,5 +1117,46 @@ func TestTmuxRunnerReleaseDuringAKillByNameKeepsTheHold(t *testing.T) {
 	}
 	if _, held := r.launchRecord(name); held {
 		t.Fatal("Kill left its hold on the name")
+	}
+}
+
+func mustLaunch(t *testing.T, r *TmuxRunner, name string) uint64 {
+	t.Helper()
+	rec, ok := r.launchRecord(name)
+	if !ok || rec.token == 0 {
+		t.Fatalf("no launch recorded for %s", name)
+	}
+	return rec.token
+}
+
+func TestTmuxRunnerDelayedReleaseNeverTouchesANewerLaunchOfTheSameName(t *testing.T) {
+	sock := newPrivateTmuxServer(t)
+	r := &TmuxRunner{}
+	r.setTestSocketPrefix(sock)
+	const name = "sess-release-race"
+	t.Cleanup(func() { _ = runTmux(sock, "kill-session", "-t", "="+name) })
+	older, err := r.CreateLaunch(name, t.TempDir(), "/bin/cat", nil, nil, nil)
+	if err != nil {
+		t.Fatalf("create the older launch: %v", err)
+	}
+	if err := r.KillLaunched(name, older); err != nil {
+		t.Fatalf("stop the older launch: %v", err)
+	}
+	newer, err := r.CreateLaunch(name, t.TempDir(), "/bin/cat", nil, nil, nil)
+	if err != nil {
+		t.Fatalf("create the newer launch: %v", err)
+	}
+	r.ReleaseLaunch(name, older)
+	if err := r.KillLaunched(name, older); err == nil {
+		t.Fatal("a stop with the older launch identity was accepted")
+	}
+	if alive, err := r.Has(name); err != nil || !alive {
+		t.Fatalf("the newer session was touched: alive=%v err=%v", alive, err)
+	}
+	if err := r.KillLaunched(name, newer); err != nil {
+		t.Fatalf("a delayed release of the older launch broke rollback of the newer one: %v", err)
+	}
+	if err := runTmux(sock, "has-session", "-t", "="+name); err == nil {
+		t.Fatal("the newer session survived its rollback")
 	}
 }
