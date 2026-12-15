@@ -10,6 +10,7 @@ import (
 
 	"compound/internal/harness"
 	"compound/internal/home"
+	"compound/internal/lanemanifest"
 )
 
 func TestScratchInstallThenRealInstallKeepsEachHookOnce(t *testing.T) {
@@ -407,5 +408,59 @@ func TestHookplanRegistersTheSeatProfileRoots(t *testing.T) {
 		if _, real := home.AccountProfileLocation(filepath.Join(account, filepath.FromSlash(rel))); !real {
 			t.Errorf("%s is not treated as a real profile", rel)
 		}
+	}
+}
+
+func TestHarnessCheckComparesAgainstTheInstalledRoster(t *testing.T) {
+	f := newDriftFixture(t)
+	path := filepath.Join(f.base, ConfigRel("claude-code", "global"))
+	seat := filepath.Join(f.base, ".switchback", "config", "claude", "seat1")
+	profile := map[string]any{"oauthAccount": map[string]any{"id": "fixture"}, "mcpServers": map[string]any{"compound": map[string]string{"command": "compound"}}}
+	writeJSONFile(t, filepath.Join(f.base, ".claude.json"), profile)
+	writeJSONFile(t, filepath.Join(seat, ".claude.json"), profile)
+	install := func(roster lanemanifest.Roster, configDir string) {
+		t.Helper()
+		events, err := RosterEventSet(roster)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := InstallHooksWithRoster(f.base, f.binary, "global", []string{"claude-code"}, configDir, events, false, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	install(lanemanifest.RosterMinimal, "")
+	install(lanemanifest.RosterMinimal, seat)
+	f.check("claude-code", "default", false, "all required Compound hooks are present once")
+	f.check("claude-code", "seat1", false, "all required Compound hooks are present once")
+	for who, target := range map[string]string{"default": path, "seat1": filepath.Join(seat, "settings.json")} {
+		editHooks(t, target, func(hooks map[string]any) { delete(hooks, "PreToolUse") })
+		f.check("claude-code", who, true, "missing Compound PreToolUse")
+	}
+	install(lanemanifest.RosterMinimal, seat)
+	if _, err := os.Stat(filepath.Join(f.homePath, "config", "native-hook-rosters.json")); err != nil {
+		t.Fatalf("the roster record belongs in the Compound home: %v", err)
+	}
+
+	install(lanemanifest.RosterFull, "")
+	f.check("claude-code", "default", false, "all required Compound hooks are present once")
+	editHooks(t, path, func(hooks map[string]any) { delete(hooks, "PostToolUse") })
+	f.check("claude-code", "default", true, "missing Compound PostToolUse")
+
+	install(lanemanifest.RosterMinimal, "")
+	f.check("claude-code", "default", false, "all required Compound hooks are present once")
+	if _, err := InstallHooks(f.base, f.binary, "global", []string{"claude-code"}, false); err != nil {
+		t.Fatal(err)
+	}
+	f.check("claude-code", "default", false, "all required Compound hooks are present once")
+	editHooks(t, path, func(hooks map[string]any) { delete(hooks, "SessionEnd") })
+	f.check("claude-code", "default", true, "missing Compound SessionEnd")
+
+	if _, err := InstallHooks(f.base, f.binary, "global", []string{"claude-code"}, true); err != nil {
+		t.Fatal(err)
+	}
+	f.check("claude-code", "default", true, "missing Compound SessionEnd")
+	row, _ := f.context("claude-code", "seat1")
+	if row.Status != harness.WiringPass {
+		t.Fatalf("the seat keeps its own minimal roster: %+v", row)
 	}
 }

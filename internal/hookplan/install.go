@@ -512,6 +512,9 @@ func installHooksImpl(
 	if err := commitHookInstallTransaction(prepared, report, publish, nil); err != nil {
 		return report, err
 	}
+	if err := recordInstalledRoster(CompoundHomeForBase(baseDir), report, allowedEvents); err != nil {
+		return report, err
+	}
 	return report, nil
 }
 

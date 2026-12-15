@@ -41,7 +41,7 @@ func IsInstalledCompound(program, userHome string) (installed, known bool) {
 	return home.IsInstalledCompoundPath(program, userHome), true
 }
 
-func requiredNativeHookEvents(userHome, runtime string) ([]string, error) {
+func requiredNativeHookEvents(userHome, runtime, settingsPath string) ([]string, error) {
 	harnessLabel := strings.ReplaceAll(runtime, "_", "-")
 	var events []string
 	if runtime == "" || (!isIsolatedProfileLane(harnessLabel) && harness.DefaultRegistry().ProviderLaneName(runtime)) {
@@ -56,6 +56,8 @@ func requiredNativeHookEvents(userHome, runtime string) ([]string, error) {
 			homes = append(homes, abs)
 		}
 	}
+	var roster []string
+	recorded := false
 	for _, homePath := range homes {
 		bindings, _, err := compiledManagedHookBindings("compound", harnessLabel, "global", nil, homePath)
 		if err != nil {
@@ -66,13 +68,19 @@ func requiredNativeHookEvents(userHome, runtime string) ([]string, error) {
 				events = append(events, binding.Event)
 			}
 		}
+		if installed, ok := installedRosterFor(homePath, settingsPath); ok && !recorded {
+			roster, recorded = installed, true
+		}
+	}
+	if recorded {
+		events = slices.DeleteFunc(events, func(event string) bool { return !slices.Contains(roster, event) })
 	}
 	return events, nil
 }
 
 func NativeHookDrift(userHome, harnessName, settingsPath string) (failure, info string) {
 	runtime := strings.ReplaceAll(strings.TrimSpace(harnessName), "-", "_")
-	events, err := requiredNativeHookEvents(userHome, runtime)
+	events, err := requiredNativeHookEvents(userHome, runtime, settingsPath)
 	if err != nil {
 		return "cannot determine the required Compound hooks: " + err.Error(), ""
 	}
