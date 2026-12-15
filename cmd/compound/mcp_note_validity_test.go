@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"compound/internal/contract"
+	"compound/internal/home"
 	"compound/internal/hook"
 	"compound/internal/policy"
 )
@@ -125,6 +126,7 @@ func TestMCPNoteValidityRefusesIncompleteVerdicts(t *testing.T) {
 		{"undo with nothing to undo", map[string]any{"action": "undo", "note": note, "by": "x", "reason": "r"}, "note_validity_undo_refused"},
 		{"unknown action", map[string]any{"action": "judge", "note": note, "by": "x"}, "invalid_action"},
 		{"ledger override", map[string]any{"action": "undo", "note": note, "by": "x", "reason": "r", "ledger": "/tmp"}, "invalid_arguments"},
+		{"comma in a replacement path", map[string]any{"action": "mark", "note": note, "by": "x", "status": "replaced", "evidence": "e", "replaced_by": []string{"/tmp/a,b.md"}}, "invalid_replaced_by"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			res := callNoteValidityTool(t, homePath, 3, tc.args)
@@ -180,6 +182,13 @@ func TestNoteValidityMarkAndUndoAreGovernedCommands(t *testing.T) {
 
 func TestEnforcedHookAdmitsOnlyTheNoteVerdictVerbs(t *testing.T) {
 	_, repo := initLiveOwnershipTest(t)
+	for _, harnessName := range []string{"claude-code", "claude_zai", "claude_qwen"} {
+		assertEnforcedNoteVerdictDecisions(t, harnessName, repo)
+	}
+}
+
+func assertEnforcedNoteVerdictDecisions(t *testing.T, harnessName, repo string) {
+	t.Helper()
 	for _, tc := range []struct {
 		command string
 		allowed bool
@@ -194,9 +203,19 @@ func TestEnforcedHookAdmitsOnlyTheNoteVerdictVerbs(t *testing.T) {
 	} {
 		input := `{"hook_event_name":"PreToolUse","session_id":"sess_c25","cwd":` + quoteJSON(repo) +
 			`,"tool_name":"Bash","tool_input":{"command":` + quoteJSON(tc.command) + `}}`
-		decision := runClaudePreToolUse(t, input).HookSpecificOutput.PermissionDecision
-		if allowed := decision == "" || decision == "allow"; allowed != tc.allowed {
-			t.Fatalf("enforced hook on %q = %q, want allowed=%v", tc.command, decision, tc.allowed)
+		var code int
+		out := captureStdout(t, func() {
+			withStdin(t, input, func() {
+				code = runHookCommand([]string{"pre-tool-use", "--live", "--harness", harnessName, "--enforce"})
+			})
+		})
+		var response claudeLiveHookResponse
+		if err := json.Unmarshal([]byte(out), &response); err != nil {
+			t.Fatalf("%s hook exit=%d output %q: %v", harnessName, code, out, err)
+		}
+		decision := response.HookSpecificOutput.PermissionDecision
+		if allowed := code == 0 && (decision == "" || decision == "allow"); allowed != tc.allowed {
+			t.Fatalf("%s enforced hook on %q = exit %d %q, want allowed=%v", harnessName, tc.command, code, decision, tc.allowed)
 		}
 	}
 }
@@ -252,4 +271,70 @@ func TestDeniedNoteVerdictLeavesTheLedgerUnchanged(t *testing.T) {
 	if after := snapshotTree(t, homePath); !reflect.DeepEqual(after, before) {
 		t.Fatalf("a denied verdict changed the home:\nbefore %s\nafter  %s", before, after)
 	}
+}
+
+func TestNoteVerdictToolWritesWhatTheGatedCommandWrites(t *testing.T) {
+	toolHome := initMCPTestHome(t)
+	cliHome := t.TempDir()
+	if err := home.Init(cliHome, "test", cliTestNow); err != nil {
+		t.Fatal(err)
+	}
+	note := writeNoteValidityTestNote(t, "flags.md", "The gateway listens on port 18774.")
+	newer := writeNoteValidityTestNote(t, "newer.md", "The gateway listens on port 18775.")
+	other := writeNoteValidityTestNote(t, "other.md", "The proxy listens on port 18776.")
+	for _, args := range []map[string]any{
+		{"action": "mark", "note": note, "by": "h", "status": "ended", "evidence": "--help"},
+		{"action": "mark", "note": note, "by": "a", "status": "partly", "evidence": "-h", "now_true": "--ledger=/tmp", "since": "2026-12-14"},
+		{"action": "mark", "note": note, "by": "a", "status": "replaced", "evidence": "it's a=b\nline two", "replaced_by": []string{newer, other}},
+		{"action": "undo", "note": note, "by": "a", "reason": "--help"},
+		{"action": "mark", "note": note, "by": "a", "status": "ended", "evidence": "--status=current"},
+		{"action": "undo", "note": note, "by": "a", "reason": "-h --by=x"},
+	} {
+		var command []string
+		gate := func(c []string, cwd string, now time.Time) contract.NoteVerdictGateDecision {
+			command = c
+			return hook.NoteVerdictPolicyGate(c, cwd, now)
+		}
+		raw, _ := json.Marshal(args)
+		if text, isErr := contract.CallNoteVerdictTool(raw, gate); isErr {
+			t.Fatalf("tool refused %v: %s", args, text)
+		}
+		var stdout, stderr bytes.Buffer
+		if code := contract.RunMemoryValidityCLI(cliHome, command[2:], &stdout, &stderr); code != 0 {
+			t.Fatalf("CLI refused the gated command %q: exit %d %s%s", command, code, stdout.String(), stderr.String())
+		}
+		if strings.Contains(stdout.String(), "usage:") {
+			t.Fatalf("CLI read the gated command %q as a help request", command)
+		}
+		toolRec, cliRec := newestNoteVerdict(t, toolHome, note), newestNoteVerdict(t, cliHome, note)
+		if !reflect.DeepEqual(toolRec, cliRec) {
+			t.Fatalf("for %v the tool wrote %+v, the CLI wrote %+v", args, toolRec, cliRec)
+		}
+	}
+}
+
+func newestNoteVerdict(t *testing.T, homePath, note string) contract.NoteValidityRecord {
+	t.Helper()
+	cfg, err := contract.LoadMemoryNotesConfig(homePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := contract.NoteValidityLedgerDir(homePath, cfg.Validity, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ledger, err := contract.LoadNoteValidityLedger(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, err := contract.NoteFileHash(note)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, ok := ledger.NewestForHash(note, hash)
+	if !ok {
+		t.Fatalf("no record for %s in %s", note, dir)
+	}
+	rec.ID, rec.At, rec.UndoOf = "", "", ""
+	return rec
 }

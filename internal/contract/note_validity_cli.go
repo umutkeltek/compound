@@ -314,9 +314,30 @@ func noteShowLine(row noteShowRow) string {
 }
 
 func runNoteUndoCLI(homePath string, args []string, stdout, stderr io.Writer) int {
-	if cliHelp(args) {
+	undo, ledger, help, problem := parseNoteUndoArgs(args)
+	if help {
 		fmt.Fprintln(stdout, noteValidityUndoUsage)
 		return 0
+	}
+	if problem != "" {
+		return cliRefuse(stderr, problem, noteValidityUndoUsage)
+	}
+	rec, dir, err := UndoNoteVerdictInHome(homePath, ledger, undo.Note, undo.By, undo.Reason, time.Now())
+	if err != nil {
+		fmt.Fprintln(stderr, "error:", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "undid %s: %s is pinned current until it changes (record %s in %s)\n", rec.UndoOf, rec.Note, rec.ID, dir)
+	return 0
+}
+
+type noteUndo struct {
+	Note, By, Reason string
+}
+
+func parseNoteUndoArgs(args []string) (noteUndo, string, bool, string) {
+	if cliHelp(args) {
+		return noteUndo{}, "", true, ""
 	}
 	f, problem := parseCLIFlags(args, []string{"--by", "--reason", "--ledger"}, nil)
 	switch {
@@ -327,15 +348,9 @@ func runNoteUndoCLI(homePath string, args []string, stdout, stderr io.Writer) in
 		problem = "undo needs --by and --reason"
 	}
 	if problem != "" {
-		return cliRefuse(stderr, problem, noteValidityUndoUsage)
+		return noteUndo{}, "", false, problem
 	}
-	rec, dir, err := UndoNoteVerdictInHome(homePath, f.values["--ledger"], f.pos[0], f.values["--by"], f.values["--reason"], time.Now())
-	if err != nil {
-		fmt.Fprintln(stderr, "error:", err)
-		return 1
-	}
-	fmt.Fprintf(stdout, "undid %s: %s is pinned current until it changes (record %s in %s)\n", rec.UndoOf, rec.Note, rec.ID, dir)
-	return 0
+	return noteUndo{Note: f.pos[0], By: f.values["--by"], Reason: f.values["--reason"]}, f.values["--ledger"], false, ""
 }
 
 type MemoryChangeEvent struct {

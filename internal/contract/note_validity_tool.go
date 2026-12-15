@@ -65,19 +65,19 @@ type NoteVerdictGateDecision struct {
 type NoteVerdictGate func(command []string, cwd string, now time.Time) NoteVerdictGateDecision
 
 func noteVerdictCommand(in mcpNoteValidityInput) []string {
-	command := []string{"compound", "memory", "note-validity", in.Action, in.Note, "--by", in.By}
+	command := []string{"compound", "memory", "note-validity", in.Action, in.Note, "--by=" + in.By}
 	if in.Action == "undo" {
-		return append(command, "--reason", noteToolString(in.Reason))
+		return append(command, "--reason="+noteToolString(in.Reason))
 	}
-	command = append(command, "--status", noteToolString(in.Status), "--evidence", noteToolString(in.Evidence))
+	command = append(command, "--status="+noteToolString(in.Status), "--evidence="+noteToolString(in.Evidence))
 	if in.NowTrue != nil {
-		command = append(command, "--now-true", *in.NowTrue)
+		command = append(command, "--now-true="+*in.NowTrue)
 	}
 	if in.Since != nil {
-		command = append(command, "--since", *in.Since)
+		command = append(command, "--since="+*in.Since)
 	}
 	if len(in.ReplacedBy) > 0 {
-		command = append(command, "--replaced-by", strings.Join(in.ReplacedBy, ","))
+		command = append(command, "--replaced-by="+strings.Join(in.ReplacedBy, ","))
 	}
 	return command
 }
@@ -103,7 +103,16 @@ func CallNoteVerdictTool(rawArgs json.RawMessage, gate NoteVerdictGate) (string,
 	if gate == nil {
 		return noteVerdictToolError("policy_unavailable")
 	}
-	decision := gate(noteVerdictCommand(in), filepath.Dir(in.Note), now)
+	command := noteVerdictCommand(in)
+	mark, ledger, help, problem := parseNoteMarkArgs(command[4:])
+	undo, undoLedger, undoHelp, undoProblem := parseNoteUndoArgs(command[4:])
+	if in.Action == "undo" {
+		ledger, help, problem = undoLedger, undoHelp, undoProblem
+	}
+	if help || problem != "" || ledger != "" {
+		return noteVerdictToolError("invalid_arguments")
+	}
+	decision := gate(command, filepath.Dir(in.Note), now)
 	if !decision.Allowed || decision.ActionIntent == "" || decision.PolicyDecision == "" {
 		text, _ := json.Marshal(map[string]map[string]string{"error": {
 			"code": "held_by_policy", "outcome": decision.Outcome,
@@ -114,13 +123,9 @@ func CallNoteVerdictTool(rawArgs json.RawMessage, gate NoteVerdictGate) (string,
 	var rec NoteValidityRecord
 	var dir string
 	if in.Action == "undo" {
-		rec, dir, err = UndoNoteVerdictInHome(homePath, "", in.Note, in.By, noteToolString(in.Reason), now)
+		rec, dir, err = UndoNoteVerdictInHome(homePath, "", undo.Note, undo.By, undo.Reason, now)
 	} else {
-		rec, dir, err = MarkNoteVerdictInHome(homePath, "", NoteMark{
-			Note: in.Note, Status: noteToolString(in.Status), NowTrue: noteToolString(in.NowTrue),
-			ReplacedBy: append([]string(nil), in.ReplacedBy...), Since: noteToolString(in.Since),
-			By: in.By, Evidence: noteToolString(in.Evidence),
-		}, now)
+		rec, dir, err = MarkNoteVerdictInHome(homePath, "", mark, now)
 	}
 	if err != nil {
 		return noteVerdictToolError("note_validity_" + in.Action + "_refused")
@@ -179,7 +184,7 @@ func mcpNoteValidityProblem(in mcpNoteValidityInput) string {
 		return "invalid_replaced_by"
 	}
 	for _, target := range in.ReplacedBy {
-		if !noteToolText(target, mcpMaxNoteValidityPathChars, mcpNoteValidityPathPattern) {
+		if !noteToolText(target, mcpMaxNoteValidityPathChars, mcpNoteValidityPathPattern) || strings.Contains(target, ",") {
 			return "invalid_replaced_by"
 		}
 	}

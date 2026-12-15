@@ -1659,7 +1659,9 @@ governed commands, so an `--enforce` lane passes them through policy like `memor
 `note-validity` counts, so `note-validity judge ... undo` stays held. Before it writes, the tool builds the same
 `compound memory note-validity ...` command and runs it through the hook's own check (`hook.NoteVerdictPolicyGate`:
 ActionIntent, then PolicyDecision); anything but allow returns `held_by_policy` and writes nothing, and the ack
-carries both ids. Tool results use the portable text-content
+carries both ids. The command uses `--flag=value` words and the tool writes what the CLI's own parser reads back
+from it, so a value such as `--help` means the same on both paths; replacement paths may not contain commas, the
+CLI's separator. Tool results use the portable text-content
 `CallToolResult` shape shared by the advertised revisions. Inputs, summaries, and refs are bounded; returned
 artifact refs are relative to `COMPOUND_HOME`; errors expose stable codes rather than internal text or paths. The
 transport creates no Claim, candidate, promotion, adjudication path, or second memory authority.

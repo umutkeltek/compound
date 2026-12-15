@@ -73,9 +73,26 @@ func MarkNoteVerdict(dir string, mark NoteMark, now time.Time) (NoteValidityReco
 }
 
 func runNoteMarkCLI(homePath string, args []string, stdout, stderr io.Writer) int {
-	if cliHelp(args) {
+	mark, ledger, help, problem := parseNoteMarkArgs(args)
+	if help {
 		fmt.Fprintln(stdout, noteValidityMarkUsage)
 		return 0
+	}
+	if problem != "" {
+		return cliRefuse(stderr, problem, noteValidityMarkUsage)
+	}
+	rec, dir, err := MarkNoteVerdictInHome(homePath, ledger, mark, time.Now())
+	if err != nil {
+		fmt.Fprintln(stderr, "error:", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "marked %s as %s, checked by %s (record %s in %s)\n", rec.Note, rec.Status, rec.By, rec.ID, dir)
+	return 0
+}
+
+func parseNoteMarkArgs(args []string) (NoteMark, string, bool, string) {
+	if cliHelp(args) {
+		return NoteMark{}, "", true, ""
 	}
 	f, problem := parseCLIFlags(args, []string{"--status", "--by", "--evidence", "--now-true", "--replaced-by", "--since", "--ledger"}, nil)
 	switch {
@@ -90,22 +107,16 @@ func runNoteMarkCLI(homePath string, args []string, stdout, stderr io.Writer) in
 		problem = "--since must be a date like 2026-01-31"
 	}
 	if problem != "" {
-		return cliRefuse(stderr, problem, noteValidityMarkUsage)
+		return NoteMark{}, "", false, problem
 	}
 	var targets []string
 	if raw := strings.TrimSpace(f.values["--replaced-by"]); raw != "" {
 		targets = strings.Split(raw, ",")
 	}
-	rec, dir, err := MarkNoteVerdictInHome(homePath, f.values["--ledger"], NoteMark{
+	return NoteMark{
 		Note: f.pos[0], Status: strings.TrimSpace(f.values["--status"]), NowTrue: f.values["--now-true"],
 		ReplacedBy: targets, Since: f.values["--since"], By: f.values["--by"], Evidence: f.values["--evidence"],
-	}, time.Now())
-	if err != nil {
-		fmt.Fprintln(stderr, "error:", err)
-		return 1
-	}
-	fmt.Fprintf(stdout, "marked %s as %s, checked by %s (record %s in %s)\n", rec.Note, rec.Status, rec.By, rec.ID, dir)
-	return 0
+	}, f.values["--ledger"], false, ""
 }
 
 func MarkNoteVerdictInHome(homePath, ledgerOverride string, mark NoteMark, now time.Time) (NoteValidityRecord, string, error) {
