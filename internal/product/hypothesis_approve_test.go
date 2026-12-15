@@ -16,20 +16,8 @@ import (
 	"compound/internal/reviewartifact"
 )
 
-// The five falsifiers of the hypothesis-approve packet (work_6ede073fe356,
-// recon work_76974eb65f88 §4). Falsifier 1 (the BuildHypothesisPlan gate)
-// lives in hypothesis_plan_test.go. Synthetic product ids and metric names
-// only.
-
 const tApproveSentence = "synthetic first-time downloads per 1000 impressions should rise at least 10% within the 28-day window after the onboarding screen ships"
 
-// TestHypothesisApproveRewritesDraftAndKeepsPendingReview is falsifier 2: the
-// approval rewrites the candidate in place (placeholder gone, verdict STILL
-// park, NextAction forward), records one loop transition, and the hypothesis
-// stays in PendingReview (product doctor still counts pending_review: 1). A
-// verdict flip to operationalize here is the regression this test exists to
-// catch: it would silently drop the approved hypothesis out of the
-// measurement path.
 func TestHypothesisApproveRewritesDraftAndKeepsPendingReview(t *testing.T) {
 	home := t.TempDir()
 	productID := "product:synth-notes"
@@ -89,7 +77,6 @@ func TestHypothesisApproveRewritesDraftAndKeepsPendingReview(t *testing.T) {
 		t.Fatalf("transition summary must name the keep-park decision, got %q", tr.StateDelta)
 	}
 
-	// The doctor assertion from the packet: still pending_review: 1.
 	doctor, err := DoctorWithOptions(home, productID, DoctorOptions{Now: tProduct})
 	if err != nil {
 		t.Fatal(err)
@@ -102,9 +89,6 @@ func TestHypothesisApproveRewritesDraftAndKeepsPendingReview(t *testing.T) {
 	}
 }
 
-// TestHypothesisApproveRefusesPlaceholderSentence is falsifier 3: passing the
-// placeholder text as --expected-effect must error. Handing the draft's own
-// blank back to it would be a no-op wearing a receipt.
 func TestHypothesisApproveRefusesPlaceholderSentence(t *testing.T) {
 	home := t.TempDir()
 	candidateID := mintHypothesisDraftFixture(t, home, "product:synth-notes", "v2.4 ships the new onboarding screen", []string{"synthetic_first_time_downloads"})
@@ -129,10 +113,6 @@ func TestHypothesisApproveRefusesPlaceholderSentence(t *testing.T) {
 	}
 }
 
-// TestHypothesisApproveRefusesResultedAndNonParkedCandidates is falsifier 4:
-// an already-resulted candidate (the price-step-2499 shape) must error — the
-// loop is closed and the review verdict, not approval, is its door. The
-// non-parked variant refuses for the same reason from the other side.
 func TestHypothesisApproveRefusesResultedAndNonParkedCandidates(t *testing.T) {
 	home := t.TempDir()
 	resulted := HypothesisCandidate{
@@ -167,9 +147,6 @@ func TestHypothesisApproveRefusesResultedAndNonParkedCandidates(t *testing.T) {
 	}
 }
 
-// TestHypothesisApproveThenPlanBuildsOperatorSentence is falsifier 5: after the
-// approval, BuildHypothesisPlan succeeds and the plan's ExpectedEffect is
-// exactly the operator's sentence.
 func TestHypothesisApproveThenPlanBuildsOperatorSentence(t *testing.T) {
 	home := t.TempDir()
 	productID := "product:synth-notes"
@@ -190,10 +167,6 @@ func TestHypothesisApproveThenPlanBuildsOperatorSentence(t *testing.T) {
 	}
 }
 
-// TestHypothesisPlaceholderPrefixHeadsTemplate is the coupling falsifier: the
-// gate prefix must remain the head of the placeholder template, so renaming
-// the template without moving the prefix turns this red instead of silently
-// unlocking the gates.
 func TestHypothesisPlaceholderPrefixHeadsTemplate(t *testing.T) {
 	if !strings.HasPrefix(HypothesisDraftExpectedEffectPlaceholder, HypothesisDraftExpectedEffectPlaceholderPrefix) {
 		t.Fatalf("placeholder template %q no longer starts with the gate prefix %q", HypothesisDraftExpectedEffectPlaceholder, HypothesisDraftExpectedEffectPlaceholderPrefix)
@@ -209,12 +182,6 @@ func containsRef(refs []string, want string) bool {
 	return false
 }
 
-// TestProductHypothesisQueueItemExposesApproveAction is packet item 3: the
-// product-hypotheses review queue item must carry the approve verb as its
-// Action — replacing the words-only "owner has not exposed a safe action"
-// fallback — so `compound reviews` and the console can actually fire it. Also
-// covers the legacy pre-gate plan (expected_effect still the placeholder):
-// same action, plus a blocked reason that names the repair path.
 func TestProductHypothesisQueueItemExposesApproveAction(t *testing.T) {
 	home := t.TempDir()
 	productID := "product:synth-notes"
@@ -277,8 +244,6 @@ func TestProductHypothesisQueueItemExposesApproveAction(t *testing.T) {
 		t.Fatal("words-only fallback still firing for product-hypotheses")
 	}
 
-	// Legacy pre-gate shape: a plan whose expected_effect is still the
-	// placeholder. The action stays, and the blocked reason names the repair.
 	legacy := plan
 	legacy.ID = "php_legacy_placeholder"
 	legacy.ExpectedEffect = fmt.Sprintf(HypothesisDraftExpectedEffectPlaceholder, "synthetic_first_time_downloads", changeEvent)
@@ -307,12 +272,6 @@ func TestProductHypothesisQueueItemExposesApproveAction(t *testing.T) {
 	}
 }
 
-// Approval-integrity contract 2026-09-15: the transition evidence — since the
-// intent split, the approval INTENT — is recorded BEFORE the candidate state
-// changes. A transition-recording failure must leave the candidate
-// byte-identical — no approval sentence, no NextAction rewrite — instead of an
-// approved-looking candidate with no receipt (the pre-2026-09-15 order wrote
-// the candidate first).
 func TestHypothesisApproveTransitionFailureLeavesCandidateUntouched(t *testing.T) {
 	home := t.TempDir()
 	productID := "product:synth-notes"
@@ -355,9 +314,6 @@ func TestHypothesisApproveTransitionFailureLeavesCandidateUntouched(t *testing.T
 	}
 }
 
-// The exact-generation guard: a concurrent writer who changes the candidate
-// between the gate read and the write wins, and the approval refuses instead
-// of silently overwriting their state (2026-09-15).
 func TestHypothesisApproveRefusesWhenGenerationChanged(t *testing.T) {
 	home := t.TempDir()
 	productID := "product:synth-notes"
@@ -368,8 +324,6 @@ func TestHypothesisApproveRefusesWhenGenerationChanged(t *testing.T) {
 		t.Fatal(readErr)
 	}
 
-	// The concurrent writer records its transition, then flips the candidate
-	// (a review verdict landing in the same window).
 	restore := swapRecordLoopTransition(func(homePath string, tr envelope.Transition) error {
 		if err := RecordTransition(homePath, tr); err != nil {
 			return err
@@ -395,7 +349,6 @@ func TestHypothesisApproveRefusesWhenGenerationChanged(t *testing.T) {
 	if !strings.Contains(err.Error(), "changed since the gate read") {
 		t.Fatalf("refusal must name the generation change, got: %v", err)
 	}
-	// The concurrent writer's state stands — never overwritten.
 	after, err := loadHypothesisCandidate(home, candidateID)
 	if err != nil {
 		t.Fatal(err)

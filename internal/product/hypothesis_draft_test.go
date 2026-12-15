@@ -13,12 +13,6 @@ import (
 	"compound/internal/mem"
 )
 
-// harnessDraftHome seeds a COMPOUND_HOME with a signals log carrying one or
-// more ProductSignal rows the tests can cite by id (MintHypothesisDraftCandidate
-// looks the observed_at range up in loadSignals). The signal rows are the
-// bare minimum schema LoadSignal accepts; richer fields do not change
-// observationWindowForDraft. The log lands at ledger/product-signals.jsonl,
-// the path signalsLog resolves to (not the package root).
 func harnessDraftHome(t *testing.T, signals ...Signal) string {
 	t.Helper()
 	home := t.TempDir()
@@ -51,16 +45,6 @@ func harnessDraftHome(t *testing.T, signals ...Signal) string {
 	return home
 }
 
-// TestHypothesisDraftProducesCandidateAcceptedByBuildHypothesisPlan pins the
-// packet's "the existing hypothesis-plan door accepts the drafted candidate"
-// invariant: the minted draft carries every field the plan door reads, and the
-// window it derives spans the signals.
-//
-// The draft is approved first on purpose. The placeholder gate
-// (BuildHypothesisPlan refusing an unfilled expected_effect) is the whole point
-// of hypothesis_approve.go, so "accepted" now means "accepted once the operator
-// has written the sentence" — proving the SHAPE is plan-valid without also
-// asserting that an unfilled draft may be planned, which must stay refused.
 func TestHypothesisDraftProducesCandidateAcceptedByBuildHypothesisPlan(t *testing.T) {
 	home := harnessDraftHome(t,
 		Signal{ID: "sig_a", ObservedAt: "2026-08-01T00:00:00Z", MetricName: "app_store_connect_iap_units", ChangeEvent: "Pro IAP price step"},
@@ -99,10 +83,6 @@ func TestHypothesisDraftProducesCandidateAcceptedByBuildHypothesisPlan(t *testin
 	}
 }
 
-// TestHypothesisDraftNeverInventsExpectedEffect pins the packet's
-// "never invented number or effect" guarantee. The placeholder contains the
-// literal "OPERATOR MUST WRITE" string, never a parsed metric number, never a
-// falsifiable claim.
 func TestHypothesisDraftNeverInventsExpectedEffect(t *testing.T) {
 	home := harnessDraftHome(t,
 		Signal{ID: "sig_x", ObservedAt: "2026-08-01T00:00:00Z", MetricName: "app_store_connect_iap_units", ChangeEvent: "Pro IAP price step"},
@@ -134,9 +114,6 @@ func TestHypothesisDraftNeverInventsExpectedEffect(t *testing.T) {
 	}
 }
 
-// TestHypothesisDraftIsIdempotent: the second call with the same (productID,
-// changeEvent) returns the SAME id and does NOT mint a duplicate. The on-disk
-// record stays byte-identical.
 func TestHypothesisDraftIsIdempotent(t *testing.T) {
 	home := harnessDraftHome(t,
 		Signal{ID: "sig_idem", ObservedAt: "2026-08-01T00:00:00Z", MetricName: "iap_units", ChangeEvent: "Pro IAP price step"},
@@ -167,10 +144,6 @@ func TestHypothesisDraftIsIdempotent(t *testing.T) {
 	}
 }
 
-// TestHypothesisDraftSkipsProductWithOpenOrParkedHypothesis: a parked
-// hypothesis already exists for the same (product, change_event) — the writer
-// must NOT add a second one. The function returns the same id without
-// re-minting.
 func TestHypothesisDraftSkipsProductWithOpenOrParkedHypothesis(t *testing.T) {
 	home := harnessDraftHome(t,
 		Signal{ID: "sig_y", ObservedAt: "2026-08-01T00:00:00Z", MetricName: "iap_units", ChangeEvent: "Pro IAP price step"},
@@ -183,8 +156,6 @@ func TestHypothesisDraftSkipsProductWithOpenOrParkedHypothesis(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Mutate the first candidate so a second mint would be detectable even
-	// if the deterministic id collided silently.
 	pokeHypothesisCandidate(t, home, first, func(c *HypothesisCandidate) {
 		c.ExpectedEffect = "OPERATOR-ALREADY-FILLED-XYZ"
 	})
@@ -205,9 +176,6 @@ func TestHypothesisDraftSkipsProductWithOpenOrParkedHypothesis(t *testing.T) {
 	}
 }
 
-// TestHypothesisDraftProducesOnePerSignalEvidenceRef: the writer attaches one
-// product_signal:<id> per signal, plus any extras the caller passed in, then
-// unique-sorts. Stops "the director forgot a signal" regressions.
 func TestHypothesisDraftProducesOnePerSignalEvidenceRef(t *testing.T) {
 	home := harnessDraftHome(t,
 		Signal{ID: "sig_one", ObservedAt: "2026-08-01T00:00:00Z", MetricName: "iap_units", ChangeEvent: "Pro IAP price step"},
@@ -242,13 +210,8 @@ func TestHypothesisDraftProducesOnePerSignalEvidenceRef(t *testing.T) {
 	}
 }
 
-// TestHypothesisDraftFallsBackWhenSignalsMissingObservedAt pins the safe
-// "review window required" fallback when no signal id resolves to a parseable
-// observed_at — the draft still has the two required fields BuildHypothesisPlan
-// reads (product_id, expected_effect), and BuildHypothesisPlan supplies its
-// own observation_window default downstream.
 func TestHypothesisDraftFallsBackWhenSignalsMissingObservedAt(t *testing.T) {
-	home := harnessDraftHome(t) // no signals on disk
+	home := harnessDraftHome(t)
 	id, err := MintHypothesisDraftCandidate(home,
 		"product:alpha-app", "Pro IAP price step",
 		[]string{"iap_units"}, []string{"sig_missing"}, nil, tProduct,
@@ -302,8 +265,6 @@ func pokeHypothesisCandidate(t *testing.T, home, id string, mutate func(*Hypothe
 }
 
 func fmtPlace(format, metric, event string) string {
-	// tiny formatter so this test does NOT depend on fmt.Printf's argument
-	// validation order
 	b := []byte{}
 	i := 0
 	for k := 0; k < len(format); k++ {
@@ -327,17 +288,10 @@ func fmtPlace(format, metric, event string) string {
 	return string(b)
 }
 
-// keep mem import live so the package still compiles under integration that
-// loads the home store (the writer does not, but other tests in this directory do).
 var _ = mem.Open
 
-// keep time import referenced so go vet does not chase a phantom
 var _ time.Time = tProduct
 
-// Dedupe contract 2026-09-15: when an equivalent hypothesis candidate
-// already exists under a DIFFERENT id (minted by another source), the draft
-// writer returns that ACTUAL id — never a freshly calculated id that names
-// nothing on disk.
 func TestMintHypothesisDraftCandidateReturnsExistingCandidateID(t *testing.T) {
 	home := t.TempDir()
 	productID := "product:synth-notes"
@@ -368,7 +322,6 @@ func TestMintHypothesisDraftCandidateReturnsExistingCandidateID(t *testing.T) {
 	if id != existingID {
 		t.Fatalf("dedupe returned id %q, want the ACTUAL existing candidate id %q", id, existingID)
 	}
-	// And no second candidate was written.
 	hyps, err := loadHypotheses(home)
 	if err != nil {
 		t.Fatal(err)

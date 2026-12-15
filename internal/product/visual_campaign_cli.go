@@ -12,8 +12,6 @@ func CampaignUsage() string {
 	return "campaign prompts|check <campaign.json> | campaign measure <campaign.json> <observation.json> [--signal] | " + campaignViewUsage
 }
 
-// RunCampaignCLI is read-only. JSON results are work artifacts; preparation does
-// not create a second campaign authority in COMPOUND_HOME or publish anything.
 func RunCampaignCLI(args []string, stdout, stderr io.Writer, now time.Time) int {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 		fmt.Fprintln(stdout, CampaignUsage())

@@ -16,8 +16,6 @@ type CampaignArm struct {
 	Converted int64 `json:"converted"`
 }
 
-// One report is one locale/target stratum. Deliberately do not pool locales,
-// acquisition channels or unrelated platform experiments into a fake A/B test.
 type CampaignObservation struct {
 	ProductID        string       `json:"product_id"`
 	ExperimentID     string       `json:"experiment_id"`
@@ -25,14 +23,14 @@ type CampaignObservation struct {
 	ControlSetSHA256 string       `json:"control_set_sha256"`
 	Locale           string       `json:"locale"`
 	Target           string       `json:"target"`
-	Design           string       `json:"design"` // randomized or observational
+	Design           string       `json:"design"`
 	AssignmentRef    string       `json:"assignment_ref"`
 	RegisteredAt     string       `json:"registered_at"`
 	StartsAt         string       `json:"starts_at"`
 	EndsAt           string       `json:"ends_at"`
 	ObservedAt       string       `json:"observed_at"`
 	Source           CampaignFile `json:"source"`
-	Unit             string       `json:"unit"` // unique randomized users; one Bernoulli outcome each
+	Unit             string       `json:"unit"`
 	Control          CampaignArm  `json:"control"`
 	Treatment        CampaignArm  `json:"treatment"`
 	Confounders      []string     `json:"confounders"`
@@ -48,12 +46,9 @@ type CampaignMeasurement struct {
 	Signal        SignalDocument `json:"signal"`
 }
 
-// Platform adapters normalize their export into this evidence document before
-// measurement. Counts and assignment identity must agree with the observed row;
-// callers cannot cite arbitrary bytes while supplying different counts.
 type CampaignExposureExport struct {
 	SchemaVersion string              `json:"schema_version"`
-	Observation   CampaignObservation `json:"observation"` // source must be empty here
+	Observation   CampaignObservation `json:"observation"`
 	EvidenceRefs  []string            `json:"evidence_refs"`
 }
 
@@ -71,9 +66,6 @@ func LoadCampaignMeasurement(campaignPath, observationPath string, now time.Time
 
 func MeasureVisualCampaign(c VisualCampaign, base string, o CampaignObservation, observationBase string, now time.Time) (CampaignMeasurement, error) {
 	var out CampaignMeasurement
-	// Frozen experiments use their registered launch snapshot. Expiry today
-	// must not rewrite history, and checks after assignment cannot prove launch
-	// readiness retroactively.
 	registered, rerr := time.Parse(time.RFC3339, o.RegisteredAt)
 	if rerr != nil || registered.After(now) {
 		return out, fmt.Errorf("valid prior registration time required")
@@ -109,8 +101,6 @@ func MeasureVisualCampaign(c VisualCampaign, base string, o CampaignObservation,
 	if rerr != nil || oerr != nil || registered.After(start) || registered.Before(created) || o.StartsAt != e.StartsAt || o.EndsAt != e.EndsAt || observed.Before(end) || observed.After(now) || now.Before(end) {
 		return out, fmt.Errorf("fixed experiment window incomplete or registration/window identity invalid; do not declare a result yet")
 	}
-	// Preserve the actual export bytes' identity; an evidence URL alone cannot
-	// detect a report replaced in place. Intake remains evidence, not promotion.
 	if !campaignHashPattern.MatchString(o.Source.SHA256) || o.Source.Path == "" {
 		return out, fmt.Errorf("observation source file and hash required")
 	}
@@ -141,7 +131,6 @@ func MeasureVisualCampaign(c VisualCampaign, base string, o CampaignObservation,
 	out.AbsoluteLift = out.TreatmentRate - out.ControlRate
 	cl, ch := campaignWilson(o.Control)
 	tl, th := campaignWilson(o.Treatment)
-	// Newcombe independent proportions interval, using Wilson score bounds.
 	out.Interval95 = [2]float64{out.AbsoluteLift - math.Hypot(out.TreatmentRate-tl, ch-out.ControlRate), out.AbsoluteLift + math.Hypot(th-out.TreatmentRate, out.ControlRate-cl)}
 	out.Decision, out.Reason = "inconclusive", "interval does not establish the predeclared practical improvement"
 	confounders := append([]string{}, o.Confounders...)
@@ -169,7 +158,7 @@ func MeasureVisualCampaign(c VisualCampaign, base string, o CampaignObservation,
 	evidence := append([]string{}, c.Context.EvidenceRefs...)
 	evidence = append(evidence, source.EvidenceRefs...)
 	evidence = append(evidence, "campaign-sha256:"+check.CampaignSHA256, "observation-sha256:"+campaignDigest(o), "source-sha256:"+o.Source.SHA256, o.AssignmentRef, "hypothesis:"+e.HypothesisID)
-	confidence := 0.0 // descriptive input confidence is not posterior P(winner)
+	confidence := 0.0
 	if out.Decision == "supported_improvement" || out.Decision == "evidence_of_harm" {
 		confidence = 0.95
 	}

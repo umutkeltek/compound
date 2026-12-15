@@ -12,8 +12,6 @@ import (
 	"compound/internal/mem"
 )
 
-// essenceBundle is a synthetic curated product that declares its essence, one
-// form, one learned fact, and a taste profile.
 func essenceBundle() Bundle {
 	b := curatedRegistryBundle()
 	b.Product.Essence = Essence{
@@ -56,10 +54,6 @@ func openEssenceStore(t *testing.T) (string, *mem.Store) {
 	return home, store
 }
 
-// TestEssenceFormLearnedAndTasteBecomeFoldedFacts is the depth test for the
-// essence record: every declared field must land as a promoted product fact
-// under its documented predicate, and the reader must rebuild the same record
-// from the folded current view — not from the YAML it was imported from.
 func TestEssenceFormLearnedAndTasteBecomeFoldedFacts(t *testing.T) {
 	home, store := openEssenceStore(t)
 	if _, err := Apply(home, store, essenceBundle(), "harbor.yaml", tProduct); err != nil {
@@ -110,9 +104,6 @@ func TestEssenceFormLearnedAndTasteBecomeFoldedFacts(t *testing.T) {
 	}
 }
 
-// TestEssenceUnknownIsRecordedLiterally: a declared essence with a field nobody
-// could source records the literal answer "unknown" rather than leaving the
-// slot empty, so a reader can tell "asked and unknown" from "never declared".
 func TestEssenceUnknownIsRecordedLiterally(t *testing.T) {
 	home, store := openEssenceStore(t)
 	b := curatedRegistryBundle()
@@ -134,8 +125,6 @@ func TestEssenceUnknownIsRecordedLiterally(t *testing.T) {
 	}
 }
 
-// TestEssenceReimportSupersedesThroughTheCurrentView: a changed essence is a
-// new version of the same fact slot, so the reader sees only the newest value.
 func TestEssenceReimportSupersedesThroughTheCurrentView(t *testing.T) {
 	home, store := openEssenceStore(t)
 	if _, err := Apply(home, store, essenceBundle(), "harbor.yaml", tProduct); err != nil {
@@ -156,9 +145,6 @@ func TestEssenceReimportSupersedesThroughTheCurrentView(t *testing.T) {
 	}
 }
 
-// TestContractImportNeverRecordsImporterTaste: a project contract has no taste
-// section; the importer's boilerplate taste profile is provenance text, not a
-// product standard, so a contract import must never write or override taste.*.
 func TestContractImportNeverRecordsImporterTaste(t *testing.T) {
 	home, store := openEssenceStore(t)
 	if _, err := Apply(home, store, essenceBundle(), "harbor.yaml", tProduct); err != nil {
@@ -187,9 +173,6 @@ func TestContractImportNeverRecordsImporterTaste(t *testing.T) {
 	}
 }
 
-// TestValidateRejectsUnaddressableFormsAndUnsourcedLearning: a form key with a
-// dot would break the form.<surface>.<stage>.<field> predicate, and a learned
-// fact without evidence or a date is an assertion, not something learned.
 func TestValidateRejectsUnaddressableFormsAndUnsourcedLearning(t *testing.T) {
 	cases := map[string]func(*Product){
 		"dotted surface":  func(p *Product) { p.Forms[0].Surface = "ios.foldable" },
@@ -212,7 +195,6 @@ func TestValidateRejectsUnaddressableFormsAndUnsourcedLearning(t *testing.T) {
 	}
 }
 
-// TestLoadEssenceDistinguishesNoEssenceFromUnknownProduct.
 func TestLoadEssenceDistinguishesNoEssenceFromUnknownProduct(t *testing.T) {
 	home, store := openEssenceStore(t)
 	if _, err := Apply(home, store, curatedRegistryBundle(), "harbor.yaml", tProduct); err != nil {
@@ -282,8 +264,6 @@ func TestRunEssenceCLIJSONAndHuman(t *testing.T) {
 	}
 }
 
-// markerHeadings are the sections the product-marketing skill populates and the
-// marketing skills read from .agents/product-marketing.md.
 var markerHeadings = []string{
 	"## Product Overview", "## Target Audience", "## Personas", "## Problems & Pain Points",
 	"## Competitive Landscape", "## Differentiation", "## Objections & Anti-Personas",
@@ -340,7 +320,6 @@ func TestRenderMarketingWritesTheSkillHeadingsFromEssence(t *testing.T) {
 		t.Errorf("rendered marketing file leaked a local surface path:\n%s", text)
 	}
 
-	// A re-render replaces its own output; a hand-written file is refused.
 	if code := RunEssenceCLI([]string{"render-marketing", "harbor", "--out", outPath}, store, &out, &errOut); code != 0 {
 		t.Fatalf("re-render over a rendered file exit %d: %s", code, errOut.String())
 	}
@@ -365,9 +344,6 @@ func TestRenderMarketingWritesTheSkillHeadingsFromEssence(t *testing.T) {
 	}
 }
 
-// TestRenderMarketingDefaultsToTheProductCheckout: without --out the file goes
-// to <product checkout>/.agents/product-marketing.md, the path the marketing
-// skills read. The checkout here is a temp dir standing in for a product repo.
 func TestRenderMarketingDefaultsToTheProductCheckout(t *testing.T) {
 	home, store := openEssenceStore(t)
 	checkout := t.TempDir()

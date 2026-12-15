@@ -43,11 +43,7 @@ type ProductLoop struct {
 	OpenSourceIssues                    LoopSourceIssues          `json:"open_source_issues"`
 	Freshness                           LoopFreshness             `json:"freshness"`
 	LoopGaps                            []string                  `json:"loop_gaps"`
-	// ReleaseAwareness is the additive evidence-only release-reconciliation
-	// surface. It distinguishes candidate/submitted/live observations per
-	// channel+platform with provenance and never auto-claims current-live.
-	// Absent when no sourceobs release observation has been imported yet.
-	ReleaseAwareness *ReleaseAwareness `json:"release_awareness,omitempty"`
+	ReleaseAwareness                    *ReleaseAwareness         `json:"release_awareness,omitempty"`
 }
 
 type LoopSignal struct {
@@ -181,9 +177,6 @@ func buildLoopModel(homePath string, opts LoopOptions, readRelease func(string, 
 	if len(productIDs) > 0 {
 		releases, err = readRelease(homePath, productIDs, opts.Now)
 		if err != nil {
-			// Incomplete release custody cannot certify any partial observations,
-			// but must not hide unrelated product signals, hypotheses, or reviews.
-			// Replace the whole report with visible, portfolio-wide invalidity.
 			releases = sourceobs.ReleaseObservationsReport{Issues: []sourceobs.ReleaseObservationIssue{
 				{Reason: fmt.Sprintf("release evidence: %v", err)},
 			}}
@@ -348,9 +341,6 @@ func (inventory *reportInventory) buildProductLoop(productID string, metadata lo
 	reviewsByNextAction := loopReviewNextActions(productID, productReviews, consumedActions)
 	actionCards := loopActionCards(missingSignalSources, signalHypothesisGaps, reviewsByNextAction, loopReviewReadyActionCards(productID, doctor.ReviewReady))
 	sourceIssues := loopSourceIssues(doctor.SourceIssues)
-	// Reduce the shared read-only release snapshot. Invalid evidence remains
-	// visible in the view; an unreadable inventory invalidates release awareness
-	// for the portfolio without suppressing unrelated product-loop content.
 	var releaseAwareness *ReleaseAwareness
 	awareness := buildReleaseAwareness(productID, metadata.ReleaseIdentity, ReleaseAwarenessOptions{Now: opts.Now, StaleAfter: opts.StaleAfter}, releases)
 	if awareness.ObservationCount > 0 || awareness.Status != "unobserved" {
@@ -374,9 +364,6 @@ func (inventory *reportInventory) buildProductLoop(productID string, metadata lo
 	}, nil
 }
 
-// loopProductMetadata is the recalled name and release contract, loaded in
-// one claims pass for the portfolio. Missing claims mean an empty identity;
-// unreadable claims are an error, never silently ignored.
 type loopProductMetadata struct {
 	Name            string
 	ReleaseIdentity ReleaseIdentity
@@ -406,8 +393,6 @@ func productLoopMetadata(store *mem.Store) (map[string]loopProductMetadata, erro
 	return out, nil
 }
 
-// Partition the snapshot once; product reducers never scan the home or the
-// other products' evidence. Unattributable malformed evidence remains visible.
 func releaseReportsByProduct(report sourceobs.ReleaseObservationsReport, productIDs []string) map[string]sourceobs.ReleaseObservationsReport {
 	out := map[string]sourceobs.ReleaseObservationsReport{}
 	for _, record := range report.Records {
@@ -471,9 +456,6 @@ func loopSignalsByMetric(signals []Signal, transitions []TimelineTransition, rec
 }
 
 func loopSignalProvider(signal Signal) string {
-	// Bridged ads signals share one metric family (ads_*) across every ad
-	// platform, so the platform lives in the evidence refs (ads:<platform>:…),
-	// exactly as the ads bridge writes them.
 	for _, ref := range signal.EvidenceRefs {
 		if !strings.HasPrefix(ref, "ads:") {
 			continue
@@ -934,24 +916,6 @@ func closedReviewNextActionCard(productID string, group LoopReviewNextAction) Lo
 	}
 }
 
-// loopReviewReadyActionCards collapses the (hypothesis, signal)-per-pair
-// ReviewReady list into ONE action card per (product, hypothesis). The
-// matcher that produces ReviewReady is unchanged — a single hypothesis can
-// legitimately match many signals (same metric, different observation),
-// but the operator only needs to start one review plan per hypothesis; which
-// signal it pairs with is a choice inside that plan, not a reason to mint
-// another card. Without this dedupe the hourly director mints N identical
-// "Create product review plan" candidates for one starved product and crowds
-// every other product-loop candidate out of the 5-proposal budget.
-//
-// Deterministic representative signal rule: we group ready by HypothesisID,
-// then within each group sort by SignalID ascending and take the FIRST.
-// Signal IDs are stable identifiers assigned when the signal lands, so the
-// smallest one is a reproducible pick regardless of input order. The
-// representative signal is the one passed to the runnable review-plan
-// command; the matched-signal count and the full sorted list are surfaced
-// in RequiredInputs so the operator can see the fan-out without being
-// buried by N copies of the same card.
 func loopReviewReadyActionCards(productID string, ready []ReviewReady) []LoopActionCard {
 	byHypothesis := map[string][]ReviewReady{}
 	for _, item := range ready {

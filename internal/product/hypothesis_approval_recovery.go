@@ -20,9 +20,6 @@ import (
 
 const hypothesisApprovalSnapshotSchema = "compound.product_hypothesis_approval_snapshot.v0.1"
 
-// The intent's content-addressed body freezes one operation, not another
-// transaction registry. Byte images retain the exact candidate generations;
-// the custody token records which gate-read generation authorized the CAS.
 type hypothesisApprovalSnapshot struct {
 	SchemaVersion string                 `json:"schema_version"`
 	ApprovalID    string                 `json:"approval_id"`
@@ -52,16 +49,12 @@ func projectHypothesisApproval(candidate HypothesisCandidate, in HypothesisAppro
 		candidate.Result = "unknown"
 	}
 	candidate.NextAction = fmt.Sprintf("approved by %s: import before/after metric evidence and record product review", actor)
-	// The dedicated witness becomes visible in the SAME replacement as the
-	// sentence. ApplyReview preserves it; its input can only append citations.
 	candidate.CommittedApprovalIDs = compact(append(candidate.CommittedApprovalIDs, approvalID))
 	candidate.EvidenceRefs = compact(append(candidate.EvidenceRefs, approvalWitness(approvalID)))
 	return candidate
 }
 
 func approvalCandidateImage(candidate HypothesisCandidate) ([]byte, error) {
-	// Match candidates' canonical payload encoding; recovery tests compare the
-	// frozen image with the actual descriptor-rooted committed record.
 	body, err := json.MarshalIndent(candidate, "", "  ")
 	if err != nil {
 		return nil, err
@@ -96,9 +89,6 @@ func freezeHypothesisApproval(homePath string, before candidates.Record, after H
 	return snapshot, ref, err
 }
 
-// Every replay builds the same terminal bytes from the frozen operation,
-// including its original clock and evidence. A measurement is never used to
-// reconstruct or replace the old approval payload.
 func approvalSnapshotTransition(snapshot hypothesisApprovalSnapshot, ref, kind, currentDigest string) (envelope.Transition, error) {
 	var before HypothesisCandidate
 	if err := json.Unmarshal(snapshot.Preimage, &before); err != nil {
@@ -131,8 +121,6 @@ func approvalSnapshotTransition(snapshot hypothesisApprovalSnapshot, ref, kind, 
 		Kind: kind, CandidateID: snapshot.CandidateID, ApprovalID: snapshot.ApprovalID,
 		Actor: snapshot.Actor, Committed: committed, Summary: summary,
 	}, at)
-	// ActionRefs names the one frozen payload; EvidenceRefs also carries its
-	// direct artifact reference for existing transition consumers.
 	tr.ActionRefs = append(tr.ActionRefs, ref)
 	tr.BeforeRefs = compact(append([]string{"product_hypothesis:" + snapshot.CandidateID}, before.EvidenceRefs...))
 	return tr, err
@@ -311,8 +299,6 @@ func recoverHypothesisApproval(homePath string, in HypothesisApproveInput, now t
 	if committedErr != nil && !witnessed {
 		return approvalRecoveryRequired(result, fmt.Errorf("no committed outcome or surviving replacement witness; current generation %s is not proof of whether this approval committed", current.Digest))
 	}
-	// PutJSON is immutable and idempotent: a raced or retried outcome must
-	// have these exact original bytes. Recovery NEVER replaces the candidate.
 	if err := recordLoopTransition(homePath, committed); err != nil {
 		return approvalRecoveryRequired(result, err)
 	}
@@ -374,7 +360,6 @@ func pendingHypothesisApproval(homePath string, candidate HypothesisCandidate) (
 	return "", nil
 }
 
-// Approval history and the current measured candidate are separate facts.
 func RenderHypothesisApprovalResult(result HypothesisApproveResult) string {
 	status := result.Status
 	if status == "abandoned" {

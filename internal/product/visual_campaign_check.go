@@ -61,13 +61,11 @@ func inspectCampaignImageBytes(b []byte, file CampaignFile) (campaignImage, erro
 	if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > 40000000 {
 		return out, fmt.Errorf("image exceeds 40 megapixel decode budget")
 	}
-	// Decode pixels as well: a valid header is not evidence of a complete file.
 	if _, _, err = image.Decode(bytes.NewReader(b)); err != nil {
 		return out, fmt.Errorf("decode image pixels: %w", err)
 	}
 	out = campaignImage{Width: cfg.Width, Height: cfg.Height, Format: format, Bytes: int64(len(b))}
 	if format == "png" {
-		// Inspect channel/transparency metadata, even if all alpha values are opaque.
 		out.Alpha = len(b) > 25 && (b[25] == 4 || b[25] == 6)
 		for offset := 8; offset+12 <= len(b); {
 			n := int64(binary.BigEndian.Uint32(b[offset : offset+4]))

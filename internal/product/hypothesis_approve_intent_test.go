@@ -12,10 +12,6 @@ import (
 	"compound/internal/eventstore"
 )
 
-// approvalTransitionTrail returns every recorded transition that belongs to
-// one candidate's approval act, so a test can read the whole receipt trail
-// instead of only the id the call handed back. A refused approval returns no
-// id at all, and an id-only assertion would therefore prove nothing.
 func approvalTransitionTrail(t *testing.T, home, candidateID string) []envelope.Transition {
 	t.Helper()
 	store, err := eventstore.Open(home)
@@ -44,10 +40,6 @@ func approvalTransitionTrail(t *testing.T, home, candidateID string) []envelope.
 	return trail
 }
 
-// claimsCommittedApproval reports whether a transition tells a reader that the
-// approval actually landed: either it names the approval act among the refs
-// that describe the state AFTER the move, or its summary speaks in the
-// committed voice the happy path uses.
 func claimsCommittedApproval(tr envelope.Transition) bool {
 	for _, ref := range tr.AfterRefs {
 		if strings.HasPrefix(ref, "product_hypothesis_approve:") {
@@ -58,15 +50,6 @@ func claimsCommittedApproval(tr envelope.Transition) bool {
 		strings.Contains(tr.StateDelta, "expected_effect written")
 }
 
-// TestHypothesisApproveRefusedGenerationRecordsNoCommittedApproval is the
-// approval-intent falsifier, and it asserts BOTH halves of one invariant: when
-// a concurrent writer wins the candidate generation, (a) that writer's row
-// survives byte-for-byte and (b) nothing in the recorded trail reports a
-// committed approval. Half (a) alone was already true before the intent split:
-// the candidate bytes were protected while a success-shaped transition —
-// "approved ... expected_effect written" — stayed on the record for an approval
-// the CAS had refused. Protecting bytes is half the invariant; the receipt has
-// to be honest too.
 func TestHypothesisApproveRefusedGenerationRecordsNoCommittedApproval(t *testing.T) {
 	home := t.TempDir()
 	productID := "product:synth-notes"
@@ -74,8 +57,6 @@ func TestHypothesisApproveRefusedGenerationRecordsNoCommittedApproval(t *testing
 	candidateID := mintHypothesisDraftFixture(t, home, productID, changeEvent, []string{"synthetic_first_time_downloads"})
 	candidatePath := filepath.Join(home, candidates.InboxDir(candidates.ProductHypothesis), candidateID+".json")
 
-	// The concurrent writer lands exactly once, inside the window the approval
-	// opens between its gate read and its candidate write.
 	var racedBytes []byte
 	restore := swapRecordLoopTransition(func(homePath string, tr envelope.Transition) error {
 		if err := RecordTransition(homePath, tr); err != nil {
@@ -120,7 +101,6 @@ func TestHypothesisApproveRefusedGenerationRecordsNoCommittedApproval(t *testing
 		t.Fatal("the concurrent writer never ran: the race window was never opened")
 	}
 
-	// Half (a): the concurrent writer's row stands, byte-for-byte.
 	after, readErr := os.ReadFile(candidatePath)
 	if readErr != nil {
 		t.Fatal(readErr)
@@ -129,8 +109,6 @@ func TestHypothesisApproveRefusedGenerationRecordsNoCommittedApproval(t *testing
 		t.Fatalf("the concurrent writer's candidate must survive byte-for-byte:\nwant %s\ngot  %s", racedBytes, after)
 	}
 
-	// Half (b): the receipt trail reads "intent, then refusal" and never
-	// reports a committed approval.
 	trail := approvalTransitionTrail(t, home, candidateID)
 	var intents, refusals int
 	for _, tr := range trail {
@@ -149,10 +127,6 @@ func TestHypothesisApproveRefusedGenerationRecordsNoCommittedApproval(t *testing
 	}
 }
 
-// TestHypothesisApproveRecordsIntentThenCommittedOutcome keeps the uncontended
-// path honest in the other direction: the intent is recorded first and the
-// committed outcome — the transition the result hands back — is recorded only
-// after the CAS actually replaced the candidate.
 func TestHypothesisApproveRecordsIntentThenCommittedOutcome(t *testing.T) {
 	home := t.TempDir()
 	productID := "product:synth-notes"

@@ -9,8 +9,6 @@ import (
 	"compound/internal/mem"
 )
 
-// twoOfEachBundle declares two forms, two learned facts, and both taste lists,
-// so a re-import can drop one of each and keep the other.
 func twoOfEachBundle() Bundle {
 	b := essenceBundle()
 	b.Product.Forms = append(b.Product.Forms, Form{
@@ -29,7 +27,6 @@ func twoOfEachBundle() Bundle {
 	return b
 }
 
-// viewObjects is every predicate the folded current view holds for entity.
 func viewObjects(t *testing.T, store *mem.Store, entity string) map[string]string {
 	t.Helper()
 	view, err := store.CurrentView()
@@ -45,11 +42,6 @@ func viewObjects(t *testing.T, store *mem.Store, entity string) map[string]strin
 	return out
 }
 
-// TestReimportRetractsFormsLearnedAndTasteNoLongerDeclared is the depth test
-// for retraction. The registry bundle is the one authority for a product's
-// forms, learned facts, and taste, so an entry it stops declaring must stop
-// being current — the same way a channel dropped from `channels` does — while
-// the ledger keeps the old value as superseded history, not a deletion.
 func TestReimportRetractsFormsLearnedAndTasteNoLongerDeclared(t *testing.T) {
 	home, store := openEssenceStore(t)
 	if _, err := Apply(home, store, twoOfEachBundle(), "harbor.yaml", tProduct); err != nil {
@@ -62,8 +54,6 @@ func TestReimportRetractsFormsLearnedAndTasteNoLongerDeclared(t *testing.T) {
 		}
 	}
 
-	// Drop the foldable form, the older learned fact (so learned.2's value
-	// moves to learned.1 and learned.2 is no longer declared), and red lines.
 	changed := twoOfEachBundle()
 	changed.Product.Forms = changed.Product.Forms[1:]
 	changed.Product.Learned = changed.Product.Learned[1:]
@@ -115,8 +105,6 @@ func TestReimportRetractsFormsLearnedAndTasteNoLongerDeclared(t *testing.T) {
 		t.Errorf("taste after retraction = %+v, want standards only", record.Taste)
 	}
 
-	// Evidence, not deletion: the old value is still in the ledger, superseded
-	// by a retired version that names where the retraction came from.
 	timeline, err := store.Timeline("product:harbor")
 	if err != nil {
 		t.Fatal(err)
@@ -165,8 +153,6 @@ func TestReimportRetractsFormsLearnedAndTasteNoLongerDeclared(t *testing.T) {
 	}
 }
 
-// TestRestatedDeclarationRetractsNothing: re-importing the same declaration is
-// a no-op for retraction, so a scheduled re-import cannot churn the ledger.
 func TestRestatedDeclarationRetractsNothing(t *testing.T) {
 	home, store := openEssenceStore(t)
 	if _, err := Apply(home, store, twoOfEachBundle(), "harbor.yaml", tProduct); err != nil {
@@ -185,8 +171,6 @@ func TestRestatedDeclarationRetractsNothing(t *testing.T) {
 	}
 }
 
-// TestRetractedFormIsCurrentAgainWhenRedeclared: retraction is a version, not
-// a ban; declaring the form again supersedes the retired version.
 func TestRetractedFormIsCurrentAgainWhenRedeclared(t *testing.T) {
 	home, store := openEssenceStore(t)
 	if _, err := Apply(home, store, essenceBundle(), "harbor.yaml", tProduct); err != nil {
@@ -212,9 +196,6 @@ func TestRetractedFormIsCurrentAgainWhenRedeclared(t *testing.T) {
 	}
 }
 
-// TestContractImportNeverRetractsEssenceFacts: a project contract declares no
-// forms, learned facts, or taste, and it is not their authority, so its import
-// must leave every one of them current.
 func TestContractImportNeverRetractsEssenceFacts(t *testing.T) {
 	home, store := openEssenceStore(t)
 	if _, err := Apply(home, store, twoOfEachBundle(), "harbor.yaml", tProduct); err != nil {

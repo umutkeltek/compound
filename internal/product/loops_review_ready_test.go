@@ -6,12 +6,6 @@ import (
 	"testing"
 )
 
-// W5 J9-R3G fan-out regression: a hypothesis that matches N signals must yield
-// exactly ONE "Create product review plan" action card — today the loop emits
-// one per (hypothesis, signal) pair, which flood the director's proposal
-// budget with identical-titled cards. These tests pin the contract directly
-// against loopReviewReadyActionCards so the dedupe cannot regress unnoticed.
-
 func makeReviewReady(hyp, signal string) ReviewReady {
 	return ReviewReady{
 		HypothesisID:      hyp,
@@ -55,7 +49,7 @@ func TestLoopReviewReadyActionCardsCollapsesByHypothesis_FanOut(t *testing.T) {
 		t.Fatalf("card should name the representative signal in required_inputs; got %+v", card.RequiredInputs)
 	}
 	repSignal := strings.TrimPrefix(repLine, "representative signal: ")
-	wantRep := "sig_fanout_000" // smallest signal id == first
+	wantRep := "sig_fanout_000"
 	if repSignal != wantRep {
 		t.Fatalf("representative signal should be the deterministic smallest signal id; got %q want %q", repSignal, wantRep)
 	}
@@ -126,9 +120,6 @@ func TestLoopReviewReadyActionCardsSingleSignalUnchanged(t *testing.T) {
 		t.Fatalf("single-signal hypothesis should still emit ONE review-plan card; got %d", len(cards))
 	}
 	card := cards[0]
-	// The new contract collapses the id to (product, hypothesis); even with
-	// one signal the id is the same shape — that's intentional and proves the
-	// dedupe does not change for the single-signal corner case.
 	if card.ID != "product-review-plan-"+normalizeIDPart("product:single "+hypID) {
 		t.Fatalf("single-signal card id should be stable per (product, hypothesis); got %q", card.ID)
 	}

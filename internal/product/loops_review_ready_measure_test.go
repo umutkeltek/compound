@@ -7,20 +7,13 @@ import (
 	"testing"
 )
 
-// TestLoopReviewReadyActionCardsMeasureLiveShape captures the before/after
-// candidate counts on a fixture sized like the live regression
-// (hypothesis matching 50 signals of the same metric, plus the second
-// hypothesis with 30 signals, and a third single-signal case as control).
-// The output is JSON written to the path the executor passes in
-// WORK_533BB16C1426_MEASURE_OUT so the report can quote identical before/after
-// numbers without re-deriving them.
 func TestLoopReviewReadyActionCardsMeasureLiveShape(t *testing.T) {
 	const (
 		productID = "product:measure"
 		hypA      = "hyp_measure_fanout"
 		hypB      = "hyp_measure_separate"
 		hypC      = "hyp_measure_single"
-		signalsA  = 50 // mirrors the live "50 signals matched one hypothesis" shape
+		signalsA  = 50
 		signalsB  = 30
 	)
 	ready := make([]ReviewReady, 0, signalsA+signalsB+1)
@@ -56,7 +49,6 @@ func TestLoopReviewReadyActionCardsMeasureLiveShape(t *testing.T) {
 		}
 		byHypothesis[c.ID]++
 	}
-	// count matched per hypothesis by reading required_inputs
 	perHypothesis := map[string]int{}
 	for _, c := range cards {
 		for _, frag := range c.RequiredInputs {

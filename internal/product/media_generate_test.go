@@ -11,17 +11,13 @@ import (
 
 var mediaGenNow = time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
 
-// stubRunner stands in for a real generator process. The runner seam exists so
-// every rule below is provable without a GPU, a network, or a checkout of somebody
-// else's model weights.
 type stubRunner struct {
 	gotStdin []byte
 	gotCfg   MediaGeneratorConfig
 	stdout   string
 	err      error
 	assetDir string
-	// asset, when non-empty, is written to a file the stdout JSON points at.
-	asset []byte
+	asset    []byte
 }
 
 func (r *stubRunner) Run(cfg MediaGeneratorConfig, stdin []byte) ([]byte, error) {
@@ -30,8 +26,6 @@ func (r *stubRunner) Run(cfg MediaGeneratorConfig, stdin []byte) ([]byte, error)
 	if r.err != nil {
 		return nil, r.err
 	}
-	// Write inside the output root Compound created for this run and answer with
-	// a path RELATIVE to it — the control-channel contract.
 	var req map[string]any
 	_ = json.Unmarshal(stdin, &req)
 	root, _ := req["output_dir"].(string)
@@ -69,9 +63,6 @@ func imageGeneratorConfig() map[string]any {
 	}
 }
 
-// TestGenerateMediaProducesAttachableProvenancedAsset is the falsifier for the
-// whole seam: an enrolled generator turns a prompt into an asset that the draft
-// door can accept, carrying the provenance needed to reproduce it.
 func TestGenerateMediaProducesAttachableProvenancedAsset(t *testing.T) {
 	homePath := t.TempDir()
 	enrollGenerator(t, homePath, "local-sdxl", imageGeneratorConfig())
@@ -101,8 +92,6 @@ func TestGenerateMediaProducesAttachableProvenancedAsset(t *testing.T) {
 		t.Fatalf("prompt not carried: %q", media.Prompt)
 	}
 
-	// The generator must actually receive the request, including params, so a
-	// seed is reproducible rather than decorative.
 	var sent map[string]any
 	if err := json.Unmarshal(runner.gotStdin, &sent); err != nil {
 		t.Fatalf("request sent to generator is not JSON: %v", err)
@@ -115,8 +104,6 @@ func TestGenerateMediaProducesAttachableProvenancedAsset(t *testing.T) {
 		t.Fatalf("params not sent to generator: %+v", sent)
 	}
 
-	// The produced value must be accepted by the draft door unchanged — the seam
-	// is only real if its output is attachable.
 	draft, err := RecordContentDraft(homePath, ContentDraftInput{
 		ProductID: "product:prod_synth_a",
 		Platform:  "instagram",
@@ -132,14 +119,6 @@ func TestGenerateMediaProducesAttachableProvenancedAsset(t *testing.T) {
 	}
 }
 
-// TestGeneratorCannotForgeItsOwnIdentity is the integrity falsifier and the reason
-// provenance is trustworthy at all.
-//
-// The adapter name and the model come from the ENROLLED CONFIG — the registry key
-// the operator invoked — never from the generator's own stdout. A generator that
-// could name itself could attribute its output to a different adapter or model,
-// and every downstream comparison ("which model wins?") would be measuring a claim
-// the generator made about itself.
 func TestGeneratorCannotForgeItsOwnIdentity(t *testing.T) {
 	homePath := t.TempDir()
 	enrollGenerator(t, homePath, "local-sdxl", imageGeneratorConfig())
@@ -167,8 +146,6 @@ func TestGeneratorCannotForgeItsOwnIdentity(t *testing.T) {
 	}
 }
 
-// TestGenerateMediaRefusesUnenrolledGenerator keeps the registry closed: a
-// generator is a deliberately enrolled program, not any name a caller invents.
 func TestGenerateMediaRefusesUnenrolledGenerator(t *testing.T) {
 	homePath := t.TempDir()
 	_, err := GenerateContentDraftMedia(homePath, MediaGenerateRequest{Adapter: "whatever", Prompt: "p"}, &stubRunner{}, mediaGenNow)
@@ -180,10 +157,6 @@ func TestGenerateMediaRefusesUnenrolledGenerator(t *testing.T) {
 	}
 }
 
-// TestGenerateMediaRefusesShellInterpreterGenerator proves the enrolled-executable
-// rule is SHARED with the act transport seam rather than reimplemented. A config
-// that could name bash or python would turn an enrolled generator into arbitrary
-// command execution.
 func TestGenerateMediaRefusesShellInterpreterGenerator(t *testing.T) {
 	for _, exe := range []string{"/bin/bash", "/usr/bin/python3", "/bin/sh"} {
 		t.Run(exe, func(t *testing.T) {
@@ -202,9 +175,6 @@ func TestGenerateMediaRefusesShellInterpreterGenerator(t *testing.T) {
 	}
 }
 
-// TestGenerateMediaRefusesUnusableGeneratorOutput pins that a generator which
-// produces nothing usable fails loudly rather than minting an empty asset. An
-// empty asset would attach to a post and publish a blank image.
 func TestGenerateMediaRefusesUnusableGeneratorOutput(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -227,9 +197,6 @@ func TestGenerateMediaRefusesUnusableGeneratorOutput(t *testing.T) {
 	}
 }
 
-// TestGenerateMediaRefusesOversizedAsset bounds what a generator can hand back.
-// An unbounded read is how one bad render exhausts memory on the machine that runs
-// every other lane.
 func TestGenerateMediaRefusesOversizedAsset(t *testing.T) {
 	homePath := t.TempDir()
 	enrollGenerator(t, homePath, "local-sdxl", imageGeneratorConfig())
@@ -253,9 +220,6 @@ func TestGenerateMediaRefusesOversizedAsset(t *testing.T) {
 	}
 }
 
-// TestGenerateMediaRefusesUnknownKind keeps the generator registry aligned with the
-// draft media allowlist: a config declaring a kind the draft door would reject must
-// fail at enrollment-read time, not after a GPU has spent minutes rendering.
 func TestGenerateMediaRefusesUnknownKind(t *testing.T) {
 	homePath := t.TempDir()
 	cfg := imageGeneratorConfig()
@@ -270,8 +234,6 @@ func TestGenerateMediaRefusesUnknownKind(t *testing.T) {
 	}
 }
 
-// TestGenerateMediaRequiresPrompt pins that provenance cannot be empty at the
-// source: an asset with no prompt cannot be reproduced or compared later.
 func TestGenerateMediaRequiresPrompt(t *testing.T) {
 	homePath := t.TempDir()
 	enrollGenerator(t, homePath, "local-sdxl", imageGeneratorConfig())

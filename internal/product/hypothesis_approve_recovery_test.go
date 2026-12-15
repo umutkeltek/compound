@@ -45,7 +45,6 @@ func TestHypothesisApprovalResumesCommittedOutcomeInFreshProcess(t *testing.T) {
 			approvalID := res.ApprovalID
 			if approvalID == "" {
 				t.Error("committed replacement lost its original approval identity on outcome failure")
-				// Keep testing the actual missing recovery door on the old code.
 				for _, tr := range approvalTransitionTrail(t, homePath, candidateID) {
 					for _, ref := range tr.Projections.Product {
 						if strings.HasPrefix(ref, "product_hypothesis_approve_intent:") {
@@ -199,8 +198,6 @@ func TestHypothesisApprovalRetryRetainsOriginalAndAmbiguityDoesNotOverwrite(t *t
 	if err == nil || retry.ApprovalID != res.ApprovalID || retry.Status != "recovery_required" {
 		t.Fatalf("plain retry minted a different operation: %+v %v", retry, err)
 	}
-	// A replacement without the witness is ambiguous, even if it looks like a
-	// later measurement. Recovery cannot infer that the earlier CAS lost.
 	before.Result, before.NextAction = "supported", "newer generation without approval provenance"
 	if err := writeHypothesisCandidate(homePath, before); err != nil {
 		t.Fatal(err)

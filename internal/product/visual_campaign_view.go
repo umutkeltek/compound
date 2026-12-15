@@ -28,8 +28,6 @@ type CampaignWorkView struct {
 	Campaigns     []CampaignView `json:"campaigns"`
 }
 
-// CampaignView contains no filesystem locator. Indices resolve against the
-// requested WorkEnvelope's attachments again for every image request.
 type CampaignView struct {
 	Index          int                 `json:"index"`
 	WorkID         string              `json:"work_id"`
@@ -95,8 +93,6 @@ func attachedCampaignPaths(homePath, workID string) ([]string, error) {
 	return paths, nil
 }
 
-// Read through a pinned root descriptor. Every component must be clean and
-// non-symlink; Root also enforces containment during traversal and races.
 func readCampaignViewFile(root *os.Root, base, name string, limit int64) ([]byte, error) {
 	if filepath.IsAbs(name) {
 		var err error

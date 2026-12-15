@@ -299,8 +299,6 @@ func TestVisualCampaignRequiresExperimentMetricNamespace(t *testing.T) {
 	c, base, now := campaignFixture(t)
 	for _, metric := range []string{"app_store_product_page_conversion", "activation_rate", "experiment_"} {
 		c.Experiment.Metric = metric
-		// Compile directly: checking old assets would already fail on a changed
-		// prompt hash, hiding a missing metric admission guard.
 		if _, err := CompileCampaignPrompts(c, base, now); err == nil || !strings.Contains(err.Error(), "experiment_ prefix") {
 			t.Fatalf("metric %q admitted or failed for the wrong reason: %v", metric, err)
 		}

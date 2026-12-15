@@ -171,14 +171,6 @@ func TestHypothesisPlanAcceptsDistillerShapedProductCandidate(t *testing.T) {
 	}
 }
 
-// TestHypothesisPlanRefusesOperatorPlaceholderExpectedEffect is falsifier 1 of
-// the hypothesis-approve packet (work_6ede073fe356): BuildHypothesisPlan must
-// REFUSE a director-drafted candidate whose expected_effect still starts with
-// the "OPERATOR MUST WRITE" placeholder, and the error must name the
-// placeholder. Before the gate, the placeholder sailed straight through and
-// minted a review_required plan whose hypothesis_key literally contained
-// "operator_must_write_what_should..." — an unfilled draft was from that
-// point indistinguishable from an approved one.
 func TestHypothesisPlanRefusesOperatorPlaceholderExpectedEffect(t *testing.T) {
 	home := t.TempDir()
 	productID := "product:synth-notes"
@@ -197,11 +189,6 @@ func TestHypothesisPlanRefusesOperatorPlaceholderExpectedEffect(t *testing.T) {
 	}
 }
 
-// mintHypothesisDraftFixture plants the exact candidate shape the unlanded
-// feat/director-hypothesis-draft-20260904 branch's MintHypothesisDraftCandidate
-// writes (verdict park, result unknown, placeholder expected_effect formatted
-// from the shared constant), without depending on that branch. Synthetic
-// product ids only.
 func mintHypothesisDraftFixture(t *testing.T, home, productID, changeEvent string, metrics []string) string {
 	t.Helper()
 	candidateID := "hyp_draft_" + stableID("", productID, changeEvent)
@@ -226,7 +213,6 @@ func mintHypothesisDraftFixture(t *testing.T, home, productID, changeEvent strin
 	return candidateID
 }
 
-// firstNonEmptyOf is the test-side fallback for an optional primary metric.
 func firstNonEmptyOf(values []string, fallback string) string {
 	for _, v := range values {
 		if strings.TrimSpace(v) != "" {
@@ -236,13 +222,6 @@ func firstNonEmptyOf(values []string, fallback string) string {
 	return fallback
 }
 
-// TestReadHypothesisPlanCandidateRejectsPathTraversalID is the S3 red
-// falsifier: readHypothesisPlanCandidate must reject a path-traversal-shaped
-// candidate id before it ever touches disk. A candidate file with no "id"
-// field is planted OUTSIDE inbox/product-hypotheses/ so a pre-fix reader
-// (bare filepath.Join, id equality checked only AFTER reading) succeeds and
-// defaults the empty id to the traversal string — proving the escape rather
-// than a coincidental not-exist error.
 func TestReadHypothesisPlanCandidateRejectsPathTraversalID(t *testing.T) {
 	home := t.TempDir()
 	inboxDir := filepath.Join(home, candidates.InboxDir(candidates.ProductHypothesis))

@@ -1,8 +1,5 @@
 package product
 
-// Campaigns are work artifacts, not another work queue or product registry. The
-// compiler is deliberately pure: a rented executor chooses scenes and renders;
-// Compound checks exact inputs/outputs and imports observations through Signal.
 import (
 	"bytes"
 	"crypto/sha256"
@@ -58,8 +55,6 @@ type CampaignLocale struct {
 	Font      string `json:"font"`
 }
 
-// Requirements are supplied from dated platform evidence, never guessed from
-// an app name or a permanent hardcoded phone-size table.
 type CampaignTarget struct {
 	ID              string `json:"id"`
 	Surface         string `json:"surface"`
@@ -80,7 +75,7 @@ type CampaignFile struct {
 
 type CampaignReference struct {
 	ID        string       `json:"id"`
-	Role      string       `json:"role"` // style, product, or capture
+	Role      string       `json:"role"`
 	Locale    string       `json:"locale,omitempty"`
 	RightsRef string       `json:"rights_ref"`
 	File      CampaignFile `json:"file"`
@@ -114,8 +109,6 @@ type CampaignAsset struct {
 	Review         CampaignAssetReview `json:"review"`
 }
 
-// These are explicit evidence-backed attestations, not machine-computed taste
-// scores. The checker reports who supplied them and binds them to exact bytes.
 type CampaignAssetReview struct {
 	AssetSHA256     string   `json:"asset_sha256"`
 	Reviewer        string   `json:"reviewer"`
@@ -162,7 +155,7 @@ var campaignLocalePattern = regexp.MustCompile(`^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$
 var campaignKeyPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 func campaignDigest(v any) string {
-	b, _ := json.Marshal(v) // all callers use validated, finite JSON values
+	b, _ := json.Marshal(v)
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
 }

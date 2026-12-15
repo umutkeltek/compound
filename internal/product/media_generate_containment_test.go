@@ -10,8 +10,6 @@ import (
 	"time"
 )
 
-// pathRunner answers with whatever path the test wants, ignoring the output root
-// it was handed. It stands in for a compromised or buggy generator.
 type pathRunner struct {
 	path     string
 	rootSeen string
@@ -26,18 +24,6 @@ func (r *pathRunner) Run(cfg MediaGeneratorConfig, stdin []byte) ([]byte, error)
 	return []byte(`{"path":` + strconv.Quote(r.path) + `,"mime_type":"image/png"}`), nil
 }
 
-// TestGeneratorCannotIngestFileOutsideOutputRoot is the red-first falsifier for a
-// file-disclosure hole shipped in 8059782a and confirmed by live probe: a generator
-// returned a path to a file it never created, and Compound ingested those bytes into
-// the artifact store and attached them to a draft.
-//
-// An enrolled generator is operator-installed, but it is still a separate program
-// that may be third-party, compromised, or simply wrong. It must not be able to name
-// ~/.ssh/id_ed25519, a credential file, or any other readable host file and have
-// Compound custody it.
-//
-// The boundary: Compound owns a private per-run output root, the generator writes
-// inside it, and nothing outside it is accepted.
 func TestGeneratorCannotIngestFileOutsideOutputRoot(t *testing.T) {
 	homePath := t.TempDir()
 	enrollGenerator(t, homePath, "local-sdxl", imageGeneratorConfig())
@@ -63,8 +49,6 @@ func TestGeneratorCannotIngestFileOutsideOutputRoot(t *testing.T) {
 	}
 }
 
-// TestGeneratorOutputRootIsPrivateAndCleanedUp pins that the root Compound hands out
-// is its own, is not world-readable, and does not accumulate on disk across runs.
 func TestGeneratorOutputRootIsPrivateAndCleanedUp(t *testing.T) {
 	homePath := t.TempDir()
 	enrollGenerator(t, homePath, "local-sdxl", imageGeneratorConfig())
@@ -104,10 +88,6 @@ func TestGeneratorOutputRootIsPrivateAndCleanedUp(t *testing.T) {
 	}
 }
 
-// TestGeneratorCannotEscapeOutputRootBySymlink keeps the FINAL-component case
-// refused, unchanged from when O_NOFOLLOW handled it: the asset name itself is a
-// symlink pointing OUT of the root. The rooted Lstat check refuses it before any
-// open happens, so this must never regress while the traversal changes shape.
 func TestGeneratorCannotEscapeOutputRootBySymlink(t *testing.T) {
 	homePath := t.TempDir()
 	enrollGenerator(t, homePath, "local-sdxl", imageGeneratorConfig())
@@ -134,9 +114,6 @@ func TestGeneratorCannotEscapeOutputRootBySymlink(t *testing.T) {
 	}
 }
 
-// TestGeneratedMediaCarriesItsParameters pins the reproducibility claim. The seed
-// and other params were sent to the generator but never persisted, so an asset could
-// not actually be reproduced from its own record — the claim outran the data.
 func TestGeneratedMediaCarriesItsParameters(t *testing.T) {
 	homePath := t.TempDir()
 	enrollGenerator(t, homePath, "local-sdxl", imageGeneratorConfig())
@@ -179,19 +156,10 @@ func TestGeneratedMediaCarriesItsParameters(t *testing.T) {
 	}
 }
 
-// TestGeneratorCannotEscapeOutputRootByIntermediateSymlink is the MEDIA-P0-001
-// falsifier. Containment was checked lexically (filepath.Rel) plus O_NOFOLLOW on
-// the FINAL component only — and O_NOFOLLOW does not travel. A generator that
-// creates an INTERMEDIATE directory entry under the root pointing at an outside
-// directory, then returns a path through it, hands Compound a path that is
-// lexically inside the root and ends in a real regular file. Both checks pass,
-// the kernel follows the intermediate link, and Compound custodies the outside
-// file. Confirmed independently by the external release auditor.
 func TestGeneratorCannotEscapeOutputRootByIntermediateSymlink(t *testing.T) {
 	homePath := t.TempDir()
 	enrollGenerator(t, homePath, "local-sdxl", imageGeneratorConfig())
 
-	// A real directory OUTSIDE the output root with a real regular file in it.
 	outsideDir := t.TempDir()
 	secret := filepath.Join(outsideDir, "secret.txt")
 	if err := os.WriteFile(secret, []byte("SYNTHETIC-NOT-A-REAL-SECRET"), 0o600); err != nil {
@@ -219,14 +187,6 @@ func TestGeneratorCannotEscapeOutputRootByIntermediateSymlink(t *testing.T) {
 	}
 }
 
-// TestGeneratorCannotIngestHardlinkedOutsideFile closes the alias channel: a
-// hard link inside the root IS the outside file's inode — a regular file by
-// every stat, with a second name somewhere Compound does not control. Custody
-// must require the asset to be exclusively named inside the root.
-//
-// (This cannot and does not stop a generator from COPYING a readable host
-// file's bytes into a fresh file it writes — that is the trusted-executable
-// line, not a path rule. This test pins the link-count refusal only.)
 func TestGeneratorCannotIngestHardlinkedOutsideFile(t *testing.T) {
 	homePath := t.TempDir()
 	enrollGenerator(t, homePath, "local-sdxl", imageGeneratorConfig())
@@ -256,10 +216,6 @@ func TestGeneratorCannotIngestHardlinkedOutsideFile(t *testing.T) {
 	}
 }
 
-// TestGeneratorCustodySurvivesOutputRootSwap pins identity retention: custody
-// must resolve the asset beneath the root descriptor Compound opened, so a
-// generator that renames the real root away and plants a decoy root (same path,
-// same asset name, different bytes) mid-run cannot redirect what gets ingested.
 func TestGeneratorCustodySurvivesOutputRootSwap(t *testing.T) {
 	homePath := t.TempDir()
 	enrollGenerator(t, homePath, "local-sdxl", imageGeneratorConfig())
@@ -281,8 +237,6 @@ func TestGeneratorCustodySurvivesOutputRootSwap(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(root, "out.png"), []byte(original), 0o644); err != nil {
 			return nil, err
 		}
-		// Swap the root: the real render moves away, a decoy root with the
-		// same asset name appears at the original path.
 		moved = root + "-swapped-out"
 		if err := os.Rename(root, moved); err != nil {
 			return nil, err
@@ -309,13 +263,6 @@ func TestGeneratorCustodySurvivesOutputRootSwap(t *testing.T) {
 	}
 }
 
-// TestGeneratorAbsolutePathAnswerIsRefused pins the control-channel contract on
-// its own: the answer must be RELATIVE. Even a perfectly legitimate asset the
-// generator really wrote inside the root is refused when named by absolute path —
-// an absolute answer is a claim about the host filesystem, and custody never
-// re-opens the lexical-containment question the old contract depended on.
-// (Pre-fix, the absolute form was the ONLY accepted form — that contract is what
-// let the MEDIA-P0-001 intermediate-symlink path through.)
 func TestGeneratorAbsolutePathAnswerIsRefused(t *testing.T) {
 	homePath := t.TempDir()
 	enrollGenerator(t, homePath, "local-sdxl", imageGeneratorConfig())
@@ -341,10 +288,6 @@ func TestGeneratorAbsolutePathAnswerIsRefused(t *testing.T) {
 	}
 }
 
-// TestGeneratorNestedSubdirectoryAssetWorks guards against over-tightening: a
-// real renderer often writes into subdirectories it creates under the root
-// (render-chunks, intermediates, versioned output folders). A legitimately
-// nested asset with a clean relative answer must still be ingested.
 func TestGeneratorNestedSubdirectoryAssetWorks(t *testing.T) {
 	homePath := t.TempDir()
 	enrollGenerator(t, homePath, "local-sdxl", imageGeneratorConfig())
