@@ -93,23 +93,20 @@ func remoteProofGitFixture(t *testing.T) (string, RemoteProofRequest) {
 	}
 	git("add", ".gitignore")
 	git("commit", "-qm", "synthetic source")
-	owned := filepath.Join(repo, "docs_private", "plan", "archived", ".git")
+	owned := filepath.Join(repo, "docs_private", "plan", "archived")
 	if err := os.MkdirAll(owned, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(owned, "config"), []byte("opaque fixture bytes\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(owned, "old-goal.md"), []byte("opaque fixture bytes\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(filepath.Dir(owned), "old-goal.md"), []byte("opaque fixture bytes\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("old-goal.md", filepath.Join(filepath.Dir(owned), "latest-goal.md")); err != nil {
+	if err := os.Symlink("old-goal.md", filepath.Join(owned, "latest-goal.md")); err != nil {
 		t.Fatal(err)
 	}
 	request := RemoteProofRequest{HeadSHA: git("rev-parse", "HEAD"), SourceTree: git("rev-parse", "HEAD^{tree}"), InputRoots: slices.Clone(ProofCeremonyOwnedIgnoredInputs)}
 	slices.Sort(request.InputRoots)
 	var err error
-	request.Inputs, _, err = remoteProofManifest(context.Background(), repo, request.InputRoots, exec.CommandContext)
+	request.Inputs, _, err = remoteProofReservedManifest(context.Background(), repo, request.InputRoots, exec.CommandContext)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,13 +158,15 @@ func TestRemoteProofRealBundleArchivePreservesOwnedInputs(t *testing.T) {
 			if err := json.NewDecoder(tr).Decode(&got); err != nil || !reflect.DeepEqual(got, request) {
 				t.Fatalf("request changed: %v", err)
 			}
-		case "inputs/docs_private/plan/archived/old-goal.md", "inputs/docs_private/plan/archived/latest-goal.md":
+		case "inputs/docs_private/plan/archived/old-goal.md":
 			body, err := io.ReadAll(tr)
 			if err != nil || h.Typeflag != tar.TypeReg || string(body) != "opaque fixture bytes\n" {
-				t.Fatal("selected plan file changed", h.Name)
+				t.Fatal("selected plan file changed")
 			}
-		case "inputs/docs_private/plan/archived/.git/config":
-			t.Fatal("a plan file the proof does not read reached the archive")
+		case "inputs/docs_private/plan/archived/latest-goal.md":
+			if h.Typeflag != tar.TypeSymlink || h.Linkname != "old-goal.md" {
+				t.Fatal("link changed")
+			}
 		}
 		if h.Name != "request.json" && h.Name != "source.bundle" && !strings.HasPrefix(h.Name, "inputs/") {
 			t.Fatal("unexpected archive namespace", h.Name)

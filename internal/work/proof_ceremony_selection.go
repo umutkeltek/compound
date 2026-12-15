@@ -44,44 +44,120 @@ func proofPlanInputSelected(relative string, packets []string) bool {
 	return strings.Contains(name, "goal") || strings.Contains(name, "prompt")
 }
 
-type proofCeremonyVisit func(relative string, source *os.File, info fs.FileInfo) error
+type proofCeremonyPlan struct {
+	root        *os.Root
+	files       []string
+	directories []string
+	links       map[string]string
+	leftOut     []string
+}
 
-func walkProofCeremonySelection(
+func openProofCeremonyRoot(sourceRoot, relativeRoot string) (*os.Root, string, error) {
+	root, err := os.OpenRoot(sourceRoot)
+	if err != nil {
+		return nil, "", fmt.Errorf("open proof ceremony input %s: %w", relativeRoot, err)
+	}
+	opened, err := root.Stat(".")
+	if err == nil {
+		var named fs.FileInfo
+		named, err = os.Lstat(sourceRoot)
+		if err == nil && (named.Mode()&os.ModeSymlink != 0 || !named.IsDir() || !os.SameFile(opened, named)) {
+			err = errors.New("top-level ceremony input is not a directory")
+		}
+	}
+	resolvedRoot := ""
+	if err == nil {
+		resolvedRoot, err = filepath.EvalSymlinks(sourceRoot)
+	}
+	if err != nil {
+		root.Close()
+		return nil, "", fmt.Errorf("validate proof ceremony input %s: %w", relativeRoot, err)
+	}
+	return root, resolvedRoot, nil
+}
+
+func planProofCeremonySelection(
 	ctx context.Context,
 	sourceRoot string,
 	relativeRoot string,
 	selected func(string) bool,
-	visit proofCeremonyVisit,
-) ([]string, error) {
-	rootInfo, err := os.Lstat(sourceRoot)
+) (*proofCeremonyPlan, error) {
+	root, resolvedRoot, err := openProofCeremonyRoot(sourceRoot, relativeRoot)
 	if err != nil {
-		return nil, fmt.Errorf("inspect proof ceremony input %s: %w", relativeRoot, err)
+		return nil, err
 	}
-	if rootInfo.Mode()&os.ModeSymlink != 0 || !rootInfo.IsDir() {
-		return nil, fmt.Errorf("validate proof ceremony input %s: top-level ceremony input is not a directory", relativeRoot)
-	}
-	resolvedRoot, err := filepath.EvalSymlinks(sourceRoot)
-	if err != nil {
-		return nil, fmt.Errorf("resolve proof ceremony input %s: %w", relativeRoot, err)
-	}
-	root, err := os.OpenRoot(sourceRoot)
-	if err != nil {
-		return nil, fmt.Errorf("open proof ceremony input %s: %w", relativeRoot, err)
-	}
-	defer root.Close()
-	selection := proofCeremonySelection{
+	walker := proofCeremonySelection{
 		ctx:          ctx,
 		root:         root,
 		sourceRoot:   sourceRoot,
 		resolvedRoot: resolvedRoot,
 		relativeRoot: relativeRoot,
 		selected:     selected,
-		visit:        visit,
+		files:        map[string]bool{},
+		links:        map[string]string{},
 	}
-	if err := selection.walk("."); err != nil {
-		return nil, fmt.Errorf("copy proof ceremony input %s: %w", relativeRoot, err)
+	if err := walker.walk(".", "."); err != nil {
+		root.Close()
+		return nil, fmt.Errorf("select proof ceremony input %s: %w", relativeRoot, err)
 	}
-	return selection.leftOut, nil
+	plan := &proofCeremonyPlan{root: root, links: map[string]string{}, leftOut: walker.leftOut}
+	directories := map[string]bool{".": true}
+	for file := range walker.files {
+		plan.files = append(plan.files, file)
+		for dir := path.Dir(file); dir != "."; dir = path.Dir(dir) {
+			directories[dir] = true
+		}
+	}
+	for changed := true; changed; {
+		changed = false
+		for link, target := range walker.links {
+			if _, done := plan.links[link]; done {
+				continue
+			}
+			resolved := path.Join(path.Dir(link), target)
+			if walker.files[resolved] || directories[resolved] || plan.links[resolved] != "" {
+				plan.links[link] = target
+				for dir := path.Dir(link); dir != "."; dir = path.Dir(dir) {
+					directories[dir] = true
+				}
+				changed = true
+			}
+		}
+	}
+	for dir := range directories {
+		if dir != "." {
+			plan.directories = append(plan.directories, dir)
+		}
+	}
+	slices.Sort(plan.files)
+	slices.Sort(plan.directories)
+	return plan, nil
+}
+
+func (p *proofCeremonyPlan) open(file string) (*os.File, fs.FileInfo, error) {
+	proofCeremonyBeforeOpen(file)
+	source, err := p.root.OpenFile(file, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	info, err := source.Stat()
+	if err == nil && !info.Mode().IsRegular() {
+		err = fmt.Errorf("%s is not a regular file, directory, or rooted symlink", file)
+	}
+	if err != nil {
+		source.Close()
+		return nil, nil, err
+	}
+	return source, info, nil
+}
+
+func (p *proofCeremonyPlan) linkNames() []string {
+	names := make([]string, 0, len(p.links))
+	for link := range p.links {
+		names = append(names, link)
+	}
+	slices.Sort(names)
+	return names
 }
 
 func copyProofCeremonySelection(
@@ -91,35 +167,61 @@ func copyProofCeremonySelection(
 	relativeRoot string,
 	selected func(string) bool,
 ) ([]string, error) {
+	plan, err := planProofCeremonySelection(ctx, sourceRoot, relativeRoot, selected)
+	if err != nil {
+		return nil, err
+	}
+	defer plan.root.Close()
 	destinationRoot := filepath.Join(sealedRepo, filepath.FromSlash(relativeRoot))
 	if err := os.MkdirAll(destinationRoot, 0o755); err != nil {
 		return nil, fmt.Errorf("prepare proof ceremony input %s: %w", relativeRoot, err)
 	}
-	leftOut, err := walkProofCeremonySelection(ctx, sourceRoot, relativeRoot, selected, func(relative string, source *os.File, info fs.FileInfo) error {
-		destinationPath := filepath.Join(destinationRoot, filepath.FromSlash(relative))
-		if err := os.MkdirAll(filepath.Dir(destinationPath), 0o755); err != nil {
-			return err
+	for _, file := range plan.files {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		destination, err := os.OpenFile(destinationPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if err != nil {
-			return err
+		if err := plan.copyFile(ctx, file, destinationRoot); err != nil {
+			return nil, fmt.Errorf("copy proof ceremony input %s/%s: %w", relativeRoot, file, err)
 		}
-		_, copyErr := copyProofContext(ctx, destination, source)
-		if err := errors.Join(copyErr, destination.Close()); err != nil {
-			return err
+	}
+	for _, dir := range plan.directories {
+		if err := os.MkdirAll(filepath.Join(destinationRoot, filepath.FromSlash(dir)), 0o755); err != nil {
+			return nil, fmt.Errorf("prepare proof ceremony input %s/%s: %w", relativeRoot, dir, err)
 		}
-		if err := os.Chmod(destinationPath, info.Mode().Perm()); err != nil {
-			return err
+	}
+	for _, link := range plan.linkNames() {
+		if err := os.Symlink(plan.links[link], filepath.Join(destinationRoot, filepath.FromSlash(link))); err != nil {
+			return nil, fmt.Errorf("link proof ceremony input %s/%s: %w", relativeRoot, link, err)
 		}
-		return os.Chtimes(destinationPath, info.ModTime(), info.ModTime())
-	})
-	if err != nil {
-		return nil, err
 	}
 	if err := refreshProofCeremonyInputAccess(ctx, destinationRoot); err != nil {
 		return nil, fmt.Errorf("refresh copied proof ceremony input %s: %w", relativeRoot, err)
 	}
-	return leftOut, nil
+	return plan.leftOut, nil
+}
+
+func (p *proofCeremonyPlan) copyFile(ctx context.Context, file, destinationRoot string) error {
+	source, info, err := p.open(file)
+	if err != nil {
+		return err
+	}
+	defer source.Close()
+	destinationPath := filepath.Join(destinationRoot, filepath.FromSlash(file))
+	if err := os.MkdirAll(filepath.Dir(destinationPath), 0o755); err != nil {
+		return err
+	}
+	destination, err := os.OpenFile(destinationPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, copyErr := copyProofContext(ctx, destination, source)
+	if err := errors.Join(copyErr, destination.Close()); err != nil {
+		return err
+	}
+	if err := os.Chmod(destinationPath, info.Mode().Perm()); err != nil {
+		return err
+	}
+	return os.Chtimes(destinationPath, info.ModTime(), info.ModTime())
 }
 
 func remoteProofSelectedManifest(
@@ -128,35 +230,40 @@ func remoteProofSelectedManifest(
 	relativeRoot string,
 	selected func(string) bool,
 ) ([]RemoteProofInput, error) {
-	entries := []RemoteProofInput{{Path: relativeRoot, Kind: "directory"}}
-	directories := map[string]bool{}
-	_, err := walkProofCeremonySelection(ctx, source, relativeRoot, selected, func(relative string, file *os.File, info fs.FileInfo) error {
-		name := relativeRoot + "/" + relative
-		if strings.ContainsAny(name, "\\\x00  ") {
-			return fmt.Errorf("unsupported remote input path")
-		}
-		if info.Size() > 4<<30 {
-			return fmt.Errorf("remote input exceeds per-file bound")
-		}
-		h := sha256.New()
-		if _, err := copyProofContext(ctx, h, file); err != nil {
-			return err
-		}
-		for dir := path.Dir(relative); dir != "."; dir = path.Dir(dir) {
-			directories[dir] = true
-		}
-		executable := info.Mode()&0o111 != 0
-		entries = append(entries, RemoteProofInput{Path: name, Kind: "file", SHA256: hex.EncodeToString(h.Sum(nil)), Executable: &executable})
-		if len(entries)+len(directories) > 200000 {
-			return fmt.Errorf("remote input manifest exceeds 200000 entries")
-		}
-		return nil
-	})
+	plan, err := planProofCeremonySelection(ctx, source, relativeRoot, selected)
 	if err != nil {
 		return nil, err
 	}
-	for dir := range directories {
+	defer plan.root.Close()
+	entries := []RemoteProofInput{{Path: relativeRoot, Kind: "directory"}}
+	for _, dir := range plan.directories {
 		entries = append(entries, RemoteProofInput{Path: relativeRoot + "/" + dir, Kind: "directory"})
+	}
+	for _, link := range plan.linkNames() {
+		entries = append(entries, RemoteProofInput{Path: relativeRoot + "/" + link, Kind: "symlink", Target: plan.links[link]})
+	}
+	for _, file := range plan.files {
+		name := relativeRoot + "/" + file
+		if strings.ContainsAny(name, "\\\x00  ") {
+			return nil, fmt.Errorf("unsupported remote input path")
+		}
+		source, info, err := plan.open(file)
+		if err != nil {
+			return nil, err
+		}
+		h := sha256.New()
+		_, copyErr := copyProofContext(ctx, h, source)
+		if err := errors.Join(copyErr, source.Close()); err != nil {
+			return nil, err
+		}
+		if info.Size() > 4<<30 {
+			return nil, fmt.Errorf("remote input exceeds per-file bound")
+		}
+		executable := info.Mode()&0o111 != 0
+		entries = append(entries, RemoteProofInput{Path: name, Kind: "file", SHA256: hex.EncodeToString(h.Sum(nil)), Executable: &executable})
+	}
+	if len(entries) > 200000 {
+		return nil, fmt.Errorf("remote input manifest exceeds 200000 entries")
 	}
 	return entries, nil
 }
@@ -168,19 +275,20 @@ type proofCeremonySelection struct {
 	resolvedRoot string
 	relativeRoot string
 	selected     func(string) bool
-	visit        proofCeremonyVisit
 	open         []fs.FileInfo
+	files        map[string]bool
+	links        map[string]string
 	leftOut      []string
 }
 
-func (s *proofCeremonySelection) walk(relativeDir string) error {
-	dir, err := s.root.Open(relativeDir)
+func (s *proofCeremonySelection) walk(logicalDir, realDir string) error {
+	dir, err := s.root.OpenFile(logicalDir, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_DIRECTORY, 0)
 	if err != nil {
 		return err
 	}
 	info, err := dir.Stat()
 	if err == nil && !info.IsDir() {
-		err = fmt.Errorf("%s is not a directory", relativeDir)
+		err = fmt.Errorf("%s is not a directory", logicalDir)
 	}
 	var entries []fs.DirEntry
 	if err == nil {
@@ -205,75 +313,69 @@ func (s *proofCeremonySelection) walk(relativeDir string) error {
 		if err := s.ctx.Err(); err != nil {
 			return err
 		}
-		relative := path.Join(relativeDir, entry.Name())
+		logical := path.Join(logicalDir, entry.Name())
+		realPath := path.Join(realDir, entry.Name())
 		switch {
 		case entry.IsDir():
-			if err := s.walk(relative); err != nil {
+			if err := s.walk(logical, realPath); err != nil {
 				return err
 			}
 		case entry.Type()&os.ModeSymlink != 0:
-			if err := s.link(relative); err != nil {
+			if err := s.link(logical, realPath); err != nil {
 				return err
 			}
-		case !s.selected(relative):
+		case !s.selected(logical):
 		case entry.Type().IsRegular():
-			if err := s.file(relative); err != nil {
-				return err
-			}
+			s.files[realPath] = true
 		default:
-			return fmt.Errorf("%s is not a regular file, directory, or rooted symlink", relative)
+			return fmt.Errorf("%s is not a regular file, directory, or rooted symlink", logical)
 		}
 	}
 	return nil
 }
 
-func (s *proofCeremonySelection) link(relative string) error {
-	target, err := s.root.Readlink(relative)
+func (s *proofCeremonySelection) link(logical, realPath string) error {
+	target, err := s.root.Readlink(logical)
 	if err != nil {
 		return err
 	}
-	info, statErr := s.root.Stat(relative)
+	sourcePath := filepath.Join(s.sourceRoot, filepath.FromSlash(logical))
+	info, statErr := s.root.Stat(logical)
 	if statErr != nil {
-		reason := proofCeremonyLinkLeaves(s.resolvedRoot, filepath.Join(s.sourceRoot, filepath.FromSlash(relative)), target)
+		reason := proofCeremonyLinkLeaves(s.resolvedRoot, sourcePath, target)
 		if reason == "" {
 			return statErr
 		}
-		if s.selected(relative) {
+		if s.selected(logical) {
 			s.leftOut = append(s.leftOut, fmt.Sprintf(
 				"proof ceremony input link left out of the sealed copy: %s/%s -> %s (%s)",
 				s.relativeRoot,
-				relative,
+				logical,
 				target,
 				reason,
 			))
 		}
 		return nil
 	}
+	resolved, err := filepath.EvalSymlinks(sourcePath)
+	if err != nil {
+		return err
+	}
+	resolvedRelative, err := filepath.Rel(s.resolvedRoot, resolved)
+	if err != nil || !proofCeremonyPathInside(s.resolvedRoot, resolved) {
+		return fmt.Errorf("%s changed while it was selected", logical)
+	}
+	resolvedRelative = filepath.ToSlash(resolvedRelative)
+	s.links[realPath] = filepath.ToSlash(target)
 	switch {
 	case info.IsDir():
-		return s.walk(relative)
-	case !s.selected(relative):
+		return s.walk(logical, resolvedRelative)
+	case !s.selected(logical):
 		return nil
 	case info.Mode().IsRegular():
-		return s.file(relative)
+		s.files[resolvedRelative] = true
+		return nil
 	default:
-		return fmt.Errorf("%s is not a regular file, directory, or rooted symlink", relative)
+		return fmt.Errorf("%s is not a regular file, directory, or rooted symlink", logical)
 	}
-}
-
-func (s *proofCeremonySelection) file(relative string) error {
-	proofCeremonyBeforeOpen(relative)
-	source, err := s.root.OpenFile(relative, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return err
-	}
-	defer source.Close()
-	info, err := source.Stat()
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("%s is not a regular file, directory, or rooted symlink", relative)
-	}
-	return s.visit(relative, source, info)
 }

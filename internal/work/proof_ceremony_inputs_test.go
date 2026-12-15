@@ -1,8 +1,10 @@
 package work
 
 import (
+	"archive/tar"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -348,8 +350,11 @@ func TestCopyProofCeremonyInputsFollowsAncestorAliasesTheGatesRead(t *testing.T)
 			t.Fatalf("sealed %s = %q (err %v), want %q", name, got, err, want)
 		}
 	}
-	if _, err := os.Lstat(filepath.Join(sealedPlan, "publish-public-rules.tsv")); !os.IsNotExist(err) {
-		t.Fatalf("a top-level file no gate reads reached the sealed copy: %v", err)
+	for _, name := range []string{"packets", "tools"} {
+		info, err := os.Lstat(filepath.Join(sealedPlan, name))
+		if err != nil || info.Mode()&os.ModeSymlink == 0 {
+			t.Fatalf("sealed %s = %v (err %v), want the alias kept as a link", name, info, err)
+		}
 	}
 }
 
@@ -433,7 +438,7 @@ func TestRemoteProofManifestOfTheSealedPlanMatchesTheReservation(t *testing.T) {
 	}
 	roots := slices.Clone(ProofCeremonyOwnedIgnoredInputs)
 	slices.Sort(roots)
-	reserved, _, err := remoteProofManifest(context.Background(), source, roots, exec.CommandContext)
+	reserved, _, err := remoteProofReservedManifest(context.Background(), source, roots, exec.CommandContext)
 	if err != nil {
 		t.Fatalf("reserve manifest: %v", err)
 	}
@@ -454,11 +459,155 @@ func TestRemoteProofManifestOfTheSealedPlanMatchesTheReservation(t *testing.T) {
 		"docs_private/plan/HANDOFF.md file",
 		"docs_private/plan/notes directory",
 		"docs_private/plan/notes/review-prompt.md file",
-		"docs_private/plan/notes/same-prompt.md file",
-		"docs_private/plan/packets directory",
-		"docs_private/plan/packets/row.md file",
+		"docs_private/plan/notes/same-prompt.md symlink",
+		"docs_private/plan/packets symlink",
+		"docs_private/plan/shared directory",
+		"docs_private/plan/shared/packets directory",
+		"docs_private/plan/shared/packets/row.md file",
 	}
 	if !reflect.DeepEqual(plans, want) {
 		t.Fatalf("reserved plan entries = %q, want %q", plans, want)
+	}
+}
+
+func TestCopyProofCeremonyInputsKeepsWhatTheGoalPromptScanSees(t *testing.T) {
+	source, sealed := t.TempDir(), t.TempDir()
+	plan := filepath.Join(source, "docs_private", "plan")
+	writeCeremonyInput(t, filepath.Join(plan, "notes", "lane-goal.md"), "## goal lanes\n")
+	writeCeremonyInput(t, filepath.Join(plan, "notes", "draft.txt"), "## goal lanes\n")
+	for name, target := range map[string]string{
+		"mirror":             "notes",
+		"notes/same-goal.md": "lane-goal.md",
+		"notes/text-goal.md": "draft.txt",
+	} {
+		if err := os.Symlink(target, filepath.Join(plan, filepath.FromSlash(name))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := CopyProofCeremonyInputs(context.Background(), source, sealed, exec.CommandContext); err != nil {
+		t.Fatal(err)
+	}
+	scan := func(planDir string) []string {
+		var found []string
+		err := filepath.WalkDir(planDir, func(path string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".md") || !strings.Contains(filepath.Base(path), "goal") {
+				return err
+			}
+			body, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			relative, _ := filepath.Rel(planDir, path)
+			found = append(found, filepath.ToSlash(relative)+" "+string(body))
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	want, got := scan(plan), scan(filepath.Join(sealed, "docs_private", "plan"))
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("goal scan of the sealed copy = %q, want the source scan %q", got, want)
+	}
+}
+
+func TestCopyProofCeremonyInputsRefusesAPlanRootThatIsALink(t *testing.T) {
+	source, sealed := t.TempDir(), t.TempDir()
+	writeCeremonyInput(t, filepath.Join(source, "elsewhere", "HANDOFF.md"), "outside\n")
+	if err := os.MkdirAll(filepath.Join(source, "docs_private"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(source, "elsewhere"), filepath.Join(source, "docs_private", "plan")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CopyProofCeremonyInputs(context.Background(), source, sealed, exec.CommandContext); err == nil || !strings.Contains(err.Error(), "not a directory") {
+		t.Fatalf("copy error = %v, want a refusal of a plan root that is a link", err)
+	}
+}
+
+func TestRemoteProofArchiveOfTheSealedPlanMatchesTheSourceReservation(t *testing.T) {
+	source, outside := t.TempDir(), t.TempDir()
+	plan := filepath.Join(source, "docs_private", "plan")
+	writeCeremonyInput(t, filepath.Join(plan, "HANDOFF.md"), "handoff\n")
+	writeCeremonyInput(t, filepath.Join(plan, "shared", "tools", "publish-public-rules.tsv"), "verify\tlabel\tx\n")
+	writeCeremonyInput(t, filepath.Join(plan, "reports", "big.json"), "{}\n")
+	writeCeremonyInput(t, filepath.Join(outside, "lane-goal.md"), "outside\n")
+	for name, target := range map[string]string{
+		"tools":             filepath.Join("shared", "tools"),
+		"stage-goal.md":     filepath.Join(outside, "lane-goal.md"),
+		"reports/loop":      "..",
+		"reports/x-goal.md": "big.json",
+	} {
+		if err := os.Symlink(target, filepath.Join(plan, filepath.FromSlash(name))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sealed := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", sealed}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q")
+	git("config", "user.name", "Synthetic Proof")
+	git("config", "user.email", "proof@example.invalid")
+	if err := os.WriteFile(filepath.Join(sealed, ".gitignore"), []byte("docs_private/\nconsole/node_modules/\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".gitignore")
+	git("commit", "-qm", "synthetic source")
+	if _, err := CopyProofCeremonyInputs(context.Background(), source, sealed, exec.CommandContext); err != nil {
+		t.Fatal(err)
+	}
+	request := RemoteProofRequest{HeadSHA: git("rev-parse", "HEAD"), SourceTree: git("rev-parse", "HEAD^{tree}"), InputRoots: slices.Clone(ProofCeremonyOwnedIgnoredInputs)}
+	slices.Sort(request.InputRoots)
+	var err error
+	request.Inputs, _, err = remoteProofReservedManifest(context.Background(), source, request.InputRoots, exec.CommandContext)
+	if err != nil {
+		t.Fatalf("reserve from the source plan: %v", err)
+	}
+	archive, cleanup, _, _, err := remoteProofArchive(context.Background(), sealed, request, exec.CommandContext)
+	if err != nil {
+		t.Fatalf("archive the sealed plan against the source reservation: %v", err)
+	}
+	defer cleanup()
+	f, err := os.Open(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var members []string
+	tr := tar.NewReader(f)
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasPrefix(h.Name, "inputs/docs_private/plan/") {
+			members = append(members, strings.TrimPrefix(h.Name, "inputs/docs_private/plan/")+" "+h.Linkname)
+		}
+	}
+	slices.Sort(members)
+	want := []string{
+		" ",
+		"HANDOFF.md ",
+		"reports/ ",
+		"reports/big.json ",
+		"reports/loop ..",
+		"reports/x-goal.md big.json",
+		"shared/ ",
+		"shared/tools/ ",
+		"shared/tools/publish-public-rules.tsv ",
+		"tools shared/tools",
+	}
+	if !reflect.DeepEqual(members, want) {
+		t.Fatalf("archived plan members = %q, want %q", members, want)
 	}
 }
