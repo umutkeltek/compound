@@ -820,6 +820,22 @@ func TestCopyProofCeremonyInputsAcceptsAPacketFolderSpelledThroughARealFolder(t 
 	}
 }
 
+func TestCopyProofCeremonyInputsKeepsAFolderThePacketSpellingStepsBackThrough(t *testing.T) {
+	t.Setenv("COMPOUND_PACKET_DIR", "docs_private/plan/staging/old/../../packets")
+	source, sealed := t.TempDir(), t.TempDir()
+	plan := filepath.Join(source, "docs_private", "plan")
+	writeCeremonyInput(t, filepath.Join(plan, "staging", "old", "notes.txt"), "notes\n")
+	writeCeremonyInput(t, filepath.Join(plan, "packets", "row.md"), "row\n")
+	sealAndCompareReservation(t, source, sealed)
+	spelled := sealed + "/docs_private/plan/staging/old/../../packets/row.md"
+	if body, err := os.ReadFile(spelled); err != nil || string(body) != "row\n" {
+		t.Fatalf("packet through the configured spelling = %q, %v; want the folders it steps back through kept", body, err)
+	}
+	if _, err := os.Lstat(filepath.Join(sealed, "docs_private", "plan", "staging", "old", "notes.txt")); !os.IsNotExist(err) {
+		t.Fatalf("unselected file stat = %v, want only the folder kept", err)
+	}
+}
+
 func TestCopyProofCeremonyInputsCopiesEveryLeakRuleFileInTools(t *testing.T) {
 	source, sealed := t.TempDir(), t.TempDir()
 	plan := filepath.Join(source, "docs_private", "plan")

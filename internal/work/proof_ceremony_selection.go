@@ -115,26 +115,27 @@ func openProofCeremonyRoot(sourceRoot, relativeRoot string) (*os.Root, string, e
 	return root, resolvedRoot, nil
 }
 
-func checkProofPacketSpelling(checkout, spelling string) error {
-	var steps []string
+func checkProofPacketSpelling(checkout, spelling string) ([]string, error) {
+	var steps, crossed []string
 	for _, part := range strings.Split(filepath.ToSlash(spelling), "/") {
 		switch part {
 		case "", ".":
 			continue
 		case "..":
 			if len(steps) == 0 {
-				return fmt.Errorf("COMPOUND_PACKET_DIR %q steps above the checkout through '..'; spell it from the checkout root, like docs_private/plan/packets", spelling)
+				return nil, fmt.Errorf("COMPOUND_PACKET_DIR %q steps above the checkout through '..'; spell it from the checkout root, like docs_private/plan/packets", spelling)
 			}
 			info, err := os.Lstat(filepath.Join(checkout, filepath.Join(steps...)))
 			if err != nil || !info.IsDir() {
-				return fmt.Errorf("COMPOUND_PACKET_DIR %q steps back through %s, which is a link or not a folder; spell it from the checkout root without '..', like docs_private/plan/packets", spelling, path.Join(steps...))
+				return nil, fmt.Errorf("COMPOUND_PACKET_DIR %q steps back through %s, which is a link or not a folder; spell it from the checkout root without '..', like docs_private/plan/packets", spelling, path.Join(steps...))
 			}
+			crossed = append(crossed, path.Join(steps...))
 			steps = steps[:len(steps)-1]
 		default:
 			steps = append(steps, part)
 		}
 	}
-	return nil
+	return crossed, nil
 }
 
 func planProofCeremonySelection(
@@ -144,8 +145,15 @@ func planProofCeremonySelection(
 	selector proofCeremonySelector,
 ) (*proofCeremonyPlan, error) {
 	if selector.spelling != "" {
-		if err := checkProofPacketSpelling(strings.TrimSuffix(sourceRoot, string(filepath.Separator)+filepath.FromSlash(relativeRoot)), selector.spelling); err != nil {
+		crossed, err := checkProofPacketSpelling(strings.TrimSuffix(sourceRoot, string(filepath.Separator)+filepath.FromSlash(relativeRoot)), selector.spelling)
+		if err != nil {
 			return nil, err
+		}
+		selector.folders = slices.Clone(selector.folders)
+		for _, folder := range crossed {
+			if relative, ok := strings.CutPrefix(strings.ToLower(folder), strings.ToLower(relativeRoot)+"/"); ok {
+				selector.folders = append(selector.folders, relative)
+			}
 		}
 	}
 	root, resolvedRoot, err := openProofCeremonyRoot(sourceRoot, relativeRoot)
