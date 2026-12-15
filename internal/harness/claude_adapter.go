@@ -324,7 +324,7 @@ func (a *ClaudeAdapter) buildCmd(ctx context.Context, in RunInput) *exec.Cmd {
 	return cmd
 }
 
-const claudeLauncherGovernedProtocol = "\nGOVERNED_PROTOCOL = 13\n"
+const claudeLauncherGovernedProtocol = "\nGOVERNED_PROTOCOL = 14\n"
 
 func ClaudeLauncherEnvironment(homePath, launcher, executable string) (map[string]string, error) {
 	if err := verifyClaudeLauncherProtocol(launcher); err != nil {
@@ -377,7 +377,7 @@ func verifyClaudeLauncherProtocol(launcher string) error {
 		return fmt.Errorf("read claude-unattended launcher: %w", err)
 	}
 	if !strings.Contains(string(body), claudeLauncherGovernedProtocol) {
-		return fmt.Errorf("claude-unattended launcher %q does not support governed protocol 13", launcher)
+		return fmt.Errorf("claude-unattended launcher %q does not support governed protocol 14", launcher)
 	}
 	return nil
 }
