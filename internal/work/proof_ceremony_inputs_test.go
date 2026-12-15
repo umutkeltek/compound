@@ -443,6 +443,8 @@ func TestRemoteProofManifestOfTheSealedPlanMatchesTheReservation(t *testing.T) {
 			links: map[string]string{
 				"packets":              filepath.Join("shared", "packets"),
 				"notes/same-prompt.md": "review-prompt.md",
+				"lanes":                "OUTSIDE",
+				"notes/gone-goal.md":   "missing.md",
 			},
 			want: []string{
 				"docs_private/plan/HANDOFF.md file",
@@ -520,7 +522,6 @@ func TestCopyProofCeremonyInputsKeepsWhatTheGoalPromptScanSees(t *testing.T) {
 		"notes/text-goal.md":    "draft.txt",
 		"alias-goal.md":         "mirror/lane-goal.md",
 		"dotdot-goal.md":        "folder/../notes/lane-goal.md",
-		"folder-goal.md":        "notes",
 		"notes/missing-goal.md": "gone.md",
 	} {
 		if err := os.Symlink(target, filepath.Join(plan, filepath.FromSlash(name))); err != nil {
@@ -561,11 +562,19 @@ func TestCopyProofCeremonyInputsRefusesAPlanRootThatIsALink(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(source, "docs_private"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join(source, "elsewhere"), filepath.Join(source, "docs_private", "plan")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := CopyProofCeremonyInputs(context.Background(), source, sealed, exec.CommandContext); err == nil || !strings.Contains(err.Error(), "not a directory") {
-		t.Fatalf("copy error = %v, want a refusal of a plan root that is a link", err)
+	for _, target := range []string{filepath.Join(source, "elsewhere"), filepath.Join("..", "elsewhere")} {
+		if err := os.Remove(filepath.Join(source, "docs_private", "plan")); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(source, "docs_private", "plan")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := CopyProofCeremonyInputs(context.Background(), source, sealed, exec.CommandContext); err == nil {
+			t.Fatalf("a plan root that is a link to %s was accepted", target)
+		}
+		if _, err := os.Stat(filepath.Join(sealed, "docs_private", "plan", "HANDOFF.md")); !os.IsNotExist(err) {
+			t.Fatalf("a plan root that is a link reached the sealed copy: %v", err)
+		}
 	}
 }
 
@@ -650,5 +659,72 @@ func TestRemoteProofArchiveOfTheSealedPlanMatchesTheSourceReservation(t *testing
 	}
 	if !reflect.DeepEqual(members, want) {
 		t.Fatalf("archived plan members = %q, want %q", members, want)
+	}
+}
+
+func TestCopyProofCeremonyInputsRefusesAPlanReachedThroughALinkedParent(t *testing.T) {
+	source, sealed, outside := t.TempDir(), t.TempDir(), t.TempDir()
+	writeCeremonyInput(t, filepath.Join(outside, "plan", "HANDOFF.md"), "outside secret\n")
+	if err := os.Symlink(outside, filepath.Join(source, "docs_private")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CopyProofCeremonyInputs(context.Background(), source, sealed, exec.CommandContext); err == nil {
+		t.Fatal("a plan reached through a parent link that leaves the checkout was accepted")
+	}
+	roots := slices.Clone(ProofCeremonyOwnedIgnoredInputs)
+	slices.Sort(roots)
+	if _, _, err := remoteProofManifest(context.Background(), source, roots, exec.CommandContext); err == nil {
+		t.Fatal("the remote reservation accepted a plan reached through a parent link that leaves the checkout")
+	}
+	got, _ := os.ReadFile(filepath.Join(sealed, "docs_private", "plan", "HANDOFF.md"))
+	if strings.Contains(string(got), "outside secret") {
+		t.Fatal("bytes from outside the checkout reached the sealed copy")
+	}
+}
+
+func TestCopyProofCeremonyInputsSelectsNamesInAnyCase(t *testing.T) {
+	source, sealed := t.TempDir(), t.TempDir()
+	plan := filepath.Join(source, "docs_private", "plan")
+	for _, name := range []string{"codex-goal-prompt.MD", "OPERATING-SYSTEM-ADAPTATION-RULE.Md", "Tools/Publish-Public-Rules.TSV", "Packets/Row.MD"} {
+		writeCeremonyInput(t, filepath.Join(plan, filepath.FromSlash(name)), name+"\n")
+	}
+	if _, err := CopyProofCeremonyInputs(context.Background(), source, sealed, exec.CommandContext); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"codex-goal-prompt.MD", "OPERATING-SYSTEM-ADAPTATION-RULE.Md", "Tools/Publish-Public-Rules.TSV", "Packets/Row.MD"} {
+		got, err := os.ReadFile(filepath.Join(sealed, "docs_private", "plan", filepath.FromSlash(name)))
+		if err != nil || string(got) != name+"\n" {
+			t.Fatalf("sealed %s = %q (err %v), want it copied whatever its case", name, got, err)
+		}
+	}
+}
+
+func TestCopyProofCeremonyInputsKeepsWhatTheWorkbenchPacketReaderSees(t *testing.T) {
+	source, sealed := t.TempDir(), t.TempDir()
+	plan := filepath.Join(source, "docs_private", "plan")
+	writeCeremonyInput(t, filepath.Join(plan, "packets", "row.md"), "# Row packet\n\nStatus: offered\n")
+	writeCeremonyInput(t, filepath.Join(plan, "packets", "untitled.md"), "no title here\n")
+	writeCeremonyInput(t, filepath.Join(plan, "notes", "a.txt"), "x\n")
+	writeCeremonyInput(t, filepath.Join(plan, "reports", "big.json"), "{}\n")
+	if err := os.Symlink(filepath.Join("..", "notes"), filepath.Join(plan, "packets", "draft.md")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CopyProofCeremonyInputs(context.Background(), source, sealed, exec.CommandContext); err != nil {
+		t.Fatal(err)
+	}
+	sealedPlan := filepath.Join(sealed, "docs_private", "plan")
+	want, err := OfferedPackets(filepath.Join(plan, "packets"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := OfferedPackets(filepath.Join(sealedPlan, "packets"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want.Counts.Total != 3 || !reflect.DeepEqual(got.Counts, want.Counts) || len(got.Warnings) != len(want.Warnings) || len(got.Items) != len(want.Items) {
+		t.Fatalf("sealed packet surface counts %+v warnings %q, want the source surface %+v warnings %q", got.Counts, got.Warnings, want.Counts, want.Warnings)
+	}
+	if _, err := os.Stat(filepath.Join(sealedPlan, "reports", "big.json")); err != nil {
+		t.Fatalf("a packet that is a folder link must fall back to the whole-plan copy: %v", err)
 	}
 }

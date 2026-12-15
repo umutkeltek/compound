@@ -135,7 +135,8 @@ func remoteProofManifest(ctx context.Context, repo string, roots []string, comma
 			return nil, nil, err
 		}
 		locations[root] = source
-		if selector := proofCeremonySelectedInputs[root]; selector != nil {
+		selector := proofCeremonySelectedInputs[root]
+		if selector != nil {
 			selectedEntries, err := remoteProofSelectedManifest(ctx, source, root, selector())
 			if err == nil {
 				entries = append(entries, selectedEntries...)
@@ -200,6 +201,9 @@ func remoteProofManifest(ctx context.Context, repo string, roots []string, comma
 				target, err := os.Readlink(path)
 				if err != nil {
 					return err
+				}
+				if selector != nil && proofCeremonyLinkLeaves(resolvedRoot, path, target) != "" {
+					return nil
 				}
 				if filepath.IsAbs(target) || strings.ContainsAny(target, "\\\x00\u2028\u2029") {
 					return fmt.Errorf("unsupported remote input symlink")

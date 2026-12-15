@@ -32,7 +32,7 @@ func proofPlanInputSelector() proofCeremonySelector {
 	packets := []string{"packets"}
 	if dir := strings.TrimSpace(os.Getenv("COMPOUND_PACKET_DIR")); dir != "" && !filepath.IsAbs(dir) {
 		if relative, ok := strings.CutPrefix(filepath.ToSlash(filepath.Clean(dir)), "docs_private/plan/"); ok {
-			packets = append(packets, relative)
+			packets = append(packets, strings.ToLower(relative))
 		}
 	}
 	return proofCeremonySelector{
@@ -42,6 +42,7 @@ func proofPlanInputSelector() proofCeremonySelector {
 }
 
 func proofPlanInputSelected(relative string, packets []string) bool {
+	relative = strings.ToLower(relative)
 	name := path.Base(relative)
 	if !strings.HasSuffix(name, ".md") {
 		return relative == "tools/publish-public-rules.tsv"
@@ -53,6 +54,7 @@ func proofPlanInputSelected(relative string, packets []string) bool {
 }
 
 func (s proofCeremonySelector) leadsToFolder(logical string) bool {
+	logical = strings.ToLower(logical)
 	for _, folder := range s.folders {
 		if folder == logical || strings.HasPrefix(folder, logical+"/") {
 			return true
@@ -69,14 +71,23 @@ type proofCeremonyPlan struct {
 }
 
 func openProofCeremonyRoot(sourceRoot, relativeRoot string) (*os.Root, string, error) {
-	root, err := os.OpenRoot(sourceRoot)
+	checkoutPath, ok := strings.CutSuffix(sourceRoot, string(filepath.Separator)+filepath.FromSlash(relativeRoot))
+	if !ok {
+		return nil, "", fmt.Errorf("open proof ceremony input %s: %s is not inside a checkout", relativeRoot, sourceRoot)
+	}
+	checkout, err := os.OpenRoot(checkoutPath)
 	if err != nil {
 		return nil, "", fmt.Errorf("open proof ceremony input %s: %w", relativeRoot, err)
+	}
+	defer checkout.Close()
+	root, err := checkout.OpenRoot(filepath.FromSlash(relativeRoot))
+	if err != nil {
+		return nil, "", fmt.Errorf("open proof ceremony input %s inside its checkout: %w", relativeRoot, err)
 	}
 	opened, err := root.Stat(".")
 	if err == nil {
 		var named fs.FileInfo
-		named, err = os.Lstat(sourceRoot)
+		named, err = checkout.Lstat(filepath.FromSlash(relativeRoot))
 		if err == nil && (named.Mode()&os.ModeSymlink != 0 || !named.IsDir() || !os.SameFile(opened, named)) {
 			err = errors.New("top-level ceremony input is not a directory")
 		}
@@ -229,13 +240,14 @@ func remoteProofSelectedManifest(
 		if err != nil {
 			return nil, err
 		}
+		if info.Size() > 4<<30 {
+			source.Close()
+			return nil, fmt.Errorf("remote input exceeds per-file bound")
+		}
 		h := sha256.New()
 		_, copyErr := copyProofContext(ctx, h, source)
 		if err := errors.Join(copyErr, source.Close()); err != nil {
 			return nil, err
-		}
-		if info.Size() > 4<<30 {
-			return nil, fmt.Errorf("remote input exceeds per-file bound")
 		}
 		executable := info.Mode()&0o111 != 0
 		entries = append(entries, RemoteProofInput{Path: name, Kind: "file", SHA256: hex.EncodeToString(h.Sum(nil)), Executable: &executable})
@@ -315,7 +327,7 @@ func (s *proofCeremonySelection) fileLink(logical string) error {
 			s.files = append(s.files, logical)
 			return nil
 		case info.IsDir():
-			return nil
+			return errProofCeremonyNeedsFullCopy
 		default:
 			return fmt.Errorf("%s does not lead to a regular file", logical)
 		}
