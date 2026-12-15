@@ -374,6 +374,49 @@ class HelperAdmissionTests(unittest.TestCase):
         self.assertEqual(run.call_count, 1)
         self.assertEqual(run.call_args.args[1][4], "verifying")
 
+    def test_tick_releases_an_orphaned_refresh_then_resumes_the_normal_refresh(self):
+        record, attempt = self.wedged(status="running", last_heartbeat_at="2026-12-15T05:29:00.073232666Z")
+        commands = []
+        now = service.datetime.datetime(2026, 12, 15, 8, 29, tzinfo=service.datetime.timezone.utc)
+        with self.show_base(record), patch.object(service, "run", side_effect=self.advance_recorder(record, commands)), \
+                patch.object(service, "utc_now", return_value=now):
+            service.tick(self.binary, self.home, self.workspace)
+        self.assertEqual([args[:2] for args, _ in commands], [["run-attempt", "sweep"], ["work", "advance"], ["work", "advance"]])
+        self.assertEqual(commands[0][0], ["run-attempt", "sweep", "--attempt", attempt["id"], "--threshold", "900s"])
+        release_args = commands[1][0]
+        self.assertEqual(release_args[:13], [
+            "work", "advance", record["id"], "--to", "verifying", "--by", service.ACTOR,
+            "--expected-work-state", "running", "--expected-policy-decision", "pol_running",
+            "--expected-action-intent", "act_running"])
+        self.assertNotIn("--run-attempt", release_args)
+        self.assertIn("silent 10800s", release_args[-1])
+        self.assertIn("--resume-verifying", commands[2][0])
+        self.assertIn("refresh", commands[2][0])
+
+    def test_orphan_release_needs_a_long_silence(self):
+        now = service.datetime.datetime(2026, 12, 15, 5, 40, tzinfo=service.datetime.timezone.utc)
+        for label, change in [("recent heartbeat", {"last_heartbeat_at": "2026-12-15T05:29:00Z"}),
+                              ("no time", {}), ("bad time", {"last_heartbeat_at": "yesterday"}),
+                              ("future", {"last_heartbeat_at": "2026-12-15T06:00:00Z"}),
+                              ("zero time", {"last_heartbeat_at": "0001-01-01T00:00:00Z"}),
+                              ("finished failed", {"status": "failed", "last_heartbeat_at": "2026-12-15T01:00:00Z"})]:
+            record, _ = self.wedged(**dict({"status": "running"}, **change))
+            with self.subTest(label), self.show_base(record), patch.object(service, "run") as run, patch.object(service, "utc_now", return_value=now):
+                with self.assertRaisesRegex(RuntimeError, "maintenance work is running; no automatic takeover"):
+                    service.tick(self.binary, self.home, self.workspace)
+                run.assert_not_called()
+
+    def test_orphan_release_stops_when_the_sweep_is_refused(self):
+        record, _ = self.wedged(status="running", last_heartbeat_at="2026-12-15T05:29:00Z")
+        now = service.datetime.datetime(2026, 12, 15, 8, 29, tzinfo=service.datetime.timezone.utc)
+        def refuse(binary, args, **kwargs):
+            raise RuntimeError("Compound refused or failed: run-attempt sweep")
+        with self.show_base(record), patch.object(service, "run", side_effect=refuse) as run, patch.object(service, "utc_now", return_value=now):
+            with self.assertRaisesRegex(RuntimeError, "release Compound refused or failed: run-attempt sweep"):
+                service.tick(self.binary, self.home, self.workspace)
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(record["state"], "running")
+
     def test_tick_refuses_wrong_owner_or_work_id_before_mutation(self):
         for state in ("ready", "claimed", "verifying"):
             for field, value in [("owner", "unrelated-actor"), ("id", "work_unrelated")]:

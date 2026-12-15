@@ -23,6 +23,7 @@ ACTOR = "automation:memory-refresh"
 MAX_WORK_REVISION = 64
 TERMINAL_WORK_STATES = ("failed", "cancelled", "completed")
 SETTLE_TIMEOUT = 120
+ORPHAN_AFTER = 15 * 60
 MAX_SETTLE_SCAN = 5000
 
 import datetime
@@ -260,7 +261,7 @@ def claim_ready(binary, home, record):
     return claimed
 
 
-def succeeded_reservation(home, record):
+def reserved_attempt(home, record):
     action = (record.get("run_ids") or [None])[-1]
     if not action or not record.get("policy_decision_id"):
         return None
@@ -283,11 +284,56 @@ def succeeded_reservation(home, record):
                 return None
             if attempt.get("work_id") != record["id"] or attempt.get("action_intent_id") != action:
                 continue
-            if (matched is not None or attempt.get("origin") != "harness_execution"
-                    or attempt.get("status") != "succeeded"):
+            if matched is not None or attempt.get("origin") != "harness_execution":
                 return None
             matched = attempt
     return matched
+
+
+def succeeded_reservation(home, record):
+    attempt = reserved_attempt(home, record)
+    return attempt if attempt and attempt.get("status") == "succeeded" else None
+
+
+def attempt_silence(attempt, now):
+    stamp = attempt.get("last_heartbeat_at") or attempt.get("created_at") or ""
+    match = re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?Z", stamp)
+    if not match:
+        return None
+    seen = datetime.datetime.fromisoformat(match.group(1) + (match.group(2) or "")[:7] + "+00:00")
+    if seen.year < 2000 or seen > now:
+        return None
+    return (now - seen).total_seconds()
+
+
+def utc_now():
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def release_orphaned_reservation(binary, home, record, lock_fd=None):
+    now = utc_now()
+    try:
+        attempt = reserved_attempt(home, record)
+    except (OSError, ValueError):
+        return None
+    if not attempt or attempt.get("status") not in ("pending", "running"):
+        return None
+    silence = attempt_silence(attempt, now)
+    if silence is None or silence < ORPHAN_AFTER:
+        return None
+    wid, rid = record["id"], attempt["id"]
+    print(json.dumps({"status": "releasing_orphaned_refresh", "work_id": wid, "run_attempt_id": rid,
+                      "silent_seconds": round(silence)}), flush=True)
+    run(binary, ["run-attempt", "sweep", "--attempt", rid, "--threshold", "%ds" % ORPHAN_AFTER],
+        timeout=SETTLE_TIMEOUT, lock_fd=lock_fd)
+    run(binary, ["work", "advance", wid, "--to", "verifying", "--by", ACTOR,
+                 "--expected-work-state", "running",
+                 "--expected-policy-decision", record["policy_decision_id"],
+                 "--expected-action-intent", record["run_ids"][-1],
+                 "--note", "refresh attempt " + rid + " stopped without a result; launcher gone, silent "
+                 + str(round(silence)) + "s; released by the memory service tick"],
+        timeout=SETTLE_TIMEOUT, lock_fd=lock_fd)
+    return maintenance_work(binary, home)
 
 
 def settle_dropped_finalization(binary, home, record, lock_fd=None):
@@ -297,6 +343,14 @@ def settle_dropped_finalization(binary, home, record, lock_fd=None):
     except (OSError, ValueError):
         attempt = None
     if attempt is None:
+        try:
+            released = release_orphaned_reservation(binary, home, record, lock_fd=lock_fd)
+        except RuntimeError as error:
+            raise RuntimeError("release " + str(error)) from None
+        if released is not None:
+            if released["id"] != wid or released.get("state") != "verifying":
+                raise RuntimeError("release left the maintenance work in " + str(released.get("state")))
+            return released
         raise RuntimeError("maintenance work is running; no automatic takeover (cannot verify one successful attempt)")
     rid = attempt["id"]
     print(json.dumps({"status": "settling_dropped_finalization", "work_id": wid,
