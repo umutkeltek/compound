@@ -214,11 +214,6 @@ func TestQueueArchivesDecisionBriefAsSidecarWithoutCountingIt(t *testing.T) {
 	}
 }
 
-// TestQueueItemWithoutDecisionBriefRendersUnchanged is the no-brief-renders-
-// as-today falsifier: an item with NO `.brief.json` sidecar must carry
-// neither a "brief" nor a "warnings" key at all (not merely null/empty) —
-// the JSON shape for every pre-existing review artifact stays byte-for-byte
-// what it was before this packet landed.
 func TestQueueItemWithoutDecisionBriefRendersUnchanged(t *testing.T) {
 	homePath := t.TempDir()
 	const area = "decision-brief-fixtures"
@@ -248,8 +243,6 @@ func TestQueueItemWithoutDecisionBriefRendersUnchanged(t *testing.T) {
 	}
 }
 
-// TestParseDecisionBrief exercises the schema validator directly (below the
-// Queue integration), table-driven, per the golang-testing convention.
 func TestParseDecisionBrief(t *testing.T) {
 	marshal := func(t *testing.T, payload map[string]any) []byte {
 		t.Helper()

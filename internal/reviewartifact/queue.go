@@ -17,51 +17,30 @@ import (
 
 const QueueSchemaVersion = "compound.review_queue.v0.1"
 
-// QueueOptions narrows the read-only review queue.
 type QueueOptions struct {
 	Area            string
 	IncludeArchived bool
 }
 
-// QueueReport is a read-only projection over COMPOUND_HOME/reviews.
 type QueueReport struct {
-	SchemaVersion string       `json:"schema_version"`
-	GeneratedAt   string       `json:"generated_at"`
-	ReviewRoot    string       `json:"review_root"`
-	Area          string       `json:"area,omitempty"`
-	Counts        QueueCounts  `json:"counts"`
-	Groups        []QueueGroup `json:"groups,omitempty"`
-	// SystemicBlocker is set only when EVERY group in the queue is blocked for
-	// the exact same reason (e.g. no producer currently seeds an owner authority
-	// bundle). It lets a console render one banner instead of stamping the same
-	// jargon on every card. It is additive and optional: it never changes
-	// SchemaVersion, and consumers that ignore it see the unchanged projection.
+	SchemaVersion   string           `json:"schema_version"`
+	GeneratedAt     string           `json:"generated_at"`
+	ReviewRoot      string           `json:"review_root"`
+	Area            string           `json:"area,omitempty"`
+	Counts          QueueCounts      `json:"counts"`
+	Groups          []QueueGroup     `json:"groups,omitempty"`
 	SystemicBlocker *SystemicBlocker `json:"systemic_blocker,omitempty"`
-	// Warnings names files under the review root that were skipped because
-	// they are not a JSON object (foreign evidence, a truncated write). One
-	// such file must not hide every valid review; each warning carries the
-	// path and the parse error. Additive and optional, like SystemicBlocker.
-	Warnings []string    `json:"warnings,omitempty"`
-	Items    []QueueItem `json:"items"`
+	Warnings        []string         `json:"warnings,omitempty"`
+	Items           []QueueItem      `json:"items"`
 }
 
-// SystemicBlocker names one reason that blocks the whole decide surface at once.
-// It is a projection convenience, not a new authority: the per-group blocked
-// reason it summarizes is still computed the same fail-closed way.
 type SystemicBlocker struct {
 	Reason             string `json:"reason"`
 	AffectedGroupCount int    `json:"affected_group_count"`
 }
 
-// systemicNoAuthorityReason is the fail-closed reason a group carries no owner
-// authority bundle an authority-aware surface can act on: none was seeded, the
-// action is unsigned, the bundle is partial, or it is no longer current. All of
-// these parse to nothing on the console and stamp one identical face, so this
-// string matches the console's wording exactly and one banner can stand in for
-// many identical cards.
 const systemicNoAuthorityReason = "No complete current owner authority bundle is available."
 
-// QueueCounts summarizes review artifact status without interpreting domain payloads.
 type QueueCounts struct {
 	Total                             int            `json:"total"`
 	ReviewRequired                    int            `json:"review_required"`
@@ -80,8 +59,6 @@ type QueueCounts struct {
 	BySummarySource                   map[string]int `json:"by_summary_source,omitempty"`
 }
 
-// QueueGroup is the operator-level review projection: one card per decision
-// shape, with item details still available through Items/member_ids.
 type QueueGroup struct {
 	Key               string            `json:"key"`
 	Area              string            `json:"area"`
@@ -110,71 +87,53 @@ type EvidenceSummary struct {
 	OpenCommand string `json:"open_command,omitempty"`
 }
 
-// QueueItem describes one review artifact JSON payload and nearby review files.
 type QueueItem struct {
-	Area                    string            `json:"area"`
-	ID                      string            `json:"id"`
-	Status                  string            `json:"status"`
-	OperatorSummary         string            `json:"operator_summary,omitempty"`
-	ContextLabel            string            `json:"context_label,omitempty"`
-	GroupKey                string            `json:"group_key,omitempty"`
-	OperatorUnlock          string            `json:"operator_unlock,omitempty"`
-	Band                    string            `json:"band,omitempty"`
-	SummarySource           string            `json:"summary_source,omitempty"`
-	CreatedAt               string            `json:"created_at,omitempty"`
-	JSONPath                string            `json:"json_path"`
-	MarkdownPath            string            `json:"markdown_path,omitempty"`
-	ExtraPaths              []string          `json:"extra_paths,omitempty"`
-	SourceKind              string            `json:"source_kind,omitempty"`
-	SourceRoot              string            `json:"source_root,omitempty"`
-	SourcePath              string            `json:"source_path,omitempty"`
-	TargetPath              string            `json:"target_path,omitempty"`
-	TargetHash              string            `json:"target_hash,omitempty"`
-	CandidateID             string            `json:"candidate_id,omitempty"`
-	Owner                   string            `json:"owner,omitempty"`
-	NotToDo                 string            `json:"not_to_do,omitempty"`
-	Boundaries              []string          `json:"boundaries,omitempty"`
-	RepairCount             int               `json:"repair_count,omitempty"`
-	EvidenceRefs            []string          `json:"evidence_refs,omitempty"`
-	GraphDecisionHint       string            `json:"graph_decision_hint,omitempty"`
-	GraphDecisionConfidence float64           `json:"graph_decision_confidence,omitempty"`
-	GraphDuplicateRisk      float64           `json:"graph_duplicate_risk,omitempty"`
-	GraphEvidenceStrength   float64           `json:"graph_evidence_strength,omitempty"`
-	GraphAuditRisk          string            `json:"graph_audit_risk,omitempty"`
-	GraphTopOverlapScore    int               `json:"graph_top_overlap_score,omitempty"`
-	Readiness               string            `json:"readiness,omitempty"`
-	BlockedReason           string            `json:"blocked_reason,omitempty"`
-	NextAction              string            `json:"next_action,omitempty"`
-	Actions                 []Action          `json:"actions,omitempty"`
-	DecisionCard            *DecisionCard     `json:"decision_card,omitempty"`
-	Resolution              *ReviewResolution `json:"resolution,omitempty"`
-	// ReviewResolutionRevision is an opaque owner-computed fingerprint of the
-	// complete rendered QueueItem plus its area. Clients carry it back when
-	// recording a synthetic Park/Dismiss disposition; they never reconstruct
-	// it from a selective subset of fields.
-	ReviewResolutionRevision string `json:"review_resolution_revision,omitempty"`
+	Area                     string            `json:"area"`
+	ID                       string            `json:"id"`
+	Status                   string            `json:"status"`
+	OperatorSummary          string            `json:"operator_summary,omitempty"`
+	ContextLabel             string            `json:"context_label,omitempty"`
+	GroupKey                 string            `json:"group_key,omitempty"`
+	OperatorUnlock           string            `json:"operator_unlock,omitempty"`
+	Band                     string            `json:"band,omitempty"`
+	SummarySource            string            `json:"summary_source,omitempty"`
+	CreatedAt                string            `json:"created_at,omitempty"`
+	JSONPath                 string            `json:"json_path"`
+	MarkdownPath             string            `json:"markdown_path,omitempty"`
+	ExtraPaths               []string          `json:"extra_paths,omitempty"`
+	SourceKind               string            `json:"source_kind,omitempty"`
+	SourceRoot               string            `json:"source_root,omitempty"`
+	SourcePath               string            `json:"source_path,omitempty"`
+	TargetPath               string            `json:"target_path,omitempty"`
+	TargetHash               string            `json:"target_hash,omitempty"`
+	CandidateID              string            `json:"candidate_id,omitempty"`
+	Owner                    string            `json:"owner,omitempty"`
+	NotToDo                  string            `json:"not_to_do,omitempty"`
+	Boundaries               []string          `json:"boundaries,omitempty"`
+	RepairCount              int               `json:"repair_count,omitempty"`
+	EvidenceRefs             []string          `json:"evidence_refs,omitempty"`
+	GraphDecisionHint        string            `json:"graph_decision_hint,omitempty"`
+	GraphDecisionConfidence  float64           `json:"graph_decision_confidence,omitempty"`
+	GraphDuplicateRisk       float64           `json:"graph_duplicate_risk,omitempty"`
+	GraphEvidenceStrength    float64           `json:"graph_evidence_strength,omitempty"`
+	GraphAuditRisk           string            `json:"graph_audit_risk,omitempty"`
+	GraphTopOverlapScore     int               `json:"graph_top_overlap_score,omitempty"`
+	Readiness                string            `json:"readiness,omitempty"`
+	BlockedReason            string            `json:"blocked_reason,omitempty"`
+	NextAction               string            `json:"next_action,omitempty"`
+	Actions                  []Action          `json:"actions,omitempty"`
+	DecisionCard             *DecisionCard     `json:"decision_card,omitempty"`
+	Resolution               *ReviewResolution `json:"resolution,omitempty"`
+	ReviewResolutionRevision string            `json:"review_resolution_revision,omitempty"`
 
-	// Brief is the generic, propose-only decision-brief translation attached
-	// from the `<id>.brief.json` sidecar, if one exists and is valid — for
-	// EVERY area (see loadDecisionBriefSidecar in brief.go). It never affects
-	// Status/Band/Readiness above; a brief that tries to inject those fields
-	// is rejected outright (see ParseDecisionBrief's strict decode).
-	Brief *DecisionBrief `json:"brief,omitempty"`
-	// Warnings carries item-level problems that do not block the item itself
-	// from queueing (e.g. an invalid `.brief.json` sidecar) — distinct from
-	// BlockedReason, which explains why the ITEM's own action is blocked.
-	Warnings []string `json:"warnings,omitempty"`
-	// WorkBinding is the current append-only owner-work companion for this
-	// sealed review artifact. The queue only loads provenance here; active work
-	// authority is resolved later by reviewqueue against the current work store.
+	Brief            *DecisionBrief     `json:"brief,omitempty"`
+	Warnings         []string           `json:"warnings,omitempty"`
 	WorkBinding      *ReviewWorkBinding `json:"work_binding,omitempty"`
 	WorkBindingError string             `json:"work_binding_error,omitempty"`
 	AuthorityWorkID  string             `json:"authority_work_id,omitempty"`
 	AuthoritySource  string             `json:"authority_source,omitempty"`
 }
 
-// Action is a non-mutating operator hint attached by the domain owner that
-// knows how a review artifact is safely consumed.
 type Action struct {
 	ID               string                   `json:"id"`
 	Label            string                   `json:"label"`
@@ -188,8 +147,6 @@ type Action struct {
 	AuthorityContext *policy.AuthorityContext `json:"-"`
 }
 
-// DecisionCard is a read-only, operator-facing explanation of a review item.
-// It is deliberately generic so renderers do not parse owner-specific payloads.
 type DecisionCard struct {
 	Claim               string               `json:"claim"`
 	Why                 []DecisionCardReason `json:"why"`
@@ -217,15 +174,10 @@ type DecisionCardChoice struct {
 	RequiresReview bool     `json:"requires_review,omitempty"`
 }
 
-// Queue scans COMPOUND_HOME/reviews for review artifacts. It never mutates
-// artifacts, owner files, ledgers, or promotion state.
 func Queue(homePath string, opt QueueOptions, now time.Time) (QueueReport, error) {
 	return queue(homePath, opt, now, newQueueDirListing())
 }
 
-// queue builds the report. A nil listing re-reads a directory for every item
-// that asks (the reference path the same-output tests compare against);
-// Queue passes a fresh per-call listing so each review directory is read once.
 func queue(homePath string, opt QueueOptions, now time.Time, listing *queueDirListing) (QueueReport, error) {
 	homePath = strings.TrimSpace(homePath)
 	if homePath == "" {
@@ -287,7 +239,6 @@ func queue(homePath string, opt QueueOptions, now time.Time, listing *queueDirLi
 	if err != nil {
 		return QueueReport{}, err
 	}
-	// Sidecars and historical rows must use one fresh archive snapshot per queue.
 	archiveEntries, archiveActive, err := home.LoadOperationalArchiveIndexOfKind(homePath, "review")
 	if err != nil {
 		return QueueReport{}, err
@@ -316,8 +267,6 @@ func queue(homePath string, opt QueueOptions, now time.Time, listing *queueDirLi
 	return report, nil
 }
 
-// Recount refreshes queue counters after domain annotators adjust item status or
-// readiness. The queue is read-only; this mutates only the projection.
 func Recount(report *QueueReport) {
 	if report == nil {
 		return
@@ -373,8 +322,6 @@ func Recount(report *QueueReport) {
 	stampReviewResolutionRevisions(report)
 }
 
-// RefreshSystemicBlocker recomputes only the authority-aware group blocker
-// after a caller stamps post-Recount domain batch actions.
 func RefreshSystemicBlocker(report *QueueReport) {
 	if report == nil {
 		return
@@ -491,13 +438,6 @@ func queueGroupAction(group QueueGroup, items []QueueItem) (*Action, string) {
 	return action, ""
 }
 
-// emptyGroupActionReason is the W5 J9-R3G plain-language fallback the queue
-// surfaces when a group has no owner-side safe action. Most areas keep the
-// exact legacy wording; the product-hypotheses area — the one a tired operator
-// sees when a starved product's draft is waiting on their review — gets a
-// sentence that says what the operator is being asked to review and what
-// concrete move gets the loop evidence-shaped. The replacement stays below the
-// shared eighth-grade readability ceiling (see internal/reviewartifact/readability_test.go).
 func emptyGroupActionReason(group QueueGroup) string {
 	if strings.TrimSpace(group.Area) == "product-hypotheses" {
 		return "This product has a hypothesis ready for your review. Approve it to give the loop real evidence."
@@ -505,16 +445,6 @@ func emptyGroupActionReason(group QueueGroup) string {
 	return "owner has not exposed a safe action for this decision group"
 }
 
-// groupConsoleBlockedReason returns the reason an authority-aware surface (the
-// operator console) cannot act on a group, or "" when the group carries a
-// complete, current owner authority bundle (allowed → act now, held → decide
-// now: both are operator-decidable). It mirrors the console's fail-closed gate
-// so one systemic reason can summarize many identical cards. queueGroupAction
-// still exposes an unsigned legacy SafeBatchAction for non-authority consumers,
-// so the authority requirement is read back here rather than from the
-// batch-construction TerminalReason: a missing action, an unsigned action, a
-// partial bundle, and a non-current bundle all parse to nothing on the console
-// (authorityIdentity fails closed on the last three) and share one reason.
 func groupConsoleBlockedReason(group QueueGroup) string {
 	action := group.SafeBatchAction
 	if action == nil {
@@ -526,10 +456,6 @@ func groupConsoleBlockedReason(group QueueGroup) string {
 	return ""
 }
 
-// computeSystemicBlocker returns a non-nil summary only when every group in the
-// queue is blocked for one identical reason. A single decidable group, or two
-// groups blocked for different reasons, leaves it nil so the console keeps
-// rendering per-card reasons. It never fabricates an actionable state.
 func computeSystemicBlocker(groups []QueueGroup) *SystemicBlocker {
 	if len(groups) == 0 {
 		return nil
@@ -782,33 +708,17 @@ func evidenceShellQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }
 
-// GroupSummaryResult is what a domain package's GroupSummaryFunc returns:
-// the plain-language group headline/unlock ("group" template lines) and, when the
-// area has no safe multi-item verb, the honest reason a batch act is
-// unavailable (the batch_act unavailable case must carry a reason).
 type GroupSummaryResult struct {
 	Summary                string
 	Unlock                 string
 	BatchUnavailableReason string
-	// BatchAction, when set, overrides the default per-item-action-derived
-	// SafeBatchAction with a real run/area-scoped batch verb. Domain
-	// packages set this only when they can prove the underlying batch
-	// command is safe for every member of the group (e.g. a panel run
-	// whose status already permits apply).
-	BatchAction *Action
+	BatchAction            *Action
 }
 
-// GroupSummaryFunc composes a group's operator-facing sentence from the
-// already-built QueueGroup (area, count, band, sample). Domain packages
-// register one per area whose template documents a distinct "group:"
-// line. Grouping several items must not just repeat the first item's
-// singular sentence.
 type GroupSummaryFunc func(group QueueGroup) GroupSummaryResult
 
 var groupSummaryFuncs = map[string]GroupSummaryFunc{}
 
-// RegisterGroupSummary wires an area's group-sentence template into the
-// shared queue projection. Call it from a domain package's init().
 func RegisterGroupSummary(area string, fn GroupSummaryFunc) {
 	if strings.TrimSpace(area) == "" || fn == nil {
 		return
@@ -947,12 +857,6 @@ func queueItemForRelWith(path, rel string, listing *queueDirListing) (QueueItem,
 			item.SummarySource = SummarySourceWriter
 		}
 	} else {
-		// Missing, invalid, or retired-generic card: derive the plain-language
-		// card (what/why/one action) from the payload so every queued item —
-		// including artifacts written before derivation existed — reads
-		// specifically. The card the operator sees is projection-derived, so
-		// summary_source says so; the debt counters keep tracking cards the
-		// writer did not author.
 		card := DerivedOperatorCard(payload, area)
 		item.OperatorSummary = card.Summary
 		item.ContextLabel = card.ContextLabel
@@ -979,8 +883,6 @@ func queueItemForRelWith(path, rel string, listing *queueDirListing) (QueueItem,
 	if result, err := ownerTerminalResult(filepath.Dir(path), stem); err != nil {
 		return QueueItem{}, err
 	} else if result != nil && !TerminalStatus(item.Status) {
-		// The owner already ran this plan to completion; the plan's frozen birth
-		// status is not a decision the operator still owes.
 		item.Status = result.Status
 		item.Readiness = "no_action"
 		item.Band = BandFiled
@@ -1004,10 +906,6 @@ func queueItemForRelWith(path, rel string, listing *queueDirListing) (QueueItem,
 	return item, nil
 }
 
-// malformedReviewArtifactError marks a `*.json` file under the review root
-// that does not decode into a JSON object: foreign evidence (a checksum list
-// written as a top-level array) or a truncated write. It is the only loader
-// error the queue tolerates; every other read or sidecar error still fails.
 type malformedReviewArtifactError struct {
 	path string
 	area string
@@ -1020,9 +918,6 @@ func (e *malformedReviewArtifactError) Error() string {
 
 func (e *malformedReviewArtifactError) Unwrap() error { return e.err }
 
-// skippedMalformedArtifact reports whether err is a malformed review artifact
-// the queue must skip, and the warning to record for it. A file outside the
-// requested area is skipped silently: that listing would not show it anyway.
 func skippedMalformedArtifact(err error, area string) (string, bool) {
 	var malformed *malformedReviewArtifactError
 	if !errors.As(err, &malformed) {
@@ -1089,12 +984,6 @@ func attachArchivedReviewExtraPaths(homePath string, items []QueueItem, entries 
 	return nil
 }
 
-// attachArchivedReviewExtraPathsByDir is attachArchivedReviewExtraPaths with
-// the archive entries grouped by review directory first, so each item scans
-// only the archived reviews of its own directory instead of the whole index.
-// archivedReviewExtraPaths keeps only review entries whose directory equals
-// the item's directory and sorts its result, so handing it just that group
-// returns the same paths.
 func attachArchivedReviewExtraPathsByDir(homePath string, items []QueueItem, entries []home.OperationalArchiveEntry) error {
 	byOriginal := map[string]home.OperationalArchiveEntry{}
 	byDir := map[string][]home.OperationalArchiveEntry{}

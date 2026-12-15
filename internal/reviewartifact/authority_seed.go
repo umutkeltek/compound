@@ -9,10 +9,6 @@ import (
 	"compound/internal/policy"
 )
 
-// ActionAuthoritySeedSpec is filled by the domain producer that owns an
-// action's exact capability, target, mutation, recovery, and proof semantics.
-// The shared review layer supplies no generic review capability and never
-// guesses these fields.
 type ActionAuthoritySeedSpec struct {
 	WorkID                    string
 	CreatedAt                 string
@@ -37,9 +33,6 @@ type ActionAuthoritySeedSpec struct {
 	ExpectedProof             []string
 }
 
-// AuthoritySeedWorkID returns the producer's source work when available, then
-// the explicit binding source/fallback. It chooses identity only; liveness and
-// terminal fallback selection remain centralized in reviewqueue.
 func AuthoritySeedWorkID(item QueueItem, producerSourceWorkID string) string {
 	if workID := strings.TrimSpace(producerSourceWorkID); workID != "" {
 		return workID
@@ -53,8 +46,6 @@ func AuthoritySeedWorkID(item QueueItem, producerSourceWorkID string) string {
 	return strings.TrimSpace(item.WorkBinding.FallbackWorkID)
 }
 
-// SeedActionAuthority attaches a producer-owned ActionIntent and authority
-// context. It returns an error instead of attaching a partial seed.
 func SeedActionAuthority(action *Action, spec ActionAuthoritySeedSpec) error {
 	if action == nil {
 		return fmt.Errorf("review action required")

@@ -6,9 +6,6 @@ import (
 	"testing"
 )
 
-// grammarBanlist mirrors the exact regex ValidateOperatorCard enforces (S1
-// falsifier, spec console-legibility-design-spec.md section 2 G3): no raw ids,
-// key=value pairs, paths, or file extensions in operator-facing text.
 var grammarBanlist = regexp.MustCompile(`(=|--|_[a-f0-9]{8,}|/Users/|\.json|\.md)`)
 
 func TestSanitizeFragmentStripsBracketTags(t *testing.T) {
@@ -29,9 +26,6 @@ func TestSanitizeFragmentStripsBracketTags(t *testing.T) {
 }
 
 func TestShortLabelTruncatesAtWordBoundaryNeverMidToken(t *testing.T) {
-	// This is the exact input shape that produced the "clas…" mid-word bug:
-	// a long free-text summary carrying a bracket tag, truncated to 34 runes
-	// (the surface field's cap in the panel comparison template).
 	in := "classify-extract [session PRIVACY-SENSITIVE: verdict LOCAL judge only] classify-extract on vast-batch/claude"
 	got := ShortLabel(in, 34)
 	if strings.Contains(got, "[") || strings.Contains(got, "]") {
@@ -41,9 +35,6 @@ func TestShortLabelTruncatesAtWordBoundaryNeverMidToken(t *testing.T) {
 		t.Fatalf("ShortLabel(%q, 34) = %q, want an ellipsis suffix", in, got)
 	}
 	body := strings.TrimSuffix(got, "…")
-	// Every truncated word in the source must appear whole in the output;
-	// a mid-token cut ("clas…") would leave a body word that is a strict,
-	// non-space-bounded prefix of a source word rather than a whole one.
 	sourceWords := map[string]bool{}
 	for _, w := range strings.Fields(SanitizeFragment(in)) {
 		sourceWords[w] = true
@@ -62,9 +53,6 @@ func utf8RuneCount(s string) int {
 	return len([]rune(s))
 }
 
-// TestOperatorCardGrammarFalsifier is the shared falsifier every fixed/new
-// template must pass: no template output may match the banlist regex, and
-// none may exceed the 160-char sentence cap (spec section 2 G1/G3).
 func TestOperatorCardGrammarFalsifier(t *testing.T) {
 	samples := []string{
 		"The judge panel says ornith beat hauhaucs at classify-extract on a private transcript. Record the win?",

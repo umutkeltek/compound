@@ -10,25 +10,6 @@ import (
 
 var ownerResultFoldTestNow = time.Date(2026, 8, 28, 0, 0, 0, 0, time.UTC)
 
-// TestQueueFoldsOwnerTerminalResultIntoPlan is the red-first falsifier for a
-// plan artifact that outlives its own completion.
-//
-// A worktree-retirement plan is written once, with `status: review_required`
-// frozen into the file. The owner then reviews it (`<stem>.<review>.reviewed.json`)
-// and runs it (`<stem>.result.json`, `status: completed`, `worktree_removed:
-// true`). The result is a separate core artifact and is counted OK; the plan
-// keeps its birth status forever, because nothing folds the owner's later
-// result back onto it. The generic resolution sidecar cannot help: it expects
-// `<stem>.reviewed.json` with a `rres_` schema, and the owner writes neither.
-//
-// On the live home this is 651 completed retirements (plus 37
-// source-control-cleanup plans of the same shape) surfacing as
-// `needs_you` in one "a new record needs your read" group with no action —
-// 85% of everything the operator was told they owed a decision on, all of it
-// already decided and already done.
-//
-// The rule this test pins: an owner-written terminal result on the same stem
-// terminalizes the plan. Only a plan with no result stays open.
 func TestQueueFoldsOwnerTerminalResultIntoPlan(t *testing.T) {
 	homePath := t.TempDir() + "/.compound"
 	if err := home.Init(homePath, "test", ownerResultFoldTestNow); err != nil {
@@ -81,9 +62,6 @@ func TestQueueFoldsOwnerTerminalResultIntoPlan(t *testing.T) {
 	}
 }
 
-// TestQueueKeepsPlanOpenWithoutTerminalOwnerResult pins the other edge: a
-// result that is not terminal (still running) and a plan with no result at all
-// both stay open. The fold must never hide a retirement that has not happened.
 func TestQueueKeepsPlanOpenWithoutTerminalOwnerResult(t *testing.T) {
 	homePath := t.TempDir() + "/.compound"
 	if err := home.Init(homePath, "test", ownerResultFoldTestNow); err != nil {

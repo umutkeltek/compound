@@ -23,19 +23,11 @@ var operatorCardBanlist = regexp.MustCompile(`(=|--|_[a-f0-9]{8,}|/Users/|\.json
 
 var bracketTagPattern = regexp.MustCompile(`\[[^\]]*\]?`)
 
-// SanitizeFragment is the shared sentence-hygiene pass every operator-card
-// template funnels through (via ShortLabel/PlainLabel): it strips
-// [bracketed] machine tags (e.g. "[synthetic]", "[session PRIVACY...]") that
-// leak into free-text fields such as a target's raw summary, then collapses
-// whitespace. It never truncates; ShortLabel owns truncation, at a word
-// boundary, so an ellipsis never lands mid-token.
 func SanitizeFragment(value string) string {
 	value = bracketTagPattern.ReplaceAllString(value, " ")
 	return strings.Join(strings.Fields(value), " ")
 }
 
-// OperatorCard is the plain-language surface every core review artifact must
-// carry for operator queues and console projections.
 type OperatorCard struct {
 	Summary      string `json:"operator_summary,omitempty"`
 	ContextLabel string `json:"context_label,omitempty"`
@@ -52,8 +44,6 @@ func (c OperatorCard) normalized() OperatorCard {
 	}
 }
 
-// ValidateOperatorCard enforces the S1 operator sentence grammar checks that
-// can be validated mechanically at the writer seam.
 func ValidateOperatorCard(card OperatorCard) error {
 	card = card.normalized()
 	if card.Summary == "" {
@@ -121,7 +111,6 @@ func injectOperatorCardJSON(data []byte, card OperatorCard, indent string, summa
 	return json.MarshalIndent(payload, "", indent)
 }
 
-// OperatorCardFromMap sniffs the card fields from a raw JSON object.
 func OperatorCardFromMap(payload map[string]any) (OperatorCard, bool) {
 	card := OperatorCard{
 		Summary:      firstString(payload, "operator_summary"),
@@ -132,7 +121,6 @@ func OperatorCardFromMap(payload map[string]any) (OperatorCard, bool) {
 	return card, card.Summary != "" || card.ContextLabel != "" || card.GroupKey != "" || card.Unlock != ""
 }
 
-// PutOperatorCard writes the card fields into a generic payload map.
 func PutOperatorCard(payload map[string]any, card OperatorCard) map[string]any {
 	if payload == nil {
 		payload = map[string]any{}
@@ -170,8 +158,6 @@ func RequireText(field string, values ...string) (string, error) {
 	return value, nil
 }
 
-// SetOperatorCard applies a validated card to a queue item. Annotators use it
-// when they refine lifecycle state after the writer-created card is loaded.
 func SetOperatorCard(item *QueueItem, card OperatorCard, source, band string) error {
 	if item == nil {
 		return nil
@@ -189,14 +175,9 @@ func SetOperatorCard(item *QueueItem, card OperatorCard, source, band string) er
 	return nil
 }
 
-// BandForStatus gives queue readers a deterministic fallback band. Domain
-// writers and annotators should set a more specific band for hold/report cases.
 func BandForStatus(status, readiness string) string {
 	status = strings.TrimSpace(status)
 	readiness = strings.TrimSpace(readiness)
-	// Terminal words are owned by terminalStatuses above; this switch used to
-	// re-list them and its copy omitted "completed", banding finished work
-	// needs_you whenever no annotator had set a readiness.
 	if TerminalStatus(status) {
 		return BandFiled
 	}
@@ -218,14 +199,6 @@ func BandForStatus(status, readiness string) string {
 	}
 }
 
-// DerivedOperatorCard composes the plain-language card for a core review
-// artifact whose writer authored none: it states WHAT the record is, WHY it
-// sits in front of the operator, and ONE concrete action — derived from the
-// record's own payload, never a generic placeholder. Every candidate is gated
-// by ValidateOperatorCard and the eighth-grade readability ceiling, degrading
-// deterministically (record title → plain area → "review record") until one
-// passes, so the returned card always validates and always reads at or below
-// the ceiling.
 func DerivedOperatorCard(payload map[string]any, area string) OperatorCard {
 	context := derivedContextLabel(area)
 	groupKey := FirstNonEmpty(area, "unclassified") + "|review"
@@ -247,9 +220,6 @@ func DerivedOperatorCard(payload map[string]any, area string) OperatorCard {
 			return card
 		}
 	}
-	// Terminal rung: constant prose that passes both gates by construction.
-	// Reachable only when the area itself is pathological; it still states
-	// what, why, and one action.
 	return OperatorCard{
 		Summary:      "A new review record needs your decision.",
 		ContextLabel: "Review",
@@ -258,8 +228,6 @@ func DerivedOperatorCard(payload map[string]any, area string) OperatorCard {
 	}
 }
 
-// derivedContextLabel plain-language-izes the area, degrading to "Review"
-// when the label would carry banned machine syntax.
 func derivedContextLabel(area string) string {
 	label := ShortLabel(PlainLabel(area), 60)
 	if label == "" || operatorCardBanlist.MatchString(label) {
@@ -268,9 +236,6 @@ func derivedContextLabel(area string) string {
 	return label
 }
 
-// derivedTitleClause lifts the record's own title-ish first clause to name
-// WHAT the artifact is, capped at 90 runes so the fused sentence stays inside
-// the 160-rune summary cap.
 func derivedTitleClause(payload map[string]any) string {
 	raw := firstString(payload, "title", "subject", "summary", "claim", "question")
 	if raw == "" {
@@ -282,7 +247,6 @@ func derivedTitleClause(payload map[string]any) string {
 	return strings.TrimSpace(clause)
 }
 
-// derivedWhats names the record for the summary sentence, most specific first.
 func derivedWhats(payload map[string]any, area string) []string {
 	var whats []string
 	if title := derivedTitleClause(payload); title != "" {
@@ -294,7 +258,6 @@ func derivedWhats(payload map[string]any, area string) []string {
 	return append(whats, "A new review record")
 }
 
-// derivedReasonClause reduces blocked_reason to a short plain clause.
 func derivedReasonClause(raw string) string {
 	clause := SanitizeFragment(strings.TrimSuffix(FirstClause(raw), "."))
 	clause = ShortLabel(clause, 60)
@@ -302,10 +265,6 @@ func derivedReasonClause(raw string) string {
 	return strings.TrimSpace(clause)
 }
 
-// derivedSummaries fuses WHAT and WHY into one sentence per (what × why)
-// candidate, ordered most specific first. The why clause comes from the
-// record's own status/readiness/blocked_reason; each why has a shorter
-// fallback that drops the free-text clause.
 func derivedSummaries(payload map[string]any, area string) []string {
 	status := firstString(payload, "status", "verdict", "result")
 	readiness := firstString(payload, "readiness")
@@ -323,7 +282,6 @@ func derivedSummaries(payload map[string]any, area string) []string {
 		case readiness == "ready_to_apply":
 			variants = []string{what + " is ready to apply."}
 		default:
-			// review_required, unknown, and anything unclassified: the honest ask.
 			variants = []string{what + " needs your decision."}
 		}
 		out = append(out, variants...)
@@ -331,8 +289,6 @@ func derivedSummaries(payload map[string]any, area string) []string {
 	return out
 }
 
-// derivedUnlocks names ONE concrete action, most specific first: the record's
-// own next_action, then its first exposed action label, then the review verb.
 func derivedUnlocks(payload map[string]any, area string) []string {
 	var out []string
 	if next := plainUnlockText(firstString(payload, "next_action")); next != "" {
@@ -347,8 +303,6 @@ func derivedUnlocks(payload map[string]any, area string) []string {
 	return out
 }
 
-// plainUnlockText scrubs free text into unlock grammar: one line, no question,
-// at most 90 runes.
 func plainUnlockText(raw string) string {
 	raw = SanitizeFragment(raw)
 	raw = strings.ReplaceAll(raw, "?", "")
@@ -368,11 +322,6 @@ func firstActionLabel(payload map[string]any) string {
 	return firstString(first, "label")
 }
 
-// LegacyGenericCardSummary reports whether summary is the retired generic
-// fallback sentence ("…: a new record needs your read.") that pre-derivation
-// writers stamped on cardless records. Queue loads re-derive those cards from
-// the payload so the operator never sees the placeholder again — including on
-// artifacts already written to disk.
 func LegacyGenericCardSummary(summary string) bool {
 	trimmed := strings.TrimSpace(summary)
 	trimmed = strings.TrimSuffix(trimmed, ".")
@@ -400,14 +349,12 @@ func ShortLabel(value string, max int) string {
 	if max <= 1 {
 		return string(runes[:max])
 	}
-	limit := max - 1 // reserve one rune for the ellipsis
+	limit := max - 1
 	cut := limit
 	for cut > 0 && runes[cut] != ' ' {
 		cut--
 	}
 	if cut == 0 {
-		// no whitespace within the limit (one long token), fall back to a
-		// hard cut rather than exceed max.
 		cut = limit
 	}
 	out := strings.TrimRight(string(runes[:cut]), " .,:;-")

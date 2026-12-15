@@ -1842,16 +1842,6 @@ internal/release/source_install_test.go	9
 internal/retrievalparity/journal.go	31
 internal/retrievalparity/schema.go	94
 internal/retrievalparity/schema_test.go	5
-internal/reviewartifact/authority_seed.go	9
-internal/reviewartifact/band_terminal_status_test.go	18
-internal/reviewartifact/brief.go	47
-internal/reviewartifact/brief_test.go	7
-internal/reviewartifact/completed_status_test.go	25
-internal/reviewartifact/derived_card_test.go	23
-internal/reviewartifact/operator_card.go	54
-internal/reviewartifact/operator_card_test.go	12
-internal/reviewartifact/owner_result_fold_test.go	22
-internal/reviewartifact/queue.go	111
 internal/reviewartifact/queue_equivalence_test.go	22
 internal/reviewartifact/queue_hypothesis_legibility_test.go	10
 internal/reviewartifact/queue_listing.go	17

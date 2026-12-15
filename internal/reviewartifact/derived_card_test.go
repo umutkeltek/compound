@@ -9,11 +9,6 @@ import (
 	"time"
 )
 
-// TestDerivedOperatorCardStatesWhatWhyAction is the core plain-language
-// falsifier: a cardless record's derived card must state WHAT the record is
-// (its own title clause), WHY it sits in front of the operator (its own
-// status), and ONE concrete action (its own next_action) — and it must
-// validate and read at or below eighth grade.
 func TestDerivedOperatorCardStatesWhatWhyAction(t *testing.T) {
 	payload := map[string]any{
 		"title":          "Nightly build is red on the smoke suite",
@@ -40,8 +35,6 @@ func TestDerivedOperatorCardStatesWhatWhyAction(t *testing.T) {
 	}
 }
 
-// TestDerivedOperatorCardBlockedAndReadyVariants pins the why clause for the
-// other statuses a cardless record can carry.
 func TestDerivedOperatorCardBlockedAndReadyVariants(t *testing.T) {
 	blocked := DerivedOperatorCard(map[string]any{
 		"status":         "review_required",
@@ -63,9 +56,6 @@ func TestDerivedOperatorCardBlockedAndReadyVariants(t *testing.T) {
 	}
 }
 
-// TestDerivedOperatorCardDegradesPastMachineSyntax feeds free-text fields
-// full of banned machine syntax and unreadable jargon: the ladder must still
-// return a validating, eighth-grade card that never echoes the syntax.
 func TestDerivedOperatorCardDegradesPastMachineSyntax(t *testing.T) {
 	hostile := map[string]any{
 		"title":          "fix --force=1 by editing /Users/tester/secret.json and _a1b2c3d4e5f6 now",
@@ -91,9 +81,6 @@ func TestDerivedOperatorCardDegradesPastMachineSyntax(t *testing.T) {
 	}
 }
 
-// TestDerivedOperatorCardAlwaysValidates sweeps hostile payload shapes: the
-// composer may never hand back a card that fails ValidateOperatorCard, or
-// Write would refuse to persist records it previously accepted.
 func TestDerivedOperatorCardAlwaysValidates(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -126,8 +113,6 @@ func TestDerivedOperatorCardAlwaysValidates(t *testing.T) {
 	}
 }
 
-// TestDerivedOperatorCardActionLadder pins the one-concrete-action ladder:
-// next_action wins, then the first exposed action label, then the review verb.
 func TestDerivedOperatorCardActionLadder(t *testing.T) {
 	withAction := DerivedOperatorCard(map[string]any{
 		"status":  "review_required",
@@ -150,10 +135,6 @@ func TestDerivedOperatorCardActionLadder(t *testing.T) {
 	}
 }
 
-// TestWriteDerivesPlainCardForCardlessPayload observes the writer seam: a
-// payload with no authored card gets a derived what/why/action card stamped
-// (summary_source stays "fallback" — the writer did not author it), and the
-// retired generic sentence never lands on disk.
 func TestWriteDerivesPlainCardForCardlessPayload(t *testing.T) {
 	home := t.TempDir()
 	paths, err := Write(home, "product-content-queue", "pcq_1", map[string]any{
@@ -194,10 +175,6 @@ func TestWriteDerivesPlainCardForCardlessPayload(t *testing.T) {
 	}
 }
 
-// TestQueueReplacesLegacyGenericSummaryOnLoad is the operator-visible
-// regression test for artifacts already on disk: a record whose stored card
-// is the retired generic sentence is re-derived at load, so the queue, the
-// attention report, and the daily digest all show a specific card.
 func TestQueueReplacesLegacyGenericSummaryOnLoad(t *testing.T) {
 	home := t.TempDir()
 	areaDir := filepath.Join(home, "reviews", "product-content-queue")
