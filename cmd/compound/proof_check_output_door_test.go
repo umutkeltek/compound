@@ -4,10 +4,23 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"compound/internal/home"
 )
 
 func TestProofCheckOutRefusesAIToolProfiles(t *testing.T) {
-	profile, snapshot := outputDoorAccount(t, t.TempDir())
+	account := t.TempDir()
+	profile, snapshot := outputDoorAccount(t, account)
+	installed := home.InstalledCompoundPath(account)
+	if err := os.MkdirAll(filepath.Dir(installed), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(installed, []byte("binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	savedExe := home.RunningExecutable
+	t.Cleanup(func() { home.RunningExecutable = savedExe })
+	home.RunningExecutable = func() (string, error) { return installed, nil }
 	before := snapshot()
 	linked := filepath.Join(t.TempDir(), "linked")
 	if err := os.Symlink(profile, linked); err != nil {
