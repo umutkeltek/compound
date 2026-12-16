@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"compound/internal/envelope"
+	"compound/internal/home"
 	"compound/internal/mem"
 )
 
@@ -320,7 +321,10 @@ func lockLessonIndexBuild(homePath string) (func(), error) {
 }
 
 func writeFileAtomic(path string, data []byte, pattern string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := home.GuardOutputPath(path); err != nil {
+		return err
+	}
+	if err := home.CreateOutputDir(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), pattern)

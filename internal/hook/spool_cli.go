@@ -228,6 +228,10 @@ func RunLessonsIndexCommand(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 	}
+	if err := home.GuardOutputPath(out); err != nil {
+		fmt.Fprintln(stderr, "error:", err)
+		return 1
+	}
 	homePath, err := home.Resolve("")
 	if err == nil && out == "" {
 		err = home.RequireMutationCompatible(homePath)

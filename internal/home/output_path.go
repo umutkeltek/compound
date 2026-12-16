@@ -122,6 +122,19 @@ func WriteOutputFileWithParents(path string, data []byte, perm os.FileMode) erro
 	return WriteOutputFile(path, data, perm)
 }
 
+func StatOutputParent(path string) (os.FileInfo, error) {
+	if err := GuardOutputPath(path); err != nil {
+		return nil, err
+	}
+	dir, _ := splitOutputPath(path)
+	f, err := OpenOutputFile(dir+"/.", os.O_RDONLY, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return f.Stat()
+}
+
 func splitOutputPath(path string) (string, string) {
 	i := strings.LastIndex(path, "/")
 	switch {

@@ -155,6 +155,23 @@ func TestResolveHomeRefusesAnExplicitHomeInsideAProfile(t *testing.T) {
 	}
 }
 
+func TestStatOutputParentRefusesProfilesAndNamesTheAllowedParent(t *testing.T) {
+	a, settings := seededProfile(t)
+	profile := filepath.Join(a.home, ".claude")
+	outside := t.TempDir()
+	linked := symlink(t, profile, filepath.Join(outside, "linked"))
+	before := profileSnapshot(t, profile)
+	for _, path := range []string{settings, filepath.Join(profile, "new.json"), filepath.Join(linked, "new.json"), filepath.Join(a.home, ".claude.json")} {
+		_, err := StatOutputParent(path)
+		expectOutputRefusal(t, "stat parent of "+path, err, before, profile)
+	}
+	info, err := StatOutputParent(filepath.Join(outside, "report.json"))
+	want, statErr := os.Stat(outside)
+	if err != nil || statErr != nil || !os.SameFile(info, want) {
+		t.Fatalf("allowed parent: %v %v %v", info, err, statErr)
+	}
+}
+
 func TestHomeOutputSitesRefuseProfiles(t *testing.T) {
 	a, _ := seededProfile(t)
 	profile := filepath.Join(a.home, ".claude")
@@ -201,10 +218,13 @@ var mustUseOutputDoor = map[string][]string{
 	"internal/home/home.go":                    {"explicitHome"},
 	"internal/harness/permissions.go":          {"withPermissionApplyLock"},
 	"internal/mem/harness_memory_digest.go":    {"WriteHarnessDigestAtomic"},
+	"internal/hook/lesson_ledger.go":           {"writeFileAtomic"},
+	"cmd/compound/proof_check.go":              {"proofCheckCaptureOutPath"},
 }
 
 var outputFlagNonWriters = map[string]string{
 	"cmd/compound/console.go acquireConsoleLifecycleLock":                                     "--console-dir is read; the lock lives in the user cache folder",
+	"cmd/compound/proof_check.go proofCheckWriteReportBytesWithCustody":                       "writes only inside the --out custody folder that proofCheckCaptureOutPath opened through the output door, and revalidates that folder before it publishes",
 	"cmd/compound/memory_engine_config.go clearMemoryEngineConfig":                            "writes the engine config under the resolved Compound home, not --out",
 	"cmd/compound/memory_engine_config.go writeMemoryEngineConfig":                            "writes the engine config under the resolved Compound home, not --out",
 	"internal/authority/gitrepository/committed_content_compat.go committedDiffCheckOlderGit": "--absolute-git-dir is a git argument",
@@ -214,6 +234,8 @@ var outputFlagNonWriters = map[string]string{
 	"internal/tooldoor/pin.go pin":                                                            "--root is an mcporter argument; the root is the tool door's own folder",
 	"internal/work/work.go Open":                                                              "opens the work store under the resolved Compound home",
 }
+
+const outputFlagCallDepth = 3
 
 type outputFunc struct {
 	file, flag string
@@ -312,10 +334,24 @@ func undooredOutputWriters(pkg map[string]*outputFunc) []string {
 		if f.door != token.NoPos {
 			continue
 		}
-		for _, callee := range f.calls {
-			if c, ok := pkg[callee]; ok && c.flag == "" && c.undoored() {
-				add(callee, c)
+		visited := map[string]bool{name: true}
+		next := f.calls
+		for depth := 0; depth < outputFlagCallDepth && len(next) > 0; depth++ {
+			var deeper []string
+			for _, callee := range next {
+				c, ok := pkg[callee]
+				if !ok || visited[callee] || c.flag != "" {
+					continue
+				}
+				visited[callee] = true
+				if c.undoored() {
+					add(callee, c)
+				}
+				if c.door == token.NoPos {
+					deeper = append(deeper, c.calls...)
+				}
 			}
+			next = deeper
 		}
 	}
 	slices.Sort(out)
@@ -333,8 +369,20 @@ func registered(fs *flag.FlagSet) error { p := fs.String("out", "", ""); return 
 func doored(args []string) error { return home.WriteOutputFile(valueFlag(args, "--out"), nil, 0o644) }
 func guardedHelper(args []string) error { p := valueFlag(args, "--target"); if err := home.GuardOutputPath(p); err != nil { return err }; return save(p) }
 func reader(args []string) error { _, err := os.ReadFile(valueFlag(args, "--out")); return err }
-func other(args []string) error { return os.WriteFile(valueFlag(args, "--direction"), nil, 0o644) }`, probe)
-	want := []string{"probe.go direct", "probe.go registered", "probe.go save"}
+func other(args []string) error { return os.WriteFile(valueFlag(args, "--direction"), nil, 0o644) }
+func deep(args []string) error { return hop(valueFlag(args, "--report-out")) }
+func hop(path string) error { return hopAgain(path) }
+func hopAgain(path string) error { return writeLast(path) }
+func writeLast(path string) error { return os.WriteFile(path, nil, 0o644) }
+func tooDeep(args []string) error { return far1(valueFlag(args, "--far-out")) }
+func far1(path string) error { return far2(path) }
+func far2(path string) error { return far3(path) }
+func far3(path string) error { return far4(path) }
+func far4(path string) error { return os.WriteFile(path, nil, 0o644) }
+func stops(args []string) error { return doorHop(valueFlag(args, "--stop-out")) }
+func doorHop(path string) error { if err := home.GuardOutputPath(path); err != nil { return err }; return afterDoor(path) }
+func afterDoor(path string) error { return os.WriteFile(path, nil, 0o644) }`, probe)
+	want := []string{"probe.go direct", "probe.go registered", "probe.go save", "probe.go writeLast"}
 	if got := undooredOutputWriters(probe); err != nil || !slices.Equal(got, want) {
 		t.Fatalf("the output scan does not see every undoored writer: %v %v", got, err)
 	}

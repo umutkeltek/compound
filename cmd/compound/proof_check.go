@@ -584,6 +584,10 @@ func proofCheckCaptureOutPath(path string) (proofCheckOutCustody, error) {
 	if !parentInfo.IsDir() {
 		return proofCheckOutCustody{}, fmt.Errorf("--out parent is not a directory: %s", dir)
 	}
+	dooredInfo, err := home.StatOutputParent(path)
+	if err != nil {
+		return proofCheckOutCustody{}, err
+	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return proofCheckOutCustody{}, err
@@ -593,7 +597,7 @@ func proofCheckCaptureOutPath(path string) (proofCheckOutCustody, error) {
 		_ = root.Close()
 		return proofCheckOutCustody{}, err
 	}
-	if !os.SameFile(parentInfo, openedParent) {
+	if !os.SameFile(parentInfo, openedParent) || !os.SameFile(dooredInfo, openedParent) {
 		_ = root.Close()
 		return proofCheckOutCustody{}, fmt.Errorf("--out parent changed while taking custody: %s", dir)
 	}

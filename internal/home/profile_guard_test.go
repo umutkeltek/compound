@@ -217,7 +217,7 @@ type writerScan struct {
 	guarded   map[string]bool
 }
 
-var guardCalls = []string{"GuardProfileWrite", "GuardOutputPath", "CreateOutputDir", "OpenOutputFile", "WriteOutputFile", "WriteOutputFileWithParents"}
+var guardCalls = []string{"GuardProfileWrite", "GuardOutputPath", "CreateOutputDir", "OpenOutputFile", "WriteOutputFile", "WriteOutputFileWithParents", "StatOutputParent"}
 
 func isGuardCall(call *ast.CallExpr) bool {
 	switch fn := call.Fun.(type) {
