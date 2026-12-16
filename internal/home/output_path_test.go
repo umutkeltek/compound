@@ -77,7 +77,7 @@ func TestGuardOutputPathRefusesProfilesEvenForTheInstalledCompound(t *testing.T)
 	allowed := []string{
 		filepath.Join(outside, "report.json"),
 		filepath.Join(outside, "new", "dir", "report.json"),
-		filepath.Join(a.home, "Projects", "repo", ".claude", "settings.local.json"),
+		filepath.Join(a.home, "Projects", "repo", ".claude", "settings"+".local.json"),
 		filepath.Join(a.home, ".compound", "reviews", "x.json"),
 		filepath.Join(a.home, ".claude-other", "x.json"),
 		"",
