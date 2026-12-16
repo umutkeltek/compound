@@ -20,7 +20,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -568,7 +567,6 @@ var proofCheckBeginRootedFileCAS = func(
 }
 
 var proofCheckBeforeOutPublish = func(string) {}
-var proofCheckOutTempCounter atomic.Uint64
 
 // proofCheckCaptureOutPath takes non-mutating custody of the parent directory and
 // regular leaf (or its absence). The retained root descriptor is the only leaf
@@ -584,11 +582,7 @@ func proofCheckCaptureOutPath(path string) (proofCheckOutCustody, error) {
 	if !parentInfo.IsDir() {
 		return proofCheckOutCustody{}, fmt.Errorf("--out parent is not a directory: %s", dir)
 	}
-	dooredInfo, err := home.StatOutputParent(path)
-	if err != nil {
-		return proofCheckOutCustody{}, err
-	}
-	root, err := os.OpenRoot(dir)
+	root, err := home.OpenOutputRoot(path)
 	if err != nil {
 		return proofCheckOutCustody{}, err
 	}
@@ -597,7 +591,7 @@ func proofCheckCaptureOutPath(path string) (proofCheckOutCustody, error) {
 		_ = root.Close()
 		return proofCheckOutCustody{}, err
 	}
-	if !os.SameFile(parentInfo, openedParent) || !os.SameFile(dooredInfo, openedParent) {
+	if !os.SameFile(parentInfo, openedParent) {
 		_ = root.Close()
 		return proofCheckOutCustody{}, fmt.Errorf("--out parent changed while taking custody: %s", dir)
 	}
@@ -851,7 +845,7 @@ func (custody proofCheckOutCustody) probeWriteCapability() error {
 	if err := custody.revalidate(custody.path); err != nil {
 		return err
 	}
-	probe, probeName, err := custody.createRootedTemp("preflight", 0o600)
+	probe, probeName, err := home.CreateOutputTemp(custody.root, custody.leaf, "preflight", 0o600)
 	if err != nil {
 		return err
 	}
@@ -863,32 +857,6 @@ func (custody proofCheckOutCustody) probeWriteCapability() error {
 		return err
 	}
 	return proofCheckSyncRootDirectory(custody.root)
-}
-
-func (custody proofCheckOutCustody) createRootedTemp(
-	purpose string,
-	mode os.FileMode,
-) (*os.File, string, error) {
-	for attempt := 0; attempt < 100; attempt++ {
-		counter := proofCheckOutTempCounter.Add(1)
-		name := fmt.Sprintf(
-			".%s.%d.%d.%s.tmp",
-			custody.leaf,
-			os.Getpid(),
-			counter,
-			purpose,
-		)
-		file, err := custody.root.OpenFile(
-			name,
-			os.O_CREATE|os.O_EXCL|os.O_WRONLY,
-			mode,
-		)
-		if errors.Is(err, os.ErrExist) {
-			continue
-		}
-		return file, name, err
-	}
-	return nil, "", fmt.Errorf("--out could not allocate unique rooted sibling")
 }
 
 func (custody proofCheckOutCustody) close() error {
@@ -946,7 +914,7 @@ func proofCheckWriteReportBytesWithCustody(path string, data []byte, custody pro
 	if err := custody.revalidate(path); err != nil {
 		return err
 	}
-	temp, tempName, err := custody.createRootedTemp("publish", custody.targetMode)
+	temp, tempName, err := home.CreateOutputTemp(custody.root, custody.leaf, "publish", custody.targetMode)
 	if err != nil {
 		return err
 	}

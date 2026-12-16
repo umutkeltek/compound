@@ -155,20 +155,28 @@ func TestResolveHomeRefusesAnExplicitHomeInsideAProfile(t *testing.T) {
 	}
 }
 
-func TestStatOutputParentRefusesProfilesAndNamesTheAllowedParent(t *testing.T) {
+func TestOpenOutputRootRefusesProfilesAndHoldsTheAllowedParent(t *testing.T) {
 	a, settings := seededProfile(t)
 	profile := filepath.Join(a.home, ".claude")
 	outside := t.TempDir()
 	linked := symlink(t, profile, filepath.Join(outside, "linked"))
 	before := profileSnapshot(t, profile)
 	for _, path := range []string{settings, filepath.Join(profile, "new.json"), filepath.Join(linked, "new.json"), filepath.Join(a.home, ".claude.json")} {
-		_, err := StatOutputParent(path)
-		expectOutputRefusal(t, "stat parent of "+path, err, before, profile)
+		_, err := OpenOutputRoot(path)
+		expectOutputRefusal(t, "open root of "+path, err, before, profile)
 	}
-	info, err := StatOutputParent(filepath.Join(outside, "report.json"))
-	want, statErr := os.Stat(outside)
-	if err != nil || statErr != nil || !os.SameFile(info, want) {
-		t.Fatalf("allowed parent: %v %v %v", info, err, statErr)
+	root, err := OpenOutputRoot(filepath.Join(outside, "report.json"))
+	if err != nil {
+		t.Fatalf("allowed parent: %v", err)
+	}
+	defer root.Close()
+	f, name, err := CreateOutputTemp(root, "report.json", "publish", 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if info, err := os.Stat(filepath.Join(outside, name)); err != nil || info.Mode().Perm() != 0o600 || !strings.HasPrefix(name, ".report.json.") {
+		t.Fatalf("temp beside the allowed output: %q %v %v", name, info, err)
 	}
 }
 
@@ -219,12 +227,11 @@ var mustUseOutputDoor = map[string][]string{
 	"internal/harness/permissions.go":          {"withPermissionApplyLock"},
 	"internal/mem/harness_memory_digest.go":    {"WriteHarnessDigestAtomic"},
 	"internal/hook/lesson_ledger.go":           {"writeFileAtomic"},
-	"cmd/compound/proof_check.go":              {"proofCheckCaptureOutPath"},
+	"cmd/compound/proof_check.go":              {"proofCheckCaptureOutPath", "probeWriteCapability", "proofCheckWriteReportBytesWithCustody"},
 }
 
 var outputFlagNonWriters = map[string]string{
 	"cmd/compound/console.go acquireConsoleLifecycleLock":                                     "--console-dir is read; the lock lives in the user cache folder",
-	"cmd/compound/proof_check.go proofCheckWriteReportBytesWithCustody":                       "writes only inside the --out custody folder that proofCheckCaptureOutPath opened through the output door, and revalidates that folder before it publishes",
 	"internal/hook/lesson_index.go readLessonIndexBytes":                                      "opens the --out index read-only to compare with the new one",
 	"internal/hook/lesson_ledger.go lockLessonIndexBuild":                                     "locks a file under the resolved Compound home, not --out",
 	"cmd/compound/memory_engine_config.go clearMemoryEngineConfig":                            "writes the engine config under the resolved Compound home, not --out",

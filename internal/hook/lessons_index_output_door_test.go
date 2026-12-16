@@ -2,6 +2,7 @@ package hook
 
 import (
 	"bytes"
+	"encoding/json"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -65,5 +66,20 @@ func TestLessonsIndexOutRefusesAIToolProfiles(t *testing.T) {
 	}
 	if info, err := os.Stat(allowed); err != nil || info.Mode().Perm() != 0o644 {
 		t.Fatalf("allowed --out: %v %v", info, err)
+	}
+	body, err := os.ReadFile(allowed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var index LessonIndex
+	if err := json.Unmarshal(body, &index); err != nil || index.SchemaVersion == "" || index.BuiltAt == "" {
+		t.Fatalf("allowed --out is not a lesson index: %v %q", err, body)
+	}
+	want, _ := json.Marshal(index)
+	if !bytes.Equal(body, append(want, '\n')) {
+		t.Fatalf("allowed --out bytes differ from the index encoding:\ngot  %q\nwant %q", body, want)
+	}
+	if entries, _ := os.ReadDir(filepath.Dir(allowed)); len(entries) != 1 {
+		t.Fatalf("allowed --out left extra files beside the index: %v", entries)
 	}
 }

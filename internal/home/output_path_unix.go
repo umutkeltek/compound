@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
@@ -327,6 +328,37 @@ func openOutputFile(path string, flag int, perm os.FileMode) (*os.File, error) {
 		}
 		base = linkBase
 	}
+}
+
+func openOutputRoot(path string) (*os.Root, error) {
+	dir, base := splitOutputPath(path)
+	w, err := walkOutputDir(dir, false, 0)
+	if err != nil {
+		return nil, outputPathError("open", path, err)
+	}
+	defer w.close()
+	if err := w.checkName(filepath.Join(w.phys, base)); err != nil {
+		return nil, err
+	}
+	var held unix.Stat_t
+	if err := unix.Fstat(w.fd, &held); err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	info, err := root.Stat(".")
+	if err != nil {
+		root.Close()
+		return nil, err
+	}
+	opened, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || uint64(opened.Dev) != uint64(held.Dev) || uint64(opened.Ino) != uint64(held.Ino) {
+		root.Close()
+		return nil, &os.PathError{Op: "open", Path: dir, Err: errors.New("output folder changed while it was opened")}
+	}
+	return root, nil
 }
 
 func readOutputLink(dirfd int, name string) (string, error) {

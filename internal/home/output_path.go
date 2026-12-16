@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 )
 
 var ErrOutputInProfile = errors.New("output path is inside an AI tool profile")
@@ -122,17 +123,25 @@ func WriteOutputFileWithParents(path string, data []byte, perm os.FileMode) erro
 	return WriteOutputFile(path, data, perm)
 }
 
-func StatOutputParent(path string) (os.FileInfo, error) {
+func OpenOutputRoot(path string) (*os.Root, error) {
 	if err := GuardOutputPath(path); err != nil {
 		return nil, err
 	}
-	dir, _ := splitOutputPath(path)
-	f, err := OpenOutputFile(dir+"/.", os.O_RDONLY, 0)
-	if err != nil {
-		return nil, err
+	return openOutputRoot(path)
+}
+
+var outputTempCounter atomic.Uint64
+
+func CreateOutputTemp(root *os.Root, leaf, purpose string, perm os.FileMode) (*os.File, string, error) {
+	for attempt := 0; attempt < 100; attempt++ {
+		name := fmt.Sprintf(".%s.%d.%d.%s.tmp", leaf, os.Getpid(), outputTempCounter.Add(1), purpose)
+		file, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm)
+		if errors.Is(err, os.ErrExist) {
+			continue
+		}
+		return file, name, err
 	}
-	defer f.Close()
-	return f.Stat()
+	return nil, "", fmt.Errorf("could not allocate a unique temp file beside %s", leaf)
 }
 
 func splitOutputPath(path string) (string, string) {
