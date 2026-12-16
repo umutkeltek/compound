@@ -532,7 +532,7 @@ func TestPackShardCacheDetectsReplacementWithSameSizeAndTime(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(shard), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	stamp := time.Unix(1700000000, 0)
+	stamp := time.Date(2023, 11, 14, 22, 13, 20, 0, time.UTC)
 	for _, bundle := range []string{"2026-01-01-001", "2026-01-01-002"} {
 		want := packLocation{Bundle: bundle, Offset: 512, Size: 1, SHA256: strings.Repeat("a", 64)}
 		data := formatPackShard(map[string]packLocation{"file": want})
