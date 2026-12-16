@@ -315,7 +315,14 @@ func (c *capturedArchive) writeCaptureJournal(homePath string, warm bool, deadli
 						return err
 					}
 					if !captureStamp(info).matches(current) {
-						return fmt.Errorf("capture source changed after bulk observation: %s", rel)
+						if !current.Mode().IsRegular() {
+							return fmt.Errorf("capture source changed after bulk observation: %s", rel)
+						}
+						key, err := captureCacheKey(rel, current)
+						if err != nil {
+							return err
+						}
+						record.SourceKey = hex.EncodeToString(key[:])
 					}
 					info = current
 				}

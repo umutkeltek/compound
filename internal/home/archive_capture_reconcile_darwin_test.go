@@ -211,3 +211,52 @@ func TestCapturedBackupRejectsWarmCacheTamper(t *testing.T) {
 		})
 	}
 }
+
+func TestCapturedBackupRereadsFileRewrittenAfterBulkObservation(t *testing.T) {
+	captureTestHooks(t)
+	readBulk := captureReadBulk
+	t.Cleanup(func() { captureReadBulk = readBulk })
+	root, target := captureTestHome(t)
+	ledger := filepath.Join(root, "ledger")
+	archiveWarmCaptureReady = func(*capturedArchive) error {
+		for _, name := range []string{"a.json", "b.json"} {
+			if err := os.WriteFile(filepath.Join(ledger, name), []byte("after warm"), 0o640); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	rewritten := false
+	captureReadBulk = func(dir *os.File, buf []byte) (int, error) {
+		n, err := readBulk(dir, buf)
+		if err != nil || n == 0 || rewritten || filepath.Base(dir.Name()) != "ledger" {
+			return n, err
+		}
+		rewritten = true
+		if err := os.WriteFile(filepath.Join(ledger, "a.json"), []byte("rewritten in place"), 0o640); err != nil {
+			return 0, err
+		}
+		staged := filepath.Join(t.TempDir(), "b.json")
+		if err := os.WriteFile(staged, []byte("renamed over"), 0o640); err != nil {
+			return 0, err
+		}
+		return n, os.Rename(staged, filepath.Join(ledger, "b.json"))
+	}
+	if _, err := BackupWithFormat(root, target, ArchiveFormatStreamedV3EventSnapshot, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if !rewritten {
+		t.Fatal("bulk observation of ledger not exercised")
+	}
+	restored := filepath.Join(t.TempDir(), "restored")
+	if _, err := RestoreArchive(target, restored, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"a.json": "rewritten in place", "b.json": "renamed over"} {
+		got, err := os.ReadFile(filepath.Join(restored, "ledger", name))
+		if err != nil || string(got) != want {
+			t.Fatalf("%s = %q, %v; want %q", name, got, err, want)
+		}
+	}
+	requireCaptureClean(t, root)
+}
