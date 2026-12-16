@@ -260,6 +260,9 @@ func packBundlePath(homePath string, class PackClass, bundle string) (string, er
 	if path, err := nasBundlePath(homePath, class, root, bundle); err != nil || path != "" {
 		return path, err
 	}
+	if _, err := os.Lstat(coldTar); err == nil {
+		return coldTar, nil
+	}
 	return homeTar, nil
 }
 

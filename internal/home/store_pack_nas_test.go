@@ -12,9 +12,17 @@ import (
 	"time"
 )
 
+func useFixtureDisks(t *testing.T) {
+	t.Helper()
+	saved := separatePackDisks
+	separatePackDisks = func(a, b uint64) bool { return true }
+	t.Cleanup(func() { separatePackDisks = saved })
+}
+
 func nasFixture(t *testing.T) (*packFixture, string, string, string) {
 	t.Helper()
 	lowerHomeMargin(t)
+	useFixtureDisks(t)
 	f := newPackFixture(t, 0, 0)
 	cold := setColdRoot(t, f.home)
 	nas, err := filepath.EvalSymlinks(t.TempDir())
@@ -216,6 +224,7 @@ func TestNASCopyCheckAndFailureGuards(t *testing.T) {
 
 func TestNASPrivateBundle(t *testing.T) {
 	lowerHomeMargin(t)
+	useFixtureDisks(t)
 	f := newPrivatePackFixture(t, 0, 0)
 	f.putAged(t, []byte("private bundle"), 100*24*time.Hour)
 	cold := setColdRoot(t, f.home)
@@ -244,6 +253,39 @@ func TestNASPrivateBundle(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.readAll(t, "restored")
+}
+
+func TestNASUnavailableBulkUndo(t *testing.T) {
+	f, cold, nas, _ := nasFixture(t)
+	b := nasCLI(t, f.home, "--to-nas", "--yes").Moved[0].Bundle
+	if err := os.Rename(nas, nas+".away"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RelocatePackBundles(f.home, RelocateOptions{ClassID: "artifacts", Bundles: []string{b}}); !IsColdRootMissing(err) {
+		t.Fatalf("named offline bundle: %v", err)
+	}
+	report := nasCLI(t, f.home, "--from-cold", "--yes")
+	if len(report.SkippedNAS) != 1 || report.SkippedNAS[0] != b || len(report.Moved) != 2 || len(tarsIn(t, coldPackClassDir(cold, mustPackClass(t, "artifacts")))) != 0 {
+		t.Fatalf("bulk restore: %+v", report)
+	}
+}
+
+func TestNASRejectsColdDisk(t *testing.T) {
+	f := newPackFixture(t, 0, 0)
+	cold := setColdRoot(t, f.home)
+	nas, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nas, ColdRootMarkerName), []byte(f.home), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(HomeConfigPath(f.home), []byte("cold_root: "+cold+"\npack_nas_root: "+nas+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RelocatePackBundles(f.home, RelocateOptions{ClassID: "artifacts", ToNAS: true}); err == nil || !strings.Contains(err.Error(), "different disks") {
+		t.Fatalf("same disk accepted: %v", err)
+	}
 }
 
 func TestNASDay(t *testing.T) {

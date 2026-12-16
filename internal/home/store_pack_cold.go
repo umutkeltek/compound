@@ -42,6 +42,7 @@ type RelocateReport struct {
 	Candidates     int              `json:"candidates"`
 	CandidateBytes int64            `json:"candidate_bytes"`
 	Moved          []RelocateBundle `json:"moved"`
+	SkippedNAS     []string         `json:"skipped_nas,omitempty"`
 	Checked        *RelocateBundle  `json:"checked,omitempty"`
 	MovedBytes     int64            `json:"moved_bytes"`
 	ReceiptPath    string           `json:"receipt_path,omitempty"`
@@ -84,6 +85,9 @@ func RelocatePackBundles(homePath string, opts RelocateOptions) (RelocateReport,
 			return RelocateReport{}, err
 		}
 		if opts.ToNAS {
+			if !separatePackDisks(cold.dev, nas.dev) {
+				return RelocateReport{}, fmt.Errorf("pack_nas_root and cold_root must be on different disks")
+			}
 			to, direction, action = nas, "to-nas", "relocate-nas"
 		} else {
 			from, to, direction, action = nas, cold, "from-nas", "restore-nas"
@@ -141,6 +145,10 @@ func RelocatePackBundles(homePath string, opts RelocateOptions) (RelocateReport,
 		fromNAS := opts.FromNAS
 		if fromNAS || (!opts.ToCold && !opts.ToNAS && errors.Is(err, fs.ErrNotExist)) {
 			src, err = nasBundlePath(homePath, class, coldRoot, bundle)
+			if IsColdRootMissing(err) && !opts.FromNAS && len(opts.Bundles) == 0 {
+				report.SkippedNAS = append(report.SkippedNAS, bundle)
+				continue
+			}
 			if err != nil {
 				return report, err
 			}
@@ -201,7 +209,7 @@ func RelocatePackBundles(homePath string, opts RelocateOptions) (RelocateReport,
 			if err != nil {
 				return report, err
 			}
-			if to.dir != report.To {
+			if to.dir != report.To || opts.ToNAS && !separatePackDisks(from.dev, to.dev) {
 				return report, fmt.Errorf("destination changed during relocation")
 			}
 			prepared = true
@@ -233,19 +241,18 @@ func RelocatePackBundles(homePath string, opts RelocateOptions) (RelocateReport,
 		if err := writePackReceipt(receipts, rec); err != nil {
 			return report, err
 		}
-		if opts.CheckNAS {
-			if err := checkNASRestore(rec.To, from, index); err != nil {
+		if opts.ToNAS {
+			if err := publishNASPointer(homePath, class, coldRoot, src, srcInfo, to, index); err != nil {
 				return report, err
 			}
-			rec.Phase = "committed"
-			if err := writePackReceipt(receipts, rec); err != nil {
-				return report, err
+			if opts.CheckNAS {
+				if err := checkNASRestore(rec.To, from, index); err != nil {
+					return report, err
+				}
 			}
-			report.Checked = &moved
-			return report, nil
 		}
-		if opts.ToNAS || fromNAS {
-			if err := finishNASMove(homePath, class, coldRoot, src, to, srcInfo, index, opts.ToNAS); err != nil {
+		if opts.CheckNAS || fromNAS {
+			if err := retireNASPointer(homePath, class, index); err != nil {
 				return report, err
 			}
 		} else {
@@ -259,6 +266,10 @@ func RelocatePackBundles(homePath string, opts RelocateOptions) (RelocateReport,
 		rec.Phase = "committed"
 		if err := writePackReceipt(receipts, rec); err != nil {
 			return report, err
+		}
+		if opts.CheckNAS {
+			report.Checked = &moved
+			return report, nil
 		}
 		report.Moved = append(report.Moved, moved)
 		report.MovedBytes += moved.Bytes

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -12,6 +13,8 @@ import (
 )
 
 const nasPointerSuffix = ".nas"
+
+var separatePackDisks = func(a, b uint64) bool { return a != b }
 
 func nasBundleOldEnough(bundle string, now time.Time) bool {
 	if len(bundle) < 14 || bundle[10] != '-' {
@@ -79,6 +82,9 @@ func nasBundlePath(homePath string, class PackClass, coldRoot, bundle string) (s
 		return "", fmt.Errorf("invalid NAS pointer %s", pointer)
 	}
 	data, err := ReadRootedRegularFile(homePath, pointer, "NAS bundle pointer")
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
 	if err != nil {
 		return "", err
 	}
@@ -108,29 +114,51 @@ func checkNASRestore(src string, cold tarPlace, index packIndex) (err error) {
 	if err := requireHomeRoom(cold.dir, index.BundleBytes); err != nil {
 		return err
 	}
-	dir, err := os.MkdirTemp(cold.dir, ".restore-*")
+	in, err := openRegularNoFollow(src)
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, os.Remove(dir)) }()
-	cold.dir = dir
-	name := index.Bundle + packTarSuffix
-	if err := copyFileVerified(src, cold, name, index.BundleSHA256, index.BundleBytes, 0600); err != nil {
+	defer in.Close()
+	f, err := os.CreateTemp(cold.dir, "."+index.Bundle+".restore.tmp-*")
+	if err != nil {
 		return err
 	}
-	return os.Remove(filepath.Join(dir, name))
+	defer func() { err = errors.Join(err, os.Remove(f.Name())) }()
+	if err = cold.holds(f); err == nil {
+		var n int64
+		n, err = io.Copy(f, io.LimitReader(in, index.BundleBytes+1))
+		if err == nil && n != index.BundleBytes {
+			err = fmt.Errorf("restored %d bytes, expected %d", n, index.BundleBytes)
+		}
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	sum, err := verifyBundleFile(f.Name(), index.Members)
+	if err != nil {
+		return err
+	}
+	if sum != index.BundleSHA256 {
+		return fmt.Errorf("restored bundle %s failed SHA-256", index.Bundle)
+	}
+	return nil
 }
 
-func finishNASMove(homePath string, class PackClass, coldRoot, src string, to tarPlace, srcInfo os.FileInfo, index packIndex, toNAS bool) error {
+func retireNASPointer(homePath string, class PackClass, index packIndex) error {
 	pointer := filepath.Join(packClassDir(homePath, class), index.Bundle+nasPointerSuffix)
-	if !toNAS {
-		return RemoveRootedRegularFileDurableValidated(homePath, pointer, "NAS bundle pointer", func(data []byte) error {
-			if !bytes.Equal(data, nasPointer(index)) {
-				return fmt.Errorf("NAS pointer changed for %s", index.Bundle)
-			}
-			return nil
-		})
-	}
+	return RemoveRootedRegularFileDurableValidated(homePath, pointer, "NAS bundle pointer", func(data []byte) error {
+		if !bytes.Equal(data, nasPointer(index)) {
+			return fmt.Errorf("NAS pointer changed for %s", index.Bundle)
+		}
+		return nil
+	})
+}
+
+func publishNASPointer(homePath string, class PackClass, coldRoot, src string, srcInfo os.FileInfo, to tarPlace, index packIndex) error {
+	pointer := filepath.Join(packClassDir(homePath, class), index.Bundle+nasPointerSuffix)
 	if err := WriteRootedImmutableFileDurable(homePath, pointer, "NAS bundle pointer", nasPointer(index), 0600); err != nil {
 		return err
 	}
@@ -158,8 +186,5 @@ func finishNASMove(homePath string, class PackClass, coldRoot, src string, to ta
 	if !os.SameFile(srcInfo, current) || current.Size() != index.BundleBytes || !current.ModTime().Equal(srcInfo.ModTime()) {
 		return fmt.Errorf("bundle %s changed during NAS copy, keeping both files", index.Bundle)
 	}
-	if err := os.Remove(src); err != nil {
-		return err
-	}
-	return syncDirectory(filepath.Dir(src))
+	return nil
 }

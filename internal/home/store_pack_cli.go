@@ -219,6 +219,9 @@ func writeRelocateText(w io.Writer, homePath string, r RelocateReport) {
 	fmt.Fprintf(w, "- from: %s\n- to: %s\n", r.From, r.To)
 	fmt.Fprintf(w, "- dry-run: %v\n", r.DryRun)
 	fmt.Fprintf(w, "- bundles here to move: %d, %d bytes\n", r.Candidates, r.CandidateBytes)
+	if len(r.SkippedNAS) > 0 {
+		fmt.Fprintf(w, "- skipped unavailable NAS bundles: %s\n", strings.Join(r.SkippedNAS, ", "))
+	}
 	if r.Direction == "check-nas" {
 		if r.Checked != nil {
 			fmt.Fprintf(w, "- restored and verified %s (%d bytes, SHA-256 %s) with the original retained\n", r.Checked.Bundle, r.Checked.Bytes, r.Checked.SHA256)
