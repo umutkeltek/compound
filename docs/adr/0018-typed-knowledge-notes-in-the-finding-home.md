@@ -84,8 +84,12 @@ the marker has only an ID or the clipped row was interrupted. An empty marker fr
 retry signals index repair without bringing an older note back into recall.
 The meaning-index job
 owns the full rebuild when the index is missing, older than the newest finding,
-or a published finding still has a pending marker. Reads refuse anything but a regular file and stop at 4 MiB (the newest
-part of the index). Recall has a deadline (300 ms in the brief, 150 ms in
+or a published finding still has a pending marker. Reads require a regular file.
+Lists, history, show, explicit recall and the meaning-index job read the
+entire local index one line at a time. The reader limits each line to 1 MiB and reports damaged
+lines. Status checks and sorting still need the decoded entries in memory.
+Brief and prompt recall read the newest 4 MiB of note bodies and report
+when that window excludes older rows. Recall has a deadline (300 ms in the brief, 150 ms in
 prompt-check) and shows nothing past it, with the reason in the served record.
 Before it publishes a note that changes recall (a typed note, or a finding that
 supersedes one) a writer leaves a marker in `indexes/finding-knowledge.pending/`
@@ -94,8 +98,7 @@ pending finding at any age, even after an unrelated append. A rebuild clears
 markers it covered. It leaves other markers available to writers publishing
 without the index lock. `finding doctor` reports missing index rows and lists
 markers that have lasted over 2 minutes, including abandoned reservations.
-Above 3 MiB the index warns that older notes will soon fall outside the read
-window. Feed rows pass the same typed rules as a record and can never supersede
+Feed rows pass the same typed rules as a record and can never supersede
 a finding. The feed participates in local-note status for the brief,
 `finding list --knowledge`, and `finding doctor`. The doctor reports malformed
 feed rows even when the home has no local findings. Note text enters the meaning index only when the embedder runs on

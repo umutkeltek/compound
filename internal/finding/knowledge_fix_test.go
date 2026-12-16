@@ -432,25 +432,44 @@ func TestFeedLeftoversAndInvisibleWordsAreRefused(t *testing.T) {
 	}
 }
 
-func TestIndexNearItsReadLimitIsReported(t *testing.T) {
+func TestCompleteKnowledgeListKeepsOlderNotesAndAppliesCorrections(t *testing.T) {
 	home := t.TempDir()
-	note := mustRecordKnowledge(t, home, knowledgeNote("a", "first", Knowledge{Kind: KindSuggestion}))
-	var b strings.Builder
-	data, _ := os.ReadFile(knowledgeIndexPath(home))
-	b.Write(data)
-	for i := 0; b.Len() < 3<<20+64<<10; i++ {
-		e := KnowledgeEntry{ID: fmt.Sprintf("find_%012x", i+1), Topic: "t", CreatedAt: "2026-01-01T00:00:00Z", Body: strings.Repeat("b", 500), Knowledge: Knowledge{Kind: KindSuggestion, By: "agent:x", Certainty: CertaintyUnknown}}
-		line, _ := json.Marshal(e)
-		b.Write(append(line, '\n'))
+	old := mustRecordKnowledge(t, home, knowledgeNote("first", "original", Knowledge{Kind: KindSuggestion, Facets: map[string][]string{"channel": {"email"}}}))
+	current := mustRecordKnowledge(t, home, knowledgeNote("second", "still current", Knowledge{Kind: KindSuggestion}))
+	data, err := os.ReadFile(knowledgeIndexPath(home))
+	if err != nil {
+		t.Fatal(err)
 	}
-	writeKnowledgeFile(t, home, KnowledgeIndexRelPath, b.String())
-	_, problems := LoadKnowledgeIndex(home, mustCatalog(t, home))
-	if !strings.Contains(strings.Join(problems, ";"), KnowledgeIndexNearCap) {
-		t.Fatalf("a near-limit index must be reported: %v", problems)
+	fill := strings.Repeat(strings.Repeat(" ", knowledgeLineMaxBytes-1)+"\n", 5)
+	edge := KnowledgeEntry{ID: "find_0000000000ff", Supersedes: old.ID, Edge: true}
+	line, _ := json.Marshal(edge)
+	writeKnowledgeFile(t, home, KnowledgeIndexRelPath, string(data)+fill+string(line)+"\n")
+	all, problems, err := ListKnowledge(home, KnowledgeFilter{All: true, Facets: []string{"channel=email"}}, fixedNow)
+	if err != nil || len(problems) != 0 || len(all) != 1 || all[0].Entry.ID != old.ID || all[0].State.SupersededBy != edge.ID {
+		t.Fatalf("filtered list lost the original or its correction: %+v %v %v", all, problems, err)
 	}
-	rep, _ := Doctor(home, fixedNow, 0)
-	if rep.Knowledge == nil || !strings.Contains(strings.Join(rep.Knowledge.Problems, ";"), KnowledgeIndexNearCap) {
-		t.Fatalf("doctor must warn too (note %s): %+v", note.ID, rep.Knowledge)
+	live, problems, err := ListKnowledge(home, KnowledgeFilter{}, fixedNow)
+	if err != nil || len(problems) != 0 || len(live) != 1 || live[0].Entry.ID != current.ID {
+		t.Fatalf("current list across the recall window: %+v %v %v", live, problems, err)
+	}
+	rep, err := Doctor(home, fixedNow, 0)
+	if err != nil || rep.Knowledge == nil || len(rep.Knowledge.Problems) != 0 {
+		t.Fatalf("unexpected size warning: %+v %v", rep.Knowledge, err)
+	}
+}
+
+func TestCompleteKnowledgeListReportsBadRowsAndKeepsReading(t *testing.T) {
+	home := t.TempDir()
+	note := mustRecordKnowledge(t, home, knowledgeNote("first", "valid", Knowledge{Kind: KindSuggestion}))
+	data, err := os.ReadFile(knowledgeIndexPath(home))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeKnowledgeFile(t, home, KnowledgeIndexRelPath, strings.Repeat("x", 5<<20)+"\n"+string(data)+string(data)+"{")
+	all, problems, err := ListKnowledge(home, KnowledgeFilter{All: true}, fixedNow)
+	if err != nil || len(all) != 1 || all[0].Entry.ID != note.ID || len(problems) != 2 ||
+		!strings.Contains(problems[0], "line 1 is longer") || !strings.Contains(problems[1], "line 4 is torn") {
+		t.Fatalf("list after an oversized row: %+v %v %v", all, problems, err)
 	}
 }
 

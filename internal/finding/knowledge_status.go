@@ -3,7 +3,6 @@ package finding
 import (
 	"context"
 	"fmt"
-	"os"
 	"sort"
 	"strings"
 	"time"
@@ -511,9 +510,6 @@ func knowledgeDoctor(homePath string, all []Finding, now time.Time) *KnowledgeDo
 	sort.Strings(rep.Unknown)
 	rep.IndexParity = present && len(rep.Missing) == 0 && len(rep.Unknown) == 0
 	rep.Unfinished = pending
-	if info, statErr := os.Lstat(knowledgeIndexPath(homePath)); statErr == nil && info.Size() > knowledgeIndexWarnSize {
-		rep.Problems = append(rep.Problems, KnowledgeIndexNearCap)
-	}
 	if err != nil {
 		rep.Problems = append(rep.Problems, "knowledge index unreadable: "+err.Error())
 	}

@@ -146,7 +146,7 @@ func knowledgeHistoryCLI(homePath string, args []string, stdout io.Writer) (int,
 	if err != nil {
 		return 1, err
 	}
-	entries, _ := finding.LoadKnowledgeIndex(homePath, cat)
+	entries, _ := finding.LoadCompleteKnowledgeIndex(homePath, cat)
 	chain, err := finding.KnowledgeHistory(entries, a.positional[0], func(id string) (finding.KnowledgeEntry, bool) {
 		f, err := finding.Show(homePath, id)
 		if err != nil {

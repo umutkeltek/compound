@@ -1,6 +1,7 @@
 package finding
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -25,10 +26,8 @@ const (
 	KnowledgeIndexMaxBytes     = 4 << 20
 	knowledgeLineMaxBytes      = 1 << 20
 	KnowledgeIndexMissing      = "knowledge index missing; `compound finding reindex` builds it (the meaning-index job also does)"
-	KnowledgeIndexNearCap      = "the index is near its read limit: older notes will stop being shown; build the complete correction map"
 	knowledgePendingRelDir     = "indexes/finding-knowledge.pending"
 	KnowledgePendingMaxAge     = 2 * time.Minute
-	knowledgeIndexWarnSize     = 3 << 20
 	knowledgeWriterLockWait    = 200 * time.Millisecond
 	knowledgeWriterLockPoll    = 10 * time.Millisecond
 	knowledgeBootstrapMaxFiles = 16
@@ -607,33 +606,47 @@ func RefreshKnowledgeIndex(homePath string) (string, []string, error) {
 	return fmt.Sprintf("rebuilt: %d notes", n), problems, err
 }
 
-func parseKnowledgeLines(ctx context.Context, data []byte, feed bool, cat FacetCatalog) ([]KnowledgeEntry, []string) {
-	var out []KnowledgeEntry
-	var problems []string
-	seen := map[string]bool{}
-	for i := 0; len(data) > 0; i++ {
-		if ctx.Err() != nil {
-			return nil, nil
-		}
+func knowledgeLines(data []byte) func() ([]byte, error) {
+	return func() ([]byte, error) {
 		raw, rest, complete := bytes.Cut(data, []byte("\n"))
 		data = rest
 		if !complete {
+			return raw, io.EOF
+		}
+		return raw, nil
+	}
+}
+
+func parseKnowledgeLines(ctx context.Context, next func() ([]byte, error), feed bool, cat FacetCatalog) ([]KnowledgeEntry, []string) {
+	var out []KnowledgeEntry
+	var problems []string
+	seen := map[string]bool{}
+	for i := 1; ; i++ {
+		if ctx.Err() != nil {
+			return nil, nil
+		}
+		raw, err := next()
+		if err == io.EOF {
 			if len(bytes.TrimSpace(raw)) > 0 {
-				problems = append(problems, fmt.Sprintf("line %d is torn (no newline at the end); skipped", i+1))
+				problems = append(problems, fmt.Sprintf("line %d is torn (no newline at the end); skipped", i))
 			}
 			break
 		}
+		if err != nil && err != bufio.ErrBufferFull {
+			problems = append(problems, fmt.Sprintf("read line %d: %v", i, err))
+			break
+		}
 		raw = bytes.TrimSpace(raw)
-		if len(raw) == 0 {
+		if err == bufio.ErrBufferFull || len(raw) > knowledgeLineMaxBytes {
+			problems = append(problems, fmt.Sprintf("line %d is longer than %d bytes; skipped", i, knowledgeLineMaxBytes))
 			continue
 		}
-		if len(raw) > knowledgeLineMaxBytes {
-			problems = append(problems, fmt.Sprintf("line %d is longer than %d bytes; skipped", i+1, knowledgeLineMaxBytes))
+		if len(raw) == 0 {
 			continue
 		}
 		var e KnowledgeEntry
 		if err := json.Unmarshal(raw, &e); err != nil {
-			problems = append(problems, fmt.Sprintf("line %d is not valid JSON", i+1))
+			problems = append(problems, fmt.Sprintf("line %d is not valid JSON", i))
 			continue
 		}
 		problem := indexEntryProblem(&e, cat)
@@ -641,7 +654,7 @@ func parseKnowledgeLines(ctx context.Context, data []byte, feed bool, cat FacetC
 			problem = feedEntryProblem(&e, cat)
 		}
 		if problem != "" {
-			problems = append(problems, fmt.Sprintf("line %d: %s", i+1, problem))
+			problems = append(problems, fmt.Sprintf("line %d: %s", i, problem))
 			continue
 		}
 		key := e.ID
@@ -729,6 +742,56 @@ func feedEntryProblem(e *KnowledgeEntry, cat FacetCatalog) string {
 	return ""
 }
 
+func missingKnowledgeIndex(homePath string) []string {
+	if _, err := os.Stat(filepath.Join(homePath, Subdir)); err == nil {
+		return []string{KnowledgeIndexMissing}
+	}
+	return nil
+}
+
+func readKnowledgeLine(r *bufio.Reader) ([]byte, error) {
+	line, err := r.ReadSlice('\n')
+	if err != bufio.ErrBufferFull {
+		return line, err
+	}
+	for err == bufio.ErrBufferFull {
+		_, err = r.ReadSlice('\n')
+	}
+	if err != nil && err != io.EOF {
+		return nil, err
+	}
+	return nil, bufio.ErrBufferFull
+}
+
+func LoadCompleteKnowledgeIndex(homePath string, cat FacetCatalog) ([]KnowledgeEntry, []string) {
+	if strings.TrimSpace(homePath) == "" {
+		return nil, nil
+	}
+	file, err := os.OpenFile(knowledgeIndexPath(homePath), os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, missingKnowledgeIndex(homePath)
+	}
+	if err != nil {
+		return nil, []string{fmt.Sprintf("%s: %v", KnowledgeIndexRelPath, err)}
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, []string{fmt.Sprintf("%s: %v", KnowledgeIndexRelPath, err)}
+	}
+	if !info.Mode().IsRegular() {
+		return nil, []string{KnowledgeIndexRelPath + " is not a regular file"}
+	}
+	r := bufio.NewReaderSize(io.LimitReader(file, info.Size()), knowledgeLineMaxBytes+1)
+	entries, problems := parseKnowledgeLines(context.Background(), func() ([]byte, error) {
+		return readKnowledgeLine(r)
+	}, false, cat)
+	for i := range problems {
+		problems[i] = KnowledgeIndexRelPath + " " + problems[i]
+	}
+	return entries, problems
+}
+
 func LoadKnowledgeIndex(homePath string, cat FacetCatalog) ([]KnowledgeEntry, []string) {
 	return loadKnowledgeIndex(context.Background(), homePath, cat)
 }
@@ -742,10 +805,7 @@ func loadKnowledgeIndex(ctx context.Context, homePath string, cat FacetCatalog) 
 		return nil, nil
 	}
 	if !present {
-		if _, statErr := os.Stat(filepath.Join(homePath, Subdir)); statErr == nil {
-			return nil, []string{KnowledgeIndexMissing}
-		}
-		return nil, nil
+		return nil, missingKnowledgeIndex(homePath)
 	}
 	var problems []string
 	if text, capped := readProblem(err); text != "" {
@@ -754,10 +814,7 @@ func loadKnowledgeIndex(ctx context.Context, homePath string, cat FacetCatalog) 
 			return nil, problems
 		}
 	}
-	if info, statErr := os.Lstat(knowledgeIndexPath(homePath)); statErr == nil && info.Size() > knowledgeIndexWarnSize {
-		problems = append(problems, KnowledgeIndexNearCap)
-	}
-	entries, lineProblems := parseKnowledgeLines(ctx, data, false, cat)
+	entries, lineProblems := parseKnowledgeLines(ctx, knowledgeLines(data), false, cat)
 	for _, p := range lineProblems {
 		problems = append(problems, KnowledgeIndexRelPath+" "+p)
 	}
@@ -786,7 +843,7 @@ func loadKnowledgeFeed(ctx context.Context, homePath string, cat FacetCatalog) (
 			return nil, problems
 		}
 	}
-	entries, lineProblems := parseKnowledgeLines(ctx, data, true, cat)
+	entries, lineProblems := parseKnowledgeLines(ctx, knowledgeLines(data), true, cat)
 	for _, p := range lineProblems {
 		problems = append(problems, KnowledgeFeedRelPath+" "+p)
 	}
@@ -794,15 +851,25 @@ func loadKnowledgeFeed(ctx context.Context, homePath string, cat FacetCatalog) (
 }
 
 func LoadKnowledge(homePath string, cat FacetCatalog) ([]KnowledgeEntry, []string) {
-	return LoadKnowledgeContext(context.Background(), homePath, cat)
+	return loadKnowledge(context.Background(), homePath, cat, true)
 }
 
 func LoadKnowledgeContext(ctx context.Context, homePath string, cat FacetCatalog) ([]KnowledgeEntry, []string) {
+	return loadKnowledge(ctx, homePath, cat, false)
+}
+
+func loadKnowledge(ctx context.Context, homePath string, cat FacetCatalog, complete bool) ([]KnowledgeEntry, []string) {
 	if ctx.Err() != nil || strings.TrimSpace(homePath) == "" {
 		return nil, nil
 	}
 	pending, markerErr := loadPendingKnowledge(ctx, homePath, cat, nil)
-	entries, problems := loadKnowledgeIndex(ctx, homePath, cat)
+	var entries []KnowledgeEntry
+	var problems []string
+	if complete {
+		entries, problems = LoadCompleteKnowledgeIndex(homePath, cat)
+	} else {
+		entries, problems = loadKnowledgeIndex(ctx, homePath, cat)
+	}
 	seen := map[string]bool{}
 	for _, e := range entries {
 		if ctx.Err() != nil {

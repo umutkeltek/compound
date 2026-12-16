@@ -194,12 +194,15 @@ func legacyKnowledgeCorrections(ctx context.Context, homePath string, covered kn
 		}
 	}
 	corrections := knowledgeCorrections{}
-	lines := bufio.NewReaderSize(knowledgeReader{ctx: ctx, Reader: file}, 64<<10)
+	lines := bufio.NewReaderSize(knowledgeReader{ctx: ctx, Reader: file}, knowledgeLineMaxBytes+1)
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		raw, err := lines.ReadBytes('\n')
+		raw, err := readKnowledgeLine(lines)
+		if err == bufio.ErrBufferFull {
+			continue
+		}
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				return corrections, nil

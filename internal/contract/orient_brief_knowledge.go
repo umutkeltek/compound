@@ -196,7 +196,13 @@ func loadAndRankKnowledge(homePath string, q KnowledgeQuery, sem briefSemantic) 
 		problems = append(problems, err.Error())
 	}
 	problems = append(problems, cat.Problems()...)
-	entries, loadProblems := finding.LoadKnowledgeContext(q.ctx, homePath, cat)
+	var entries []finding.KnowledgeEntry
+	var loadProblems []string
+	if q.Deadline > 0 {
+		entries, loadProblems = finding.LoadKnowledgeContext(q.ctx, homePath, cat)
+	} else {
+		entries, loadProblems = finding.LoadKnowledge(homePath, cat)
+	}
 	problems = append(problems, loadProblems...)
 	out := recallKnowledgeEntries(entries, cat, q, sem)
 	if out.TimedOut {

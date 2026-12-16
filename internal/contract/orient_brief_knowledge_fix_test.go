@@ -471,14 +471,14 @@ func TestServedCountsCutoffsAndProblemsAndPromptCheckSaysSo(t *testing.T) {
 	}
 }
 
-func TestNearLimitIndexWarningReachesRecallProblems(t *testing.T) {
+func TestOnlyDeadlineBoundRecallUsesTheNewestIndexWindow(t *testing.T) {
 	home := t.TempDir()
-	recordNote(t, home, "a", "first", finding.Knowledge{Kind: finding.KindSuggestion, Facets: map[string][]string{"channel": {"email"}}})
+	old := recordNote(t, home, "a", "first", finding.Knowledge{Kind: finding.KindSuggestion, Facets: map[string][]string{"channel": {"email"}}})
 	path := filepath.Join(home, filepath.FromSlash(finding.KnowledgeIndexRelPath))
 	data, _ := os.ReadFile(path)
 	var b strings.Builder
 	b.Write(data)
-	for i := 0; b.Len() < 3<<20+64<<10; i++ {
+	for i := 0; b.Len() < finding.KnowledgeIndexMaxBytes+64<<10; i++ {
 		e := finding.KnowledgeEntry{ID: fmt.Sprintf("find_%012x", i+1), Topic: "t", CreatedAt: "2026-01-01T00:00:00Z", Body: strings.Repeat("b", 500), Knowledge: finding.Knowledge{Kind: finding.KindSuggestion, By: "agent:x", Certainty: finding.CertaintyUnknown}}
 		line, _ := json.Marshal(e)
 		b.Write(append(line, '\n'))
@@ -486,9 +486,15 @@ func TestNearLimitIndexWarningReachesRecallProblems(t *testing.T) {
 	if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out := recallFor(t, home, KnowledgeQuery{Facets: []string{"channel=email"}})
-	if !strings.Contains(strings.Join(out.Problems, ";"), finding.KnowledgeIndexNearCap) {
-		t.Fatalf("recall problems must carry the near-limit warning: %v", out.Problems)
+	q := KnowledgeQuery{Facets: []string{"channel=email"}}
+	full := recallFor(t, home, q)
+	if _, found := hitByID(full, old.ID); !found || len(full.Problems) != 0 {
+		t.Fatalf("explicit recall lost the oldest matching note: %+v", full)
+	}
+	q.Deadline = 10 * time.Second
+	out := recallFor(t, home, q)
+	if !strings.Contains(strings.Join(out.Problems, ";"), "only the newest") {
+		t.Fatalf("recall problems must report the bounded window: %v", out.Problems)
 	}
 }
 
@@ -691,7 +697,7 @@ func TestCorrectionOutsideKnowledgeWindowStillHidesItsNote(t *testing.T) {
 	if len(window) != 1 || window[0].ID != original.ID {
 		t.Fatalf("fixture must keep only the original in the note window: %+v", window)
 	}
-	rec := recallFor(t, home, KnowledgeQuery{Facets: []string{"channel=email"}})
+	rec := recallFor(t, home, KnowledgeQuery{Facets: []string{"channel=email"}, Deadline: 10 * time.Second})
 	if _, ok := hitByID(rec, original.ID); ok {
 		t.Fatalf("the brief resurrected a corrected note: %+v", rec)
 	}
