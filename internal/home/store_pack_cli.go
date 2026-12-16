@@ -16,7 +16,7 @@ import (
 // PackUsage is the help text of `compound retention pack`.
 func PackUsage() string {
 	return "usage: compound retention pack --class ID [--older-than DUR] [--yes] [--json] [--home DIR]\n" +
-		"       compound retention pack --class ID (--to-cold | --from-cold) [--bundle NAME]... [--limit N] [--yes] [--json] [--home DIR]\n" +
+		"       compound retention pack --class ID (--to-cold | --from-cold | --to-nas | --from-nas | --check-nas) [--bundle NAME]... [--limit N] [--yes] [--json] [--home DIR]\n" +
 		"  pack files older than DUR of one store into verified day bundles under " + PackRootRel + "/<class>/;\n" +
 		"  readers resolve packed files transparently. The default and floor is 30d; for a class with a\n" +
 		"  cold floor (artifacts, private-artifacts: 7d) it is that floor while config/home.yaml names a reachable cold_root,\n" +
@@ -25,10 +25,13 @@ func PackUsage() string {
 		"    --class ID         required; one of " + strings.Join(PackClassIDs(), ", ") + "\n" +
 		"    --older-than DUR   age floor (e.g. 30d, 45d); cannot go below the class floor in effect\n" +
 		"    --to-cold          move existing bundle tars from the home to the cold root (checked copy)\n" +
-		"    --from-cold        move bundle tars from the cold root back into the home (the undo)\n" +
-		"    --bundle NAME      with --to-cold/--from-cold: move only this bundle (repeatable); each move's\n" +
+		"    --from-cold        bring cold or NAS bundle tars back into the home\n" +
+		"    --to-nas           move cold tars whose UTC day is older than 30 days to pack_nas_root\n" +
+		"    --check-nas        copy one eligible tar and verify a temporary restore, keeping the original\n" +
+		"    --from-nas         restore checked NAS tars to the cold root, keeping the NAS copy\n" +
+		"    --bundle NAME      when relocating: move only this bundle (repeatable); each move's\n" +
 		"                       receipt names the exact command that undoes it\n" +
-		"    --limit N          with --to-cold/--from-cold: move at most N bundles\n" +
+		"    --limit N          when relocating: move at most N bundles\n" +
 		"    --yes              write; absent = dry run\n" +
 		"    --json             print the report as JSON\n" +
 		"    --home DIR         target home (default: $COMPOUND_HOME)\n"
@@ -37,7 +40,8 @@ func PackUsage() string {
 // RetentionPackCLI is the body of `compound retention pack`; args follow "pack".
 func RetentionPackCLI(args []string, stdout, stderr io.Writer) int {
 	var classID, olderRaw, homeFlag, limitRaw string
-	var yes, asJSON, toCold, fromCold bool
+	var yes, asJSON bool
+	var direction string
 	var bundles []string
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; a {
@@ -48,10 +52,12 @@ func RetentionPackCLI(args []string, stdout, stderr io.Writer) int {
 			yes = true
 		case "--json":
 			asJSON = true
-		case "--to-cold":
-			toCold = true
-		case "--from-cold":
-			fromCold = true
+		case "--to-cold", "--from-cold", "--to-nas", "--from-nas", "--check-nas":
+			if direction != "" && direction != a {
+				fmt.Fprintln(stderr, "retention pack: choose one relocation direction")
+				return 2
+			}
+			direction = a
 		case "--class", "--older-than", "--home", "--limit", "--bundle":
 			if i+1 >= len(args) {
 				fmt.Fprintf(stderr, "retention pack: %s needs a value\n%s", a, PackUsage())
@@ -88,17 +94,13 @@ func RetentionPackCLI(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "retention pack: unknown class %q (one of %s)\n", classID, strings.Join(PackClassIDs(), ", "))
 		return 1
 	}
-	relocate := toCold || fromCold
-	if toCold && fromCold {
-		fmt.Fprintln(stderr, "retention pack: --to-cold and --from-cold exclude each other")
-		return 2
-	}
+	relocate := direction != ""
 	if relocate && strings.TrimSpace(olderRaw) != "" {
-		fmt.Fprintln(stderr, "retention pack: --older-than does not apply to --to-cold/--from-cold")
+		fmt.Fprintln(stderr, "retention pack: --older-than does not apply to relocation")
 		return 2
 	}
 	if !relocate && (limitRaw != "" || len(bundles) > 0) {
-		fmt.Fprintln(stderr, "retention pack: --limit and --bundle apply only to --to-cold/--from-cold")
+		fmt.Fprintln(stderr, "retention pack: --limit and --bundle apply only to relocation")
 		return 2
 	}
 	limit := 0
@@ -129,7 +131,10 @@ func RetentionPackCLI(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if relocate {
-		report, runErr := RelocatePackBundles(homePath, RelocateOptions{ClassID: class.ID, ToCold: toCold, Limit: limit, Bundles: bundles, DryRun: !yes})
+		report, runErr := RelocatePackBundles(homePath, RelocateOptions{
+			ClassID: class.ID, ToCold: direction == "--to-cold", ToNAS: direction == "--to-nas", FromNAS: direction == "--from-nas", CheckNAS: direction == "--check-nas",
+			Limit: limit, Bundles: bundles, DryRun: !yes,
+		})
 		if asJSON {
 			enc := json.NewEncoder(stdout)
 			enc.SetIndent("", "  ")
@@ -214,6 +219,16 @@ func writeRelocateText(w io.Writer, homePath string, r RelocateReport) {
 	fmt.Fprintf(w, "- from: %s\n- to: %s\n", r.From, r.To)
 	fmt.Fprintf(w, "- dry-run: %v\n", r.DryRun)
 	fmt.Fprintf(w, "- bundles here to move: %d, %d bytes\n", r.Candidates, r.CandidateBytes)
+	if r.Direction == "check-nas" {
+		if r.Checked != nil {
+			fmt.Fprintf(w, "- restored and verified %s (%d bytes, SHA-256 %s) with the original retained\n", r.Checked.Bundle, r.Checked.Bytes, r.Checked.SHA256)
+		} else if r.DryRun {
+			fmt.Fprintln(w, "- dry run, rerun with --yes to verify one restore")
+		} else {
+			fmt.Fprintln(w, "- no restore verified")
+		}
+		return
+	}
 	verb := "moved"
 	if r.DryRun {
 		verb = "would move"

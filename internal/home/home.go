@@ -67,6 +67,7 @@ type HomeConfig struct {
 	SchemaVersion  string `yaml:"schema_version,omitempty"`
 	BackupDir      string `yaml:"backup_dir,omitempty"`
 	ColdRoot       string `yaml:"cold_root,omitempty"`
+	PackNASRoot    string `yaml:"pack_nas_root,omitempty"`
 	PromptBriefing bool   `yaml:"prompt_briefing,omitempty"`
 }
 

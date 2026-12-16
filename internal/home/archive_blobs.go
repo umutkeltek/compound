@@ -239,29 +239,23 @@ func ArchiveBlobList(archivePath string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	var coldRoot string
-	var coldErr error
-	coldLooked := false
+	return archiveBlobSources(report.sourceHome, blobs)
+}
+
+func archiveBlobSources(sourceHome string, blobs []archiveBlobRef) ([]byte, error) {
 	var out bytes.Buffer
 	for _, blob := range blobs {
 		if _, ok := archiveBlobName(blob.Path); ok {
 			fmt.Fprintf(&out, "%s %d\n", blob.SHA256, blob.Size)
 			continue
 		}
-		if !coldLooked {
-			coldLooked = true
-			if report.sourceHome == "" {
-				coldErr = fmt.Errorf("archive keeps bundle tars apart but names no source home")
-			} else {
-				coldRoot, coldErr = HomeColdRoot(report.sourceHome)
-			}
+		class, bundle, ok := packRelParts(blob.Path, packTarSuffix)
+		if !ok || sourceHome == "" {
+			return nil, fmt.Errorf("archive has no source for bundle %s", blob.Path)
 		}
-		if coldErr != nil {
-			return nil, coldErr
-		}
-		from := filepath.Join(report.sourceHome, filepath.FromSlash(blob.Path))
-		if info, err := os.Lstat(from); (err != nil || !info.Mode().IsRegular()) && coldRoot != "" {
-			from = filepath.Join(coldRoot, filepath.FromSlash(blob.Path))
+		from, err := packBundlePath(sourceHome, class, bundle)
+		if err != nil {
+			return nil, err
 		}
 		fmt.Fprintf(&out, "%s %d %s\n", blob.SHA256, blob.Size, from)
 	}

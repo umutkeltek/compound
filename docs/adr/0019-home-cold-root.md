@@ -19,3 +19,13 @@ Private artifacts (`private/artifacts/sha256`) are a pack class too: `private-ar
 A search index lane folder moved to another disk sits behind a folder link. When the link's target is missing, query, index and shard reads fail with `ErrIndexFolderUnreachable` and create nothing.
 
 The tests fail if a cold bundle is written to the home or to another disk, if a read with the cold root gone reports "not found" or other bytes, if a new store write needs the cold root, if anything is written under a root with no marker or a marker for another home, if a rollback removes a tar it did not write, if a move skips its checks or receipts, if a far copy that is a link passes, if a backup or restore loses a cold tar, if any private read path fails on a packed private copy, or if a private name stored in neither place is reported as anything but "not found".
+
+## Older bundles on mounted storage
+
+A home can set `pack_nas_root` in its home configuration to an absolute path on a mounted NAS. Use a separate root outside the home and the cold root, with no links in its path. Its regular `.compound-cold-root` marker must contain the same absolute home path as the cold root marker. The mount must support exclusive hard links, synced files and directories, and private file modes. Keep the cold root mounted. Leave the setting absent to disable this placement.
+
+Preview with `compound retention pack --class ID --to-nas --json`. Only indexed cold tars with a UTC bundle day strictly before today minus 30 days qualify. The tar modification time has no effect. Use `--check-nas --bundle NAME --yes --json` to copy one qualifying tar, restore it into a temporary folder on the cold disk, and verify its hash and size. A successful check returns the bundle under `checked` and records a committed `check-nas` receipt. The original stays in place. The verified NAS copy can be reused.
+
+After a successful restore check, `--to-nas --bundle NAME --yes` publishes a checked NAS copy and a durable `.nas` pointer alongside the home index before retiring the cold tar. The pointer identifies the class, bundle, SHA-256 and byte count. The configured root determines the path. Readers and the backup blob list use the home tar first, then the cold tar, then the NAS pointer. A missing NAS copy produces a storage error. No NAS scan is needed to find a member.
+
+Use `--from-nas --bundle NAME --yes` to return the tar to the cold root. The existing `--from-cold` also restores NAS bundles directly into the home. Both restores verify the destination before retiring the pointer and keep the NAS copy. Keep the NAS setting and the mount available until all pointers have been restored. An interrupted copy can be retried. A conflicting destination stops the move.

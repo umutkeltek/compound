@@ -140,6 +140,10 @@ func prepareColdClassDir(homePath string, class PackClass, what string) (tarPlac
 	if root == "" {
 		return tarPlace{}, fmt.Errorf("no cold_root is set in %s", HomeConfigPath(homePath))
 	}
+	return prepareMarkedClassDir(homePath, class, what, root)
+}
+
+func prepareMarkedClassDir(homePath string, class PackClass, what, root string) (tarPlace, error) {
 	r, err := os.OpenRoot(root)
 	if err != nil {
 		return tarPlace{}, &ColdRootMissingError{Root: root, What: what, Cause: err}
@@ -216,7 +220,21 @@ func openPackBundle(homePath string, class PackClass, bundle string) (*os.File, 
 	coldTar := filepath.Join(coldPackClassDir(root, class), bundle+packTarSuffix)
 	f, err = os.Open(coldTar)
 	if errors.Is(err, fs.ErrNotExist) {
+		path, nasErr := nasBundlePath(homePath, class, root, bundle)
+		if nasErr != nil {
+			return nil, nasErr
+		}
+		if path != "" {
+			nf, err := openRegularNoFollow(path)
+			if err != nil {
+				return nil, &ColdRootMissingError{Root: filepath.Dir(path), What: "NAS bundle " + bundle, Cause: err}
+			}
+			return nf, nil
+		}
 		f, err = os.Open(homeTar)
+		if errors.Is(err, fs.ErrNotExist) {
+			f, err = os.Open(coldTar)
+		}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("bundle %s is in neither the home nor the cold root %s: %v", bundle, root, err)
@@ -236,6 +254,11 @@ func packBundlePath(homePath string, class PackClass, bundle string) (string, er
 	coldTar := filepath.Join(coldPackClassDir(root, class), bundle+packTarSuffix)
 	if _, err := os.Lstat(coldTar); err == nil {
 		return coldTar, nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	if path, err := nasBundlePath(homePath, class, root, bundle); err != nil || path != "" {
+		return path, err
 	}
 	return homeTar, nil
 }
@@ -324,6 +347,17 @@ func farCopyMatches(final string, dst tarPlace, wantSHA string, wantSize int64) 
 	}
 	if err := f.Sync(); err != nil {
 		return err
+	}
+	opened, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	current, err := os.Lstat(final)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(opened, current) {
+		return fmt.Errorf("file changed during verification: %s", final)
 	}
 	return syncDirectory(dst.dir)
 }

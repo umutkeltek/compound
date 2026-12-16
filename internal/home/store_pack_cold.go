@@ -9,16 +9,20 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 )
 
 var relocateHomeMarginBytes int64 = 20 << 30
 
 type RelocateOptions struct {
-	ClassID string
-	ToCold  bool
-	Limit   int
-	Bundles []string
-	DryRun  bool
+	ClassID  string
+	ToCold   bool
+	ToNAS    bool
+	FromNAS  bool
+	CheckNAS bool
+	Limit    int
+	Bundles  []string
+	DryRun   bool
 }
 
 type RelocateBundle struct {
@@ -38,11 +42,21 @@ type RelocateReport struct {
 	Candidates     int              `json:"candidates"`
 	CandidateBytes int64            `json:"candidate_bytes"`
 	Moved          []RelocateBundle `json:"moved"`
+	Checked        *RelocateBundle  `json:"checked,omitempty"`
 	MovedBytes     int64            `json:"moved_bytes"`
 	ReceiptPath    string           `json:"receipt_path,omitempty"`
 }
 
 func RelocatePackBundles(homePath string, opts RelocateOptions) (RelocateReport, error) {
+	if opts.CheckNAS {
+		if opts.ToNAS {
+			return RelocateReport{}, fmt.Errorf("choose check or move")
+		}
+		opts.ToNAS = true
+	}
+	if (opts.ToNAS && opts.FromNAS) || (opts.ToCold && (opts.ToNAS || opts.FromNAS)) {
+		return RelocateReport{}, fmt.Errorf("choose one relocation direction")
+	}
 	class, ok := PackClassByID(opts.ClassID)
 	if !ok {
 		return RelocateReport{}, fmt.Errorf("unknown pack class %q", opts.ClassID)
@@ -56,10 +70,27 @@ func RelocatePackBundles(homePath string, opts RelocateOptions) (RelocateReport,
 	}
 	classDir := packClassDir(homePath, class)
 	home := tarPlace{dir: classDir}
-	cold := tarPlace{dir: coldPackClassDir(coldRoot, class), cold: true}
-	from, to, direction, action := home, cold, "to-cold", "relocate-cold"
-	if !opts.ToCold {
-		from, to, direction, action = cold, home, "to-home", "relocate-home"
+	cold, err := coldPlace(homePath, class, coldRoot)
+	if err != nil {
+		return RelocateReport{}, err
+	}
+	from, to, direction, action := cold, home, "to-home", "relocate-home"
+	switch {
+	case opts.ToCold:
+		from, to, direction, action = home, cold, "to-cold", "relocate-cold"
+	case opts.ToNAS, opts.FromNAS:
+		nas, err := packNASPlace(homePath, class, coldRoot, false)
+		if err != nil {
+			return RelocateReport{}, err
+		}
+		if opts.ToNAS {
+			to, direction, action = nas, "to-nas", "relocate-nas"
+		} else {
+			from, to, direction, action = nas, cold, "from-nas", "restore-nas"
+		}
+	}
+	if opts.CheckNAS {
+		direction, action = "check-nas", "check-nas"
 	}
 	report := RelocateReport{SchemaVersion: "compound.home_pack_relocate.v1", Class: class.ID, Direction: direction,
 		From: from.dir, To: to.dir, DryRun: opts.DryRun, Moved: []RelocateBundle{}}
@@ -71,13 +102,6 @@ func RelocatePackBundles(homePath string, opts RelocateOptions) (RelocateReport,
 	}
 	var receipts *os.File
 	if !opts.DryRun {
-		if opts.ToCold {
-			if to, err = prepareColdClassDir(homePath, class, "bundles of store "+class.ID); err != nil {
-				return report, err
-			}
-		} else if from, err = coldPlace(homePath, class, coldRoot); err != nil {
-			return report, err
-		}
 		unlock, err := lockPackClass(classDir)
 		if err != nil {
 			return report, err
@@ -106,10 +130,27 @@ func RelocatePackBundles(homePath string, opts RelocateOptions) (RelocateReport,
 	if bundles, err = selectBundles(class, bundles, opts.Bundles); err != nil {
 		return report, err
 	}
+	now := time.Now()
+	prepared := false
 	for _, bundle := range bundles {
+		if opts.ToNAS && !nasBundleOldEnough(bundle, now) {
+			continue
+		}
 		src := filepath.Join(from.dir, bundle+packTarSuffix)
 		srcInfo, err := os.Lstat(src)
-		if errors.Is(err, fs.ErrNotExist) {
+		fromNAS := opts.FromNAS
+		if fromNAS || (!opts.ToCold && !opts.ToNAS && errors.Is(err, fs.ErrNotExist)) {
+			src, err = nasBundlePath(homePath, class, coldRoot, bundle)
+			if err != nil {
+				return report, err
+			}
+			if src == "" {
+				continue
+			}
+			fromNAS = true
+			srcInfo, err = os.Lstat(src)
+		}
+		if !fromNAS && errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err != nil {
@@ -122,6 +163,9 @@ func RelocatePackBundles(homePath string, opts RelocateOptions) (RelocateReport,
 		if err != nil {
 			return report, err
 		}
+		if (opts.ToNAS || fromNAS) && (index.Class != class.ID || !isLowerHex64(index.BundleSHA256) || !strings.HasPrefix(bundle, index.Day+"-") || len(index.Day) != 10) {
+			return report, fmt.Errorf("invalid NAS bundle index for %s", bundle)
+		}
 		report.Candidates++
 		report.CandidateBytes += index.BundleBytes
 		if opts.Limit > 0 && len(report.Moved) >= opts.Limit {
@@ -129,17 +173,58 @@ func RelocatePackBundles(homePath string, opts RelocateOptions) (RelocateReport,
 		}
 		moved := RelocateBundle{Bundle: bundle, Bytes: index.BundleBytes, SHA256: index.BundleSHA256,
 			Undo: relocateUndoCommand(homePath, class.ID, bundle, opts.ToCold)}
+		if opts.ToNAS || opts.FromNAS {
+			undo := "--to-nas"
+			if opts.ToNAS {
+				undo = "--from-nas"
+			}
+			moved.Undo = fmt.Sprintf("compound retention pack --home %s --class %s %s --bundle %s --yes", shellQuote(homePath), class.ID, undo, bundle)
+		}
+		if opts.CheckNAS {
+			moved.Undo = ""
+			if opts.DryRun {
+				continue
+			}
+		}
 		if opts.DryRun {
 			report.Moved = append(report.Moved, moved)
 			report.MovedBytes += moved.Bytes
 			continue
 		}
-		if !opts.ToCold {
-			if err := requireHomeRoom(classDir, index.BundleBytes); err != nil {
+		if !prepared {
+			switch {
+			case opts.ToNAS:
+				to, err = packNASPlace(homePath, class, coldRoot, true)
+			case opts.ToCold, opts.FromNAS:
+				to, err = prepareColdClassDir(homePath, class, "bundles of store "+class.ID)
+			}
+			if err != nil {
+				return report, err
+			}
+			if to.dir != report.To {
+				return report, fmt.Errorf("destination changed during relocation")
+			}
+			prepared = true
+		}
+		if !opts.ToCold && !opts.ToNAS {
+			if err := requireHomeRoom(to.dir, index.BundleBytes); err != nil {
 				return report, err
 			}
 		}
-		if err := placeFarCopy(src, to, bundle, index, srcInfo.Mode().Perm()); err != nil {
+		mode := srcInfo.Mode().Perm()
+		if opts.ToNAS || fromNAS {
+			mode = 0o600
+		}
+		if opts.ToNAS || fromNAS {
+			source := from
+			if fromNAS && !opts.FromNAS {
+				source = tarPlace{dir: filepath.Dir(src)}
+			}
+			if err := farCopyMatches(src, source, index.BundleSHA256, index.BundleBytes); err != nil {
+				return report, err
+			}
+		}
+		if err := placeFarCopy(src, to, bundle, index, mode); err != nil {
 			return report, fmt.Errorf("bundle %s: %w", bundle, err)
 		}
 		rec := packReceipt{Class: class.ID, Action: action, Bundle: bundle, Bytes: index.BundleBytes, SHA256: index.BundleSHA256,
@@ -148,11 +233,28 @@ func RelocatePackBundles(homePath string, opts RelocateOptions) (RelocateReport,
 		if err := writePackReceipt(receipts, rec); err != nil {
 			return report, err
 		}
-		if err := os.Remove(src); err != nil {
-			return report, err
+		if opts.CheckNAS {
+			if err := checkNASRestore(rec.To, from, index); err != nil {
+				return report, err
+			}
+			rec.Phase = "committed"
+			if err := writePackReceipt(receipts, rec); err != nil {
+				return report, err
+			}
+			report.Checked = &moved
+			return report, nil
 		}
-		if err := syncDirectory(from.dir); err != nil {
-			return report, err
+		if opts.ToNAS || fromNAS {
+			if err := finishNASMove(homePath, class, coldRoot, src, to, srcInfo, index, opts.ToNAS); err != nil {
+				return report, err
+			}
+		} else {
+			if err := os.Remove(src); err != nil {
+				return report, err
+			}
+			if err := syncDirectory(from.dir); err != nil {
+				return report, err
+			}
 		}
 		rec.Phase = "committed"
 		if err := writePackReceipt(receipts, rec); err != nil {
