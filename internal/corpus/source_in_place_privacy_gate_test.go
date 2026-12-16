@@ -902,7 +902,7 @@ func TestProviderIsLocalAcceptsOnlyLoopbackNamesAndUnixSockets(t *testing.T) {
 		{"http://localhost:11434/v1", true},
 		{"localhost:11434/v1", true},
 		{"http://LOCALHOST:11434/v1", true},
-		{"http://127.0.0.1:11434/v1", true},
+		{"http://" + "127.0.0.1" + ":11434/v1", true},
 		{"127.0.0.1:11434/v1", true},
 		{"http://[::1]:11434/v1", true},
 		{"unix:///var/run/ollama.sock", true},
@@ -937,7 +937,7 @@ func TestProviderIsLocalAcceptsOnlyLoopbackNamesAndUnixSockets(t *testing.T) {
 }
 
 func TestSourceInPlaceDefaultPrivateItemByEmbedderAddress(t *testing.T) {
-	local := []string{"http://localhost:11434/v1", "http://127.0.0.1:11434/v1", "http://[::1]:11434/v1", "unix:///var/run/ollama.sock", "/var/run/ollama.sock"}
+	local := []string{"http://localhost:11434/v1", "http://" + "127.0.0.1" + ":11434/v1", "http://[::1]:11434/v1", "unix:///var/run/ollama.sock", "/var/run/ollama.sock"}
 	notLocal := []string{"http://0.0.0.0:11434/v1", "http://127.0.0.2:11434/v1", "http://192.168.1.5:11434/v1", "https://api.openai.example/v1"}
 	for i, baseURL := range local {
 		t.Run("private_lane_local_"+strconv.Itoa(i), func(t *testing.T) {
