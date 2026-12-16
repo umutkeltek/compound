@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"compound/internal/authority/gitrepository"
 	"compound/internal/proofscope"
@@ -76,6 +77,11 @@ func RunPresubmitRemoteGoGate(ctx context.Context, repo string, step ProofCheckS
 		return nil, evidence, err
 	}
 	evidence.TarBytes = info.Size()
+	if reason := state.workerHoldReason(); reason != "" {
+		state.localReason = reason
+		output, err := runLocal(ctx, repo, step)
+		return output, nil, err
+	}
 	route := state.route
 	args := []string{"sh", "-c", presubmitRemoteGoScript, "compound-presubmit", route.Root, runID,
 		strconv.FormatInt(evidence.TarBytes, 10), source.TreeSHA, strconv.Itoa(route.GateTimeout), route.Go, "--"}
@@ -88,14 +94,32 @@ func RunPresubmitRemoteGoGate(ctx context.Context, repo string, step ProofCheckS
 	defer writeEnd.Close()
 	ssh.Stdin = readEnd
 	transfer := make(chan error, 1)
+	lifelineCtx, stopLifeline := context.WithCancel(ctx)
+	defer stopLifeline()
 	go func() {
-		_, err := io.CopyN(writeEnd, tarFile, evidence.TarBytes)
-		if err != nil {
+		var transferErr error
+		defer func() {
 			_ = writeEnd.Close()
+			transfer <- transferErr
+		}()
+		if _, transferErr = io.CopyN(writeEnd, tarFile, evidence.TarBytes); transferErr != nil {
+			return
 		}
-		transfer <- err
+		ticker := time.NewTicker(10 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-lifelineCtx.Done():
+				return
+			case <-ticker.C:
+				if _, err := writeEnd.Write([]byte{'.'}); err != nil {
+					return
+				}
+			}
+		}
 	}()
 	output, runErr := gitrepository.CommandOutput(ctx, ssh, true)
+	stopLifeline()
 	_ = readEnd.Close()
 	_ = writeEnd.Close()
 	transferErr := <-transfer

@@ -69,7 +69,10 @@ if [ "${2:-}" = ignored ]; then
     exit "$?"
 fi
 [ "${2:-}" = block ] || exit 0
-sleep 12 &
+(
+    cd "$PRESUBMIT_TEST_HOST_HOME" || exit
+    exec sleep 12
+) &
 child=$!
 echo "fake-child=$child"
 wait "$child"
@@ -87,7 +90,12 @@ func (f presubmitRemoteGoScriptFixture) run(run, tree string, body []byte, mode 
 	f.t.Helper()
 	testCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	args := []string{"-c", presubmitRemoteGoScript, "compound-presubmit", f.root, run,
+	script := presubmitRemoteGoScript
+	heartbeatStall := run == "heartbeat-stall"
+	if heartbeatStall {
+		script = strings.Replace(script, "heartbeat_limit=45", "heartbeat_limit=1", 1)
+	}
+	args := []string{"-c", script, "compound-presubmit", f.root, run,
 		strconv.Itoa(len(f.source)), tree, "60", f.goBinary, "--", "test"}
 	if mode != "" {
 		args = append(args, mode)
@@ -115,6 +123,7 @@ func (f presubmitRemoteGoScriptFixture) run(run, tree string, body []byte, mode 
 	if err := cmd.Start(); err != nil {
 		f.t.Fatal(err)
 	}
+	_ = readEnd.Close()
 	transferred := make(chan error, 1)
 	go func() {
 		_, err := writeEnd.Write(body)
@@ -136,7 +145,20 @@ func (f presubmitRemoteGoScriptFixture) run(run, tree string, body []byte, mode 
 				f.t.Error(err)
 			}
 			closeAt = time.Now()
-			_ = writeEnd.Close()
+			if heartbeatStall {
+				for beat := range 11 {
+					if _, err := writeEnd.Write([]byte{'.'}); err != nil {
+						f.t.Errorf("remote stopped before heartbeat %d: %v", beat, err)
+						break
+					}
+					closeAt = time.Now()
+					if beat < 10 {
+						time.Sleep(250 * time.Millisecond)
+					}
+				}
+			} else {
+				_ = writeEnd.Close()
+			}
 		}
 	}
 	_ = writeEnd.Close()
@@ -147,7 +169,13 @@ func (f presubmitRemoteGoScriptFixture) run(run, tree string, body []byte, mode 
 	if transferErr := <-transferred; transferErr != nil && !strings.Contains(output.String(), "every slot is busy") {
 		f.t.Error(transferErr)
 	}
-	if !closeAt.IsZero() && time.Since(closeAt) > 10*time.Second {
+	if heartbeatStall {
+		elapsed := time.Since(closeAt)
+		if closeAt.IsZero() || elapsed < 500*time.Millisecond || elapsed > 5*time.Second {
+			f.t.Errorf("remote exit %v after the final heartbeat is outside the expected window: %s", elapsed, &output)
+		}
+	}
+	if !heartbeatStall && !closeAt.IsZero() && time.Since(closeAt) > 10*time.Second {
 		f.t.Errorf("remote script took more than 10 seconds to exit after EOF")
 	}
 	code := 0
@@ -195,6 +223,19 @@ func (f presubmitRemoteGoScriptFixture) lockSlot(slot int) {
 	}
 }
 
+func (f presubmitRemoteGoScriptFixture) assertChildStopped(pid int) {
+	f.t.Helper()
+	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err == nil {
+		fields := strings.Fields(string(stat[strings.LastIndexByte(string(stat), ')')+1:]))
+		if len(fields) == 0 || fields[0] != "Z" {
+			f.t.Fatalf("remote Go descendant still running: %s", stat)
+		}
+	} else if !os.IsNotExist(err) {
+		f.t.Fatal(err)
+	}
+}
+
 func TestPresubmitRemoteGoLinuxLifelineAndCleanup(t *testing.T) {
 	t.Parallel()
 	t.Run("lifeline", func(t *testing.T) {
@@ -203,15 +244,16 @@ func TestPresubmitRemoteGoLinuxLifelineAndCleanup(t *testing.T) {
 		if pid == 0 || code == 0 || !strings.Contains(output, "presubmit-remote: end") {
 			t.Fatalf("lifeline did not stop the fake Go group: pid=%d exit=%d output=%s", pid, code, output)
 		}
-		stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-		if err == nil {
-			fields := strings.Fields(string(stat[strings.LastIndexByte(string(stat), ')')+1:]))
-			if len(fields) == 0 || fields[0] != "Z" {
-				t.Fatalf("remote Go descendant still running: %s", stat)
-			}
-		} else if !os.IsNotExist(err) {
-			t.Fatal(err)
+		f.assertChildStopped(pid)
+		f.assertRootEntries("slot-0.lock")
+	})
+	t.Run("heartbeat stalls while stdin remains open", func(t *testing.T) {
+		f := newPresubmitRemoteGoScriptFixture(t)
+		output, code, pid := f.run("heartbeat-stall", f.tree, f.source, "block")
+		if pid == 0 || code == 0 || !strings.Contains(output, "presubmit-remote: end") {
+			t.Fatalf("heartbeat did not stop the fake Go group: pid=%d exit=%d output=%s", pid, code, output)
 		}
+		f.assertChildStopped(pid)
 		f.assertRootEntries("slot-0.lock")
 	})
 	t.Run("normal and file mode", func(t *testing.T) {

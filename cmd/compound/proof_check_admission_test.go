@@ -2119,6 +2119,9 @@ func TestProofCheckCommandCanonicalFailedBatteryReleasesAdmission(t *testing.T) 
 	command.Env = append(
 		os.Environ(),
 		proofCheckFailedCanonicalCLISubEnv+"=1",
+		"HTTPS_PROXY=", "https_proxy=",
+		"HTTP_PROXY=", "http_proxy=",
+		"ALL_PROXY=", "all_proxy=",
 		"COMPOUND_HOME="+homePath,
 		"COMPOUND_PROOF_FAILED_CANONICAL_REPO="+repo,
 		"COMPOUND_PROOF_FAILED_CANONICAL_WORK="+w.ID,

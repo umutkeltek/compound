@@ -1913,15 +1913,21 @@ Each remote gate transfers the tracked tree from the sealed HEAD to a locked
 slot with a private home. The reconstructed tree must match before any tests
 start. Changes caused by `.gitattributes` `export-ignore` or `export-subst`,
 submodules, or inputs Git does not ignore fail the tree check with exit 94.
+The probe checks the VM pool guard's `state/away/worker-hold.json` in the same
+Compound home. A held or unreadable record selects local fallback. The runner
+checks before later Go gates and immediately before opening SSH after archive
+preparation.
+
 The Linux run must return a result line for every package. After Linux succeeds,
 the same gate runs tests that only the local platform compiles and tests in
 files that branch on the platform locally. The local part also needs a result
 line for each of its packages.
 
 The local execution barrier proves local quiescence. The host slot lock,
-SSH lifeline, and host-side time limit bound work left on Linux. The lifeline
-depends on SSH closing the connection. Configure `ClientAliveInterval` on
-the host's `sshd` so it drops dead clients.
+SSH lifeline, and host-side time limit bound work left on Linux. After the
+source transfer, the client writes a heartbeat byte every 10 seconds. The
+Linux gate stops the test process group on EOF or after 45 seconds without a
+heartbeat. The host's SSH keepalive can close dead sessions independently.
 
 The local process still owns the proof slot. Routing writes no coordination
 or proof-domain record and needs no v0.3 cutover. Certifying readers do not
