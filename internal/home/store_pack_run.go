@@ -98,21 +98,22 @@ type packJournal struct {
 }
 
 type packReceipt struct {
-	TS      string `json:"ts"`
-	Class   string `json:"class"`
-	Action  string `json:"action"`
-	Phase   string `json:"phase"`
-	Bundle  string `json:"bundle,omitempty"`
-	Day     string `json:"day,omitempty"`
-	Members int    `json:"members,omitempty"`
-	Bytes   int64  `json:"bytes,omitempty"`
-	SHA256  string `json:"sha256,omitempty"`
-	Reason  string `json:"reason,omitempty"`
-	Before  int    `json:"entries_before,omitempty"`
-	After   int    `json:"entries_after,omitempty"`
-	From    string `json:"from,omitempty"`
-	To      string `json:"to,omitempty"`
-	Undo    string `json:"undo,omitempty"`
+	TS         string `json:"ts"`
+	Class      string `json:"class"`
+	Action     string `json:"action"`
+	Phase      string `json:"phase"`
+	Bundle     string `json:"bundle,omitempty"`
+	Day        string `json:"day,omitempty"`
+	Members    int    `json:"members,omitempty"`
+	Bytes      int64  `json:"bytes,omitempty"`
+	SHA256     string `json:"sha256,omitempty"`
+	Reason     string `json:"reason,omitempty"`
+	Before     int    `json:"entries_before,omitempty"`
+	After      int    `json:"entries_after,omitempty"`
+	From       string `json:"from,omitempty"`
+	To         string `json:"to,omitempty"`
+	Undo       string `json:"undo,omitempty"`
+	NASMinDays int    `json:"nas_min_days,omitempty"`
 }
 
 // packTestHookAfterIndex runs after a bundle index is published and before any

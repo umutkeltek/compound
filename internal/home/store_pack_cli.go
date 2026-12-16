@@ -16,7 +16,7 @@ import (
 // PackUsage is the help text of `compound retention pack`.
 func PackUsage() string {
 	return "usage: compound retention pack --class ID [--older-than DUR] [--yes] [--json] [--home DIR]\n" +
-		"       compound retention pack --class ID (--to-cold | --from-cold | --to-nas | --from-nas | --check-nas) [--bundle NAME]... [--limit N] [--yes] [--json] [--home DIR]\n" +
+		"       compound retention pack --class ID (--to-cold | --from-cold | --to-nas | --from-nas | --check-nas) [--nas-older-than DUR] [--bundle NAME]... [--limit N] [--yes] [--json] [--home DIR]\n" +
 		"  pack files older than DUR of one store into verified day bundles under " + PackRootRel + "/<class>/;\n" +
 		"  readers resolve packed files transparently. The default and floor is 30d; for a class with a\n" +
 		"  cold floor (artifacts, private-artifacts: 7d) it is that floor while config/home.yaml names a reachable cold_root,\n" +
@@ -26,7 +26,8 @@ func PackUsage() string {
 		"    --older-than DUR   age floor (e.g. 30d, 45d); cannot go below the class floor in effect\n" +
 		"    --to-cold          move existing bundle tars from the home to the cold root (checked copy)\n" +
 		"    --from-cold        bring cold or NAS bundle tars back into the home\n" +
-		"    --to-nas           move cold tars whose UTC day is older than 30 days to pack_nas_root\n" +
+		"    --to-nas           move eligible cold tars to pack_nas_root\n" +
+		"    --nas-older-than DUR  --to-nas or --check-nas only: UTC bundle day older than 2d to 30d (default 30d)\n" +
 		"    --check-nas        copy one eligible tar and verify a temporary restore, keeping the original\n" +
 		"    --from-nas         restore checked NAS tars to the cold root, keeping the NAS copy\n" +
 		"    --bundle NAME      when relocating: move only this bundle (repeatable); each move's\n" +
@@ -41,6 +42,7 @@ func PackUsage() string {
 func RetentionPackCLI(args []string, stdout, stderr io.Writer) int {
 	var classID, olderRaw, homeFlag, limitRaw string
 	var yes, asJSON bool
+	var nasMinDays int
 	var direction string
 	var bundles []string
 	for i := 0; i < len(args); i++ {
@@ -58,7 +60,7 @@ func RetentionPackCLI(args []string, stdout, stderr io.Writer) int {
 				return 2
 			}
 			direction = a
-		case "--class", "--older-than", "--home", "--limit", "--bundle":
+		case "--class", "--older-than", "--nas-older-than", "--home", "--limit", "--bundle":
 			if i+1 >= len(args) {
 				fmt.Fprintf(stderr, "retention pack: %s needs a value\n%s", a, PackUsage())
 				return 2
@@ -73,6 +75,14 @@ func RetentionPackCLI(args []string, stdout, stderr io.Writer) int {
 				classID = args[i]
 			case "--older-than":
 				olderRaw = args[i]
+			case "--nas-older-than":
+				days, ok := strings.CutSuffix(args[i], "d")
+				n, err := strconv.ParseUint(days, 10, 8)
+				if nasMinDays != 0 || !ok || err != nil || !validNASMinDays(int(n)) {
+					fmt.Fprintln(stderr, "retention pack: specify --nas-older-than once in whole days (2d to 30d)")
+					return 2
+				}
+				nasMinDays = int(n)
 			case "--limit":
 				limitRaw = args[i]
 			case "--bundle":
@@ -93,6 +103,10 @@ func RetentionPackCLI(args []string, stdout, stderr io.Writer) int {
 	if !ok {
 		fmt.Fprintf(stderr, "retention pack: unknown class %q (one of %s)\n", classID, strings.Join(PackClassIDs(), ", "))
 		return 1
+	}
+	if nasMinDays != 0 && direction != "--to-nas" && direction != "--check-nas" {
+		fmt.Fprintln(stderr, "retention pack: --nas-older-than requires --to-nas or --check-nas")
+		return 2
 	}
 	relocate := direction != ""
 	if relocate && strings.TrimSpace(olderRaw) != "" {
@@ -133,7 +147,7 @@ func RetentionPackCLI(args []string, stdout, stderr io.Writer) int {
 	if relocate {
 		report, runErr := RelocatePackBundles(homePath, RelocateOptions{
 			ClassID: class.ID, ToCold: direction == "--to-cold", ToNAS: direction == "--to-nas", FromNAS: direction == "--from-nas", CheckNAS: direction == "--check-nas",
-			Limit: limit, Bundles: bundles, DryRun: !yes,
+			NASMinDays: nasMinDays, Limit: limit, Bundles: bundles, DryRun: !yes,
 		})
 		if asJSON {
 			enc := json.NewEncoder(stdout)

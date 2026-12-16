@@ -54,6 +54,9 @@ func nasCLI(t *testing.T, home string, args ...string) RelocateReport {
 	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
 		t.Fatal(err)
 	}
+	if report.NASMinDays != 0 && !bytes.Contains(out.Bytes(), []byte(`"nas_min_days"`)) {
+		t.Fatalf("missing NAS age in %s", out.String())
+	}
 	return report
 }
 
@@ -291,11 +294,95 @@ func TestNASRejectsColdDisk(t *testing.T) {
 func TestNASDay(t *testing.T) {
 	now := time.Date(2026, 12, 16, 23, 59, 59, 0, time.UTC)
 	for _, name := range []string{"2026-11-16-001", "2026-11-17-001", "2026-10-32-002", "2026-01-01-1x2", "2026-01-01", "other"} {
-		if nasBundleOldEnough(name, now) {
+		if nasBundleOldEnough(name, now, 30) {
 			t.Fatalf("invalid or recent day accepted: %s", name)
 		}
 	}
-	if !nasBundleOldEnough("2026-11-15-001", now) {
+	if !nasBundleOldEnough("2026-11-15-001", now, 30) {
 		t.Fatal("eligible day skipped")
 	}
+}
+
+func TestNASAgeFloor(t *testing.T) {
+	f, cold, nas, _ := nasFixture(t)
+	for _, age := range []int{29, 3, 2, 1} {
+		f.putAged(t, []byte{byte(age)}, time.Duration(60+age)*24*time.Hour)
+	}
+	if r := f.pack(t, false); r.Packed != 4 {
+		t.Fatalf("pack = %+v", r)
+	}
+	class := mustPackClass(t, "artifacts")
+	workDir := coldPackClassDir(cold, class)
+	names := tarsIn(t, workDir)
+	b := names[len(names)-3]
+	src := filepath.Join(workDir, b+packTarSuffix)
+	want, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run("default", func(t *testing.T) {
+		r := nasCLI(t, f.home, "--to-nas")
+		if len(r.Moved) != 1 || r.Moved[0].Bundle != names[0] || r.NASMinDays != 30 {
+			t.Fatalf("default plan: %+v", r)
+		}
+	})
+	t.Run("invalid", func(t *testing.T) {
+		before := packReceiptActions(t, f.home)
+		for _, days := range []int{-1, 1, 31} {
+			if _, err := RelocatePackBundles(f.home, RelocateOptions{ClassID: class.ID, ToNAS: true, NASMinDays: days}); err == nil {
+				t.Fatalf("accepted NAS floor %d", days)
+			}
+		}
+		for _, raw := range []string{"1d", "0d", "36h", "48h", "31d", "2.5d", "-2d", "2", ""} {
+			var out, diag bytes.Buffer
+			args := []string{"--home", f.home, "--class", class.ID, "--to-nas", "--yes", "--nas-older-than", raw}
+			if rc := RetentionPackCLI(args, &out, &diag); rc != 2 || !strings.Contains(diag.String(), "2d") {
+				t.Errorf("age %q exit %d: %s", raw, rc, diag.String())
+			}
+		}
+		for _, dir := range []string{"--from-nas", "--from-cold", "--to-cold", "--yes"} {
+			var out, diag bytes.Buffer
+			if rc := RetentionPackCLI([]string{"--home", f.home, "--class", class.ID, dir, "--nas-older-than", "2d"}, &out, &diag); rc != 2 {
+				t.Errorf("%s exit %d: %s", dir, rc, diag.String())
+			}
+		}
+		if len(packReceiptActions(t, f.home)) != len(before) || len(tarsIn(t, workDir)) != len(names) || len(tarsIn(t, coldPackClassDir(nas, class))) != 0 {
+			t.Fatal("invalid age wrote to disk")
+		}
+	})
+	t.Run("pressure", func(t *testing.T) {
+		plan := nasCLI(t, f.home, "--to-nas", "--nas-older-than", "2d")
+		if plan.NASMinDays != 2 || len(plan.Moved) != len(names)-2 || plan.Moved[len(plan.Moved)-1].Bundle != b {
+			t.Fatalf("pressure plan: %+v", plan)
+		}
+		if r := nasCLI(t, f.home, "--to-nas", "--nas-older-than", "30d"); len(r.Moved) != 1 || r.NASMinDays != 30 {
+			t.Fatalf("30d plan: %+v", r)
+		}
+		check := nasCLI(t, f.home, "--check-nas", "--nas-older-than", "2d", "--bundle", b, "--yes")
+		if check.Checked == nil || check.Checked.Bundle != b || check.NASMinDays != 2 {
+			t.Fatalf("check = %+v", check)
+		}
+		moved := nasCLI(t, f.home, "--to-nas", "--nas-older-than", "2d", "--bundle", b, "--yes")
+		if moved.NASMinDays != 2 || len(moved.Moved) != 1 || !strings.Contains(moved.Moved[0].Undo, "--from-nas") {
+			t.Fatalf("move = %+v", moved)
+		}
+		var phases []string
+		for _, rec := range packReceiptActions(t, f.home) {
+			if rec.Bundle == b && rec.Action == "relocate-nas" && rec.NASMinDays == 2 {
+				phases = append(phases, rec.Phase)
+			}
+		}
+		if strings.Join(phases, ",") != "copied,committed" {
+			t.Fatalf("age receipts: %v", phases)
+		}
+		if _, err := os.Lstat(src); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("cold copy still present: %v", err)
+		}
+		f.readAll(t)
+		nasCLI(t, f.home, "--from-nas", "--bundle", b, "--yes")
+		if data, err := os.ReadFile(src); err != nil || !bytes.Equal(data, want) {
+			t.Fatalf("restore differs: %v", err)
+		}
+		f.readAll(t)
+	})
 }

@@ -12,11 +12,20 @@ import (
 	"time"
 )
 
+const defaultNASMinDays = 30
+
 const nasPointerSuffix = ".nas"
 
 var separatePackDisks = func(a, b uint64) bool { return a != b }
 
-func nasBundleOldEnough(bundle string, now time.Time) bool {
+func validNASMinDays(days int) bool {
+	return days >= 2 && days <= defaultNASMinDays
+}
+
+func nasBundleOldEnough(bundle string, now time.Time, minDays int) bool {
+	if !validNASMinDays(minDays) {
+		return false
+	}
 	if len(bundle) < 14 || bundle[10] != '-' {
 		return false
 	}
@@ -25,7 +34,7 @@ func nasBundleOldEnough(bundle string, now time.Time) bool {
 		return false
 	}
 	date, err := time.Parse(time.DateOnly, day)
-	return err == nil && date.Before(now.UTC().Truncate(24*time.Hour).AddDate(0, 0, -30))
+	return err == nil && date.Before(now.UTC().Truncate(24*time.Hour).AddDate(0, 0, -minDays))
 }
 
 func packNASPlace(homePath string, class PackClass, coldRoot string, prepare bool) (tarPlace, error) {

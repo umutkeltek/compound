@@ -15,14 +15,15 @@ import (
 var relocateHomeMarginBytes int64 = 20 << 30
 
 type RelocateOptions struct {
-	ClassID  string
-	ToCold   bool
-	ToNAS    bool
-	FromNAS  bool
-	CheckNAS bool
-	Limit    int
-	Bundles  []string
-	DryRun   bool
+	ClassID    string
+	ToCold     bool
+	ToNAS      bool
+	FromNAS    bool
+	CheckNAS   bool
+	NASMinDays int
+	Limit      int
+	Bundles    []string
+	DryRun     bool
 }
 
 type RelocateBundle struct {
@@ -39,6 +40,7 @@ type RelocateReport struct {
 	From           string           `json:"from"`
 	To             string           `json:"to"`
 	DryRun         bool             `json:"dry_run"`
+	NASMinDays     int              `json:"nas_min_days,omitempty"`
 	Candidates     int              `json:"candidates"`
 	CandidateBytes int64            `json:"candidate_bytes"`
 	Moved          []RelocateBundle `json:"moved"`
@@ -57,6 +59,12 @@ func RelocatePackBundles(homePath string, opts RelocateOptions) (RelocateReport,
 	}
 	if (opts.ToNAS && opts.FromNAS) || (opts.ToCold && (opts.ToNAS || opts.FromNAS)) {
 		return RelocateReport{}, fmt.Errorf("choose one relocation direction")
+	}
+	if opts.ToNAS && opts.NASMinDays == 0 {
+		opts.NASMinDays = defaultNASMinDays
+	}
+	if opts.NASMinDays != 0 && (!opts.ToNAS || !validNASMinDays(opts.NASMinDays)) {
+		return RelocateReport{}, fmt.Errorf("NAS age must be 2 to 30 days and only applies to NAS moves and checks")
 	}
 	class, ok := PackClassByID(opts.ClassID)
 	if !ok {
@@ -97,7 +105,7 @@ func RelocatePackBundles(homePath string, opts RelocateOptions) (RelocateReport,
 		direction, action = "check-nas", "check-nas"
 	}
 	report := RelocateReport{SchemaVersion: "compound.home_pack_relocate.v1", Class: class.ID, Direction: direction,
-		From: from.dir, To: to.dir, DryRun: opts.DryRun, Moved: []RelocateBundle{}}
+		From: from.dir, To: to.dir, NASMinDays: opts.NASMinDays, DryRun: opts.DryRun, Moved: []RelocateBundle{}}
 	if _, err := os.Lstat(classDir); errors.Is(err, fs.ErrNotExist) {
 		if len(opts.Bundles) > 0 {
 			return report, fmt.Errorf("store %s has no bundles; asked for %s", class.ID, strings.Join(opts.Bundles, ", "))
@@ -137,7 +145,7 @@ func RelocatePackBundles(homePath string, opts RelocateOptions) (RelocateReport,
 	now := time.Now()
 	prepared := false
 	for _, bundle := range bundles {
-		if opts.ToNAS && !nasBundleOldEnough(bundle, now) {
+		if opts.ToNAS && !nasBundleOldEnough(bundle, now, opts.NASMinDays) {
 			continue
 		}
 		src := filepath.Join(from.dir, bundle+packTarSuffix)
@@ -236,7 +244,7 @@ func RelocatePackBundles(homePath string, opts RelocateOptions) (RelocateReport,
 			return report, fmt.Errorf("bundle %s: %w", bundle, err)
 		}
 		rec := packReceipt{Class: class.ID, Action: action, Bundle: bundle, Bytes: index.BundleBytes, SHA256: index.BundleSHA256,
-			From: src, To: filepath.Join(to.dir, bundle+packTarSuffix), Undo: moved.Undo}
+			From: src, To: filepath.Join(to.dir, bundle+packTarSuffix), Undo: moved.Undo, NASMinDays: opts.NASMinDays}
 		rec.Phase = "copied"
 		if err := writePackReceipt(receipts, rec); err != nil {
 			return report, err
