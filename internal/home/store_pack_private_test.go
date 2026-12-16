@@ -258,3 +258,122 @@ func TestPackPrivateArtifactsBackupRestoreReadsPackedCopies(t *testing.T) {
 	}
 	r.readAll(t, "restored")
 }
+
+func TestPackDuplicatePrivate(t *testing.T) {
+	for _, tc := range []struct {
+		name                                           string
+		conflict, interrupt, damageBefore, damageAfter bool
+	}{
+		{name: "conflict", conflict: true},
+		{name: "recovery", interrupt: true},
+		{name: "damaged", damageBefore: true},
+		{name: "damaged-recovery", damageBefore: true, interrupt: true},
+		{name: "damaged-after-index", interrupt: true, damageAfter: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPrivatePackFixture(t, 1, 0)
+			ref := f.old[0]
+			file := f.path(t, ref)
+			data := bytes.Clone(f.body[ref])
+			opts := PackOptions{ClassID: "private-artifacts", Now: f.now}
+			if _, err := PackStore(f.home, opts); err != nil {
+				t.Fatal(err)
+			}
+			c := mustPackClass(t, opts.ClassID)
+			rel := c.Root + "/" + filepath.Base(file)
+			lookup := func() packLocation {
+				t.Helper()
+				loc, ok, err := lookupPacked(f.home, c, rel)
+				if err != nil || !ok {
+					t.Fatalf("lookup %v %v", ok, err)
+				}
+				return loc
+			}
+			prior := lookup()
+			if tc.conflict {
+				data[0] ^= 1
+			}
+			if err := os.WriteFile(file, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			old := f.now.Add(-40 * 24 * time.Hour)
+			if err := os.Chtimes(file, old, old); err != nil {
+				t.Fatal(err)
+			}
+			damage := func() {
+				t.Helper()
+				tar, err := os.OpenFile(filepath.Join(packClassDir(f.home, c), prior.Bundle+packTarSuffix), os.O_WRONLY, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = tar.WriteAt([]byte{data[0] ^ 1}, prior.Offset)
+				if err := errors.Join(err, tar.Close()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.damageBefore {
+				damage()
+			}
+			reader, err := OpenArtifactReader(f.home)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tc.conflict {
+				if b, err := reader.GetPrivate(ref); err != nil || !bytes.Equal(b, data) {
+					t.Fatalf("before pack %v", err)
+				}
+			}
+			if tc.interrupt {
+				crash := errors.New("interrupted")
+				previous := packTestHookAfterIndex
+				packTestHookAfterIndex = func(string) error { return crash }
+				_, err = PackStore(f.home, opts)
+				packTestHookAfterIndex = previous
+				if !errors.Is(err, crash) {
+					t.Fatalf("expected interruption, got %v", err)
+				}
+			}
+			if tc.damageAfter {
+				damage()
+			}
+			report, err := PackStore(f.home, opts)
+			loose, statErr := os.ReadFile(file)
+			if tc.conflict {
+				if err == nil || !strings.Contains(err.Error(), "with different bytes") || statErr != nil || !bytes.Equal(loose, data) {
+					t.Fatalf("conflict %v, loose %v", err, statErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !errors.Is(statErr, fs.ErrNotExist) {
+				t.Fatalf("loose copy remains: %v", statErr)
+			}
+			if b, err := reader.GetPrivate(ref); err != nil || !bytes.Equal(b, data) {
+				t.Fatalf("pack succeeded and removed readable loose copy, then GetPrivate failed: %v", err)
+			}
+			loc := lookup()
+			if tc.damageBefore || tc.damageAfter {
+				if loc.Bundle == prior.Bundle {
+					t.Fatalf("kept damaged bundle %s", prior.Bundle)
+				}
+			} else if loc != prior {
+				t.Fatalf("replaced healthy location %+v with %+v", prior, loc)
+			}
+			if tc.interrupt {
+				if len(report.Recovered) != 1 || !strings.HasSuffix(report.Recovered[0], "rollforward") || report.Packed != 0 || report.BundlesCreated != 0 {
+					t.Fatalf("retry %+v", report)
+				}
+				again, err := PackStore(f.home, opts)
+				if err != nil || len(again.Recovered) != 0 || again.Packed != 0 || again.BundlesCreated != 0 {
+					t.Fatalf("again %+v %v", again, err)
+				}
+				names, err := ListStoreDir(f.home, c.Root)
+				if err != nil || len(names) != 1 || !names[0].Packed {
+					t.Fatalf("list %+v %v", names, err)
+				}
+			}
+		})
+	}
+}

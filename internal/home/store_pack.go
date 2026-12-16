@@ -220,9 +220,8 @@ func packShardPath(classDir, key string) string {
 // --- lookup shard cache -----------------------------------------------------
 
 type packShardCacheEntry struct {
-	modTime time.Time
-	size    int64
-	rows    map[string]packLocation
+	info os.FileInfo
+	rows map[string]packLocation
 }
 
 var packShardCache = struct {
@@ -256,7 +255,7 @@ func loadPackShard(shard string) (map[string]packLocation, error) {
 	packShardCache.Lock()
 	cached, ok := packShardCache.entries[shard]
 	packShardCache.Unlock()
-	if ok && cached.modTime.Equal(info.ModTime()) && cached.size == info.Size() {
+	if ok && os.SameFile(cached.info, info) && cached.info.ModTime().Equal(info.ModTime()) && cached.info.Size() == info.Size() {
 		return cached.rows, nil
 	}
 	data, err := os.ReadFile(shard)
@@ -268,7 +267,7 @@ func loadPackShard(shard string) (map[string]packLocation, error) {
 		return nil, fmt.Errorf("pack lookup %s: %w", shard, err)
 	}
 	packShardCache.Lock()
-	packShardCache.entries[shard] = packShardCacheEntry{modTime: info.ModTime(), size: info.Size(), rows: rows}
+	packShardCache.entries[shard] = packShardCacheEntry{info: info, rows: rows}
 	packShardCache.Unlock()
 	return rows, nil
 }

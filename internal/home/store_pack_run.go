@@ -493,7 +493,7 @@ func commitPackBundle(homePath string, class PackClass, place tarPlace, bundle, 
 	if err := writeFileSynced(classDir, bundle+packIndexSuffix, indexBytes, 0o644); err != nil {
 		return err
 	}
-	if err := addPackLookupRows(classDir, index); err != nil {
+	if err := addPackLookupRows(homePath, class, index); err != nil {
 		return err
 	}
 	if err := packTestHookAfterIndex(bundle); err != nil {
@@ -688,7 +688,18 @@ func verifyBundleFile(bundlePath string, members []packMember) (string, error) {
 	return hex.EncodeToString(whole.Sum(nil)), nil
 }
 
-func addPackLookupRows(classDir string, index packIndex) error {
+func packedMemberVerified(homePath string, class PackClass, rel string, loc packLocation) bool {
+	f, err := openPackedMember(homePath, class, rel, loc)
+	if err != nil {
+		return false
+	}
+	n, err := io.Copy(io.Discard, f)
+	closeErr := f.Close()
+	return err == nil && n == loc.Size && closeErr == nil
+}
+
+func addPackLookupRows(homePath string, class PackClass, index packIndex) error {
+	classDir := packClassDir(homePath, class)
 	byShard := map[string][]packMember{}
 	for _, m := range index.Members {
 		key := packShardKey(m.Path)
@@ -714,10 +725,12 @@ func addPackLookupRows(classDir string, index packIndex) error {
 		}
 		for _, m := range byShard[key] {
 			if prior, ok := merged[m.Path]; ok && prior.Bundle != index.Bundle {
-				if prior.SHA256 == m.SHA256 && prior.Size == m.Size {
+				if prior.SHA256 != m.SHA256 || prior.Size != m.Size {
+					return fmt.Errorf("%s already packed in bundle %s with different bytes", m.Path, prior.Bundle)
+				}
+				if packedMemberVerified(homePath, class, m.Path, prior) {
 					continue
 				}
-				return fmt.Errorf("%s already packed in bundle %s with different bytes", m.Path, prior.Bundle)
 			}
 			merged[m.Path] = packLocation{Bundle: index.Bundle, Offset: m.Offset, Size: m.Size, SHA256: m.SHA256}
 		}
@@ -812,7 +825,7 @@ func recoverPackBundle(homePath string, class PackClass, bundle string) (string,
 	if _, err := verifyBundleFile(tarPath, index.Members); err != nil {
 		return "", fmt.Errorf("published bundle fails verification; originals kept: %w", err)
 	}
-	if err := addPackLookupRows(classDir, index); err != nil {
+	if err := addPackLookupRows(homePath, class, index); err != nil {
 		return "", err
 	}
 	// Roll forward: remove an original only when its bytes equal the member.
