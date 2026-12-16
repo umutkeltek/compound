@@ -40,6 +40,7 @@ type privateCustodyHooks struct {
 	beforeStageUnlink   func(string)
 	syncRecoveryDir     func(*os.Root, string, string, string) error
 	beforeArtifactLock  func()
+	beforeObjectRead    func(string)
 }
 
 type PrivateCustodyReport struct {
@@ -153,7 +154,10 @@ func privateCustodyWithHooks(homePath string, opts PrivateCustodyOptions, hooks 
 				if !os.SameFile(before, locked) {
 					return fmt.Errorf("private custody home generation changed before artifact lock")
 				}
-				checkPrivateObjectsAt(&r, lockedRoot, homePath, opts, hooks, ".")
+				for _, stage := range opts.RecoverStages {
+					r.Counts.Checked++
+					recoverSelectedPrivateStage(&r, lockedRoot, ".", homePath, stage, opts, hooks)
+				}
 				return nil
 			})
 			if err != nil || !acquired {
@@ -162,6 +166,8 @@ func privateCustodyWithHooks(homePath string, opts PrivateCustodyOptions, hooks 
 					detail = err.Error()
 				}
 				r.addFinding(r.Root, "private_stage_recovery", "manual", "exclusive private artifact custody", "busy_or_unsafe", "retry", detail)
+			} else {
+				checkPrivateObjects(&r, root, homePath, opts, hooks)
 			}
 		}
 	}
@@ -518,10 +524,7 @@ func createRootedPrivateDirectory(root *os.Root, rel, display string, hooks priv
 }
 
 func checkPrivateObjects(r *PrivateCustodyReport, root *os.Root, homePath string, opts PrivateCustodyOptions, hooks privateCustodyHooks) {
-	checkPrivateObjectsAt(r, root, homePath, opts, hooks, filepath.FromSlash(privateArtifactRelativeDir))
-}
-
-func checkPrivateObjectsAt(r *PrivateCustodyReport, root *os.Root, homePath string, opts PrivateCustodyOptions, hooks privateCustodyHooks, rootRel string) {
+	rootRel := filepath.FromSlash(privateArtifactRelativeDir)
 	displayRoot := absDisplay(homePath, privateArtifactRelativeDir)
 	if _, err := lstatRootedDirectoryPath(root, rootRel, displayRoot, "private custody", false); err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
@@ -548,15 +551,21 @@ func checkPrivateObjectsAt(r *PrivateCustodyReport, root *os.Root, homePath stri
 	for _, name := range names {
 		rel := filepath.Join(rootRel, name)
 		display := filepath.Join(displayRoot, name)
-		r.Counts.Checked++
 		if stage, ok := selected[name]; ok {
 			delete(selected, name)
-			recoverSelectedPrivateStage(r, root, rootRel, homePath, stage, opts, hooks)
+			if !opts.Repair {
+				r.Counts.Checked++
+				recoverSelectedPrivateStage(r, root, rootRel, homePath, stage, opts, hooks)
+			}
 			continue
 		}
+		r.Counts.Checked++
 		if !validPrivateDigestName(name) {
 			r.addFinding(display, "private_digest_object", "manual", "64 lowercase hex regular mode=0600", name, "manual", "invalid digest object name")
 			continue
+		}
+		if hooks.beforeObjectRead != nil {
+			hooks.beforeObjectRead(rel)
 		}
 		var info os.FileInfo
 		if opts.SkipDigest {
@@ -578,10 +587,12 @@ func checkPrivateObjectsAt(r *PrivateCustodyReport, root *os.Root, homePath stri
 		}
 		r.Counts.OK++
 	}
-	for _, stage := range opts.RecoverStages {
-		if _, ok := selected[stage.Name]; ok {
-			r.Counts.Checked++
-			recoverSelectedPrivateStage(r, root, rootRel, homePath, stage, opts, hooks)
+	if !opts.Repair {
+		for _, stage := range opts.RecoverStages {
+			if _, ok := selected[stage.Name]; ok {
+				r.Counts.Checked++
+				recoverSelectedPrivateStage(r, root, rootRel, homePath, stage, opts, hooks)
+			}
 		}
 	}
 }

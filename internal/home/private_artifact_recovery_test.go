@@ -552,6 +552,77 @@ func TestPrivateCustodyRecoveryReturnsBusyWhileWriterHoldsDirectory(t *testing.T
 	}
 }
 
+func TestPrivateCustodyRecoveryDoesNotHoldWritersThroughDeepScan(t *testing.T) {
+	for _, dryRun := range []bool{false, true} {
+		mode, want := "repair", "repaired"
+		if dryRun {
+			mode, want = "dry_run", "dry_run"
+		}
+		t.Run(mode, func(t *testing.T) {
+			homePath, stageName, stagePath, ref := stagedRecoveryFixture(t, []byte("synthetic private body"))
+			store, err := NewArtifactStore(homePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			const objects = 1024
+			for i := range objects {
+				writePrivateObject(t, homePath, bytes.Repeat([]byte(fmt.Sprintf("%08x|", i)), 2048), 0o600)
+			}
+			writerBody := []byte("private body written while the deep scan runs")
+			sum := sha256.Sum256(writerBody)
+			type landed struct {
+				at  time.Time
+				err error
+			}
+			results := make(chan landed, 1)
+			var reached time.Time
+			var done landed
+			paused := false
+			hooks := privateCustodyHooks{beforeObjectRead: func(string) {
+				if paused {
+					return
+				}
+				paused = true
+				reached = time.Now()
+				go func() {
+					_, err := store.PutPrivate(writerBody)
+					results <- landed{time.Now(), err}
+				}()
+				select {
+				case done = <-results:
+				case <-time.After(15 * time.Second):
+				}
+			}}
+			report := privateCustodyWithHooks(homePath, PrivateCustodyOptions{Repair: true, DryRun: dryRun, RecoverStages: []PrivateStageRecovery{{Name: stageName, ExpectedRef: ref}}}, hooks)
+			if reached.IsZero() {
+				t.Fatalf("deep scan of %d objects never started: %+v", objects, report)
+			}
+			if done.at.IsZero() {
+				t.Fatalf("writer of a private file was still blocked 15 s later while the deep scan stood on its first of %d objects: %+v", objects, report)
+			}
+			if done.err != nil {
+				t.Fatalf("writer failed: %v", done.err)
+			}
+			got, err := os.ReadFile(filepath.Join(filepath.Dir(stagePath), hex.EncodeToString(sum[:])))
+			if err != nil || !bytes.Equal(got, writerBody) {
+				t.Fatalf("writer object: err=%v match=%v", err, bytes.Equal(got, writerBody))
+			}
+			t.Logf("writer finished %s after the scan reached its first object; the scan went on for %s", done.at.Sub(reached), time.Since(done.at))
+			checked := objects + 5
+			if dryRun {
+				checked = objects + 4
+			}
+			if report.Counts.Checked != checked || report.Counts.Manual != 0 || len(report.Actions) != 1 || report.Actions[0].Status != want || report.Changed == dryRun || report.OK != !dryRun {
+				t.Fatalf("%s over the deep-scanned store: %+v", mode, report)
+			}
+			_, stageErr := os.Lstat(stagePath)
+			if dryRun == errors.Is(stageErr, os.ErrNotExist) {
+				t.Fatalf("%s left the stage in the wrong state: %v", mode, stageErr)
+			}
+		})
+	}
+}
+
 func TestPrivateCustodyRecoveryRefusesStageReplacement(t *testing.T) {
 	for _, point := range []string{"before_link", "before_unlink"} {
 		t.Run(point, func(t *testing.T) {
