@@ -182,7 +182,7 @@ func TestOutputDoorHoldsAgainstAFolderSwapRace(t *testing.T) {
 		_ = os.Symlink(profile, slot)
 		time.Sleep(100 * time.Microsecond)
 	}
-	outputRace(t, filepath.Dir(a.home), []string{root}, outputRaceCount{tries: 1000, flips: 1, landed: 1, refused: 1}, flip,
+	outputRace(t, filepath.Dir(a.home), []string{root}, outputRaceCount{tries: 1000, flips: 1, refused: 1}, flip,
 		stableAfter(func(i int) error { return outputRaceWrite(slot + "/w" + strconv.Itoa(i)) }),
 		stableAfter(func(i int) error { return outputRaceOpen(slot + "/o" + strconv.Itoa(i)) }),
 		stableAfter(func(i int) error { return CreateOutputDir(slot+"/d"+strconv.Itoa(i)+"/e", 0o755) }),

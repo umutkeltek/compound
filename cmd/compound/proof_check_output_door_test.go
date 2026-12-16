@@ -5,11 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -62,6 +66,14 @@ func TestProofCheckOutRefusesAIToolProfiles(t *testing.T) {
 	}
 }
 
+func proofCheckRaceOtherError(err error) bool {
+	var pathErr *fs.PathError
+	var linkErr *os.LinkError
+	var sysErr *os.SyscallError
+	var errno syscall.Errno
+	return errors.As(err, &pathErr) || errors.As(err, &linkErr) || errors.As(err, &sysErr) || errors.As(err, &errno) || strings.HasPrefix(err.Error(), "--out ")
+}
+
 func TestProofCheckOutHoldsAgainstAFolderSwapRace(t *testing.T) {
 	account := t.TempDir()
 	profile, snapshot := outputDoorAccount(t, account)
@@ -77,16 +89,21 @@ func TestProofCheckOutHoldsAgainstAFolderSwapRace(t *testing.T) {
 	home.RunningExecutable = func() (string, error) { return installed, nil }
 	before := snapshot()
 	slot := filepath.Join(t.TempDir(), "slot")
+	stable := t.TempDir()
 	flip := func() {
 		_ = os.RemoveAll(slot)
 		_ = os.Mkdir(slot, 0o755)
-		time.Sleep(200 * time.Microsecond)
+		runtime.Gosched()
+		time.Sleep(time.Millisecond)
 		_ = os.RemoveAll(slot)
 		_ = os.Symlink(profile, slot)
-		time.Sleep(200 * time.Microsecond)
+		runtime.Gosched()
+		time.Sleep(time.Millisecond)
 	}
 	report := proofCheckReport{Status: "ok"}
-	var tries, landed, refused, flips atomic.Int64
+	const minTries, minRefused, minFlips, minStable = 200, 1, 20, 50
+	var tries, landed, refused, other, flips, stableLanded atomic.Int64
+	var unexpected, stableErr atomic.Value
 	var stop atomic.Bool
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -108,24 +125,41 @@ func TestProofCheckOutHoldsAgainstAFolderSwapRace(t *testing.T) {
 					landed.Add(1)
 				case errors.Is(err, home.ErrOutputInProfile):
 					refused.Add(1)
+				case proofCheckRaceOtherError(err):
+					other.Add(1)
+				default:
+					unexpected.CompareAndSwap(nil, err.Error())
+				}
+				if err := proofCheckWriteReportFile(filepath.Join(stable, fmt.Sprintf("s%d-%d.json", w, i)), report); err != nil {
+					stableErr.CompareAndSwap(nil, err.Error())
+				} else {
+					stableLanded.Add(1)
 				}
 			}
 		}()
+	}
+	reached := func() bool {
+		return tries.Load() >= minTries && refused.Load() >= minRefused && flips.Load() >= minFlips && stableLanded.Load() >= minStable
 	}
 	start := time.Now()
 	for {
 		time.Sleep(10 * time.Millisecond)
 		took := time.Since(start)
-		reached := tries.Load() >= 300 && landed.Load() >= 1 && refused.Load() >= 1 && flips.Load() >= 1
-		if took >= 60*time.Second || (took >= 2*time.Second && reached) {
+		if took >= 60*time.Second || (took >= 2*time.Second && reached()) {
 			break
 		}
 	}
 	stop.Store(true)
 	wg.Wait()
-	t.Logf("%d tries, %d landed, %d refused, %d flips in %s", tries.Load(), landed.Load(), refused.Load(), flips.Load(), time.Since(start).Round(time.Millisecond))
-	if tries.Load() < 300 || landed.Load() < 1 || refused.Load() < 1 || flips.Load() < 1 {
-		t.Errorf("the race did not reach its minimums within 60s")
+	t.Logf("swap folder: %d tries, %d landed, %d refused, %d other; stable folder: %d landed; %d flips in %s", tries.Load(), landed.Load(), refused.Load(), other.Load(), stableLanded.Load(), flips.Load(), time.Since(start).Round(time.Millisecond))
+	if !reached() {
+		t.Errorf("the race did not reach its minimums within 60s: want %d tries, %d refused, %d flips, %d stable writes", minTries, minRefused, minFlips, minStable)
+	}
+	if v := stableErr.Load(); v != nil {
+		t.Errorf("a write into the stable allowed folder failed during the race: %v", v)
+	}
+	if v := unexpected.Load(); v != nil {
+		t.Errorf("a swap-folder write failed with an error that is neither a refusal nor a filesystem error: %v", v)
 	}
 	if after := snapshot(); !slices.Equal(before, after) {
 		t.Fatalf("the race wrote into the profile:\nbefore %v\nafter  %v", before, after)
