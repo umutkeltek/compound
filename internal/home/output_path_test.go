@@ -225,6 +225,8 @@ var mustUseOutputDoor = map[string][]string{
 var outputFlagNonWriters = map[string]string{
 	"cmd/compound/console.go acquireConsoleLifecycleLock":                                     "--console-dir is read; the lock lives in the user cache folder",
 	"cmd/compound/proof_check.go proofCheckWriteReportBytesWithCustody":                       "writes only inside the --out custody folder that proofCheckCaptureOutPath opened through the output door, and revalidates that folder before it publishes",
+	"internal/hook/lesson_index.go readLessonIndexBytes":                                      "opens the --out index read-only to compare with the new one",
+	"internal/hook/lesson_ledger.go lockLessonIndexBuild":                                     "locks a file under the resolved Compound home, not --out",
 	"cmd/compound/memory_engine_config.go clearMemoryEngineConfig":                            "writes the engine config under the resolved Compound home, not --out",
 	"cmd/compound/memory_engine_config.go writeMemoryEngineConfig":                            "writes the engine config under the resolved Compound home, not --out",
 	"internal/authority/gitrepository/committed_content_compat.go committedDiffCheckOlderGit": "--absolute-git-dir is a git argument",
