@@ -1,6 +1,7 @@
 package attention
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -9,12 +10,14 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 	"syscall"
 	"time"
 
+	"compound/internal/authority/gitrepository"
 	"compound/internal/policy"
 	"compound/internal/reviewartifact"
 )
@@ -233,6 +236,7 @@ type Probe interface {
 	// PathState says whether a path exists. A path on a volume or root that
 	// is itself missing is unknown, not gone.
 	PathState(path string) SubjectState
+	BranchState(repo, ref string) SubjectState
 	// ReadFile reads a file of at most limit bytes.
 	ReadFile(path string, limit int64) ([]byte, error)
 	// ProcessState says whether a process id is still running.
@@ -277,6 +281,30 @@ func (osProbe) PathState(path string) SubjectState {
 			return SubjectGone
 		}
 		parent = filepath.Dir(parent)
+	}
+	return SubjectUnknown
+}
+
+func (osProbe) BranchState(repo, ref string) SubjectState {
+	if !filepath.IsAbs(repo) || !strings.HasPrefix(ref, "refs/heads/") {
+		return SubjectUnknown
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	check := exec.CommandContext(ctx, "git", "check-ref-format", ref)
+	check.Env = gitrepository.ReadEnvironment()
+	if check.Run() != nil {
+		return SubjectUnknown
+	}
+	cmd := exec.CommandContext(ctx, "git", "--git-dir="+filepath.Join(repo, ".git"), "show-ref", "--exists", ref)
+	cmd.Env = check.Env
+	err := cmd.Run()
+	if err == nil {
+		return SubjectExists
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 2 {
+		return SubjectGone
 	}
 	return SubjectUnknown
 }
@@ -707,6 +735,15 @@ func (l *liveness) subjectGone(item reviewartifact.QueueItem) bool {
 	record, ok := l.record(item.JSONPath)
 	if !ok {
 		return false
+	}
+	if _, hasRef := record["candidate_ref"]; item.Area == "worktree-retirement" && hasRef {
+		if raw, named := record["worktree"]; named {
+			worktree, _ := raw.(map[string]any)
+			if l.probe.PathState(stringField(worktree, "path")) != SubjectGone {
+				return false
+			}
+		}
+		return l.probe.BranchState(stringField(record, "repo_root"), stringField(record, "candidate_ref")) == SubjectGone
 	}
 	if worktree, ok := record["worktree"].(map[string]any); ok {
 		if path := stringField(worktree, "path"); path != "" && l.probe.PathState(path) == SubjectGone {

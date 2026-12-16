@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"compound/internal/authority/gitrepository"
 	"compound/internal/reviewartifact"
 	"compound/internal/work"
 )
@@ -589,4 +590,41 @@ func endedPID(t *testing.T) int {
 		t.Fatalf("start short process: %v", err)
 	}
 	return cmd.Process.Pid
+}
+
+func TestLiveCountRetirementTargets(t *testing.T) {
+	repo := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "kept"},
+		{"-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "base", "--allow-empty"},
+		{"pack-refs", "--all"},
+	} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		cmd.Env = gitrepository.ReadEnvironment()
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	plan := func(id, root, ref, path string) liveRecord {
+		body := map[string]any{"schema_version": "compound.worktree_retirement_plan.v0.2", "repo_root": root, "candidate_ref": ref}
+		if path != "" {
+			body["worktree"] = map[string]any{"path": path}
+		}
+		return liveRecord{area: "worktree-retirement", id: id, status: "review_required", summary: "Retire " + id + "?", body: body}
+	}
+	gone := filepath.Join(repo, "removed")
+	const missing = "refs/heads/topic/gone"
+	report := Build(Inputs{Reviews: liveFixture(t,
+		plan("branch_only", repo, missing, ""),
+		plan("both_gone", repo, missing, gone),
+		plan("branch_kept", repo, "refs/heads/kept", gone),
+		plan("folder_kept", repo, missing, repo),
+		plan("unknown_repo", t.TempDir(), missing, gone),
+		plan("unknown_path", repo, missing, "relative"),
+		plan("invalid_ref", repo, "refs/heads/invalid..name", ""),
+	)}, liveNow)
+
+	wantIDs(t, "needs_you ids", needsYouIDs(report), "branch_kept", "folder_kept", "unknown_repo", "unknown_path", "invalid_ref")
+	wantIDs(t, "subject_gone", setAsideByReason(t, report)["subject_gone"], "branch_only", "both_gone")
 }
