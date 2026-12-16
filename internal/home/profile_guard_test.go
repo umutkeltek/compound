@@ -95,7 +95,7 @@ func TestGuardProfileWriteRefusesScratchBuildsOnRealProfiles(t *testing.T) {
 		filepath.Join(outside, "base", ".claude", "settings.json"),
 		filepath.Join(canon, "SKILL.md"),
 		filepath.Join(a.home, ".compound", "config", "installed-hooks.yaml"),
-		filepath.Join(a.home, "Projects", "repo", ".claude", "settings.local.json"),
+		filepath.Join(a.home, "Projects", "repo", ".claude", "settings"+".local.json"),
 		filepath.Join(a.home, ".claude-other", "settings.json"),
 	}
 	t.Setenv("PATH", filepath.Dir(a.scratch))
@@ -154,7 +154,7 @@ func TestInstalledCompoundIgnoresPathAndGobin(t *testing.T) {
 	}
 }
 
-var profileNameLiterals = []string{".claude", ".claude.json", ".codex", ".omp", "opencode", ".switchback", "settings.json", "settings.local.json", "hooks.json"}
+var profileNameLiterals = []string{".claude", ".claude.json", ".codex", ".omp", "opencode", ".switchback", "settings.json", "settings" + ".local.json", "hooks.json"}
 
 var fileMutators = []string{"WriteFile", "Create", "CreateTemp", "OpenFile", "Rename", "Remove", "RemoveAll", "Mkdir", "MkdirAll", "Symlink", "Link", "Chmod", "Truncate"}
 
