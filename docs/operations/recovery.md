@@ -159,7 +159,12 @@ is a separate operator decision after recovery is proven.
 ## Recover an abandoned private artifact stage
 
 `home doctor` reports an unexpected `.artifact-*` name in
-`private/artifacts/sha256` as manual. A stage can contain unique bytes even when
+`private/artifacts/sha256` as manual. A stage that a live writer holds, or that
+leaves while the scan runs, is reported as `in_flight` instead and does not fail
+the command. The directory is listed once more when the scan ends, so a stage
+that appears during the scan follows the same rule. A stage that is still there
+while no writer holds the directory lock is an abandoned one.
+A stage can contain unique bytes even when
 no digest object exists. Preserve it. Quiesce older Compound binaries and other
 writers before the first recovery with a binary that uses the private artifact
 directory lock; older binaries do not participate in that lock. Stage age alone

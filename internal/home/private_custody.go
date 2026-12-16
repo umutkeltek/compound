@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -40,6 +41,7 @@ type privateCustodyHooks struct {
 	beforeStageUnlink   func(string)
 	syncRecoveryDir     func(*os.Root, string, string, string) error
 	beforeArtifactLock  func()
+	afterArtifactLock   func()
 	beforeObjectRead    func(string)
 }
 
@@ -167,6 +169,9 @@ func privateCustodyWithHooks(homePath string, opts PrivateCustodyOptions, hooks 
 				}
 				r.addFinding(r.Root, "private_stage_recovery", "manual", "exclusive private artifact custody", "busy_or_unsafe", "retry", detail)
 			} else {
+				if hooks.afterArtifactLock != nil {
+					hooks.afterArtifactLock()
+				}
 				checkPrivateObjects(&r, root, homePath, opts, hooks)
 			}
 		}
@@ -523,31 +528,49 @@ func createRootedPrivateDirectory(root *os.Root, rel, display string, hooks priv
 	return nil
 }
 
-func checkPrivateObjects(r *PrivateCustodyReport, root *os.Root, homePath string, opts PrivateCustodyOptions, hooks privateCustodyHooks) {
-	rootRel := filepath.FromSlash(privateArtifactRelativeDir)
-	displayRoot := absDisplay(homePath, privateArtifactRelativeDir)
+func listPrivateObjects(r *PrivateCustodyReport, root *os.Root, rootRel, displayRoot string, end bool) ([]string, bool) {
 	if _, err := lstatRootedDirectoryPath(root, rootRel, displayRoot, "private custody", false); err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			r.addFinding(displayRoot, "private_digest_root", "manual", "readable dir", "unreadable", "manual", err.Error())
+		actual := "unreadable"
+		if errors.Is(err, os.ErrNotExist) {
+			actual = "missing"
 		}
-		return
+		if end || actual == "unreadable" {
+			r.addFinding(displayRoot, "private_digest_root", "manual", "readable dir", actual, "manual", err.Error())
+		}
+		return nil, false
 	}
 	dir, err := root.Open(rootRel)
 	if err != nil {
 		r.addFinding(displayRoot, "private_digest_root", "manual", "readable dir", "unopenable", "manual", err.Error())
-		return
+		return nil, false
 	}
 	names, readErr := dir.Readdirnames(-1)
 	closeErr := dir.Close()
 	if readErr != nil || closeErr != nil {
 		r.addFinding(displayRoot, "private_digest_root", "manual", "readable dir", "read_error", "manual", errors.Join(readErr, closeErr).Error())
-		return
+		return nil, false
+	}
+	return names, true
+}
+
+func checkPrivateObjects(r *PrivateCustodyReport, root *os.Root, homePath string, opts PrivateCustodyOptions, hooks privateCustodyHooks) {
+	stages := sweepPrivateObjects(r, root, homePath, opts, hooks)
+	judgePrivateStages(r, root, homePath, stages)
+}
+
+func sweepPrivateObjects(r *PrivateCustodyReport, root *os.Root, homePath string, opts PrivateCustodyOptions, hooks privateCustodyHooks) []string {
+	rootRel := filepath.FromSlash(privateArtifactRelativeDir)
+	displayRoot := absDisplay(homePath, privateArtifactRelativeDir)
+	names, listed := listPrivateObjects(r, root, rootRel, displayRoot, false)
+	if !listed {
+		return nil
 	}
 	sort.Strings(names)
 	selected := make(map[string]PrivateStageRecovery, len(opts.RecoverStages))
 	for _, stage := range opts.RecoverStages {
 		selected[stage.Name] = stage
 	}
+	var stages []string
 	for _, name := range names {
 		rel := filepath.Join(rootRel, name)
 		display := filepath.Join(displayRoot, name)
@@ -559,6 +582,10 @@ func checkPrivateObjects(r *PrivateCustodyReport, root *os.Root, homePath string
 			}
 			continue
 		}
+		if validPrivateStageName(name) {
+			stages = append(stages, name)
+			continue
+		}
 		r.Counts.Checked++
 		if !validPrivateDigestName(name) {
 			r.addFinding(display, "private_digest_object", "manual", "64 lowercase hex regular mode=0600", name, "manual", "invalid digest object name")
@@ -568,6 +595,7 @@ func checkPrivateObjects(r *PrivateCustodyReport, root *os.Root, homePath string
 			hooks.beforeObjectRead(rel)
 		}
 		var info os.FileInfo
+		var err error
 		if opts.SkipDigest {
 			info, err = fastDigestInfo(root, rel, display)
 		} else {
@@ -593,6 +621,66 @@ func checkPrivateObjects(r *PrivateCustodyReport, root *os.Root, homePath string
 				r.Counts.Checked++
 				recoverSelectedPrivateStage(r, root, rootRel, homePath, stage, opts, hooks)
 			}
+		}
+	}
+	if later, ok := listPrivateObjects(r, root, rootRel, displayRoot, true); ok {
+		for _, name := range later {
+			if slices.Contains(stages, name) || slices.ContainsFunc(opts.RecoverStages, func(stage PrivateStageRecovery) bool { return stage.Name == name }) {
+				continue
+			}
+			if validPrivateStageName(name) {
+				stages = append(stages, name)
+			}
+		}
+	}
+	sort.Strings(stages)
+	return stages
+}
+
+func judgePrivateStages(r *PrivateCustodyReport, root *os.Root, homePath string, stages []string) {
+	if len(stages) == 0 {
+		return
+	}
+	rootRel := filepath.FromSlash(privateArtifactRelativeDir)
+	displayRoot := absDisplay(homePath, privateArtifactRelativeDir)
+	const expected = "64 lowercase hex regular mode=0600"
+	inFlight := func(name, action, detail string) {
+		r.addFinding(filepath.Join(displayRoot, name), "private_digest_object", "in_flight", expected, name, action, detail)
+	}
+	orphan := func(name, detail string) {
+		r.addFinding(filepath.Join(displayRoot, name), "private_digest_object", "manual", expected, name, "manual", detail)
+	}
+	var present []string
+	for _, name := range stages {
+		r.Counts.Checked++
+		if _, err := root.Lstat(filepath.Join(rootRel, name)); errors.Is(err, os.ErrNotExist) {
+			inFlight(name, "none", "stage left while the scan ran")
+		} else {
+			present = append(present, name)
+		}
+	}
+	if len(present) == 0 {
+		return
+	}
+	var left []string
+	acquired, lockErr := withPrivateArtifactDirectoryLock(homePath, true, func(locked *os.Root) error {
+		for _, name := range present {
+			if _, err := locked.Lstat(name); errors.Is(err, os.ErrNotExist) {
+				left = append(left, name)
+			}
+		}
+		return nil
+	})
+	for _, name := range present {
+		switch {
+		case lockErr != nil:
+			orphan(name, fmt.Sprintf("invalid digest object name; stage not judged: %v", lockErr))
+		case !acquired:
+			inFlight(name, "retry", "private artifact writer holds the store lock; stage not judged this run")
+		case slices.Contains(left, name):
+			inFlight(name, "none", "stage left while the scan ran")
+		default:
+			orphan(name, "invalid digest object name")
 		}
 	}
 }

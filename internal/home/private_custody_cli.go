@@ -89,6 +89,10 @@ func RunPrivateCustodyCLI(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "home private-custody repair:", err)
 		return 1
 	}
+	return privateCustodyExitCode(report)
+}
+
+func privateCustodyExitCode(report PrivateCustodyReport) int {
 	if !report.OK || report.Counts.Manual > 0 {
 		return 1
 	}

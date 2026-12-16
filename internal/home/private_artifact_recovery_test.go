@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -620,6 +621,319 @@ func TestPrivateCustodyRecoveryDoesNotHoldWritersThroughDeepScan(t *testing.T) {
 				t.Fatalf("%s left the stage in the wrong state: %v", mode, stageErr)
 			}
 		})
+	}
+}
+
+type privateStageWriter struct {
+	stage   string
+	held    chan struct{}
+	finish  chan struct{}
+	done    chan struct{}
+	err     error
+	started bool
+}
+
+func newPrivateStageWriter(stage string) *privateStageWriter {
+	return &privateStageWriter{stage: stage, held: make(chan struct{}), finish: make(chan struct{}), done: make(chan struct{})}
+}
+
+func (w *privateStageWriter) begin(t *testing.T, homePath string) {
+	t.Helper()
+	if w.started {
+		return
+	}
+	w.started = true
+	t.Cleanup(func() { w.stop(t) })
+	go func() {
+		_, w.err = withPrivateArtifactDirectoryLock(homePath, false, func(locked *os.Root) error {
+			file, err := locked.OpenFile(w.stage, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+			if err != nil {
+				return err
+			}
+			if _, err := file.Write([]byte("private body of a live writer")); err != nil {
+				return errors.Join(err, file.Close())
+			}
+			if err := file.Close(); err != nil {
+				return err
+			}
+			close(w.held)
+			<-w.finish
+			return locked.Remove(w.stage)
+		})
+		close(w.done)
+	}()
+	select {
+	case <-w.held:
+	case <-w.done:
+		t.Fatalf("private stage writer ended before it held the store lock: %v", w.err)
+	case <-time.After(15 * time.Second):
+		t.Fatal("private stage writer did not hold the store lock")
+	}
+}
+
+func (w *privateStageWriter) stop(t *testing.T) {
+	t.Helper()
+	select {
+	case <-w.finish:
+	case <-w.done:
+	default:
+		close(w.finish)
+	}
+	select {
+	case <-w.done:
+	case <-time.After(15 * time.Second):
+		t.Fatal("private stage writer did not release the store lock")
+	}
+	if w.err != nil {
+		t.Fatalf("private stage writer: %v", w.err)
+	}
+}
+
+func privateStageFindings(report PrivateCustodyReport, stage string) []PrivateCustodyFinding {
+	var mine []PrivateCustodyFinding
+	for _, f := range report.Findings {
+		if f.Kind == "private_digest_object" && f.Actual == stage {
+			mine = append(mine, f)
+		}
+	}
+	return mine
+}
+
+func privateCustodyHomeWithoutStage(t *testing.T) string {
+	t.Helper()
+	homePath := filepath.Join(t.TempDir(), ".compound")
+	if err := Init(homePath, "test", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	writePrivateObject(t, homePath, []byte("stored private body"), 0o600)
+	return homePath
+}
+
+func recoverablePrivateStageStore(t *testing.T) (string, string, string, string) {
+	t.Helper()
+	homePath, stageName, stagePath, ref := stagedRecoveryFixture(t, []byte("synthetic private body"))
+	writePrivateObject(t, homePath, []byte("stored private body"), 0o600)
+	return homePath, stageName, stagePath, ref
+}
+
+func leaveOrphanPrivateStage(t *testing.T, homePath, stage string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(homePath, "private", "artifacts", "sha256", stage), []byte("private body of a writer that died"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func runPrivateCustodyRepair(t *testing.T, homePath string, selection []PrivateStageRecovery, dryRun bool) (int, PrivateCustodyReport) {
+	t.Helper()
+	args := []string{"private-custody", "repair", "--home", homePath, "--json"}
+	for _, stage := range selection {
+		args = append(args, "--recover-stage", stage.Name+"="+stage.ExpectedRef)
+	}
+	if dryRun {
+		args = append(args, "--dry-run")
+	}
+	var out, errOut bytes.Buffer
+	code := RunPrivateCustodyCLI(args, &out, &errOut)
+	var report PrivateCustodyReport
+	if err := json.NewDecoder(&out).Decode(&report); err != nil {
+		t.Fatalf("decode private custody report: %v stdout=%s stderr=%s", err, out.String(), errOut.String())
+	}
+	return code, report
+}
+
+func TestPrivateCustodyScanReportsLiveWriterStageInFlight(t *testing.T) {
+	const writerStage = ".artifact-987654321"
+	inFlight := func(t *testing.T, report PrivateCustodyReport) PrivateCustodyFinding {
+		t.Helper()
+		mine := privateStageFindings(report, writerStage)
+		if len(mine) != 1 || mine[0].Status != "in_flight" || report.Counts.Manual != 0 {
+			t.Fatalf("stage %s of a live writer: findings %+v, want one in_flight and no manual finding; report %+v", writerStage, mine, report)
+		}
+		return mine[0]
+	}
+	recovered := func(t *testing.T, report PrivateCustodyReport, stagePath string) {
+		t.Helper()
+		if privateCustodyExitCode(report) != 0 || report.Status != "repaired" || !report.Changed {
+			t.Fatalf("a repair that recovered the selected stage exits %d beside a live writer: %+v", privateCustodyExitCode(report), report)
+		}
+		if _, err := os.Lstat(stagePath); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("selected stage after the repair: %v", err)
+		}
+	}
+
+	t.Run("repair_without_selection", func(t *testing.T) {
+		homePath := privateCustodyHomeWithoutStage(t)
+		writer := newPrivateStageWriter(writerStage)
+		writer.begin(t, homePath)
+		code, report := runPrivateCustodyRepair(t, homePath, nil, false)
+		if code != 0 || report.Status != "ok" {
+			t.Fatalf("a live writer's stage failed the repair of a clean store: exit=%d %+v", code, report)
+		}
+		inFlight(t, report)
+	})
+	t.Run("recover_while_a_writer_is_held_from_before_the_listing", func(t *testing.T) {
+		homePath, stageName, stagePath, ref := recoverablePrivateStageStore(t)
+		writer := newPrivateStageWriter(writerStage)
+		hooks := privateCustodyHooks{
+			afterArtifactLock: func() { writer.begin(t, homePath) },
+			beforeObjectRead:  func(string) { writer.begin(t, homePath) },
+		}
+		report := privateCustodyWithHooks(homePath, PrivateCustodyOptions{Repair: true, RecoverStages: []PrivateStageRecovery{{Name: stageName, ExpectedRef: ref}}}, hooks)
+		recovered(t, report, stagePath)
+		if finding := inFlight(t, report); finding.Action != "retry" {
+			t.Fatalf("stage of a writer that holds the store lock: %+v", finding)
+		}
+	})
+	t.Run("recover_dry_run_while_a_writer_is_held_from_before_the_listing", func(t *testing.T) {
+		homePath, stageName, _, ref := recoverablePrivateStageStore(t)
+		writer := newPrivateStageWriter(writerStage)
+		hooks := privateCustodyHooks{
+			afterArtifactLock: func() { writer.begin(t, homePath) },
+			beforeObjectRead:  func(string) { writer.begin(t, homePath) },
+		}
+		report := privateCustodyWithHooks(homePath, PrivateCustodyOptions{Repair: true, DryRun: true, RecoverStages: []PrivateStageRecovery{{Name: stageName, ExpectedRef: ref}}}, hooks)
+		inFlight(t, report)
+		if report.Status != "dry_run" || report.Counts.Drift != 1 || len(report.Actions) != 1 || report.Changed {
+			t.Fatalf("dry-run beside a live writer: %+v", report)
+		}
+	})
+	t.Run("recover_while_a_writer_finishes_after_the_listing", func(t *testing.T) {
+		homePath, stageName, stagePath, ref := recoverablePrivateStageStore(t)
+		writer := newPrivateStageWriter(writerStage)
+		hooks := privateCustodyHooks{
+			afterArtifactLock: func() { writer.begin(t, homePath) },
+			beforeObjectRead:  func(string) { writer.stop(t) },
+		}
+		report := privateCustodyWithHooks(homePath, PrivateCustodyOptions{Repair: true, RecoverStages: []PrivateStageRecovery{{Name: stageName, ExpectedRef: ref}}}, hooks)
+		recovered(t, report, stagePath)
+		if finding := inFlight(t, report); finding.Action != "none" {
+			t.Fatalf("stage of a writer that finished during the scan: %+v", finding)
+		}
+	})
+	t.Run("recover_while_a_writer_starts_after_the_listing", func(t *testing.T) {
+		homePath, stageName, stagePath, ref := recoverablePrivateStageStore(t)
+		writer := newPrivateStageWriter(writerStage)
+		hooks := privateCustodyHooks{beforeObjectRead: func(string) { writer.begin(t, homePath) }}
+		report := privateCustodyWithHooks(homePath, PrivateCustodyOptions{Repair: true, RecoverStages: []PrivateStageRecovery{{Name: stageName, ExpectedRef: ref}}}, hooks)
+		recovered(t, report, stagePath)
+		if finding := inFlight(t, report); finding.Action != "retry" {
+			t.Fatalf("stage of a writer that started during the scan: %+v", finding)
+		}
+	})
+	for _, mode := range []struct {
+		name string
+		fast bool
+	}{{name: "deep"}, {name: "fast", fast: true}} {
+		t.Run("diagnose_"+mode.name+"_while_a_writer_is_held", func(t *testing.T) {
+			homePath := privateCustodyHomeWithoutStage(t)
+			writer := newPrivateStageWriter(writerStage)
+			writer.begin(t, homePath)
+			report := PrivateCustody(homePath, PrivateCustodyOptions{SkipDigest: mode.fast})
+			if privateCustodyExitCode(report) != 0 || report.Status != "ok" {
+				t.Fatalf("a live writer's stage failed the %s diagnose of a clean store: exit=%d %+v", mode.name, privateCustodyExitCode(report), report)
+			}
+			inFlight(t, report)
+		})
+	}
+}
+
+func TestPrivateCustodyScanReportsOrphanStageManual(t *testing.T) {
+	const orphanStage = ".artifact-555000111"
+	orphan := func(t *testing.T, report PrivateCustodyReport) {
+		t.Helper()
+		mine := privateStageFindings(report, orphanStage)
+		if len(mine) != 1 || mine[0].Status != "manual" || mine[0].Action != "manual" || mine[0].Detail != "invalid digest object name" || report.OK {
+			t.Fatalf("orphan stage %s: findings %+v, want one manual finding that fails the report; report %+v", orphanStage, mine, report)
+		}
+	}
+
+	t.Run("present_before_the_scan", func(t *testing.T) {
+		homePath, stageName, stagePath, ref := recoverablePrivateStageStore(t)
+		leaveOrphanPrivateStage(t, homePath, orphanStage)
+		code, report := runPrivateCustodyRepair(t, homePath, []PrivateStageRecovery{{Name: stageName, ExpectedRef: ref}}, false)
+		orphan(t, report)
+		if code != 1 || report.Counts.Manual != 1 || report.Status != "manual" || !report.Changed {
+			t.Fatalf("an orphan stage beside a recovery: exit=%d %+v", code, report)
+		}
+		if _, err := os.Lstat(stagePath); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("the selected stage was not recovered beside the orphan: %v", err)
+		}
+	})
+	t.Run("left_while_the_scan_ran", func(t *testing.T) {
+		homePath, stageName, stagePath, ref := recoverablePrivateStageStore(t)
+		left := false
+		hooks := privateCustodyHooks{beforeObjectRead: func(string) {
+			if left {
+				return
+			}
+			left = true
+			leaveOrphanPrivateStage(t, homePath, orphanStage)
+		}}
+		report := privateCustodyWithHooks(homePath, PrivateCustodyOptions{Repair: true, RecoverStages: []PrivateStageRecovery{{Name: stageName, ExpectedRef: ref}}}, hooks)
+		if privateCustodyExitCode(report) != 1 {
+			t.Fatalf("an orphan stage left while the scan ran is not reported: exit=%d %+v", privateCustodyExitCode(report), report)
+		}
+		orphan(t, report)
+		if report.Counts.Manual != 1 || report.Status != "manual" || !report.Changed {
+			t.Fatalf("an orphan stage left while the scan ran: exit=%d %+v", privateCustodyExitCode(report), report)
+		}
+		if _, err := os.Lstat(stagePath); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("the selected stage was not recovered beside the orphan: %v", err)
+		}
+	})
+	t.Run("present_before_the_scan_without_selection", func(t *testing.T) {
+		homePath := privateCustodyHomeWithoutStage(t)
+		leaveOrphanPrivateStage(t, homePath, orphanStage)
+		code, report := runPrivateCustodyRepair(t, homePath, nil, false)
+		orphan(t, report)
+		if code != 1 || report.Counts.Manual != 1 || report.Status != "manual" || report.Changed {
+			t.Fatalf("an orphan stage in a store without a selection: exit=%d %+v", code, report)
+		}
+	})
+}
+
+func TestPrivateCustodyScanLeavesAnOrphanBesideALiveWriterToTheNextRun(t *testing.T) {
+	const writerStage, orphanStage = ".artifact-987654321", ".artifact-555000111"
+	homePath, stageName, stagePath, ref := recoverablePrivateStageStore(t)
+	leaveOrphanPrivateStage(t, homePath, orphanStage)
+	writer := newPrivateStageWriter(writerStage)
+	hooks := privateCustodyHooks{beforeObjectRead: func(string) { writer.begin(t, homePath) }}
+	selection := []PrivateStageRecovery{{Name: stageName, ExpectedRef: ref}}
+	report := privateCustodyWithHooks(homePath, PrivateCustodyOptions{Repair: true, RecoverStages: selection}, hooks)
+	if privateCustodyExitCode(report) != 0 || report.Status != "repaired" || !report.Changed {
+		t.Fatalf("a repair that recovered the selected stage exits %d beside a live writer and an orphan: %+v", privateCustodyExitCode(report), report)
+	}
+	for _, stage := range []string{writerStage, orphanStage} {
+		if mine := privateStageFindings(report, stage); len(mine) != 1 || mine[0].Status != "in_flight" || mine[0].Action != "retry" {
+			t.Fatalf("stage %s beside a live writer: findings %+v, want in_flight with action retry; report %+v", stage, mine, report)
+		}
+	}
+	if _, err := os.Lstat(stagePath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the selected stage was not recovered: %v", err)
+	}
+	writer.stop(t)
+	code, again := runPrivateCustodyRepair(t, homePath, nil, false)
+	if mine := privateStageFindings(again, orphanStage); code != 1 || len(mine) != 1 || mine[0].Status != "manual" {
+		t.Fatalf("the orphan stage once the writer is gone: exit=%d findings %+v report %+v", code, mine, again)
+	}
+}
+
+func TestArchiveRestoreValidationReportsStagedPrivateStageManual(t *testing.T) {
+	homePath := privateCustodyHomeWithoutStage(t)
+	root, err := os.OpenRoot(homePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	target := &archiveRestoreTarget{root: root, displayPath: homePath}
+	if err := target.validatePinnedHomeWithStreamed(false); err != nil {
+		t.Fatalf("restore validation of a staged tree without a stage: %v", err)
+	}
+	const orphanStage = ".artifact-555000112"
+	leaveOrphanPrivateStage(t, homePath, orphanStage)
+	err = target.validatePinnedHomeWithStreamed(false)
+	if err == nil || !strings.Contains(err.Error(), "status=manual") || !strings.Contains(err.Error(), orphanStage) || !strings.Contains(err.Error(), "invalid digest object name") {
+		t.Fatalf("restore validation of a staged tree with an orphan stage: %v", err)
 	}
 }
 

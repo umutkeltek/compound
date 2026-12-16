@@ -670,7 +670,10 @@ func (t *archiveRestoreTarget) validatePinnedHomeWithStreamed(streamed bool) err
 		}
 	}
 	if safe {
-		checkPrivateObjects(&privateReport, t.root, t.displayPath, PrivateCustodyOptions{}, privateCustodyHooks{})
+		for _, name := range sweepPrivateObjects(&privateReport, t.root, t.displayPath, PrivateCustodyOptions{}, privateCustodyHooks{}) {
+			privateReport.Counts.Checked++
+			privateReport.addFinding(filepath.Join(t.displayPath, privateArtifactRelativeDir, name), "private_digest_object", "manual", "64 lowercase hex regular mode=0600", name, "manual", "invalid digest object name")
+		}
 	}
 	privateReport.finish(PrivateCustodyOptions{})
 	if !privateReport.OK {
