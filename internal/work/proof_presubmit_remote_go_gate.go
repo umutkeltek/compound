@@ -80,6 +80,7 @@ func RunPresubmitRemoteGoGate(ctx context.Context, repo string, step ProofCheckS
 	if reason := state.workerHoldReason(); reason != "" {
 		state.localReason = reason
 		output, err := runLocal(ctx, repo, step)
+		output, err = CheckLocalGoGate(step, output, err)
 		return output, nil, err
 	}
 	route := state.route

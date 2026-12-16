@@ -586,6 +586,21 @@ func TestPresubmitRemoteGoWorkerHoldFallsBack(t *testing.T) {
 	}
 }
 
+func TestPresubmitRemoteGoHoldDuringArchiveRefusesEmptyGate(t *testing.T) {
+	fake := newPresubmitRemoteGoFake(t)
+	ctx, err := fake.context(presubmitRemoteGoJSON(t, presubmitRemoteGoFixtureRoute(t)), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.holdDuringArchive = true
+	fake.localOutput = "ok  compound/internal/changed 0.01s [no tests to run]\n"
+	step := fake.step(t.TempDir())(ctx, presubmitBudgetSteps()[3])
+	if step.Status != "failed" || len(fake.gateArgs) != 0 || len(fake.localArgs) != 1 ||
+		!strings.Contains(step.OutputTail, "no tests passed") {
+		t.Fatalf("launches=%d locals=%d step=%+v", len(fake.gateArgs), len(fake.localArgs), step)
+	}
+}
+
 func TestPresubmitRemoteGoFailuresNeverRerunLocally(t *testing.T) {
 	for _, code := range []int{93, 94, 95, 96, 255} {
 		t.Run(strconv.Itoa(code), func(t *testing.T) {
