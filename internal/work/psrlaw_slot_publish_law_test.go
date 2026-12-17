@@ -7,6 +7,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"compound/internal/landlease"
+	"compound/internal/runattempt"
 )
 
 func TestLaw_ProofSlot_HoldIsNeverPublishedExpired(t *testing.T) {
@@ -29,18 +32,60 @@ func TestLaw_ProofSlot_HoldIsNeverPublishedExpired(t *testing.T) {
 				}
 			}
 			clock.install(t)
-			result, runErr := w.s.RunPresubmitProducer(context.Background(), w.request, nativePresubmitSuccessfulReport)
+			producerCalls := 0
+			result, runErr := w.s.RunPresubmitProducer(context.Background(), w.request, func(ctx context.Context, r PresubmitExecutionRequest) (ProofCheckReport, error) {
+				producerCalls++
+				return nativePresubmitSuccessfulReport(ctx, r)
+			})
 			mu.Lock()
 			defer mu.Unlock()
 			if len(seen) > 0 {
 				t.Fatalf("prepare delay %s: a hold was published already expired (run err=%v): %s", delay, runErr, strings.Join(seen, "; "))
 			}
-			if delay < presubmitLeaseTTL && runErr != nil {
-				t.Fatalf("prepare delay %s inside the hold: run failed: %v", delay, runErr)
+			if delay < presubmitLeaseTTL {
+				if runErr != nil || producerCalls != 1 {
+					t.Fatalf("prepare delay %s inside the hold: run failed or producer calls %d: %v", delay, producerCalls, runErr)
+				}
+				return
 			}
-			if delay >= presubmitLeaseTTL && (runErr == nil || result.Status == "succeeded") {
-				t.Fatalf("prepare delay %s outlived the hold but the run succeeded: %+v", delay, result)
+			if runErr == nil || result.Status == "succeeded" || !strings.Contains(runErr.Error(), "refusing to publish an expired hold") {
+				t.Fatalf("prepare delay %s outlived the hold but the run was not refused for expiry: %+v %v", delay, result, runErr)
+			}
+			if producerCalls != 0 {
+				t.Fatalf("prepare delay %s: refused hold still ran the producer %d times", delay, producerCalls)
+			}
+			if record, ok := w.slot(); ok && record.Holder == result.Holder {
+				t.Fatalf("prepare delay %s: refused hold is in the slot: %+v", delay, record)
+			}
+			journal, err := w.s.readPresubmitExecution(result.RunAttemptID)
+			if err != nil || journal.Status != "failed" || !journal.LeasePrepared || journal.Released {
+				t.Fatalf("prepare delay %s: journal after a refused hold: status=%q prepared=%v released=%v err=%v", delay, journal.Status, journal.LeasePrepared, journal.Released, err)
+			}
+			attempt, err := w.s.runAttempts().Get(result.RunAttemptID)
+			if err != nil || attempt.Status != runattempt.StatusFailed {
+				t.Fatalf("prepare delay %s: run attempt after a refused hold: %q %v", delay, attempt.Status, err)
 			}
 		})
+	}
+}
+
+func TestPresubmitHoldUnexpiredAtReadsTheRecordedExpiry(t *testing.T) {
+	expires := psrStart.Add(presubmitLeaseTTL)
+	lease := landlease.Lease{AcquiredAt: psrStart.Format(time.RFC3339Nano), ExpiresAt: expires.Format(time.RFC3339Nano)}
+	if err := presubmitHoldUnexpiredAt(lease, expires.Add(-time.Nanosecond)); err != nil {
+		t.Fatalf("a hold one nanosecond before its expiry was refused: %v", err)
+	}
+	for _, prepared := range []time.Time{expires, expires.Add(time.Second)} {
+		if err := presubmitHoldUnexpiredAt(lease, prepared); err == nil || !strings.Contains(err.Error(), "refusing to publish an expired hold") {
+			t.Fatalf("a hold prepared until %s was not refused: %v", prepared, err)
+		}
+	}
+	now := time.Now()
+	wallOnly := landlease.Lease{ExpiresAt: now.Add(-time.Millisecond).UTC().Format(time.RFC3339Nano)}
+	if err := presubmitHoldUnexpiredAt(wallOnly, now); err == nil {
+		t.Fatal("a monotonic clock reading past the recorded wall-clock expiry was accepted")
+	}
+	if err := presubmitHoldUnexpiredAt(landlease.Lease{ExpiresAt: "not-a-time"}, psrStart); err == nil || !strings.Contains(err.Error(), "unreadable") {
+		t.Fatalf("an unreadable expiry was accepted: %v", err)
 	}
 }

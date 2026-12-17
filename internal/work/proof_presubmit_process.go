@@ -83,8 +83,7 @@ func (s *Store) acquirePresubmitRuntime(ctx context.Context, out *PresubmitExecu
 	acquire := func(resource *landlease.Resource) error {
 		rt.resource = resource
 		out.ProofCoordination = resource.ProofIdentity()
-		stamp := presubmitLeaseNow()
-		_, rt.barrier, err = resource.AcquireWithExecutionBarrierPrepared(out.Holder, presubmitLeaseTTL, stamp, func(outcome landlease.AcquireOutcome) error {
+		_, rt.barrier, err = resource.AcquireWithExecutionBarrierPrepared(out.Holder, presubmitLeaseTTL, presubmitLeaseNow(), func(outcome landlease.AcquireOutcome) error {
 			if outcome.ExpiredPredecessor != nil && outcome.ExpiredPredecessor.Holder != out.Holder {
 				if hint := presubmitHolderRecoveryHint(outcome.ExpiredPredecessor.Holder); hint != "" {
 					return fmt.Errorf("exact predecessor recovery required before native admission: %s is a %s", outcome.ExpiredPredecessor.Holder, hint)
@@ -95,10 +94,7 @@ func (s *Store) acquirePresubmitRuntime(ctx context.Context, out *PresubmitExecu
 			if err := s.checkpointPresubmitExecution(out); err != nil {
 				return err
 			}
-			if prepared := presubmitLeaseNow(); !prepared.Before(stamp.Add(presubmitLeaseTTL)) {
-				return fmt.Errorf("presubmit hold stamped %s expired while its prepare step ran until %s; refusing to publish an expired hold", stamp.UTC().Format(time.RFC3339Nano), prepared.UTC().Format(time.RFC3339Nano))
-			}
-			return nil
+			return presubmitHoldUnexpiredAt(outcome.Lease, presubmitLeaseNow())
 		})
 		if err != nil {
 			return err
@@ -133,6 +129,17 @@ func (s *Store) acquirePresubmitRuntime(ctx context.Context, out *PresubmitExecu
 		return rt, err
 	}
 	return rt, nil
+}
+
+func presubmitHoldUnexpiredAt(lease landlease.Lease, prepared time.Time) error {
+	expires, err := time.Parse(time.RFC3339Nano, lease.ExpiresAt)
+	if err != nil {
+		return fmt.Errorf("presubmit hold expiry %q is unreadable; refusing to publish the hold: %w", lease.ExpiresAt, err)
+	}
+	if !prepared.Before(expires) {
+		return fmt.Errorf("presubmit hold acquired %s expired at %s while its prepare step ran until %s; refusing to publish an expired hold", lease.AcquiredAt, lease.ExpiresAt, prepared.UTC().Format(time.RFC3339Nano))
+	}
+	return nil
 }
 
 func (rt *presubmitRuntime) prepareOutput(ctx context.Context) error {

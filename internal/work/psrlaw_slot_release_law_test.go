@@ -9,8 +9,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"compound/internal/landlease"
 )
 
 func psrReplaceSlotHolder(t *testing.T, w *psrWorld, holder string) []byte {
@@ -82,9 +85,8 @@ func TestLaw_ProofSlot_RunReleasesItsOwnExpiredHold(t *testing.T) {
 				}
 				return
 			}
-			if w.slotNames(result.Holder) {
-				record, _ := w.slot()
-				t.Fatalf("run ended %s after its stamp and left its own record (expires %s): err=%v", tc.after, record.ExpiresAt, runErr)
+			if record, ok := w.slot(); ok {
+				t.Fatalf("run ended %s after its stamp and the slot is not empty (holder %s, expires %s): err=%v", tc.after, record.Holder, record.ExpiresAt, runErr)
 			}
 			if !result.LeasePrepared || !result.Quiescent || !result.Released {
 				t.Fatalf("journal does not record the release: prepared=%v quiescent=%v released=%v err=%v", result.LeasePrepared, result.Quiescent, result.Released, runErr)
@@ -95,4 +97,71 @@ func TestLaw_ProofSlot_RunReleasesItsOwnExpiredHold(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLaw_ProofSlot_LateRunRefusalsKeepTheRecord(t *testing.T) {
+	late := psrStart.Add(presubmitLeaseTTL + time.Second)
+	failingProducer := func(clock *psrClock) PresubmitProducer {
+		return func(context.Context, PresubmitExecutionRequest) (ProofCheckReport, error) {
+			clock.pin(late)
+			return ProofCheckReport{}, errors.New("synthetic gate failure after the hold aged")
+		}
+	}
+	t.Run("barrier-proof-fails", func(t *testing.T) {
+		w := psrPresubmitWorld(t)
+		clock := &psrClock{start: psrStart}
+		clock.install(t)
+		sentinel := errors.New("synthetic barrier proof failure")
+		var before []byte
+		prior := presubmitAttestExecution
+		presubmitAttestExecution = func(*landlease.Resource, string) error {
+			body, err := os.ReadFile(w.slotPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before = body
+			return sentinel
+		}
+		t.Cleanup(func() { presubmitAttestExecution = prior })
+		result, runErr := w.s.RunPresubmitProducer(context.Background(), w.request, failingProducer(clock))
+		if !errors.Is(runErr, sentinel) {
+			t.Fatalf("barrier proof failure did not reach the caller: %v", runErr)
+		}
+		if result.Quiescent || result.Released {
+			t.Fatalf("run claimed quiescence or release without a barrier proof: quiescent=%v released=%v", result.Quiescent, result.Released)
+		}
+		if after, err := os.ReadFile(w.slotPath); err != nil || before == nil || !bytes.Equal(after, before) {
+			t.Fatalf("run changed the slot after its barrier proof failed: %v\nbefore %s\nafter  %s", err, before, after)
+		}
+	})
+	t.Run("record-changes-after-the-read", func(t *testing.T) {
+		w := psrPresubmitWorld(t)
+		clock := &psrClock{start: psrStart}
+		clock.install(t)
+		var changed []byte
+		prior := presubmitAttestExecution
+		presubmitAttestExecution = func(resource *landlease.Resource, holder string) error {
+			err := prior(resource, holder)
+			if _, requestErr := resource.RequestExecutionTermination(holder, "fixture-requester", "fixture termination request", late); requestErr != nil {
+				t.Fatal(requestErr)
+			}
+			body, readErr := os.ReadFile(w.slotPath)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			changed = body
+			return err
+		}
+		t.Cleanup(func() { presubmitAttestExecution = prior })
+		result, runErr := w.s.RunPresubmitProducer(context.Background(), w.request, failingProducer(clock))
+		if runErr == nil || !strings.Contains(runErr.Error(), "land-lease record changed after expired holder") {
+			t.Fatalf("re-arm of a record changed after the read was not refused: %v", runErr)
+		}
+		if !result.Quiescent || result.Released {
+			t.Fatalf("journal after a refused re-arm: quiescent=%v released=%v", result.Quiescent, result.Released)
+		}
+		if after, err := os.ReadFile(w.slotPath); err != nil || changed == nil || !bytes.Equal(after, changed) {
+			t.Fatalf("run changed the slot after the re-arm was refused: %v\nchanged %s\nafter   %s", err, changed, after)
+		}
+	})
 }
