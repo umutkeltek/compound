@@ -18,7 +18,7 @@ func TestHeldWorkReplacedByFinishedWorkIsSetAside(t *testing.T) {
 	}
 	report := Build(Inputs{
 		Workbench:             &work.WorkbenchReport{GeneratedAt: now.Format(time.RFC3339), Open: open},
-		OperatorQuestionItems: []string{"work_asked"},
+		OperatorQuestionItems: []string{"work_asked", "work_real_ask"},
 	}, now)
 
 	needsYou := groupByKey(t, report, "workbench:blocked-on-you")

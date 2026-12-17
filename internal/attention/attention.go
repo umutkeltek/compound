@@ -543,18 +543,27 @@ func groupsFromWorkbench(report work.WorkbenchReport, operatorQuestionItems []st
 			Freshness:       freshness,
 		})
 	}
-	// Held work is the operator's valve: it stays until he releases or cancels
-	// it. Blocked work waits on something outside him (another item, an
-	// account, a device) and moves to its own visible group below, unless the
-	// work itself says it needs the operator.
-	//
-	// A held item whose next step is an open agent task is not his to answer.
-	// It is listed under watching with the owning task named, unless he was
-	// asked about it directly (an open phone question keeps it with him).
 	agentNext := workbenchHeldAgentNext(report.Open, operatorQuestionItems)
 	replaced := workbenchHeldReplaced(report.Open, operatorQuestionItems)
+	asked := map[string]bool{}
+	for _, id := range operatorQuestionItems {
+		asked[id] = true
+	}
+	pausedUnasked := func(item work.WorkbenchItem) bool {
+		if item.State != "held" || asked[item.WorkID] || replaced[item.WorkID] {
+			return false
+		}
+		if _, ok := agentNext[item.WorkID]; ok {
+			return false
+		}
+		text := workbenchItemRiskText(item)
+		if strings.Contains(text, "operator") || strings.Contains(text, "irreversible") {
+			return false
+		}
+		return !workbenchItemNamesOperator(item)
+	}
 	blocked := filterWorkbenchItems(report.Open, func(item work.WorkbenchItem) bool {
-		if workbenchItemWaitsOnOthers(item) {
+		if workbenchItemWaitsOnOthers(item) || pausedUnasked(item) {
 			return false
 		}
 		if replaced[item.WorkID] {
@@ -565,6 +574,22 @@ func groupsFromWorkbench(report work.WorkbenchReport, operatorQuestionItems []st
 		}
 		return item.State == "held" || item.State == "blocked" || (workbenchItemCanMove(item) && workbenchItemNeedsOperator(item))
 	})
+	if paused := filterWorkbenchItems(report.Open, pausedUnasked); len(paused) > 0 {
+		out = append(out, Group{
+			Key:             "workbench:held-unasked",
+			Area:            "workbench-held-unasked",
+			Band:            BandWatching,
+			Source:          SourceWorkbench,
+			Kind:            KindWaitingOnOthers,
+			Count:           len(paused),
+			OperatorSummary: plural(len(paused), "work item is paused by an agent; nothing is asked of you.", "work items are paused by agents; nothing is asked of you."),
+			OperatorUnlock:  "Nothing is needed from you now. If one needs your yes, an agent asks it on your phone.",
+			OldestCreatedAt: oldestWorkbenchItemTime(paused, freshness.GeneratedAt),
+			TerminalReason:  firstWorkbenchReason(paused),
+			ItemIDs:         workbenchItemIDs(paused),
+			Freshness:       freshness,
+		})
+	}
 	if held := filterWorkbenchItems(report.Open, func(item work.WorkbenchItem) bool {
 		_, ok := agentNext[item.WorkID]
 		return ok

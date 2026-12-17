@@ -265,8 +265,8 @@ func TestHonestListCountsAddUpToWhatTheSourcesHold(t *testing.T) {
 	if live+aside+waiting != read {
 		t.Fatalf("live %d + set aside %d + waiting on others %d != total read %d", live, aside, waiting, read)
 	}
-	if live != report.Counts.NeedsYou || waiting != 1 {
-		t.Fatalf("live = %d (needs_you %d), waiting = %d; want live == needs_you and 1 waiting", live, report.Counts.NeedsYou, waiting)
+	if live != report.Counts.NeedsYou || waiting != 2 {
+		t.Fatalf("live = %d (needs_you %d), waiting = %d; want live == needs_you and 2 waiting (the blocked dependency and the unasked hold)", live, report.Counts.NeedsYou, waiting)
 	}
 	listed := 0
 	for _, g := range report.Groups {
@@ -308,7 +308,7 @@ func TestBlockedReleaseSurfaceWorkRoutesByWaitOwner(t *testing.T) {
 				WorkID:           "work_held_operator_b",
 				State:            "held",
 				CanonicalSurface: "compound://portfolio/release/sample-held-b",
-				NextAction:       "Confirm next cycle direction.",
+				NextAction:       "Operator confirms next cycle direction.",
 			},
 			{
 				WorkID:           "work_blocked_upload_a",

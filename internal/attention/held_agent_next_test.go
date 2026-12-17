@@ -8,9 +8,8 @@ import (
 )
 
 // A held item whose next step is an open agent task moves to watching with
-// the task named. A held item with no such task, a task that itself needs the
-// operator, a terminal or held successor, a near-miss id, or a direct phone
-// question keeps the item under needs_you.
+// the task named. Only a direct phone question keeps a held item under
+// needs_you; any other held item is paused work that asks him nothing.
 func TestHeldWorkWithOpenAgentTaskWatchesInsteadOfAsking(t *testing.T) {
 	now := time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC)
 	open := []work.WorkbenchItem{
@@ -39,11 +38,16 @@ func TestHeldWorkWithOpenAgentTaskWatchesInsteadOfAsking(t *testing.T) {
 		}
 	}
 	needsYou := groupByKey(t, report, "workbench:blocked-on-you")
-	want := []string{"work_superseded_parent", "work_asked", "work_gated_next", "work_upload", "work_waiting", "work_gate"}
+	want := []string{"work_asked", "work_gate"}
 	if needsYou.Band != BandNeedsYou || !sameStringSet(needsYou.ItemIDs, want) {
 		t.Fatalf("needs_you held = %v, want %v", needsYou.ItemIDs, want)
 	}
-	if report.Totals.WaitingOnOthers != 2 || report.Counts.BlockedOnYou != len(want) {
+	paused := groupByKey(t, report, "workbench:held-unasked")
+	wantPaused := []string{"work_superseded_parent", "work_gated_next", "work_upload", "work_waiting"}
+	if paused.Band != BandWatching || !sameStringSet(paused.ItemIDs, wantPaused) {
+		t.Fatalf("paused unasked = %v, want %v", paused.ItemIDs, wantPaused)
+	}
+	if report.Counts.BlockedOnYou != len(want) {
 		t.Fatalf("totals = %+v counts = %+v", report.Totals, report.Counts)
 	}
 }

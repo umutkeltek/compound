@@ -33,7 +33,7 @@ func TestNarrateMixedClaimFormatsPreserveWarning(t *testing.T) {
 				}
 				report := attention.Build(attention.Inputs{Workbench: &work.WorkbenchReport{
 					GeneratedAt: now.Format(time.RFC3339Nano), Open: items,
-				}}, now)
+				}, OperatorQuestionItems: []string{"work_old", "work_recent"}}, now)
 				got := buildOrDie(t, narrate.Inputs{Attention: report, Now: now}, narrate.Options{})
 				if got.Script.Counts.WarnCount != 1 || len(got.Script.Beats) != 1 ||
 					got.Script.Beats[0].Act != narrate.ActWarn || got.Script.Beats[0].ThreadID != "workbench:blocked-on-you" {
@@ -70,7 +70,7 @@ func TestNarrateClaimTimestampCompatibility(t *testing.T) {
 			report := attention.Build(attention.Inputs{Workbench: &work.WorkbenchReport{
 				GeneratedAt: now.Format(time.RFC3339Nano),
 				Open:        []work.WorkbenchItem{{WorkID: "work_waiting", State: "held", ClaimedAt: tc.stamp}},
-			}}, now)
+			}, OperatorQuestionItems: []string{"work_waiting"}}, now)
 			got := buildOrDie(t, narrate.Inputs{Attention: report, Now: now}, narrate.Options{})
 			if got.Script.Counts.WarnCount != tc.wantWarn {
 				t.Fatalf("warn count=%d, want %d", got.Script.Counts.WarnCount, tc.wantWarn)

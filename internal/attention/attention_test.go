@@ -61,7 +61,7 @@ func TestWorkbenchSafeWorkWatchesWhileOperatorGatesStillNeedYou(t *testing.T) {
 func TestExecutorProjectionDoesNotRepeatWorkbenchHeldBurden(t *testing.T) {
 	now := time.Date(2026, 7, 11, 12, 0, 0, 0, time.UTC)
 	report := Build(Inputs{
-		Workbench: &work.WorkbenchReport{GeneratedAt: now.Format(time.RFC3339), Open: []work.WorkbenchItem{{WorkID: "work_held", State: "held"}}},
+		Workbench: &work.WorkbenchReport{GeneratedAt: now.Format(time.RFC3339), Open: []work.WorkbenchItem{{WorkID: "work_held", State: "held", OpenReason: "operator decision required"}}},
 		Executors: &work.ExecutorsProjection{GeneratedAt: now.Format(time.RFC3339), Executors: []work.ExecutorRow{{
 			ID: "codex", Label: "Codex", NeedsMeCount: 1,
 			CurrentWork: []work.ExecutorWorkRef{{WorkID: "work_held", State: "held"}},
@@ -79,7 +79,7 @@ func TestExecutorProjectionDoesNotRepeatWorkbenchHeldBurden(t *testing.T) {
 func TestExecutorProjectionKeepsIndependentDeadExecutorBurden(t *testing.T) {
 	now := time.Date(2026, 7, 11, 12, 0, 0, 0, time.UTC)
 	report := Build(Inputs{
-		Workbench: &work.WorkbenchReport{GeneratedAt: now.Format(time.RFC3339), Open: []work.WorkbenchItem{{WorkID: "work_held", State: "held"}}},
+		Workbench: &work.WorkbenchReport{GeneratedAt: now.Format(time.RFC3339), Open: []work.WorkbenchItem{{WorkID: "work_held", State: "held", OpenReason: "operator decision required"}}},
 		Executors: &work.ExecutorsProjection{GeneratedAt: now.Format(time.RFC3339), Executors: []work.ExecutorRow{{
 			ID: "codex", Label: "Codex", NeedsMeCount: 2,
 			CurrentWork: []work.ExecutorWorkRef{

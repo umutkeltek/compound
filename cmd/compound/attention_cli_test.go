@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"compound/internal/attention"
 	"compound/internal/hookplan"
+	"compound/internal/operatornotice"
 	"compound/internal/work"
 )
 
@@ -158,7 +161,7 @@ func TestAttentionCLIReceiptOnlyTidyFoldsLiveTextOnly(t *testing.T) {
 	defaultOutput := captureStdout(t, func() {
 		cmdAttention([]string{"--home", homePath})
 	})
-	if !strings.Contains(defaultOutput, "1 open work item is held for your answer.") {
+	if !strings.Contains(defaultOutput, "Release the hold?") {
 		t.Fatalf("default text dropped tidy needs_you group:\n%s", defaultOutput)
 	}
 	if strings.Contains(defaultOutput, "receipt-only") {
@@ -168,7 +171,7 @@ func TestAttentionCLIReceiptOnlyTidyFoldsLiveTextOnly(t *testing.T) {
 	receiptOnlyOutput := captureStdout(t, func() {
 		cmdAttention([]string{"--receipt-only-grade", attention.RiskGradeTidy, "--home", homePath})
 	})
-	if strings.Contains(receiptOnlyOutput, "1 open work item is held for your answer.") {
+	if strings.Contains(receiptOnlyOutput, "Release the hold?") {
 		t.Fatalf("receipt-only text retained tidy needs_you group:\n%s", receiptOnlyOutput)
 	}
 	if !strings.Contains(receiptOnlyOutput, "1 safe open work item can move.") {
@@ -230,6 +233,7 @@ func initAttentionReceiptOnlyCLIHome(t *testing.T) (string, string, string) {
 	if err != nil {
 		t.Fatalf("create held work: %v", err)
 	}
+	askOperatorAboutHeldWork(t, homePath, store, held.ID)
 	return homePath, ready.ID, held.ID
 }
 
@@ -253,6 +257,7 @@ func TestAttentionCLILiveProjectionSeparatesCanMoveFromNeedsOperator(t *testing.
 	}, cliTestNow); err != nil {
 		t.Fatalf("create held work: %v", err)
 	}
+	askOperatorAboutHeldWork(t, homePath, store, "work_real_hold")
 
 	output := captureStdout(t, func() { cmdAttention([]string{"--json", "--home", homePath}) })
 	var report attention.Report
@@ -271,7 +276,7 @@ func TestAttentionCLILiveProjectionSeparatesCanMoveFromNeedsOperator(t *testing.
 			if group.Band != attention.BandWatching || group.Action == nil || group.Action.ID != "workbench.dispatch_next" || !containsAttentionString(group.ItemIDs, ready.ID) {
 				t.Fatalf("safe live work did not project as watching/can-move: %+v", group)
 			}
-		case "workbench:blocked-on-you":
+		case "workbench:blocked-on-you", "workbench:blocked-on-you|phone|" + operatornotice.ReturnQueueIDFor("work_real_hold", "phone"):
 			foundHeld = true
 			if group.Band != attention.BandNeedsYou || !containsAttentionString(group.ItemIDs, "work_real_hold") || containsAttentionString(group.ItemIDs, ready.ID) {
 				t.Fatalf("held live work did not remain the sole needs_you burden: %+v", group)
@@ -349,5 +354,35 @@ func TestAttentionCLITextSaysWhatWasSetAside(t *testing.T) {
 	out := captureStdout(t, func() { printAttentionText(report) })
 	if !strings.Contains(out, "set aside as not yours: 4 (closed without you: 3, waiting on others: 1)") {
 		t.Fatalf("text view hides what was set aside:\n%s", out)
+	}
+}
+
+func askOperatorAboutHeldWork(t *testing.T, homePath string, store *work.Store, itemID string) {
+	t.Helper()
+	asker, err := store.Create(work.CreateInput{Owner: "agent", State: "ready", SuccessPredicate: "ask the operator about " + itemID}, cliTestNow)
+	if err != nil {
+		t.Fatalf("create asking work: %v", err)
+	}
+	if _, err := store.Claim(asker.ID, "agent", cliTestNow); err != nil {
+		t.Fatalf("claim asking work: %v", err)
+	}
+	q := operatornotice.PhoneQuestion{
+		ItemID: itemID, Question: "Release the hold?", Yes: "Release it.", No: "Keep it held.",
+		Deadline: time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339), Phone: true, Reason: "his-hands", Actor: "agent",
+	}
+	entry := operatornotice.ReturnQueueEntry{
+		ID: operatornotice.ReturnQueueIDFor(itemID, "phone"), At: time.Now().UTC().Format(time.RFC3339), Kind: "phone",
+		WorkID: asker.ID, Summary: q.Question, Status: operatornotice.ReturnQueueQueued, Phone: &q,
+	}
+	line, err := json.Marshal(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := operatornotice.ReturnQueuePath(homePath)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(line, '\n'), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }

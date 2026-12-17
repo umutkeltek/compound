@@ -21,7 +21,7 @@ func TestAttentionNativeClaimAge(t *testing.T) {
 		report := Build(Inputs{Workbench: &work.WorkbenchReport{
 			GeneratedAt: now.Format(time.RFC3339Nano),
 			Open:        []work.WorkbenchItem{{WorkID: "work_waiting", State: "held", ClaimedAt: stamp}},
-		}}, now)
+		}, OperatorQuestionItems: []string{"work_waiting"}}, now)
 		return groupByKey(t, report, "workbench:blocked-on-you")
 	}
 	want := project(rfc)
@@ -61,7 +61,7 @@ func TestAttentionMixedClaimFormatsKeepOldest(t *testing.T) {
 				}
 				report := Build(Inputs{Workbench: &work.WorkbenchReport{
 					GeneratedAt: now.Format(time.RFC3339Nano), Open: items,
-				}}, now)
+				}, OperatorQuestionItems: []string{"work_old", "work_new"}}, now)
 				group := groupByKey(t, report, "workbench:blocked-on-you")
 				if group.OldestCreatedAt != tc.older || group.Leverage != 21.875 {
 					t.Errorf("reversed=%v: oldest=%q leverage=%v; want %q / 21.875", reversed, group.OldestCreatedAt, group.Leverage, tc.older)
@@ -94,7 +94,7 @@ func TestAttentionClaimTimestampCompatibility(t *testing.T) {
 			report := Build(Inputs{Workbench: &work.WorkbenchReport{
 				GeneratedAt: now.Format(time.RFC3339Nano),
 				Open:        []work.WorkbenchItem{{WorkID: "work_waiting", State: "held", ClaimedAt: tc.stamp}},
-			}}, now)
+			}, OperatorQuestionItems: []string{"work_waiting"}}, now)
 			group := groupByKey(t, report, "workbench:blocked-on-you")
 			if group.Leverage != tc.want {
 				t.Fatalf("leverage=%v, want %v", group.Leverage, tc.want)
