@@ -170,7 +170,7 @@ type Report struct {
 // genericPathLeak and genericEmailLeak match GENERIC operator-private IDENTITY
 // shapes (absolute /Users|/home
 // paths, email addresses) that must never appear, unresolved, in a public tracked file.
-// It now runs over the FULL tracked-file universe (see checkDocLeak / leakScanUniverse) —
+// It now runs over the FULL tracked-file universe (see checkDocLeak / walkLeakSources) —
 // root files, docs, skills, and every source root get the same floor, not just docs/skills.
 // Operator-SPECIFIC forbidden tokens (private tool/product names) are deliberately NOT
 // hardcoded here — putting them in public core would itself leak them. They load from an
@@ -991,7 +991,7 @@ func statusNarrationLineCount(b []byte) (narration int, mandated int) {
 // docs/skills prose surfaces or the public source fixtures/tests. docs_private is
 // gitignored; public core knows scan mechanics, not private names.
 //
-// Enumeration is the TRACKED-FILE universe (leakScanUniverse: `git ls-files`, or a
+// Enumeration is the TRACKED-FILE universe (walkLeakSources: Git index blobs, or a
 // skip-guarded filesystem walk when repoRoot is not a git worktree) — exactly what a
 // public clone ships, root files included. The GENERIC identity pass (findGenericLeak)
 // runs over that ENTIRE universe: this is the widened, CI-portable floor — armed with no
@@ -1020,50 +1020,43 @@ func checkDocLeak(repoRoot string, strict bool) []Finding {
 	}
 	sourceToks, sourcePresent := loadSourceLeakTokens(repoRoot)
 
-	rels, enumerateErr := leakScanUniverse(repoRoot)
-	if enumerateErr != nil {
-		f = append(f, Finding{"doc-leak", Fail, "tracked-file enumeration failed: " + enumerateErr.Error()})
-	} else {
-		for _, rel := range rels {
-			b, err := readLeakScanBody(repoRoot, rel)
-			if err != nil {
-				f = append(f, Finding{"doc-leak", Fail, rel + ": cannot read tracked text: " + err.Error()})
-				continue
+	scan := func(rel string, b []byte) {
+		text, isText := decodeLeakScanBody(b)
+		if !isText {
+			return
+		}
+		inDocRoot := relUnderAnyPrefix(rel, docLeakScanRootPrefixes)
+		inSourceRoot := sourcePresent && relUnderAnyPrefix(rel, sourceLeakScanRootPrefixes)
+		inPublicBundle := relUnderAnyPrefix(rel, publicBundleLeakScanPrefixes)
+		for i, line := range strings.Split(text, "\n") {
+			if inPublicBundle {
+				for _, leak := range findPublicBundleLeaks(line) {
+					f = append(f, Finding{"doc-leak", Fail, rel + ":" + itoa(i+1) + " public bundle refuses " + leak.kind + " " + strconv(leak.match)})
+				}
 			}
-			text, isText := decodeLeakScanBody(b)
-			if !isText {
-				continue
+			// GENERIC identity-shape pass: the full tracked universe, no root scoping.
+			if m := findGenericLeak(line); m != "" {
+				f = append(f, Finding{"doc-leak", Fail, rel + ":" + itoa(i+1) + " leaks " + strconv(m)})
 			}
-			inDocRoot := relUnderAnyPrefix(rel, docLeakScanRootPrefixes)
-			inSourceRoot := sourcePresent && relUnderAnyPrefix(rel, sourceLeakScanRootPrefixes)
-			inPublicBundle := relUnderAnyPrefix(rel, publicBundleLeakScanPrefixes)
-			for i, line := range strings.Split(text, "\n") {
-				if inPublicBundle {
-					for _, leak := range findPublicBundleLeaks(line) {
-						f = append(f, Finding{"doc-leak", Fail, rel + ":" + itoa(i+1) + " public bundle refuses " + leak.kind + " " + strconv(leak.match)})
+			low := strings.ToLower(line)
+			if inDocRoot {
+				for _, t := range privateToks {
+					if strings.Contains(low, t) {
+						f = append(f, Finding{"doc-leak", Fail, rel + ":" + itoa(i+1) + " leaks private token " + strconv(t)})
 					}
 				}
-				// GENERIC identity-shape pass: the full tracked universe, no root scoping.
-				if m := findGenericLeak(line); m != "" {
-					f = append(f, Finding{"doc-leak", Fail, rel + ":" + itoa(i+1) + " leaks " + strconv(m)})
-				}
-				low := strings.ToLower(line)
-				if inDocRoot {
-					for _, t := range privateToks {
-						if strings.Contains(low, t) {
-							f = append(f, Finding{"doc-leak", Fail, rel + ":" + itoa(i+1) + " leaks private token " + strconv(t)})
-						}
-					}
-				}
-				if inSourceRoot {
-					for _, t := range sourceToks {
-						if strings.Contains(low, t) {
-							f = append(f, Finding{"doc-leak", Fail, rel + ":" + itoa(i+1) + " leaks private token " + strconv(t)})
-						}
+			}
+			if inSourceRoot {
+				for _, t := range sourceToks {
+					if strings.Contains(low, t) {
+						f = append(f, Finding{"doc-leak", Fail, rel + ":" + itoa(i+1) + " leaks private token " + strconv(t)})
 					}
 				}
 			}
 		}
+	}
+	if err := walkLeakSources(repoRoot, scan); err != nil {
+		f = append(f, Finding{"doc-leak", Fail, "tracked-file enumeration failed: " + err.Error()})
 	}
 
 	hasFail := false
@@ -1133,29 +1126,29 @@ var leakScanEnumerateSkipDirs = map[string]bool{
 	"dist":         true,
 }
 
-// leakScanUniverse enumerates every candidate doc-leak scan target as a
-// repo-relative path. A .git file/directory positively identifies repoRoot as a
-// Git checkout (normal clone or linked worktree); there, `git ls-files -z` is
-// authoritative and ANY enumeration failure is returned to the caller to fail
-// closed. Only a root with no .git metadata uses the plain-directory fixture
-// fallback. No extension filter belongs here: readLeakScanBody +
-// decodeLeakScanBody classify content, so extensionless and unfamiliar tracked
-// text blobs receive the same identity/token floor.
-func leakScanUniverse(repoRoot string) ([]string, error) {
-	_, err := os.Lstat(filepath.Join(repoRoot, ".git"))
-	switch {
-	case err == nil:
-		tracked, trackedErr := gitTrackedFiles(repoRoot)
-		if trackedErr != nil {
-			return nil, fmt.Errorf("git ls-files: %w", trackedErr)
-		}
-		return tracked, nil
-	case !os.IsNotExist(err):
-		return nil, fmt.Errorf("inspect .git metadata: %w", err)
+func walkLeakSources(root string, scan func(string, []byte)) error {
+	if _, err := os.Lstat(filepath.Join(root, ".git")); err == nil {
+		return walkIndexBlobs(root, scan)
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("inspect .git metadata: %w", err)
 	}
+	paths, err := leakScanUniverse(root)
+	if err != nil {
+		return err
+	}
+	for _, path := range paths {
+		body, err := readLeakScanBody(root, path)
+		if err != nil {
+			return fmt.Errorf("%s: cannot read tracked text: %w", path, err)
+		}
+		scan(path, body)
+	}
+	return nil
+}
 
+func leakScanUniverse(repoRoot string) ([]string, error) {
 	var rels []string
-	err = filepath.WalkDir(repoRoot, func(path string, d os.DirEntry, walkErr error) error {
+	err := filepath.WalkDir(repoRoot, func(path string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -1336,19 +1329,14 @@ var privateSourceBodySkipDirs = map[string]bool{
 // over its own test source.
 func checkPrivateSourceBodyContract(repoRoot string) []Finding {
 	var f []Finding
-	if tracked, err := gitTrackedFiles(repoRoot); err == nil {
-		// Authoritative tracked scope. Even an empty tracked set is trusted (a
-		// real git repo with nothing staged scans nothing) — the walk fallback
-		// fires only when repoRoot is not a git worktree at all.
-		for _, rel := range tracked {
-			if !leakScanFile(rel) || strings.HasSuffix(rel, "_test.go") {
-				continue
+	if _, err := os.Lstat(filepath.Join(repoRoot, ".git")); !os.IsNotExist(err) {
+		err := walkIndexBlobs(repoRoot, func(rel string, b []byte) {
+			if leakScanFile(rel) && !strings.HasSuffix(rel, "_test.go") {
+				f = append(f, scanPrivateSourceBody(rel, b)...)
 			}
-			b, readErr := os.ReadFile(filepath.Join(repoRoot, rel))
-			if readErr != nil {
-				continue
-			}
-			f = append(f, scanPrivateSourceBody(rel, b)...)
+		})
+		if err != nil {
+			f = append(f, Finding{"private-source-body", Fail, "tracked-file enumeration failed: " + err.Error()})
 		}
 	} else {
 		_ = filepath.WalkDir(repoRoot, func(path string, d os.DirEntry, walkErr error) error {

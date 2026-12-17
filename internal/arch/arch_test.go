@@ -11,6 +11,8 @@ import (
 // repoRoot relative to internal/arch/ (where the test runs).
 const repoRoot = "../.."
 
+const fixtureHome = "/Users/" + "faketester"
+
 func newDocLeakGitRepo(t *testing.T) (string, func(...string)) {
 	t.Helper()
 	repo := t.TempDir()
@@ -296,7 +298,7 @@ func TestFindGenericLeakBoundaryGuardAndAllowlists(t *testing.T) {
 		// proof_path field) and a bare relative file-path string "internal/home/catalog.go"
 		// (a Go source-file path literal, internal/arch/eventstore_guard_test.go) must NOT
 		// match: neither slash is preceded by a real path boundary.
-		{"boundary guard: /compound/home/work", `"proof_path":"/compound/home/work/land-checks/x.json"`, false, ""},
+		{"boundary guard: /compound/home/work", `"proof_path":"/compound/home/` + `work/land-checks/x.json"`, false, ""},
 		{"boundary guard: bare relative file-path string", `mustWriteArchFixture(t, repo, "internal/home/catalog.go", body)`, false, ""},
 		// F3: RFC2606/reserved email domains are allowed.
 		{"RFC2606 allow: .invalid", `"debug_contact": "person@example.invalid"`, false, ""},
@@ -307,9 +309,9 @@ func TestFindGenericLeakBoundaryGuardAndAllowlists(t *testing.T) {
 		{"RFC2606 allow: .example", `"debug_contact": "person@` + `fixture.example"`, false, ""},
 		{"RFC2606 allow: .localhost", `"debug_contact": "person@` + `fixture.localhost"`, false, ""},
 		// F4: synthetic /Users|/home user segments are allowed.
-		{"synthetic segment allow: faketester", `body := "/Users/faketester/brain/note.md"`, false, ""},
+		{"synthetic segment allow: faketester", `body := "` + fixtureHome + `/brain/note.md"`, false, ""},
 		{"synthetic segment allow: tester", `t.Setenv("HOME", "/home/tester")`, false, ""},
-		{"synthetic segment allow: testoperator", `"/Users/testoperator/private-notes"`, false, ""},
+		{"synthetic segment allow: testoperator", `"/Users/` + `testoperator/private-notes"`, false, ""},
 		{"synthetic segment allow: example", `"/Users/example/.claude/projects/x.jsonl"`, false, ""},
 		// Hidden directories directly under /home are not user-home shapes: the user
 		// segment must begin with a letter before exact synthetic-segment filtering.
@@ -598,17 +600,16 @@ func TestCheckDocLeakFailsClosedWhenGitEnumerationFails(t *testing.T) {
 	}
 }
 
-func TestCheckDocLeakFailsClosedWhenTrackedPathIsMissing(t *testing.T) {
+func TestIndexScansFailClosedWhenBlobIsMissing(t *testing.T) {
 	repo, runGit := newDocLeakGitRepo(t)
-	mustWriteArchFixture(t, repo, "README.md", "clean\n")
-	runGit("add", "README.md")
-	if err := os.Remove(filepath.Join(repo, "README.md")); err != nil {
-		t.Fatal(err)
-	}
-
+	mustWriteArchFixture(t, repo, "probe.go", "package probe\n")
+	runGit("update-index", "--add", "--cacheinfo", "100644", strings.Repeat("1", 40), "probe.go")
 	findings := checkDocLeak(repo, true)
-	if !hasDocLeakFailContaining(findings, "README.md", "cannot read tracked text") {
-		t.Fatalf("missing tracked path must fail closed: %+v", findings)
+	if !hasDocLeakFailContaining(findings, "probe.go", "cannot read index blob") {
+		t.Errorf("missing indexed content must fail closed: %+v", findings)
+	}
+	if _, err := takeCommentCensus(repo); err == nil {
+		t.Error("comment check accepted a missing index blob")
 	}
 }
 
@@ -661,7 +662,7 @@ func TestPrivateSourceBodyContractCatchesPlantedBodyAndClearsWhenRemoved(t *test
 		t.Fatal(err)
 	}
 	plantPath := filepath.Join(srcDir, "body.md")
-	planted := "source_of_truth: brain\n/Users/faketester/brain/private-note.md\n"
+	planted := "source_of_truth: brain\n" + fixtureHome + "/brain/private-note.md\n"
 	if err := os.WriteFile(plantPath, []byte(planted), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -698,7 +699,7 @@ func TestPrivateSourceBodyContractExemptsTestFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	plantPath := filepath.Join(srcDir, "fixture_test.go")
-	planted := "source_of_truth: brain\n/Users/faketester/operating-system/notes.md\n"
+	planted := "source_of_truth: brain\n" + fixtureHome + "/operating-system/notes.md\n"
 	if err := os.WriteFile(plantPath, []byte(planted), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -732,9 +733,9 @@ func TestScanPrivateSourceBodySignatures(t *testing.T) {
 		"source_of_truth: decisions\n":                 1,
 		"source_of_truth: infra\n":                     1,
 		"  source_of_truth:   gbrain\n":                1,
-		"/Users/faketester/brain/note.md\n":            1,
-		"/Users/faketester/operating-system/dec.md\n":  1,
-		"/Users/faketester/.gbrain/corpus.jsonl\n":     1,
+		fixtureHome + "/brain/note.md\n":               1,
+		fixtureHome + "/operating-system/dec.md\n":     1,
+		fixtureHome + "/.gbrain/corpus.jsonl\n":        1,
 		"ref ~/.gbrain/export.json here\n":             1,
 		"see ~/Projects/operating-system/decisions/\n": 1,
 	}
@@ -780,16 +781,17 @@ func TestPrivateSourceBodyContractScopesToTrackedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	trackedRel := filepath.Join("internal", "absorb", "pasted.md")
-	body := "source_of_truth: brain\n/Users/faketester/.gbrain/corpus.md\nref ~/.gbrain/export.json\n"
+	body := "source_of_truth: brain\n" + fixtureHome + "/.gbrain/corpus.md\nref ~/.gbrain/export.json\n"
 	if err := os.WriteFile(filepath.Join(repo, trackedRel), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	runGit("add", trackedRel)
+	mustWriteArchFixture(t, repo, trackedRel, "clean working copy\n")
 
 	// Same violation shape, but NEVER git-added: an untracked private body is
 	// local scratch, not a public leak, and must stay invisible to the guard.
 	untrackedRel := filepath.Join("internal", "absorb", "untracked.md")
-	if err := os.WriteFile(filepath.Join(repo, untrackedRel), []byte("source_of_truth: brain\n/Users/faketester/.gbrain/x.md\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, untrackedRel), []byte("source_of_truth: brain\n"+fixtureHome+"/.gbrain/x.md\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 

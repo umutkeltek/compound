@@ -2,6 +2,7 @@ package arch
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
 	"go/scanner"
 	"go/token"
@@ -76,13 +77,9 @@ func commentRatchetTarget(rel string) (commentLexer, string) {
 	return nil, ""
 }
 
-func scanCommentFile(root, rel string) (commentScan, string, bool) {
+func scanCommentFile(rel string, src []byte) (commentScan, string, bool) {
 	lex, lang := commentRatchetTarget(rel)
 	if lex == nil {
-		return commentScan{}, "", false
-	}
-	src, err := os.ReadFile(filepath.Join(root, rel))
-	if err != nil {
 		return commentScan{}, "", false
 	}
 	if generatedSource.Match(src[:min(len(src), 4096)]) {
@@ -464,37 +461,39 @@ func scanShellComments(src []byte) commentScan {
 }
 
 type commentCensus struct {
-	counts  map[string]int
-	tracked map[string]bool
-	files   map[string]int
-	lines   map[string]int
-	pure    map[string]int
+	baseline []byte
+	counts   map[string]int
+	tracked  map[string]bool
+	files    map[string]int
+	lines    map[string]int
+	pure     map[string]int
 }
 
-func takeCommentCensus(root string, files []string) commentCensus {
+func takeCommentCensus(root string) (commentCensus, error) {
 	census := commentCensus{counts: map[string]int{}, tracked: map[string]bool{}, files: map[string]int{}, lines: map[string]int{}, pure: map[string]int{}}
-	for _, rel := range files {
+	err := walkIndexBlobs(root, func(rel string, src []byte) {
+		if rel == "internal/arch/"+commentRatchetBaseline {
+			census.baseline = src
+		}
 		census.tracked[rel] = true
-		scan, lang, ok := scanCommentFile(root, rel)
+		scan, lang, ok := scanCommentFile(rel, src)
 		if !ok || len(scan.comment) == 0 {
-			continue
+			return
 		}
 		census.counts[rel] = len(scan.comment)
 		census.files[lang]++
 		census.lines[lang] += len(scan.comment)
 		census.pure[lang] += scan.pure()
-	}
-	return census
+	})
+	return census, err
 }
 
-func readCommentBaseline(path string) (map[string]int, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
+func readCommentBaseline(path string, data []byte) (map[string]int, error) {
+	if data == nil {
+		return nil, fmt.Errorf("missing %s in index", path)
 	}
-	defer f.Close()
 	baseline := map[string]int{}
-	lines := bufio.NewScanner(f)
+	lines := bufio.NewScanner(bytes.NewReader(data))
 	for lines.Scan() {
 		row := strings.TrimSpace(lines.Text())
 		if row == "" {
@@ -554,19 +553,15 @@ func clipList(items []string) string {
 	return strings.Join(items[:limit], "\n  ") + fmt.Sprintf("\n  ... and %d more", len(items)-limit)
 }
 
-func printCommentListing(t *testing.T, root string, files []string, prefix string) {
+func printCommentListing(t *testing.T, root, prefix string) {
 	t.Helper()
-	for _, rel := range files {
+	err := walkIndexBlobs(root, func(rel string, src []byte) {
 		if !strings.HasPrefix(rel, prefix) {
-			continue
+			return
 		}
-		scan, _, ok := scanCommentFile(root, rel)
+		scan, _, ok := scanCommentFile(rel, src)
 		if !ok || len(scan.comment) == 0 {
-			continue
-		}
-		src, err := os.ReadFile(filepath.Join(root, rel))
-		if err != nil {
-			t.Fatal(err)
+			return
 		}
 		lines := strings.Split(string(src), "\n")
 		numbers := make([]int, 0, len(scan.comment))
@@ -581,20 +576,25 @@ func printCommentListing(t *testing.T, root string, files []string, prefix strin
 			}
 			fmt.Printf("%s:%d:%s:%s\n", rel, line, kind, lines[line-1])
 		}
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
 func TestCommentRatchet(t *testing.T) {
 	root := clockGuardRepoRoot(t)
-	files, err := gitTrackedFiles(root)
-	if err != nil {
-		t.Skipf("comment ratchet needs a git checkout to enumerate tracked files: %v", err)
+	if _, err := os.Lstat(filepath.Join(root, ".git")); os.IsNotExist(err) {
+		t.Skip("comment ratchet needs a git checkout")
 	}
 	if prefix, ok := os.LookupEnv(commentRatchetListEnv); ok {
-		printCommentListing(t, root, files, prefix)
+		printCommentListing(t, root, prefix)
 		return
 	}
-	census := takeCommentCensus(root, files)
+	census, err := takeCommentCensus(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	langs := make([]string, 0, len(census.files))
 	for lang := range census.files {
 		langs = append(langs, lang)
@@ -614,7 +614,7 @@ func TestCommentRatchet(t *testing.T) {
 		}
 		return
 	}
-	baseline, err := readCommentBaseline(path)
+	baseline, err := readCommentBaseline(path, census.baseline)
 	if err != nil {
 		t.Fatalf("read comment ceiling: %v", err)
 	}
@@ -672,14 +672,11 @@ func TestCommentRatchetBaselineRoundTrip(t *testing.T) {
 	if string(raw) != "a.ts\t7\nz/b.go\t2\n" {
 		t.Fatalf("baseline not sorted tab-separated rows: %q", raw)
 	}
-	got, err := readCommentBaseline(path)
+	got, err := readCommentBaseline(path, raw)
 	if err != nil || len(got) != 2 || got["a.ts"] != 7 || got["z/b.go"] != 2 {
 		t.Fatalf("round trip = %v, %v", got, err)
 	}
-	if err := os.WriteFile(path, []byte("a.go\t0\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := readCommentBaseline(path); err == nil {
+	if _, err := readCommentBaseline(path, []byte("a.go\t0\n")); err == nil {
 		t.Fatal("a zero ceiling row must be rejected: zero-comment files have no row")
 	}
 }
