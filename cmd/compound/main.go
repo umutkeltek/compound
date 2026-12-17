@@ -132,6 +132,7 @@ func main() {
 	}
 	die(firstPartyCommandCatalog().RequireHomeCompatibility(os.Args[1], os.Args[2:]))
 	command.Run(os.Args[2:])
+	runattempt.WriteAdmittedMemberCaches()
 }
 
 const osAliasUsage = "usage: os [status|doctor|capability <task>|skills [query]|route <class>] [options]"

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"sync"
 	"time"
 
 	"compound/internal/home"
@@ -18,6 +19,66 @@ import (
 const memberRecordSize = 2 * sha256.Size
 
 type memberOwner [sha256.Size]byte
+
+type memberSnapshot struct {
+	members  map[terminalKey]memberOwner
+	dirty    bool
+	admitted bool
+}
+
+var memberSnapshots = struct {
+	sync.Mutex
+	byPath map[string]memberSnapshot
+}{byPath: map[string]memberSnapshot{}}
+
+func pendingMembers(path string) map[terminalKey]memberOwner {
+	memberSnapshots.Lock()
+	defer memberSnapshots.Unlock()
+	return memberSnapshots.byPath[path].members
+}
+
+func keepMembers(path string, members map[terminalKey]memberOwner, dirty bool) {
+	memberSnapshots.Lock()
+	defer memberSnapshots.Unlock()
+	admitted := memberSnapshots.byPath[path].admitted
+	memberSnapshots.byPath[path] = memberSnapshot{members: members, dirty: dirty, admitted: admitted}
+}
+
+func (s *Store) AdmitMemberCacheWrite() {
+	path := s.memberCachePath()
+	memberSnapshots.Lock()
+	defer memberSnapshots.Unlock()
+	snapshot := memberSnapshots.byPath[path]
+	snapshot.admitted = true
+	memberSnapshots.byPath[path] = snapshot
+}
+
+func (s *Store) WriteAdmittedMemberCache() {
+	writeAdmittedMemberCache(s.memberCachePath())
+}
+
+func WriteAdmittedMemberCaches() {
+	memberSnapshots.Lock()
+	paths := make([]string, 0, len(memberSnapshots.byPath))
+	for path := range memberSnapshots.byPath {
+		paths = append(paths, path)
+	}
+	memberSnapshots.Unlock()
+	for _, path := range paths {
+		writeAdmittedMemberCache(path)
+	}
+}
+
+func writeAdmittedMemberCache(path string) {
+	memberSnapshots.Lock()
+	snapshot := memberSnapshots.byPath[path]
+	write := snapshot.admitted && snapshot.dirty
+	memberSnapshots.byPath[path] = memberSnapshot{members: snapshot.members, dirty: snapshot.dirty && !write}
+	memberSnapshots.Unlock()
+	if write {
+		writeMemberCache(path, snapshot.members)
+	}
+}
 
 func memberOwnerOf(workID string) memberOwner {
 	return sha256.Sum256([]byte("member-owner-v1:" + workID))

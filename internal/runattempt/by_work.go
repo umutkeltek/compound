@@ -30,6 +30,7 @@ func (s *Store) forWork(workID string, observed time.Time) ([]RunAttempt, error)
 	}
 	cachePath := s.memberCachePath()
 	prior := readMemberCache(cachePath)
+	pending := pendingMembers(cachePath)
 	members := make(map[terminalKey]memberOwner, len(names))
 	changed := false
 	wanted := memberOwnerOf(workID)
@@ -44,7 +45,12 @@ func (s *Store) forWork(workID string, observed time.Time) ([]RunAttempt, error)
 			continue
 		}
 		key, cacheable := version(id)
-		if owner, hit := prior[key]; cacheable && hit {
+		owner, hit := prior[key]
+		if !hit {
+			owner, hit = pending[key]
+			changed = changed || (cacheable && hit)
+		}
+		if cacheable && hit {
 			members[key] = owner
 			if owner != wanted {
 				continue
@@ -83,9 +89,7 @@ func (s *Store) forWork(workID string, observed time.Time) ([]RunAttempt, error)
 		}
 		out = append(out, fresh)
 	}
-	if changed || len(members) != len(prior) {
-		writeMemberCache(cachePath, members)
-	}
+	keepMembers(cachePath, members, changed || len(members) != len(prior))
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].CreatedAt.Equal(out[j].CreatedAt) {
 			return out[i].ID < out[j].ID

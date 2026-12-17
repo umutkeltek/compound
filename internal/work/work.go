@@ -229,12 +229,16 @@ func (s *Store) withLifecycleMutation(fn func() error) error {
 	if s.readOnly {
 		return errors.New("work lifecycle mutation requires a writable store")
 	}
-	return home.WithAutonomyAdmissionLock(s.home, func() error {
+	err := home.WithAutonomyAdmissionLock(s.home, func() error {
 		if _, err := s.eventsFor(""); err != nil {
 			return fmt.Errorf("work lifecycle event log preflight: %w", err)
 		}
 		return fn()
 	})
+	if err == nil {
+		s.runAttempts().AdmitMemberCacheWrite()
+	}
+	return err
 }
 
 // withCloseAdmissionLock serializes close terminalization through the same
