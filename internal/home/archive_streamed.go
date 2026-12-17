@@ -126,6 +126,7 @@ type archiveStreamChunkWriter struct {
 	chunks    []archiveStreamChunk
 }
 
+var archiveReadBatch = (*os.File).ReadDir
 var archiveStreamRootOpened = func(string) error { return nil }
 
 // reserve flushes the preceding chunk before the next file enters the tar.
@@ -555,7 +556,7 @@ func walkArchiveRootBatched(root *os.Root, dir string, visit func(string, fs.Fil
 		return fmt.Errorf("archive directory identity changed while pinning children: %s: %w", dir, err)
 	}
 	for {
-		batch, readErr := opened.ReadDir(archiveWalkBatch)
+		batch, readErr := archiveReadBatch(opened, archiveWalkBatch)
 		for _, child := range batch {
 			rel := child.Name()
 			if dir != "." {
