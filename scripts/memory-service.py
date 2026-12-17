@@ -23,6 +23,9 @@ ACTOR = "automation:memory-refresh"
 MAX_WORK_REVISION = 64
 TERMINAL_WORK_STATES = ("failed", "cancelled", "completed")
 SETTLE_TIMEOUT = 120
+FAILED_AFTER = 120
+ADMISSION_TIMEOUT = 15 * 60
+FINALIZE_TIMEOUT = 5 * 60
 ORPHAN_AFTER = 15 * 60
 MAX_SETTLE_SCAN = 5000
 
@@ -180,7 +183,56 @@ def refresh(binary, home):
 
 
 
-def run(binary, args, timeout=None, lock_fd=None):
+def launch_deadline(binary, home, wid, prior_action, elapsed, timeout):
+    record = show_work(binary, wid)
+    if not record or record.get("id") != wid or record.get("owner") != ACTOR:
+        return "work_changed", 0
+    waiting = ("admission", ADMISSION_TIMEOUT - elapsed)
+    if record.get("state") != "running" or (record.get("run_ids") or [None])[-1] == prior_action:
+        return waiting
+    attempt = reserved_attempt(home, record)
+    if not attempt:
+        return waiting
+    rid = attempt["id"]
+    now = utc_now()
+    if attempt.get("status") in ("failed", "succeeded"):
+        age = age_seconds(attempt.get("completed_at"), now)
+        if age is not None:
+            return "finalization", FINALIZE_TIMEOUT - age
+    try:
+        launch = json.loads((home / "run_attempts" / "launch" / (rid + ".committed.json")).read_text())
+    except FileNotFoundError:
+        return waiting
+    if not isinstance(launch, dict) or launch.get("attempt_id") != rid or launch.get("kind") != "committed":
+        return "invalid_launch", 0
+    age = age_seconds(launch.get("at"), now)
+    return "refresh", timeout - age if age is not None else 0
+
+
+def wait_for_command(process, binary, timeout, launch):
+    started = time.monotonic()
+    remaining = timeout
+    while True:
+        try:
+            process.communicate(timeout=remaining)
+            return
+        except subprocess.TimeoutExpired:
+            if launch is None:
+                raise
+            elapsed = time.monotonic() - started
+            try:
+                phase, extra = launch_deadline(binary, *launch, elapsed, timeout)
+            except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
+                print("memory service: cannot read launch evidence: " + str(error), file=sys.stderr)
+                phase, extra = "unreadable", 0
+            remaining = min(extra, ADMISSION_TIMEOUT + timeout + FINALIZE_TIMEOUT - elapsed)
+            print(json.dumps({"status": "refresh_deadline_check", "phase": phase, "elapsed_seconds": round(elapsed),
+                              "remaining_seconds": max(0, round(remaining))}), flush=True)
+            if remaining <= 0:
+                raise
+
+
+def run(binary, args, timeout=None, lock_fd=None, launch=None):
     if timeout is None:
         result = subprocess.run([str(binary), *args], text=True, check=False)
     else:
@@ -189,7 +241,7 @@ def run(binary, args, timeout=None, lock_fd=None):
         with subprocess.Popen([str(binary), *args], text=True,
                               pass_fds=() if lock_fd is None else (lock_fd,)) as process:
             try:
-                process.communicate(timeout=timeout)
+                wait_for_command(process, binary, timeout, launch)
             except subprocess.TimeoutExpired:
                 process.terminate()
                 try:
@@ -290,17 +342,16 @@ def reserved_attempt(home, record):
     return matched
 
 
-def succeeded_reservation(home, record):
-    attempt = reserved_attempt(home, record)
-    return attempt if attempt and attempt.get("status") == "succeeded" else None
-
-
-def attempt_silence(attempt, now):
-    stamp = attempt.get("last_heartbeat_at") or attempt.get("created_at") or ""
+def age_seconds(stamp, now):
+    if not isinstance(stamp, str):
+        return None
     match = re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?Z", stamp)
     if not match:
         return None
-    seen = datetime.datetime.fromisoformat(match.group(1) + (match.group(2) or "")[:7] + "+00:00")
+    try:
+        seen = datetime.datetime.fromisoformat(match.group(1) + (match.group(2) or "")[:7] + "+00:00")
+    except ValueError:
+        return None
     if seen.year < 2000 or seen > now:
         return None
     return (now - seen).total_seconds()
@@ -310,27 +361,27 @@ def utc_now():
     return datetime.datetime.now(datetime.timezone.utc)
 
 
-def release_orphaned_reservation(binary, home, record, lock_fd=None):
-    now = utc_now()
-    try:
-        attempt = reserved_attempt(home, record)
-    except (OSError, ValueError):
+def release_orphaned_reservation(binary, home, record, attempt, lock_fd=None):
+    if not attempt or attempt.get("status") not in ("pending", "running", "failed"):
         return None
-    if not attempt or attempt.get("status") not in ("pending", "running"):
-        return None
-    silence = attempt_silence(attempt, now)
-    if silence is None or silence < ORPHAN_AFTER:
+    failed = attempt["status"] == "failed"
+    stamp = attempt.get("completed_at") if failed else attempt.get("last_heartbeat_at") or attempt.get("created_at")
+    silence = age_seconds(stamp, utc_now())
+    if silence is None or silence < (FAILED_AFTER if failed else ORPHAN_AFTER):
         return None
     wid, rid = record["id"], attempt["id"]
-    print(json.dumps({"status": "releasing_orphaned_refresh", "work_id": wid, "run_attempt_id": rid,
+    print(json.dumps({"status": "releasing_failed_refresh" if failed else "releasing_orphaned_refresh",
+                      "work_id": wid, "run_attempt_id": rid,
                       "silent_seconds": round(silence)}), flush=True)
-    run(binary, ["run-attempt", "sweep", "--attempt", rid, "--threshold", "%ds" % ORPHAN_AFTER],
-        timeout=SETTLE_TIMEOUT, lock_fd=lock_fd)
+    if not failed:
+        run(binary, ["run-attempt", "sweep", "--attempt", rid, "--threshold", "%ds" % ORPHAN_AFTER],
+            timeout=SETTLE_TIMEOUT, lock_fd=lock_fd)
+    reason = "failed without closing the job" if failed else "stopped without a result"
     run(binary, ["work", "advance", wid, "--to", "verifying", "--by", ACTOR,
                  "--expected-work-state", "running",
                  "--expected-policy-decision", record["policy_decision_id"],
                  "--expected-action-intent", record["run_ids"][-1],
-                 "--note", "refresh attempt " + rid + " stopped without a result; launcher gone, silent "
+                 "--note", "refresh attempt " + rid + " " + reason + "; launcher gone, silent "
                  + str(round(silence)) + "s; released by the memory service tick"],
         timeout=SETTLE_TIMEOUT, lock_fd=lock_fd)
     return maintenance_work(binary, home)
@@ -339,19 +390,19 @@ def release_orphaned_reservation(binary, home, record, lock_fd=None):
 def settle_dropped_finalization(binary, home, record, lock_fd=None):
     wid = record["id"]
     try:
-        attempt = succeeded_reservation(home, record)
+        attempt = reserved_attempt(home, record)
     except (OSError, ValueError):
         attempt = None
-    if attempt is None:
+    if not attempt or attempt.get("status") != "succeeded":
         try:
-            released = release_orphaned_reservation(binary, home, record, lock_fd=lock_fd)
+            released = release_orphaned_reservation(binary, home, record, attempt, lock_fd=lock_fd)
         except RuntimeError as error:
             raise RuntimeError("release " + str(error)) from None
         if released is not None:
             if released["id"] != wid or released.get("state") != "verifying":
                 raise RuntimeError("release left the maintenance work in " + str(released.get("state")))
             return released
-        raise RuntimeError("maintenance work is running; no automatic takeover (cannot verify one successful attempt)")
+        raise RuntimeError("maintenance work is running; no automatic takeover (no eligible reservation)")
     rid = attempt["id"]
     print(json.dumps({"status": "settling_dropped_finalization", "work_id": wid,
                       "run_attempt_id": rid}), flush=True)
@@ -375,20 +426,20 @@ def settle_dropped_finalization(binary, home, record, lock_fd=None):
     return settled
 
 
-def _tick_locked(binary, home, workspace, start=False, recovery_only=False, lock_fd=None, after_generation=None):
+def _tick_locked(binary, home, workspace, start=False, recovery_only=False, lock_fd=None, after_generation=None,
+                 running_generation=None):
     record = maintenance_work(binary, home)
     wid = record["id"]
-    if after_generation and (record.get("state") != "verifying" or
-                             record.get("policy_decision_id") != after_generation):
+    generation = running_generation or after_generation
+    expected_state = "running" if running_generation else "verifying"
+    if generation and (record.get("state") != expected_state or record.get("policy_decision_id") != generation):
         print(json.dumps({"status": "generation_changed", "work_id": wid}))
         return
     if record.get("state") == "ready" and start:
         record = claim_ready(binary, home, record)
     budget = 240 if recovery_only else 540
     if record.get("state") == "running":
-        began = time.monotonic()
         record = settle_dropped_finalization(binary, home, record, lock_fd=lock_fd)
-        budget = max(60, budget - round(time.monotonic() - began))
     state = record["state"]
     if state not in ("claimed", "verifying"):
         raise RuntimeError("maintenance work is " + state + "; no automatic takeover")
@@ -398,12 +449,14 @@ def _tick_locked(binary, home, workspace, start=False, recovery_only=False, lock
     if state == "verifying":
         args += ["--resume-verifying"]
     operation = "recover" if recovery_only else "refresh"
+    launch = None if recovery_only else (home, wid, (record.get("run_ids") or [None])[-1])
     run(binary, args + ["--", sys.executable, str(Path(__file__).resolve()), operation,
                          "--binary", str(binary), "--memory-home", str(home), "--workspace", str(workspace)],
-        timeout=budget, lock_fd=lock_fd)
+        timeout=budget, lock_fd=lock_fd, launch=launch)
 
 
-def tick(binary, home, workspace, start=False, recovery_only=False, after_generation=None, confirm_idle=False):
+def tick(binary, home, workspace, start=False, recovery_only=False, after_generation=None, confirm_idle=False,
+         running_generation=None):
     # Cover waiting/admission as well as running refresh. The kernel releases
     # this coordination lock after failures or process exit.
     lock_dir = home / "lock"
@@ -429,7 +482,7 @@ def tick(binary, home, workspace, start=False, recovery_only=False, after_genera
             if report.get("status") != "ready" or report.get("indexing_recheck") is not True:
                 return
         _tick_locked(binary, home, workspace, start=start, recovery_only=recovery_only,
-                     lock_fd=lock.fileno(), after_generation=after_generation)
+                     lock_fd=lock.fileno(), after_generation=after_generation, running_generation=running_generation)
 
 
 def setup(binary, home, workspace, config):
@@ -480,7 +533,11 @@ def main():
     p.add_argument("--recovery-only", action="store_true", help="run admitted backend recovery without indexing")
     p.add_argument("--confirm-idle", action="store_true", help="verify age-only staleness under the refresh lock")
     p.add_argument("--after-generation", help="terminal correction observed in this verifying policy generation")
+    p.add_argument("--running-generation", help="recheck an idle launcher for this running policy generation")
     a = p.parse_args()
+    if a.running_generation is not None and (not a.running_generation or a.operation != "tick" or a.start
+                                             or a.after_generation or a.recovery_only or a.confirm_idle):
+        p.error("--running-generation requires an ordinary refresh tick and a running policy")
     if a.confirm_idle and (a.operation != "tick" or a.start or a.after_generation or a.recovery_only):
         p.error("--confirm-idle requires an ordinary refresh tick")
     if a.after_generation and (a.operation != "tick" or a.start or a.recovery_only):
@@ -498,7 +555,7 @@ def main():
             recover(a.binary, a.home)
         elif a.operation == "tick":
             tick(a.binary, a.home, a.workspace, start=a.start, recovery_only=a.recovery_only,
-                 after_generation=a.after_generation, confirm_idle=a.confirm_idle)
+                 after_generation=a.after_generation, confirm_idle=a.confirm_idle, running_generation=a.running_generation)
         else:
             if a.config is None:
                 p.error("setup requires --config with approved sources")

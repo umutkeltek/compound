@@ -713,3 +713,108 @@ func TestHeldServiceOnlyHandsOffChangedApprovedTerminalSource(t *testing.T) {
 		t.Fatalf("terminal handoffs: %d, want 1", calls)
 	}
 }
+
+func TestMemoryRefreshDetachedOutput(t *testing.T) {
+	hp, cwd := t.TempDir(), t.TempDir()
+	dir := memoryRefreshRequestDir(hp)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "service.log")
+	if err := os.WriteFile(path, []byte("previous\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := startMemoryRefresh("/bin/sh", hp, cwd, []string{"-c", "echo launching; echo refused >&2; exit 1"}); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		body, err := os.ReadFile(path)
+		if err == nil && strings.HasPrefix(string(body), "previous\n") && strings.Contains(string(body), "launching\nrefused\n") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("missing detached output: %q, %v", body, err)
+		}
+	}
+}
+
+func TestMemoryRefreshRunningGenerationNeedsIdleLock(t *testing.T) {
+	now := time.Now().UTC()
+	hp, cwd, id := memoryRefreshHome(t, now.Add(-time.Hour))
+	installTestMemoryService(t)
+	body, _ := json.Marshal(envelope.WorkEnvelope{Header: envelope.Header{ID: id},
+		Owner: memoryRefreshActor, State: "running", PolicyDecisionID: "pol_running"})
+	if err := os.WriteFile(filepath.Join(hp, "work", "work", id+".json"), body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	old := startMemoryRefresh
+	t.Cleanup(func() { startMemoryRefresh = old })
+	calls := 0
+	startMemoryRefresh = func(_, _, _ string, args []string) error {
+		calls++
+		if !strings.HasSuffix(strings.Join(args, " "), "--running-generation pol_running") {
+			t.Fatalf("unguarded recovery: %v", args)
+		}
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Join(hp, "lock"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := os.Create(filepath.Join(hp, "lock", "memory-refresh-launch.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	fx := Fixture{Live: true, Hook: "PostToolUse", Cwd: cwd}
+	if got := refreshApprovedMemoryAt(hp, fx, now); got != "already_running" || calls != 0 {
+		t.Fatalf("live launch: %s (%d)", got, calls)
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	if got := refreshApprovedMemoryAt(hp, fx, now); got != "requested:"+id || calls != 1 {
+		t.Fatalf("abandoned launch: %s (%d)", got, calls)
+	}
+}
+
+func TestMemoryRefreshLogPrivateAndBounded(t *testing.T) {
+	hp := t.TempDir()
+	dir := memoryRefreshRequestDir(hp)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "service.log")
+	f := memoryRefreshLog(hp)
+	if f == nil {
+		t.Fatal("no log")
+	}
+	if err := f.Truncate(4 << 20); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	f = memoryRefreshLog(hp)
+	if f == nil {
+		t.Fatal("no log after rotation")
+	}
+	f.Close()
+	for name, size := range map[string]int64{path: 0, path + ".1": 4 << 20} {
+		info, err := os.Stat(name)
+		if err != nil || info.Size() != size || info.Mode().Perm() != 0600 {
+			t.Fatalf("unexpected log: %v %v", info, err)
+		}
+	}
+	other := t.TempDir()
+	if err := os.MkdirAll(memoryRefreshRequestDir(other), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(path, filepath.Join(memoryRefreshRequestDir(other), "service.log")); err != nil {
+		t.Fatal(err)
+	}
+	if f := memoryRefreshLog(other); f != nil {
+		f.Close()
+		t.Fatal("followed a link outside the request directory")
+	}
+}

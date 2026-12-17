@@ -29,6 +29,33 @@ const (
 	memoryRefreshMaxRevision   = 64
 )
 
+func memoryRefreshLog(hp string) *os.File {
+	dir, err := os.OpenRoot(memoryRefreshRequestDir(hp))
+	if err != nil {
+		return nil
+	}
+	defer dir.Close()
+	const name = "service.log"
+	if info, err := dir.Lstat(name); err == nil {
+		if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+			return nil
+		}
+		if info.Size() >= 4<<20 && dir.Rename(name, name+".1") != nil {
+			return nil
+		}
+	}
+	f, err := dir.OpenFile(name, os.O_CREATE|os.O_APPEND|os.O_WRONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
+	if err != nil {
+		return nil
+	}
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Sys().(*syscall.Stat_t).Nlink != 1 {
+		f.Close()
+		return nil
+	}
+	return f
+}
+
 var startMemoryRefresh = func(binary, homePath, cwd string, args []string) error {
 	cmd := exec.Command(binary, args...)
 	cmd.Dir = cwd
@@ -36,7 +63,16 @@ var startMemoryRefresh = func(binary, homePath, cwd string, args []string) error
 	// The native work command owns the RunAttempt and captures the actual refresh
 	// child's output. Detach only this admission command from the short-lived hook.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	log := memoryRefreshLog(homePath)
+	if log != nil {
+		defer log.Close()
+		fmt.Fprintln(log, time.Now().UTC().Format(time.RFC3339Nano), "memory refresh tick")
+		cmd.Stdout, cmd.Stderr = log, log
+	}
 	if err := cmd.Start(); err != nil {
+		if log != nil {
+			fmt.Fprintln(log, err)
+		}
 		return err
 	}
 	go func() { _ = cmd.Wait() }()
@@ -73,7 +109,7 @@ func memoryRefreshLaunchActive(hp string) (bool, error) {
 //	configuration_unavailable  the memory configuration or coverage could not be read
 //	work_unavailable           the work store could not be opened
 //	setup_required             the refresh work item does not exist
-//	work_<state>               the item is not verifying or not owned by the automation actor
+//	work_<state>               the item is ineligible or not owned by the automation actor
 //	lease_unavailable          the item's lease could not be read
 //	lease_held                 another actor holds the item's lease, so admission would deny it
 //	already_running            the service holds its launch lock; no request or retry is consumed
@@ -127,7 +163,8 @@ func refreshApprovedMemory(hp string, fx Fixture, clock func() time.Time) string
 		}
 		id, w = nextID, next
 	}
-	if w.Owner != memoryRefreshActor || w.State != "verifying" {
+	recoverRunning := w.State == "running" && w.PolicyDecisionID != ""
+	if w.Owner != memoryRefreshActor || (w.State != "verifying" && !recoverRunning) {
 		return "work_" + w.State
 	}
 	// Admission refuses an advance by anyone but the lease holder. Starting one
@@ -143,7 +180,7 @@ func refreshApprovedMemory(hp string, fx Fixture, clock func() time.Time) string
 	// its previous service released the launch lock. Bind a detached handoff
 	// to that exact generation. The hook itself never waits.
 	terminalGeneration := ""
-	if changed {
+	if changed && !recoverRunning {
 		terminalGeneration = w.PolicyDecisionID
 	}
 	if active, err := memoryRefreshLaunchActive(hp); err != nil {
@@ -167,7 +204,9 @@ func refreshApprovedMemory(hp string, fx Fixture, clock func() time.Time) string
 		return "service_unavailable"
 	}
 	args := []string{"tick", "--binary", binary, "--memory-home", hp, "--workspace", cwd}
-	if terminalGeneration != "" {
+	if recoverRunning {
+		args = append(args, "--running-generation", w.PolicyDecisionID)
+	} else if terminalGeneration != "" {
 		args = append(args, "--after-generation", terminalGeneration)
 	}
 	if status := claimMemoryRefreshRequest(hp, clock); status != "" {

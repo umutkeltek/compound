@@ -271,17 +271,110 @@ class HelperAdmissionTests(unittest.TestCase):
         self.assertIn("--resume-verifying", commands[1][0])
         self.assertIn("refresh", commands[1][0])
 
-    def test_settle_time_comes_from_the_launch_budget(self):
-        for recovery_only, clocks, expected in [(False, [0, 100, 109], 531), (True, [0, 100, 109], 231),
-                                                (True, [0, 100, 400], 60)]:
+    def test_settling_previous_work_does_not_charge_execution(self):
+        for recovery_only, expected in [(False, 540), (True, 240)]:
             record, _ = self.wedged()
             commands = []
-            with self.subTest(recovery_only=recovery_only, clocks=clocks), self.show_base(record), patch.object(
+            with self.subTest(recovery_only=recovery_only), self.show_base(record), patch.object(
                     service, "run", side_effect=self.advance_recorder(record, commands)), patch.object(
-                    service.time, "monotonic", side_effect=clocks):
+                    service.time, "monotonic", side_effect=[0, 100, 209]):
                 service.tick(self.binary, self.home, self.workspace, recovery_only=recovery_only)
-            self.assertEqual(len(commands), 2)
             self.assertEqual(commands[1][1]["timeout"], expected)
+
+    def simulate_launch(self, start, finish, closed, expected_stop=None):
+        record, attempt = self.wedged(status="pending")
+        record.update(state="verifying", run_ids=["act_prior"])
+        elapsed = 0
+        epoch = datetime.datetime(2026, 12, 14, 14, 6, 40, tzinfo=datetime.timezone.utc)
+        def instant(seconds):
+            return epoch + datetime.timedelta(seconds=seconds)
+        def stamp(seconds):
+            return instant(seconds).isoformat().replace("+00:00", "Z")
+        directory = self.home / "run_attempts" / "launch"
+        directory.mkdir(exist_ok=True)
+        def wait(timeout):
+            nonlocal elapsed
+            if process.terminate.called:
+                return
+            elapsed = min(elapsed + timeout, closed)
+            if elapsed >= closed:
+                return
+            record.update(state="running", run_ids=["act_prior", "act_running"])
+            if elapsed >= start:
+                evidence = {"kind": "committed", "attempt_id": attempt["id"], "at": stamp(start)}
+                (directory / (attempt["id"] + ".committed.json")).write_text(json.dumps(evidence))
+                attempt.update(status="running")
+            if elapsed >= finish:
+                attempt.update(status="succeeded", completed_at=stamp(finish))
+            self.write_attempt(attempt)
+            raise subprocess.TimeoutExpired("advance", timeout)
+        with self.show_base(record), patch.object(service.subprocess, "Popen") as popen, patch.object(
+                service.time, "monotonic", side_effect=lambda: elapsed), patch.object(
+                service, "utc_now", side_effect=lambda: instant(elapsed)):
+            process = popen.return_value.__enter__.return_value
+            process.returncode = 0
+            process.communicate.side_effect = wait
+            if expected_stop is None:
+                service.tick(self.binary, self.home, self.workspace)
+                process.terminate.assert_not_called()
+            else:
+                with self.assertRaisesRegex(RuntimeError, "deadline exceeded"):
+                    service.tick(self.binary, self.home, self.workspace)
+                process.terminate.assert_called_once()
+                self.assertEqual(elapsed, expected_stop)
+
+    def test_admission_wait_does_not_use_refresh_time(self):
+        self.simulate_launch(471, 640, 660)
+
+    def test_still_waiting_at_nine_minutes_then_full_refresh(self):
+        self.simulate_launch(650, 1120, 1150)
+
+    def test_close_after_success_has_its_own_grace(self):
+        self.simulate_launch(0, 470, 650)
+
+    def test_hung_refresh_still_stops_after_execution_budget(self):
+        self.simulate_launch(471, 2000, 2100, expected_stop=1011)
+
+    def test_unstarted_admission_is_bounded(self):
+        self.simulate_launch(2000, 2100, 2200, expected_stop=900)
+
+    def test_failed_reservation_releases_without_sweep_or_success_credit(self):
+        record, attempt = self.wedged(status="failed", completed_at="2026-12-15T20:36:04.836015Z")
+        now = datetime.datetime.fromisoformat("2026-12-15T20:38:04.836015+00:00")
+        commands = []
+        with self.show_base(record), patch.object(service, "utc_now", return_value=now), patch.object(
+                service, "run", side_effect=self.advance_recorder(record, commands)):
+            service.tick(self.binary, self.home, self.workspace)
+        self.assertEqual(len(commands), 2)
+        release, launch = (cmd for cmd, opts in commands)
+        self.assertEqual(release[:13], [
+            "work", "advance", record["id"], "--to", "verifying", "--by", service.ACTOR,
+            "--expected-work-state", "running", "--expected-policy-decision", "pol_running",
+            "--expected-action-intent", "act_running"])
+        self.assertIn(attempt["id"], release[-1])
+        self.assertNotIn("--run-attempt", release)
+        self.assertNotIn("--verification", release)
+        self.assertIn("--resume-verifying", launch)
+        self.assertIn("refresh", launch)
+
+    def test_failed_release_needs_a_valid_old_completion(self):
+        now = datetime.datetime.fromisoformat("2026-12-15T20:38:04+00:00")
+        for stamp in (None, "bad", "2026-12-15T20:36:04.000001Z", "2026-12-15T21:00:00Z",
+                      "2026-02-30T00:00:00Z", 7):
+            record, _ = self.wedged(status="failed", completed_at=stamp, created_at="2026-12-14T14:06:40Z")
+            with self.subTest(stamp=stamp), patch.object(service, "utc_now", return_value=now):
+                self.assert_settle_refused(record)
+
+    def test_running_handoff_checks_generation_under_lock(self):
+        for state, generation, expected in [("running", "pol_running", 2), ("running", "pol_prior", 0),
+                                            ("verifying", "pol_running", 0), ("held", "pol_running", 0)]:
+            record, _ = self.wedged()
+            record["state"] = state
+            commands = []
+            with self.subTest(state=state, generation=generation), self.show_base(record), patch.object(
+                    service, "run", side_effect=self.advance_recorder(record, commands)):
+                service.tick(self.binary, self.home, self.workspace, running_generation=generation)
+            self.assertEqual(len(commands), expected)
 
     def test_running_work_without_one_succeeded_reserved_attempt_is_still_refused(self):
         for label, change in [
