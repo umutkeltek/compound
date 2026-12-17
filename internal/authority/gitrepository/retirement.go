@@ -184,6 +184,16 @@ type WorktreeRetirementResult struct {
 	ReflogBundleRef     string   `json:"reflog_bundle_ref,omitempty"`
 
 	QuarantineSnapshot *WorktreeRetirementQuarantineSnapshot `json:"quarantine_snapshot,omitempty"`
+	IgnoredArchive     *WorktreeRetirementIgnoredArchive     `json:"ignored_archive,omitempty"`
+}
+
+type WorktreeRetirementIgnoredArchive struct {
+	Reference          string `json:"reference,omitempty"`
+	ManifestSHA256     string `json:"manifest_sha256,omitempty"`
+	Files              int    `json:"files"`
+	Bytes              int64  `json:"bytes"`
+	RegenerableEntries int    `json:"regenerable_entries"`
+	RegenerableBytes   int64  `json:"regenerable_bytes"`
 }
 
 const WorktreeRetirementCheckoutQuarantined = "checkout_quarantined"

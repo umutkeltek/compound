@@ -304,6 +304,10 @@ func BuildWorktreeRetirementPlan(ctx context.Context, req WorktreeRetirementPlan
 			}
 			if !worktree.Clean {
 				block("worktree_dirty")
+			} else if inv, err := inventoryRetirementIgnored(ctx, deps.Git, worktree.Path); err != nil {
+				block("worktree_ignored_files_unreadable")
+			} else if retirementIgnoredOverCap(inv) != nil {
+				block("worktree_ignored_files_over_archive_cap")
 			}
 			if worktree.HiddenIndexEntries {
 				block("worktree_hidden_index_entries")

@@ -88,6 +88,7 @@ type WorktreeRetirementPending struct {
 
 	QuarantinePath     string                                `json:"quarantine_path,omitempty"`
 	QuarantineSnapshot *WorktreeRetirementQuarantineSnapshot `json:"quarantine_snapshot,omitempty"`
+	IgnoredArchive     *WorktreeRetirementIgnoredArchive     `json:"ignored_archive,omitempty"`
 
 	ReflogPins   []string                         `json:"reflog_pins,omitempty"`
 	ReflogBundle *WorktreeRetirementRecoveryProof `json:"reflog_bundle,omitempty"`
@@ -245,7 +246,11 @@ func ApplyWorktreeRetirement(ctx context.Context, req WorktreeRetirementApplyReq
 			}
 			if removed {
 				if quarantine != "" {
-					pending.QuarantinePath, pending.QuarantineSnapshot = quarantine, snapshot
+					ignored, err := archiveRetirementQuarantineIgnored(ctx, deps.Git, homePath, quarantine, *snapshot, now)
+					if err != nil {
+						return WorktreeRetirementResult{}, fmt.Errorf("worktree kept in quarantine at %s: %w", quarantine, err)
+					}
+					pending.QuarantinePath, pending.QuarantineSnapshot, pending.IgnoredArchive = quarantine, snapshot, ignored
 					continuedFromQuarantine = true
 				}
 				pending.Phase = WorktreeRetirementPhaseWorktreeRemoved
@@ -379,9 +384,14 @@ func ApplyWorktreeRetirement(ctx context.Context, req WorktreeRetirementApplyReq
 			restoreErr := restoreRetirementQuarantine(ctx, deps.Git, checked, quarantine)
 			return recordWorktreeRetirementFailure(deps, plan, report, pending, baseResult, resultPath, restoreErr != nil, "quarantined checkout changed before its snapshot", errors.Join(err, restoreErr), now)
 		}
-		pending.QuarantinePath, pending.QuarantineSnapshot = quarantine, &snapshot
+		ignored, err := archiveRetirementQuarantineIgnored(ctx, deps.Git, homePath, quarantine, snapshot, now)
+		if err != nil {
+			restoreErr := restoreRetirementQuarantine(ctx, deps.Git, checked, quarantine)
+			return recordWorktreeRetirementFailure(deps, plan, report, pending, baseResult, resultPath, restoreErr != nil, "ignored files could not be archived", errors.Join(err, restoreErr), now)
+		}
+		pending.QuarantinePath, pending.QuarantineSnapshot, pending.IgnoredArchive = quarantine, &snapshot, ignored
 		baseResult.CheckoutState = gitrepository.WorktreeRetirementCheckoutQuarantined
-		baseResult.QuarantinePath, baseResult.QuarantineSnapshot = quarantine, &snapshot
+		baseResult.QuarantinePath, baseResult.QuarantineSnapshot, baseResult.IgnoredArchive = quarantine, &snapshot, ignored
 		if deps.AfterGitMutation != nil {
 			if err := deps.AfterGitMutation(pending.Phase); err != nil {
 				return baseResult, err
@@ -833,6 +843,7 @@ func setRetirementCheckoutResult(result *WorktreeRetirementResult, plan Worktree
 	if retired && pending.QuarantinePath != "" {
 		result.CheckoutState = gitrepository.WorktreeRetirementCheckoutQuarantined
 		result.QuarantinePath, result.QuarantineSnapshot = pending.QuarantinePath, pending.QuarantineSnapshot
+		result.IgnoredArchive = pending.IgnoredArchive
 	}
 	result.ReflogPins = pending.ReflogPins
 	if pending.ReflogBundle != nil {
