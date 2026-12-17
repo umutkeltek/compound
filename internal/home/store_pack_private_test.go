@@ -2,6 +2,7 @@ package home
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -360,6 +361,27 @@ func TestPackDuplicatePrivate(t *testing.T) {
 				}
 			} else if loc != prior {
 				t.Fatalf("replaced healthy location %+v with %+v", prior, loc)
+			}
+			var unreadable []packReceipt
+			receiptBytes, err := os.ReadFile(filepath.Join(f.home, filepath.FromSlash(PackReceiptRel)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, line := range bytes.Split(bytes.TrimSpace(receiptBytes), []byte("\n")) {
+				var rec packReceipt
+				if err := json.Unmarshal(line, &rec); err != nil {
+					t.Fatalf("receipt line %q: %v", line, err)
+				}
+				if rec.Action == "prior-member-unreadable" {
+					unreadable = append(unreadable, rec)
+				}
+			}
+			if tc.damageBefore || tc.damageAfter {
+				if len(unreadable) != 1 || unreadable[0].Class != c.ID || unreadable[0].Bundle != prior.Bundle || unreadable[0].Member != rel || unreadable[0].To != loc.Bundle || !strings.Contains(unreadable[0].Reason, "SHA-256") {
+					t.Fatalf("damaged prior receipt %+v, want one for %s in %s moved to %s", unreadable, rel, prior.Bundle, loc.Bundle)
+				}
+			} else if len(unreadable) != 0 {
+				t.Fatalf("healthy prior logged as unreadable: %+v", unreadable)
 			}
 			if tc.interrupt {
 				if len(report.Recovered) != 1 || !strings.HasSuffix(report.Recovered[0], "rollforward") || report.Packed != 0 || report.BundlesCreated != 0 {

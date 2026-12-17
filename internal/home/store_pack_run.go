@@ -103,6 +103,7 @@ type packReceipt struct {
 	Action     string `json:"action"`
 	Phase      string `json:"phase"`
 	Bundle     string `json:"bundle,omitempty"`
+	Member     string `json:"member,omitempty"`
 	Day        string `json:"day,omitempty"`
 	Members    int    `json:"members,omitempty"`
 	Bytes      int64  `json:"bytes,omitempty"`
@@ -494,7 +495,7 @@ func commitPackBundle(homePath string, class PackClass, place tarPlace, bundle, 
 	if err := writeFileSynced(classDir, bundle+packIndexSuffix, indexBytes, 0o644); err != nil {
 		return err
 	}
-	if err := addPackLookupRows(homePath, class, index); err != nil {
+	if err := addPackLookupRows(homePath, class, index, receipts); err != nil {
 		return err
 	}
 	if err := packTestHookAfterIndex(bundle); err != nil {
@@ -689,17 +690,22 @@ func verifyBundleFile(bundlePath string, members []packMember) (string, error) {
 	return hex.EncodeToString(whole.Sum(nil)), nil
 }
 
-func packedMemberVerified(homePath string, class PackClass, rel string, loc packLocation) bool {
+func packedMemberCheck(homePath string, class PackClass, rel string, loc packLocation) error {
 	f, err := openPackedMember(homePath, class, rel, loc)
 	if err != nil {
-		return false
+		return err
 	}
 	n, err := io.Copy(io.Discard, f)
-	closeErr := f.Close()
-	return err == nil && n == loc.Size && closeErr == nil
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	if n != loc.Size {
+		return fmt.Errorf("store %s: %s in bundle %s read %d bytes, index says %d", class.ID, rel, loc.Bundle, n, loc.Size)
+	}
+	return nil
 }
 
-func addPackLookupRows(homePath string, class PackClass, index packIndex) error {
+func addPackLookupRows(homePath string, class PackClass, index packIndex, receipts *os.File) error {
 	classDir := packClassDir(homePath, class)
 	byShard := map[string][]packMember{}
 	for _, m := range index.Members {
@@ -724,19 +730,28 @@ func addPackLookupRows(homePath string, class PackClass, index packIndex) error 
 		for k, v := range rows {
 			merged[k] = v
 		}
+		var moved []packReceipt
 		for _, m := range byShard[key] {
 			if prior, ok := merged[m.Path]; ok && prior.Bundle != index.Bundle {
 				if prior.SHA256 != m.SHA256 || prior.Size != m.Size {
 					return fmt.Errorf("%s already packed in bundle %s with different bytes", m.Path, prior.Bundle)
 				}
-				if packedMemberVerified(homePath, class, m.Path, prior) {
+				checkErr := packedMemberCheck(homePath, class, m.Path, prior)
+				if checkErr == nil {
 					continue
 				}
+				moved = append(moved, packReceipt{Class: class.ID, Action: "prior-member-unreadable", Phase: "committed",
+					Bundle: prior.Bundle, Member: m.Path, To: index.Bundle, Reason: checkErr.Error()})
 			}
 			merged[m.Path] = packLocation{Bundle: index.Bundle, Offset: m.Offset, Size: m.Size, SHA256: m.SHA256}
 		}
 		if err := writeFileSynced(lookupDir, key+".tsv", formatPackShard(merged), 0o644); err != nil {
 			return err
+		}
+		for _, rec := range moved {
+			if err := writePackReceipt(receipts, rec); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -791,7 +806,7 @@ func recoverPackClass(homePath string, class PackClass, receipts *os.File) ([]st
 	}
 	var done []string
 	for _, bundle := range pending {
-		action, err := recoverPackBundle(homePath, class, bundle)
+		action, err := recoverPackBundle(homePath, class, bundle, receipts)
 		if err != nil {
 			return done, fmt.Errorf("bundle %s: %w", bundle, err)
 		}
@@ -803,7 +818,7 @@ func recoverPackClass(homePath string, class PackClass, receipts *os.File) ([]st
 	return done, nil
 }
 
-func recoverPackBundle(homePath string, class PackClass, bundle string) (string, error) {
+func recoverPackBundle(homePath string, class PackClass, bundle string, receipts *os.File) (string, error) {
 	classDir := packClassDir(homePath, class)
 	journalPath := filepath.Join(classDir, bundle+packJournalSuffix)
 	indexBytes, err := os.ReadFile(filepath.Join(classDir, bundle+packIndexSuffix))
@@ -826,7 +841,7 @@ func recoverPackBundle(homePath string, class PackClass, bundle string) (string,
 	if _, err := verifyBundleFile(tarPath, index.Members); err != nil {
 		return "", fmt.Errorf("published bundle fails verification; originals kept: %w", err)
 	}
-	if err := addPackLookupRows(homePath, class, index); err != nil {
+	if err := addPackLookupRows(homePath, class, index, receipts); err != nil {
 		return "", err
 	}
 	// Roll forward: remove an original only when its bytes equal the member.
