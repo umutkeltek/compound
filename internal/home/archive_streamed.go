@@ -533,6 +533,10 @@ func validateStreamedHabitatRoot(root *os.Root) error {
 // callback receives directories before their children and may skip a subtree
 // by returning fs.SkipDir.
 func walkArchiveRootBatched(root *os.Root, dir string, visit func(string, fs.FileInfo) error) error {
+	return walkArchiveRootFiltered(root, dir, visit, nil)
+}
+
+func walkArchiveRootFiltered(root *os.Root, dir string, visit func(string, fs.FileInfo) error, skip func(string) bool) error {
 	opened, err := root.Open(dir)
 	if err != nil {
 		return err
@@ -565,6 +569,9 @@ func walkArchiveRootBatched(root *os.Root, dir string, visit func(string, fs.Fil
 			if err := validateArchivePath(rel); err != nil {
 				return err
 			}
+			if skip != nil && skip(rel) {
+				continue
+			}
 			info, err := local.Lstat(child.Name())
 			if err != nil {
 				return err
@@ -576,7 +583,7 @@ func walkArchiveRootBatched(root *os.Root, dir string, visit func(string, fs.Fil
 				return err
 			}
 			if info.IsDir() {
-				if err := walkArchiveRootBatched(root, filepath.FromSlash(rel), visit); err != nil {
+				if err := walkArchiveRootFiltered(root, filepath.FromSlash(rel), visit, skip); err != nil {
 					return err
 				}
 			}

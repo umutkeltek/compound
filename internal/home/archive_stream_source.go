@@ -3,7 +3,9 @@ package home
 import (
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -61,7 +63,7 @@ func openLiveArchiveStreamSource(homePath, schema string, snapshotEvents bool) (
 		homeSchema: pinnedManifest.SchemaVersion,
 		close:      root.Close,
 		walk: func(visit func(archiveStreamItem) error) error {
-			return walkArchiveRootBatched(root, ".", func(rel string, info fs.FileInfo) error {
+			return walkBackupRootBatched(root, ".", func(rel string, info fs.FileInfo) error {
 				return visit(archiveStreamItem{
 					rel: rel, info: info,
 					link: func() (archiveLink, error) { return captureArchiveLink(root, homePath, rel, info) },
@@ -75,4 +77,18 @@ func openLiveArchiveStreamSource(homePath, schema string, snapshotEvents bool) (
 			})
 		},
 	}, nil
+}
+
+var simulatorLockPath = regexp.MustCompile(`^locks/sim-[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}\.lock$`)
+
+func skipSimulatorLock(rel string) bool {
+	if !strings.HasPrefix(rel, "locks/sim-") || !simulatorLockPath.MatchString(rel) {
+		return false
+	}
+	fmt.Fprintf(os.Stderr, "home backup: skipped transient simulator lock %s\n", rel)
+	return true
+}
+
+func walkBackupRootBatched(root *os.Root, dir string, visit func(string, fs.FileInfo) error) error {
+	return walkArchiveRootFiltered(root, dir, visit, skipSimulatorLock)
 }

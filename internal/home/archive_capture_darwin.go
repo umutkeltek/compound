@@ -234,7 +234,7 @@ func (c *capturedArchive) writeCaptureJournal(homePath string, warm bool, deadli
 		}
 		return nil
 	}
-	walk := walkArchiveRootBatched
+	walk := walkBackupRootBatched
 	if !warm {
 		walk = walkCaptureRootConcurrent
 	}

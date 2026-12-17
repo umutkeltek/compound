@@ -184,7 +184,7 @@ func (w *captureBulkTraversal) walk(dir string, expected fs.FileInfo) (resultErr
 		n, err := captureReadBulk(opened, buf)
 		if err != nil {
 			if !emitted && (errors.Is(err, syscall.ENOSYS) || errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EINVAL)) {
-				if err := walkArchiveRootBatched(root, dir, w.emit); err != nil {
+				if err := walkBackupRootBatched(root, dir, w.emit); err != nil {
 					return err
 				}
 				break
@@ -203,6 +203,9 @@ func (w *captureBulkTraversal) walk(dir string, expected fs.FileInfo) (resultErr
 			rel := filepath.ToSlash(filepath.Join(dir, child.name))
 			if err := validateArchivePath(rel); err != nil {
 				return err
+			}
+			if skipSimulatorLock(rel) {
+				continue
 			}
 			info := child.info
 			if info == nil {

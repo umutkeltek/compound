@@ -73,3 +73,31 @@ func TestStreamedBackupVanishedEntry(t *testing.T) {
 		})
 	}
 }
+
+func TestStreamedBackupSkipsOnlySimulatorLockTree(t *testing.T) {
+	home := initializedArchiveHealthTestHome(t)
+	const lock = "locks/sim-01234567-89ab-cdef-0123-456789abcdef.lock"
+	const keep = "locks/sim-project.lock"
+	writeHomeFile(t, home, lock+"/owner", "temporary")
+	writeHomeFile(t, home, keep, "retain")
+	formats := []string{ArchiveFormatStreamedV2}
+	if runtime.GOOS == "darwin" {
+		formats = append(formats, ArchiveFormatStreamedV4BlobsApart)
+	}
+	for _, format := range formats {
+		t.Run(format, func(t *testing.T) {
+			archive := filepath.Join(t.TempDir(), "backup.tar.gz")
+			if _, err := BackupWithFormat(home, archive, format, archiveTestNow); err != nil {
+				t.Fatal(err)
+			}
+			restored := filepath.Join(t.TempDir(), "restored")
+			if _, err := RestoreArchive(archive, restored, archiveTestNow); err != nil {
+				t.Fatal(err)
+			}
+			assertMissing(t, filepath.Join(restored, lock))
+			if got := mustReadHomeFile(t, restored, keep); got != "retain" {
+				t.Fatalf("restored sibling = %q", got)
+			}
+		})
+	}
+}
