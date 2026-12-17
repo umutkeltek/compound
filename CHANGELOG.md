@@ -7,6 +7,7 @@ for tagged releases, subject to the public-alpha compatibility policy in
 ## [Unreleased]
 
 - `compound rules add` and `set` now use the heading names and section numbers in your rules file. Both refuse an unknown section.
+- `compound machine admit ... -- COMMAND` runs the command only when the Mac has room and returns the command's exit code; a wait exits 75 and runs nothing. Use it instead of `admit ... | tail -1 && COMMAND`, where the pipe hides the wait. `compound machine` now refuses a stray argument that is not after `--` instead of ignoring it.
 
 ## [0.1.4] - 2026-12-03
 

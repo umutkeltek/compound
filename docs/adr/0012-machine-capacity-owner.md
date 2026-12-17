@@ -45,6 +45,11 @@ Three observations shaped the design:
    only when memory or disk is tight, and refuses maintenance. Starts of one kind are spaced apart
    (longer when strained), so waiters released together come back one at a time and the next start
    sees the load of the previous one. Reusing an already-booted device adds nothing and is admitted.
+   `compound machine admit --kind K --holder H -- COMMAND ARGS...` runs the command only after a start,
+   by replacing itself with it, so the caller sees the command's own exit code; a wait exits 75 and runs
+   nothing. Callers use this form instead of a shell chain: in `admit ... | tail -1 && COMMAND` the
+   pipe returns `tail`'s exit 0 even when admit says wait (seen 2026-12-15 at 58.2 GB free).
+   `go-test` refuses the form, because its answer may name another machine.
 4. **Containment that only takes reversible steps.** `compound machine contain --apply --work W`
    plans and runs, in order: stop orphan simulator helpers whose device is gone; shut down booted
    simulators that no live lock holds and no process drives, after 30 idle minutes or after 3 under

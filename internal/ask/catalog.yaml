@@ -50,7 +50,7 @@ entries:
     command: machine
     line: compound machine admit --kind {thing} --holder <name>
     run: false
-    summary: ask before starting heavy work (simulator, build, agent, browser, model, maintenance); exit 0 start, 75 wait
+    summary: ask before starting heavy work (simulator, build, agent, browser, model, maintenance); exit 0 start, 75 wait; add -- COMMAND to run it only when admitted, never pipe admit into tail before &&
     questions:
       - may I boot a simulator now
       - is there room for another agent lane

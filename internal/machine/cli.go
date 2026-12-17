@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"compound/internal/home"
@@ -25,8 +27,10 @@ const (
 const usage = `usage:
   compound machine status [--json] [--home P]
       what the machine is doing, whether it has room, and what Compound did about it
-  compound machine admit --kind simulator|build|go-test|agent|browser|model|maintenance --holder NAME [--device UDID] [--wait DUR] [--json] [--home P]
+  compound machine admit --kind simulator|build|go-test|agent|browser|model|maintenance --holder NAME [--device UDID] [--wait DUR] [--json] [--home P] [-- COMMAND ARGS...]
       ask before starting heavy work; exit 0 = start now, 75 = wait (retry_after_seconds says how long)
+      with -- COMMAND the command runs only when admitted and its exit code is returned; a wait exits 75 and runs nothing.
+      Use this instead of "admit ... | tail -1 && COMMAND": a pipe returns tail's exit 0 even when admit says wait.
   compound machine contain [--apply --work WORK_ID] [--quiet] [--json] [--home P]
       plan reversible containment steps; --apply runs them, each with an ActionIntent, PolicyDecision and Receipt`
 
@@ -34,11 +38,38 @@ func Run(args []string) {
 	os.Exit(run(args, os.Stdout, os.Stderr))
 }
 
+var newService = NewService
+
+var execProcess = syscall.Exec
+
+func splitCommand(args []string) ([]string, []string) {
+	for i, a := range args {
+		if a == "--" {
+			return args[:i], args[i+1:]
+		}
+	}
+	return args, nil
+}
+
+func execAdmitted(command []string, stderr io.Writer) int {
+	path, err := exec.LookPath(command[0])
+	if err != nil {
+		fmt.Fprintln(stderr, "machine admit:", err)
+		return 127
+	}
+	if err := execProcess(path, command, os.Environ()); err != nil {
+		fmt.Fprintln(stderr, "machine admit:", err)
+		return ExitError
+	}
+	return ExitAdmitted
+}
+
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		fmt.Fprintln(stdout, usage)
 		return ExitUsage
 	}
+	args, command := splitCommand(args)
 	fs := flag.NewFlagSet("machine "+args[0], flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	asJSON := fs.Bool("json", false, "print JSON")
@@ -57,12 +88,24 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "machine %s: -%s given more than once; pass it once\n%s\n", args[0], repeated, usage)
 		return ExitUsage
 	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "machine %s: unexpected argument %q; put a command after --\n", args[0], fs.Arg(0))
+		return ExitUsage
+	}
+	if len(command) > 0 && (args[0] != "admit" || *kind == "go-test") {
+		fmt.Fprintf(stderr, "machine %s: -- COMMAND is only for admit kinds that run here; go-test answers where to run instead\n", args[0])
+		return ExitUsage
+	}
+	if args[0] == "admit" && command != nil && len(command) == 0 {
+		fmt.Fprintln(stderr, "machine admit: -- needs a command after it")
+		return ExitUsage
+	}
 	homePath, err := home.Resolve(*homeFlag)
 	if err != nil {
 		fmt.Fprintln(stderr, "machine:", err)
 		return ExitError
 	}
-	svc, err := NewService(homePath)
+	svc, err := newService(homePath)
 	if err != nil {
 		fmt.Fprintln(stderr, "machine:", err)
 		return ExitError
@@ -104,10 +147,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 		} else {
 			fmt.Fprintf(stdout, "wait %ds: %s\n", d.RetryAfterSeconds, d.Why)
 		}
-		if d.Admit {
-			return ExitAdmitted
+		if !d.Admit {
+			return ExitWait
 		}
-		return ExitWait
+		if len(command) > 0 {
+			return execAdmitted(command, stderr)
+		}
+		return ExitAdmitted
 	case "contain":
 		if *apply && strings.TrimSpace(*workID) == "" {
 			fmt.Fprintln(stderr, "machine contain: --apply needs --work WORK_ID")
