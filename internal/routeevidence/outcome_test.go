@@ -349,3 +349,37 @@ func appendWorkReceiptEventTo(t *testing.T, home, workID, receiptID, to string) 
 		t.Fatal(err)
 	}
 }
+
+func TestRouteOutcomeCompletedWithoutChangeIsUnproven(t *testing.T) {
+	home := t.TempDir()
+	ev := fixtureEvidence()
+	ev.WorkID = "work_route_outcome"
+	rec := fixtureReceipt("completed", false)
+	targetPath := filepath.Join(t.TempDir(), "router.json")
+	original := []byte(`{"routes":[]}` + "\n")
+	if err := os.WriteFile(targetPath, original, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	review, err := BuildRouteOutcomeReview(ev, rec, targetPath, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if review.Status != "review_required" ||
+		review.Assessment.Class != "route_unproven" ||
+		!review.Assessment.ShouldReviewPolicy {
+		t.Fatalf("completed receipt without state change must stay unproven: %+v", review)
+	}
+	review, err = RecordRouteOutcomeObservation(home, review, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if review.CandidateID == "" || review.NoPromoteID == "" || !review.RecordedNoPromote {
+		t.Fatalf("unproven route did not record observation/no-promote: %+v", review)
+	}
+	if got := string(readFile(t, targetPath)); got != string(original) {
+		t.Fatalf("target mutated:\n%s", got)
+	}
+	if _, err := os.Stat(filepath.Join(home, "ledger", "claims.jsonl")); !os.IsNotExist(err) {
+		t.Fatalf("unproven route outcome must not promote claims, stat err=%v", err)
+	}
+}

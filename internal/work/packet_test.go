@@ -3,6 +3,7 @@ package work
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -225,4 +226,88 @@ func TestImportedPacketCanDriveReceiptTransition(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(home, "ledger", "claims.jsonl")); !os.IsNotExist(err) {
 		t.Fatalf("closing packet work must not create claims ledger, stat err=%v", err)
 	}
+}
+
+func TestImportPacketLeavesSourceAndWritesNoReceiptOrTransition(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	store, err := Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, err := os.ReadFile(filepath.Join("..", "..", "fixtures", "work", "goal-packet.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	packetPath := filepath.Join(t.TempDir(), "goal-packet.md")
+	if err := os.WriteFile(packetPath, original, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeContextPack(t, store, "ctx_packet")
+	report, err := store.ImportPacket(packetPath, PacketImportOptions{State: "ready", ContextPackID: "ctx_packet"}, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(packetPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(original) {
+		t.Fatal("packet import mutated the packet source file")
+	}
+	if report.Work.IDs.TransitionID != "" {
+		t.Fatalf("packet import set a transition id: %q", report.Work.IDs.TransitionID)
+	}
+	if found := receiptOrTransitionTraces(t, home); len(found) != 0 {
+		t.Fatalf("packet import wrote receipt/transition records: %v", found)
+	}
+	workID := report.Work.ID
+	claimed, err := store.Claim(workID, "codex", fixedNow.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Advance(workID, AdvanceInput{To: "running", RunAttemptIDs: claimed.RunAttemptIDs}, fixedNow.Add(2*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Advance(workID, AdvanceInput{To: "verifying", ArtifactID: "artifact_packet_delta", VerificationID: "ver_packet"}, fixedNow.Add(3*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Close(workID, CloseInput{Outcome: "completed", MoveType: "control_plane_repair", Summary: "control close", Changed: true}, fixedNow.Add(4*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if found := receiptOrTransitionTraces(t, home); len(found) == 0 {
+		t.Fatal("receipt/transition detector saw nothing after a real close")
+	}
+}
+
+func receiptOrTransitionTraces(t *testing.T, home string) []string {
+	t.Helper()
+	idPattern := regexp.MustCompile(`"(rec|tr)_[0-9a-f]{12}"`)
+	var found []string
+	err := filepath.WalkDir(home, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(home, path)
+		if err != nil {
+			return err
+		}
+		slashed := filepath.ToSlash(rel)
+		if strings.HasPrefix(slashed, "events/segments/receipt/") || strings.HasPrefix(slashed, "events/segments/transition/") {
+			found = append(found, slashed)
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if idPattern.Match(data) {
+			found = append(found, slashed)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return found
 }

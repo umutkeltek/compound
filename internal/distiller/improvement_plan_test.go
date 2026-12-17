@@ -254,6 +254,9 @@ func TestImprovementReviewRequiresEditedDecisionAndProofWithoutMutatingTruth(t *
 	if err != nil {
 		t.Fatal(err)
 	}
+	corpusDir := filepath.Join("..", "..", "fixtures", "distiller")
+	homeBefore := snapshotTreeBytes(t, home)
+	corpusBefore := snapshotTreeBytes(t, corpusDir)
 	report, err := RecordImprovementReview(home, loaded, time.Date(2026, 6, 30, 12, 10, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatal(err)
@@ -261,6 +264,12 @@ func TestImprovementReviewRequiresEditedDecisionAndProofWithoutMutatingTruth(t *
 	if report.Status != "reviewed" || report.Decision != ImprovementReviewDecisionAccept || report.ReviewedPath == "" {
 		t.Fatalf("review report = %+v", report)
 	}
+	reviewedRel, err := filepath.Rel(home, report.ReviewedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertTreeChangedOnly(t, "home", homeBefore, snapshotTreeBytes(t, home), reviewedRel)
+	assertTreeChangedOnly(t, "eval corpus", corpusBefore, snapshotTreeBytes(t, corpusDir))
 	var reviewed ReviewedImprovement
 	reviewedData, err := os.ReadFile(report.ReviewedPath)
 	if err != nil {
@@ -370,5 +379,56 @@ func TestAnnotateImprovementQueueClosesReviewedPlan(t *testing.T) {
 	}
 	if !containsString(item.ExtraPaths, report.ReviewedPath) {
 		t.Fatalf("reviewed path missing from queue item: path=%s item=%+v", report.ReviewedPath, item)
+	}
+}
+
+func snapshotTreeBytes(t *testing.T, root string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		out[rel] = string(data)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("snapshot %s: %v", root, err)
+	}
+	return out
+}
+
+func assertTreeChangedOnly(t *testing.T, label string, before, after map[string]string, allowed ...string) {
+	t.Helper()
+	ok := map[string]bool{}
+	for _, rel := range allowed {
+		ok[rel] = true
+	}
+	for rel, data := range before {
+		got, present := after[rel]
+		if !ok[rel] && (!present || got != data) {
+			t.Fatalf("%s file %s changed or vanished", label, rel)
+		}
+	}
+	for rel := range after {
+		if _, present := before[rel]; !present && !ok[rel] {
+			t.Fatalf("%s gained unexpected file %s", label, rel)
+		}
+	}
+	for _, rel := range allowed {
+		if _, present := after[rel]; !present {
+			t.Fatalf("%s missing expected file %s", label, rel)
+		}
 	}
 }

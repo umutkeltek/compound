@@ -740,7 +740,7 @@ internal/actuator/profile.go	55
 internal/actuator/route.go	35
 internal/actuator/route_test.go	3
 internal/actuator/selected_harness.go	11
-internal/arch/arch.go	573
+internal/arch/arch.go	546
 internal/arch/arch_test.go	202
 internal/arch/cli.go	5
 internal/arch/clock_hygiene_test.go	82

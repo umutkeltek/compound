@@ -92,6 +92,22 @@ func TestCapabilityEvaluationPlanRecordsReviewArtifactsWithoutMutatingGraph(t *t
 	}
 	reviewDraft := string(mustReadFile(t, paths.ReviewYAMLPath))
 	reviewDraft = strings.ReplaceAll(reviewDraft, "TODO_activate_reject_or_keep_needs_review", "activate")
+	for _, refusal := range []struct {
+		name string
+		body string
+		want string
+	}{
+		{"missing rationale", strings.ReplaceAll(reviewDraft, "confidence: -1", "confidence: 0.82"), "rationale required"},
+		{"confidence above one", strings.ReplaceAll(strings.ReplaceAll(reviewDraft, "rationale: \"\"", "rationale: \"reviewed\""), "confidence: -1", "confidence: 1.5"), "confidence must be between 0 and 1"},
+	} {
+		refusalPath := filepath.Join(t.TempDir(), "capability-review.yaml")
+		if err := os.WriteFile(refusalPath, []byte(refusal.body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadCapabilityEvaluationReview(refusalPath); err == nil || !strings.Contains(err.Error(), refusal.want) {
+			t.Fatalf("%s: err = %v, want %q", refusal.name, err, refusal.want)
+		}
+	}
 	reviewDraft = strings.ReplaceAll(reviewDraft, "rationale: \"\"", "rationale: \"reviewed overlap and validation evidence\"")
 	reviewDraft = strings.ReplaceAll(reviewDraft, "confidence: -1", "confidence: 0.82")
 	reviewPath := filepath.Join(t.TempDir(), "capability-review.yaml")
@@ -102,9 +118,19 @@ func TestCapabilityEvaluationPlanRecordsReviewArtifactsWithoutMutatingGraph(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
+	registriesBefore := snapshotRegistryBytes(t, filepath.Join(home, "registries"))
 	reviewReport, err := RecordCapabilityEvaluationReview(home, reviewDoc, reviewPath, t0)
 	if err != nil {
 		t.Fatal(err)
+	}
+	registriesAfter := snapshotRegistryBytes(t, filepath.Join(home, "registries"))
+	if len(registriesAfter) != len(registriesBefore) {
+		t.Fatalf("evaluation-review changed registry files: before=%d after=%d", len(registriesBefore), len(registriesAfter))
+	}
+	for rel, data := range registriesBefore {
+		if registriesAfter[rel] != data {
+			t.Fatalf("evaluation-review mutated registry %s", rel)
+		}
 	}
 	if reviewReport.Status != "manifest_ready" || reviewReport.NodeStatus != "active" || reviewReport.ManifestPath == "" {
 		t.Fatalf("review report = %+v", reviewReport)
@@ -214,4 +240,31 @@ func mustReadFile(t *testing.T, path string) []byte {
 		t.Fatal(err)
 	}
 	return data
+}
+
+func snapshotRegistryBytes(t *testing.T, root string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	if _, err := os.Stat(root); os.IsNotExist(err) {
+		return out
+	}
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		out[rel] = string(data)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
 }

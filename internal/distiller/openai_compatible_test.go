@@ -482,3 +482,38 @@ func TestChatCompletionJSONRetriesWithoutResponseFormat(t *testing.T) {
 		t.Fatalf("content=%s usage=%+v calls=%d", content, usage, calls)
 	}
 }
+
+func TestOpenAICompatibleExtractionRefusesInventedEvidenceRef(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{
+				"message": map[string]string{"role": "assistant", "content": `{"schema_version":"compound.distiller.llm_extraction.v0.1","trace_ref":"trace_grounded","source_refs":["raw:one","made_up:source"],"candidates":[{"kind":"memory","entity":"svc","predicate":"lang","object":"go","confidence":0.91,"evidence_refs":["made_up:source"]}]}`},
+			}},
+			"usage": map[string]int{"total_tokens": 10},
+		})
+	}))
+	defer server.Close()
+
+	report, err := ExtractWithOpenAICompatible(context.Background(), LLMExtractionRequest{
+		SchemaVersion: LLMExtractionSchemaVersion,
+		TraceRef:      "trace_grounded",
+		SourceRefs:    []string{"raw:one", "receipt:r1"},
+	}, OpenAICompatibleOptions{
+		BaseURL:       server.URL,
+		Model:         "fixture-model",
+		EvalCorpusDir: filepath.Join("..", "..", "fixtures", "distiller"),
+		HTTPClient:    server.Client(),
+		Now:           t0,
+	})
+	if err == nil || !strings.Contains(err.Error(), `evidence_ref "made_up:source" not present in request source_refs`) {
+		t.Fatalf("err = %v, want invented evidence_ref refusal", err)
+	}
+	if calls != 2 || report.LiveModelCalls != 2 {
+		t.Fatalf("calls=%d live_model_calls=%d", calls, report.LiveModelCalls)
+	}
+	if len(report.Response.Candidates) != 0 {
+		t.Fatalf("invented evidence_ref candidate leaked into report: %+v", report.Response.Candidates)
+	}
+}

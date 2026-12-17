@@ -188,6 +188,11 @@ func TestNormalizeTraceRejectsThinCandidates(t *testing.T) {
 			want: "skill requires statement",
 		},
 		{
+			name: "skill missing subject",
+			raw:  `{"trace_ref":"trace_shape","candidates":[{"kind":"skill","statement":"pricing changes need review","confidence":0.82}]}`,
+			want: "skill requires subject",
+		},
+		{
 			name: "confidence outside range",
 			raw:  `{"trace_ref":"trace_shape","candidates":[{"kind":"decision","subject":"decision:router","statement":"prefer cheap sufficient lane","confidence":1.2}]}`,
 			want: "outside [0,1]",
