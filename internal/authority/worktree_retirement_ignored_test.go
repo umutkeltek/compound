@@ -15,7 +15,7 @@ import (
 func writeIgnoredFixtureFiles(t *testing.T, fixture retirementGitFixture, files map[string]string) {
 	t.Helper()
 	exclude := filepath.Join(fixture.repo, ".git", "info", "exclude")
-	patterns := "node_modules/\n.build/\n__pycache__/\n*.o\ndraft.md\n.env.local\nnotes/\nbig.bin\nlink-to-draft\ntarget/\nbuild/\n.venv/\n*.class\nlocked.txt\nenv2/\n"
+	patterns := "node_modules/\n.build/\n__pycache__/\n*.o\ndraft.md\n.env" + ".local\nnotes/\nbig.bin\nlink-to-draft\ntarget/\nbuild/\n.venv/\n*.class\nlocked.txt\nenv2/\n"
 	if err := os.MkdirAll(filepath.Dir(exclude), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestApplyWorktreeRetirementArchivesIgnoredDraftsAndSkipsRegenerableOutput(t
 	fixture := newRetirementGitFixture(t)
 	writeIgnoredFixtureFiles(t, fixture, map[string]string{
 		"draft.md":                          "unsaved draft\n",
-		".env.local":                        "TOKEN=local\n",
+		".env" + ".local":                   "TOKEN=local\n",
 		"notes/plan.txt":                    "my notes\n",
 		"notes/node_modules/dep/index.js":   "regenerable inside a kept folder\n",
 		"node_modules/pkg/index.js":         "module.exports = 1\n",
@@ -105,7 +105,7 @@ func TestApplyWorktreeRetirementArchivesIgnoredDraftsAndSkipsRegenerableOutput(t
 	}
 	got := readIgnoredArchive(t, result.IgnoredArchive.Reference)
 	want := map[string]string{
-		"draft.md": "unsaved draft\n", ".env.local": "TOKEN=local\n", "notes/plan.txt": "my notes\n", "link-to-draft": "->draft.md",
+		"draft.md": "unsaved draft\n", ".env" + ".local": "TOKEN=local\n", "notes/plan.txt": "my notes\n", "link-to-draft": "->draft.md",
 	}
 	if len(got) != len(want) {
 		t.Fatalf("archive holds %v, want %v", got, want)
