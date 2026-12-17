@@ -534,9 +534,9 @@ func (c WiringCheck) ownedFileContextRow(name string, w *Wiring) WiringRow {
 	}
 	out, err := c.Probe("opencode", "api", "GET", "/api/plugin")
 	status, detail, listed, answered := openCodePluginState(out, path)
-	if answered && !listed {
-		// A server that is still loading answers with a partial list; ask once
-		// more before calling the plugin missing.
+	for asks := 1; answered && !listed && asks < openCodePluginAsks; asks++ {
+		// An instance OpenCode is still booting answers without its local
+		// plugins for up to several seconds; keep asking before calling it missing.
 		time.Sleep(c.retryDelay())
 		out, err = c.Probe("opencode", "api", "GET", "/api/plugin")
 		status, detail, listed, answered = openCodePluginState(out, path)
@@ -889,6 +889,8 @@ const wiringProbeWaitDelay = 2 * time.Second
 
 // WiringProbeTimeout bounds each harness report command the check runs.
 const WiringProbeTimeout = 20 * time.Second
+
+const openCodePluginAsks = 10
 
 // maxListedHomes caps the homes one PASS or INFO line names.
 const maxListedHomes = 6

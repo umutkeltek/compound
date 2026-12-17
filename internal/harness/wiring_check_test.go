@@ -275,7 +275,7 @@ func TestWiringCheckAsksTheHarnessWhetherItLoadedTheRoute(t *testing.T) {
 			}
 		})
 	}
-	// A server still loading lists the plugin late: the check asks once more.
+	// A server still loading lists the plugin late: the check asks again.
 	m0 := newWiringMachine(t)
 	key := "opencode api GET /api/plugin"
 	m0.first[key] = []probeAnswer{{out: `{"data":[{"id":"opencode.agent","state":{"status":"active"}}]}`}}
@@ -290,6 +290,22 @@ func TestWiringCheckAsksTheHarnessWhetherItLoadedTheRoute(t *testing.T) {
 	}
 	if r := findRow(t, rows, "opencode", "", FactContext); r.Status != WiringUnknownRow {
 		t.Fatalf("an unasked plugin route must stay UNKNOWN, got %+v", r)
+	}
+}
+
+func TestWiringCheckWaitsForASlowOpenCodeBoot(t *testing.T) {
+	key := "opencode api GET /api/plugin"
+	partial := probeAnswer{out: `{"data":[{"id":"opencode.agent","state":{"status":"active"}}]}`}
+	slow := newWiringMachine(t)
+	slow.first[key] = []probeAnswer{partial, partial, partial, partial}
+	if r := findRow(t, slow.check(t, "opencode"), "opencode", "", FactContext); r.Status != WiringPass || slow.asked[key] != 5 {
+		t.Fatalf("a plugin listed after a 7 s boot must pass (asked %d): %+v", slow.asked[key], r)
+	}
+	gone := newWiringMachine(t)
+	gone.probe[key] = partial
+	r := findRow(t, gone.check(t, "opencode"), "opencode", "", FactContext)
+	if r.Status != WiringFail || gone.asked[key] != openCodePluginAsks {
+		t.Fatalf("a plugin that never appears must fail after %d asks (asked %d): %+v", openCodePluginAsks, gone.asked[key], r)
 	}
 }
 
