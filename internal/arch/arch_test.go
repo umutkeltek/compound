@@ -604,13 +604,7 @@ func TestIndexScansFailClosedWhenBlobIsMissing(t *testing.T) {
 	repo, runGit := newDocLeakGitRepo(t)
 	mustWriteArchFixture(t, repo, "probe.go", "package probe\n")
 	runGit("update-index", "--add", "--cacheinfo", "100644", strings.Repeat("1", 40), "probe.go")
-	findings := checkDocLeak(repo, true)
-	if !hasDocLeakFailContaining(findings, "probe.go", "cannot read index blob") {
-		t.Errorf("missing indexed content must fail closed: %+v", findings)
-	}
-	if _, err := takeCommentCensus(repo); err == nil {
-		t.Error("comment check accepted a missing index blob")
-	}
+	requireIndexRefusal(t, repo, "probe.go", "cannot read index blob")
 }
 
 func TestCheckDocLeakScansTrackedSymlinkTargetWithoutFollowing(t *testing.T) {
