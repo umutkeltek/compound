@@ -359,11 +359,17 @@ class HelperAdmissionTests(unittest.TestCase):
 
     def test_failed_release_needs_a_valid_old_completion(self):
         now = datetime.datetime.fromisoformat("2026-12-15T20:38:04+00:00")
-        for stamp in (None, "bad", "2026-12-15T20:36:04.000001Z", "2026-12-15T21:00:00Z",
+        for stamp in (None, "bad", "2026-12-15T20:36:04.000000001Z", "2026-12-15T20:36:04.000001Z", "2026-12-15T21:00:00Z",
                       "2026-02-30T00:00:00Z", 7):
             record, _ = self.wedged(status="failed", completed_at=stamp, created_at="2026-12-14T14:06:40Z")
             with self.subTest(stamp=stamp), patch.object(service, "utc_now", return_value=now):
                 self.assert_settle_refused(record)
+
+    def test_native_variable_precision_launch_clock(self):
+        now = datetime.datetime.fromisoformat("2026-12-15T20:38:04.707490+00:00")
+        for fraction in ("7", "70", "700", "7000", "70000", "700000", "700000000"):
+            with self.subTest(fraction=fraction):
+                self.assertAlmostEqual(service.age_seconds("2026-12-15T20:36:04." + fraction + "Z", now), 120.00749)
 
     def test_running_handoff_checks_generation_under_lock(self):
         for state, generation, expected in [("running", "pol_running", 2), ("running", "pol_prior", 0),

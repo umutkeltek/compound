@@ -345,12 +345,14 @@ def reserved_attempt(home, record):
 def age_seconds(stamp, now):
     if not isinstance(stamp, str):
         return None
-    match = re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?Z", stamp)
+    match = re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?Z", stamp)
     if not match:
         return None
     try:
-        seen = datetime.datetime.fromisoformat(match.group(1) + (match.group(2) or "")[:7] + "+00:00")
-    except ValueError:
+        seen = datetime.datetime.fromisoformat(match.group(1) + "+00:00")
+        nanos = int((match.group(2) or "").ljust(9, "0"))
+        seen += datetime.timedelta(microseconds=(nanos + 999) // 1000)
+    except (ValueError, OverflowError):
         return None
     if seen.year < 2000 or seen > now:
         return None
