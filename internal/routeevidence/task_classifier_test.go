@@ -23,6 +23,7 @@ func TestClassifyCapabilityTaskUsesOwnedOrderedRules(t *testing.T) {
 		{task: "ship the app to production", want: "certify"},
 		{task: "implement the cache fix", want: "build-implement"},
 		{task: "sort these records", want: "classify-extract"},
+		{task: "extract metrics from the report", want: "classify-extract"},
 	}
 
 	for _, tt := range tests {
@@ -59,5 +60,23 @@ func TestClassifyCapabilityTaskPreservesPrecedence(t *testing.T) {
 	got := ClassifyCapabilityTask("audit the test coverage")
 	if got.CapabilityClass != "tests-from-spec" {
 		t.Fatalf("first matching rule must win, got %+v", got)
+	}
+}
+
+func TestClassifyCapabilityTaskSpendChangeIsNotCheapExtraction(t *testing.T) {
+	for _, task := range []string{
+		"adjust Apple Search Ads bids and negative keywords",
+		"raise the daily ad budget",
+		"pause the campaign with the worst CPI",
+		"refund the duplicate purchase",
+		"change the price of the lifetime unlock",
+	} {
+		got := ClassifyCapabilityTask(task)
+		if got.RuleID != "spend-change" || got.CapabilityClass != "certify" {
+			t.Fatalf("ClassifyCapabilityTask(%q) = rule %q class %q, want spend-change/certify", task, got.RuleID, got.CapabilityClass)
+		}
+	}
+	if got := ClassifyCapabilityTask("extract metrics from the report"); got.RuleID != "classify-extract" {
+		t.Fatalf("plain extraction must stay classify-extract, got %+v", got)
 	}
 }
