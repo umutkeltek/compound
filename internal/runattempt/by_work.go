@@ -2,41 +2,53 @@ package runattempt
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 )
 
 // ForWork discovers membership from current main records, including attempts
-// created by older writers and attempts never linked to a WorkEnvelope. It
-// freshly validates owned launch evidence without reading unrelated sidecars.
-// Main-record enumeration is intentionally retained: an unproven cached
-// membership list could hide a prepared close after a crash.
+// created by older writers and attempts never linked to a WorkEnvelope. Every
+// main record is still enumerated; the member cache only skips decoding a file
+// whose exact (dev, inode, size, mtime, ctime) version was already decoded as
+// valid and owned by another work, so a new or changed record is always read.
 func (s *Store) ForWork(workID string) ([]RunAttempt, error) {
+	return s.forWork(workID, time.Now())
+}
+
+func (s *Store) forWork(workID string, observed time.Time) ([]RunAttempt, error) {
 	if strings.TrimSpace(workID) == "" || strings.TrimSpace(workID) != workID ||
 		filepath.Base(workID) != workID || workID == "." || workID == ".." {
 		return nil, fmt.Errorf("runattempt for-work: invalid work id %q", workID)
 	}
-	entries, err := os.ReadDir(filepath.Join(s.home, "run_attempts"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
+	names, version, err := s.memberVersions(observed)
 	if err != nil {
 		return nil, err
 	}
+	cachePath := s.memberCachePath()
+	prior := readMemberCache(cachePath)
+	members := make(map[terminalKey]memberOwner, len(names))
+	changed := false
+	wanted := memberOwnerOf(workID)
 	var out []RunAttempt
 	var issues []RunAttemptReadIssue
-	for _, entry := range entries {
-		if !strings.HasSuffix(entry.Name(), ".json") {
+	for _, name := range names {
+		if !strings.HasSuffix(name, ".json") {
 			continue
 		}
-		id := strings.TrimSuffix(entry.Name(), ".json")
+		id := strings.TrimSuffix(name, ".json")
 		if !Valid(id) {
 			continue
+		}
+		key, cacheable := version(id)
+		if owner, hit := prior[key]; cacheable && hit {
+			members[key] = owner
+			if owner != wanted {
+				continue
+			}
 		}
 		body, err := os.ReadFile(s.path(id))
 		var route RunAttempt
@@ -52,6 +64,12 @@ func (s *Store) ForWork(workID string) ([]RunAttempt, error) {
 			issues = append(issues, RunAttemptReadIssue{ID: id, Cause: err})
 			continue
 		}
+		if _, hit := members[key]; cacheable && !hit {
+			if after, ok := memberVersion(s.path(id), id, observed); ok && after == key {
+				members[key] = memberOwnerOf(route.WorkID)
+				changed = true
+			}
+		}
 		if route.WorkID != workID {
 			continue
 		}
@@ -64,6 +82,9 @@ func (s *Store) ForWork(workID string) ([]RunAttempt, error) {
 			continue
 		}
 		out = append(out, fresh)
+	}
+	if changed || len(members) != len(prior) {
+		writeMemberCache(cachePath, members)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].CreatedAt.Equal(out[j].CreatedAt) {

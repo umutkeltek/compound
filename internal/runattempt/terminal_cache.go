@@ -26,11 +26,15 @@ func terminalVersion(path, id string, observed time.Time) (terminalKey, bool) {
 }
 
 func terminalStatVersion(st *unix.Stat_t, id string, observed time.Time) (terminalKey, bool) {
+	return statVersion("terminal-v1", st, id, observed)
+}
+
+func statVersion(domain string, st *unix.Stat_t, id string, observed time.Time) (terminalKey, bool) {
 	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Ino == 0 ||
 		st.Uid != uint32(os.Geteuid()) || st.Mode&0400 == 0 || observed.Sub(time.Unix(st.Ctim.Sec, st.Ctim.Nsec)) < 2*time.Second {
 		return terminalKey{}, false
 	}
-	return sha256.Sum256([]byte(fmt.Sprintf("terminal-v1:%s:%d:%d:%d:%v:%v", id, st.Dev, st.Ino, st.Size, st.Mtim, st.Ctim))), true
+	return sha256.Sum256([]byte(fmt.Sprintf("%s:%s:%d:%d:%d:%v:%v", domain, id, st.Dev, st.Ino, st.Size, st.Mtim, st.Ctim))), true
 }
 
 func readTerminalKeys(path string) map[terminalKey]bool {
