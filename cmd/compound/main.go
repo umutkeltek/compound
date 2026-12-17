@@ -2853,6 +2853,7 @@ func cmdFindingShow(args []string) {
 	}
 	if strings.Contains(id, ":") {
 		shown, text, ok := contract.KnowledgeShow(homePath, nil, id, time.Now().UTC())
+		contract.WriteKnowledgeProblems(os.Stderr, shown.Problems)
 		if !ok {
 			fmt.Fprintln(os.Stderr, "error: no finding or outside feed line has that id")
 			os.Exit(1)
@@ -2885,7 +2886,9 @@ func cmdFindingShow(args []string) {
 	if len(f.EvidenceRefs) > 0 {
 		fmt.Printf("evidence: %s\n", strings.Join(f.EvidenceRefs, ", "))
 	}
-	if _, text, ok := contract.KnowledgeShow(homePath, &f, f.ID, time.Now().UTC()); ok {
+	shown, text, ok := contract.KnowledgeShow(homePath, &f, f.ID, time.Now().UTC())
+	contract.WriteKnowledgeProblems(os.Stderr, shown.Problems)
+	if ok {
 		fmt.Print(text)
 	}
 	fmt.Print("\n")

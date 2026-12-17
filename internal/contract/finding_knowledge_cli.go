@@ -76,7 +76,7 @@ func FindingKnowledgeCLI(homePath string, args []string, stdout, stderr io.Write
 	case "list":
 		code, err = knowledgeListCLI(homePath, args[1:], stdout, stderr, now)
 	case "history":
-		code, err = knowledgeHistoryCLI(homePath, args[1:], stdout)
+		code, err = knowledgeHistoryCLI(homePath, args[1:], stdout, stderr)
 	case "recall":
 		code, err = knowledgeRecallCLI(homePath, args[1:], stdout, now)
 	case "served":
@@ -117,9 +117,7 @@ func knowledgeListCLI(homePath string, args []string, stdout, stderr io.Writer, 
 	if err != nil {
 		return 1, err
 	}
-	for _, p := range problems {
-		fmt.Fprintln(stderr, "problem:", p)
-	}
+	WriteKnowledgeProblems(stderr, problems)
 	if a.flags["--json"] {
 		if items == nil {
 			items = []finding.KnowledgeListItem{}
@@ -137,7 +135,13 @@ func knowledgeListCLI(homePath string, args []string, stdout, stderr io.Writer, 
 	return 0, nil
 }
 
-func knowledgeHistoryCLI(homePath string, args []string, stdout io.Writer) (int, error) {
+func WriteKnowledgeProblems(w io.Writer, problems []string) {
+	for _, p := range problems {
+		fmt.Fprintln(w, "problem:", p)
+	}
+}
+
+func knowledgeHistoryCLI(homePath string, args []string, stdout, stderr io.Writer) (int, error) {
 	a, err := parseKnowledgeArgs(args, nil, []string{"--json"})
 	if err != nil || len(a.positional) != 1 {
 		return 2, fmt.Errorf("usage: compound finding history <finding-id> [--json]")
@@ -146,7 +150,8 @@ func knowledgeHistoryCLI(homePath string, args []string, stdout io.Writer) (int,
 	if err != nil {
 		return 1, err
 	}
-	entries, _ := finding.LoadCompleteKnowledgeIndex(homePath, cat)
+	entries, problems := finding.LoadCompleteKnowledgeIndex(homePath, cat)
+	WriteKnowledgeProblems(stderr, problems)
 	chain, err := finding.KnowledgeHistory(entries, a.positional[0], func(id string) (finding.KnowledgeEntry, bool) {
 		f, err := finding.Show(homePath, id)
 		if err != nil {
@@ -181,9 +186,10 @@ func knowledgeHistoryCLI(homePath string, args []string, stdout io.Writer) (int,
 }
 
 type KnowledgeShown struct {
-	Note  finding.KnowledgeEntry `json:"note"`
-	State finding.KnowledgeState `json:"state"`
-	Feed  bool                   `json:"feed"`
+	Note     finding.KnowledgeEntry `json:"note"`
+	State    finding.KnowledgeState `json:"state"`
+	Feed     bool                   `json:"feed"`
+	Problems []string               `json:"-"`
 }
 
 func KnowledgeShow(homePath string, f *finding.Finding, id string, now time.Time) (KnowledgeShown, string, bool) {
@@ -191,8 +197,8 @@ func KnowledgeShow(homePath string, f *finding.Finding, id string, now time.Time
 		return KnowledgeShown{}, "", false
 	}
 	cat, _ := finding.LoadFacetCatalog(homePath)
-	entries, _ := finding.LoadKnowledge(homePath, cat)
-	var shown KnowledgeShown
+	entries, problems := finding.LoadKnowledge(homePath, cat)
+	shown := KnowledgeShown{Problems: problems}
 	found := false
 	if f != nil && f.Knowledge != nil {
 		shown.Note, found, id = finding.KnowledgeEntryOf(*f), true, f.ID

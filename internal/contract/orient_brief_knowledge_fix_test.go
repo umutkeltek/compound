@@ -511,6 +511,38 @@ func TestFindingShowRefusesABadFeedIDBeforeReading(t *testing.T) {
 	}
 }
 
+func TestFindingHistoryAndShowReportIndexProblems(t *testing.T) {
+	home := t.TempDir()
+	a := recordNote(t, home, "a", "first", finding.Knowledge{Kind: finding.KindSuggestion, Facets: map[string][]string{"channel": {"email"}}})
+	path := filepath.Join(home, filepath.FromSlash(finding.KnowledgeIndexRelPath))
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(data, `{"id":"find_0000000000ff","topic":"torn`...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if code := FindingKnowledgeCLI(home, []string{"history", a.ID}, &out, &errOut, knowledgeTestNow); code != 0 {
+		t.Fatalf("history exit %d: %s", code, errOut.String())
+	}
+	if !strings.HasPrefix(errOut.String(), "problem: ") || !strings.Contains(errOut.String(), "is torn") || !strings.Contains(out.String(), "1. "+a.ID) {
+		t.Fatalf("history must name the torn row on stderr and still print the chain:\nstdout=%s\nstderr=%s", &out, &errOut)
+	}
+	shown, _, ok := KnowledgeShow(home, &a, a.ID, knowledgeTestNow)
+	if !ok || !strings.Contains(strings.Join(shown.Problems, ";"), "is torn") {
+		t.Fatalf("show must carry the torn row as a problem: %+v", shown)
+	}
+	var problems bytes.Buffer
+	WriteKnowledgeProblems(&problems, shown.Problems)
+	if !strings.HasPrefix(problems.String(), "problem: ") || !strings.Contains(problems.String(), "is torn") {
+		t.Fatalf("show problems must print as problem lines: %q", problems.String())
+	}
+	if js, _ := json.Marshal(shown); strings.Contains(string(js), "torn") {
+		t.Fatalf("show --json must keep problems off stdout: %s", js)
+	}
+}
+
 func TestWordsAloneNeverShowALineButStillRankTaggedOnes(t *testing.T) {
 	home := t.TempDir()
 	worded := recordNote(t, home, "exporter", "The grafana dashboard exporter drops samples under load.", finding.Knowledge{Kind: finding.KindObservation, Facets: map[string][]string{"channel": {"email"}}})
