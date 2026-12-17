@@ -246,7 +246,7 @@ func (s *Store) recoverPresubmitProducer(workID, recoveryWorkID, actor, attemptI
 			err = errors.Join(err, e)
 		}
 	}()
-	if _, err = resource.AttestExecutionTerminated(out.Holder); err != nil {
+	if err = presubmitAttestExecution(resource, out.Holder); err != nil {
 		return out, err
 	}
 	out.Quiescent = true

@@ -30,6 +30,11 @@ type presubmitOwnedProcessGroup interface {
 
 var presubmitObserveGroup = func(group presubmitOwnedProcessGroup) (bool, error) { return group.drained() }
 var presubmitOpenGroup = newPresubmitOwnedProcessGroup
+var presubmitLeaseNow = time.Now
+var presubmitAttestExecution = func(resource *landlease.Resource, holder string) error {
+	_, err := resource.AttestExecutionTerminated(holder)
+	return err
+}
 
 type PresubmitCheckpoint struct {
 	CommandSequence int       `json:"command_sequence,omitempty"`
@@ -78,7 +83,7 @@ func (s *Store) acquirePresubmitRuntime(ctx context.Context, out *PresubmitExecu
 	acquire := func(resource *landlease.Resource) error {
 		rt.resource = resource
 		out.ProofCoordination = resource.ProofIdentity()
-		_, rt.barrier, err = resource.AcquireWithExecutionBarrierPrepared(out.Holder, presubmitLeaseTTL, time.Now(), func(outcome landlease.AcquireOutcome) error {
+		_, rt.barrier, err = resource.AcquireWithExecutionBarrierPrepared(out.Holder, presubmitLeaseTTL, presubmitLeaseNow(), func(outcome landlease.AcquireOutcome) error {
 			if outcome.ExpiredPredecessor != nil && outcome.ExpiredPredecessor.Holder != out.Holder {
 				if hint := presubmitHolderRecoveryHint(outcome.ExpiredPredecessor.Holder); hint != "" {
 					return fmt.Errorf("exact predecessor recovery required before native admission: %s is a %s", outcome.ExpiredPredecessor.Holder, hint)
@@ -189,7 +194,7 @@ func (rt *presubmitRuntime) startHeartbeat(ctx context.Context) {
 			if _, err := s.runAttempts().Heartbeat(out.RunAttemptID, time.Now()); err != nil {
 				return err
 			}
-			_, err := rt.resource.Refresh(out.Holder, presubmitLeaseTTL, time.Now())
+			_, err := rt.resource.Refresh(out.Holder, presubmitLeaseTTL, presubmitLeaseNow())
 			return err
 		}, rt.cancel)
 	}()
@@ -246,7 +251,7 @@ func (rt *presubmitRuntime) checkLocked(ctx context.Context) error {
 		return err
 	}
 	if rt.leaseHeld {
-		status, e := rt.resource.Status(time.Now())
+		status, e := rt.resource.Status(presubmitLeaseNow())
 		if e != nil {
 			return e
 		}
@@ -615,7 +620,7 @@ func (rt *presubmitRuntime) finish() error {
 	if rt.resource == nil || !rt.out.LeasePrepared {
 		return err
 	}
-	status, statusErr := rt.resource.Status(time.Now())
+	status, statusErr := rt.resource.Status(presubmitLeaseNow())
 	if statusErr != nil {
 		return errors.Join(err, statusErr)
 	}
@@ -625,12 +630,12 @@ func (rt *presubmitRuntime) finish() error {
 		}
 		return errors.Join(err, fmt.Errorf("presubmit holder changed; retaining exact execution journal"))
 	}
-	_, attestErr := rt.resource.AttestExecutionTerminated(rt.out.Holder)
+	attestErr := presubmitAttestExecution(rt.resource, rt.out.Holder)
 	if attestErr != nil {
 		return errors.Join(err, attestErr)
 	}
 	rt.out.Quiescent = true
-	_, releaseErr := rt.resource.ReleaseAfter(rt.out.Holder, time.Now(), func() error {
+	_, releaseErr := rt.resource.ReleaseAfter(rt.out.Holder, presubmitLeaseNow(), func() error {
 		return rt.store.checkpointPresubmitExecution(rt.out)
 	})
 	if releaseErr == nil {
