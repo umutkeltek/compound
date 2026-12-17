@@ -246,20 +246,25 @@ func (s *Store) recoverPresubmitProducer(workID, recoveryWorkID, actor, attemptI
 			err = errors.Join(err, e)
 		}
 	}()
-	if err = presubmitAttestExecution(resource, out.Holder); err != nil {
-		return out, err
+	err = releaseQuiescentPresubmitHolder(resource, status, s.presubmitRecoveryNow, &out, func() error { return s.persistPresubmitRecovery(&out) })
+	return out, err
+}
+
+func releaseQuiescentPresubmitHolder(resource *landlease.Resource, status landlease.StatusResult, now func() time.Time, out *PresubmitExecutionResult, finalize func() error) error {
+	if err := presubmitAttestExecution(resource, out.Holder); err != nil {
+		return err
 	}
 	out.Quiescent = true
 	if status.IsExpired {
-		if _, err = resource.RearmExpiredExact(status, s.presubmitRecoveryNow()); err != nil {
-			return out, err
+		if _, err := resource.RearmExpiredExact(status, now()); err != nil {
+			return err
 		}
 	}
-	_, err = resource.ReleaseAfter(out.Holder, s.presubmitRecoveryNow(), func() error { return s.persistPresubmitRecovery(&out) })
-	if err == nil {
-		out.Released = true
+	if _, err := resource.ReleaseAfter(out.Holder, now(), finalize); err != nil {
+		return err
 	}
-	return out, err
+	out.Released = true
+	return nil
 }
 
 func (s *Store) presubmitRecoveryNow() time.Time {

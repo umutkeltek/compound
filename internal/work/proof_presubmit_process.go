@@ -83,7 +83,8 @@ func (s *Store) acquirePresubmitRuntime(ctx context.Context, out *PresubmitExecu
 	acquire := func(resource *landlease.Resource) error {
 		rt.resource = resource
 		out.ProofCoordination = resource.ProofIdentity()
-		_, rt.barrier, err = resource.AcquireWithExecutionBarrierPrepared(out.Holder, presubmitLeaseTTL, presubmitLeaseNow(), func(outcome landlease.AcquireOutcome) error {
+		stamp := presubmitLeaseNow()
+		_, rt.barrier, err = resource.AcquireWithExecutionBarrierPrepared(out.Holder, presubmitLeaseTTL, stamp, func(outcome landlease.AcquireOutcome) error {
 			if outcome.ExpiredPredecessor != nil && outcome.ExpiredPredecessor.Holder != out.Holder {
 				if hint := presubmitHolderRecoveryHint(outcome.ExpiredPredecessor.Holder); hint != "" {
 					return fmt.Errorf("exact predecessor recovery required before native admission: %s is a %s", outcome.ExpiredPredecessor.Holder, hint)
@@ -91,7 +92,13 @@ func (s *Store) acquirePresubmitRuntime(ctx context.Context, out *PresubmitExecu
 				return fmt.Errorf("exact predecessor recovery required before native admission: %s", outcome.ExpiredPredecessor.Holder)
 			}
 			out.LeasePrepared = true
-			return s.checkpointPresubmitExecution(out)
+			if err := s.checkpointPresubmitExecution(out); err != nil {
+				return err
+			}
+			if prepared := presubmitLeaseNow(); !prepared.Before(stamp.Add(presubmitLeaseTTL)) {
+				return fmt.Errorf("presubmit hold stamped %s expired while its prepare step ran until %s; refusing to publish an expired hold", stamp.UTC().Format(time.RFC3339Nano), prepared.UTC().Format(time.RFC3339Nano))
+			}
+			return nil
 		})
 		if err != nil {
 			return err
@@ -620,7 +627,8 @@ func (rt *presubmitRuntime) finish() error {
 	if rt.resource == nil || !rt.out.LeasePrepared {
 		return err
 	}
-	status, statusErr := rt.resource.Status(presubmitLeaseNow())
+	now := presubmitLeaseNow()
+	status, statusErr := rt.resource.Status(now)
 	if statusErr != nil {
 		return errors.Join(err, statusErr)
 	}
@@ -630,18 +638,9 @@ func (rt *presubmitRuntime) finish() error {
 		}
 		return errors.Join(err, fmt.Errorf("presubmit holder changed; retaining exact execution journal"))
 	}
-	attestErr := presubmitAttestExecution(rt.resource, rt.out.Holder)
-	if attestErr != nil {
-		return errors.Join(err, attestErr)
-	}
-	rt.out.Quiescent = true
-	_, releaseErr := rt.resource.ReleaseAfter(rt.out.Holder, presubmitLeaseNow(), func() error {
+	return errors.Join(err, releaseQuiescentPresubmitHolder(rt.resource, status, func() time.Time { return now }, rt.out, func() error {
 		return rt.store.checkpointPresubmitExecution(rt.out)
-	})
-	if releaseErr == nil {
-		rt.out.Released = true
-	}
-	return errors.Join(err, releaseErr)
+	}))
 }
 
 type nativePresubmitRuntimeKey struct{}
