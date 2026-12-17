@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"compound/internal/envelope"
+	"compound/internal/eventstore"
 	"compound/internal/home"
 )
 
@@ -43,9 +44,10 @@ type ReviewResolution struct {
 }
 
 type ResolutionInput struct {
-	Decision string
-	Reason   string
-	Actor    string
+	Decision      string
+	Reason        string
+	Actor         string
+	OnceReceiptID string
 }
 
 type UndoResolutionInput struct {
@@ -213,6 +215,12 @@ func resolveQueueItem(homePath string, item QueueItem, input ResolutionInput, no
 	undoHint := fmt.Sprintf("compound reviews resolve --item %s --undo --reason '<why>'", item.ID)
 	generation := now.UTC().Format(time.RFC3339Nano)
 	receiptID := ID("rec_", "review-resolve", item.Area, item.ID, decision, reason, actor, generation)
+	if once := strings.TrimSpace(input.OnceReceiptID); once != "" {
+		if err := requireUnusedReceipt(homePath, once); err != nil {
+			return ReviewResolutionResult{}, err
+		}
+		receiptID = once
+	}
 	resolution := ReviewResolution{
 		SchemaVersion:     ReviewResolutionSchemaVersion,
 		ID:                ID("rres_", item.Area, item.ID, decision, reason, actor, generation),
@@ -313,6 +321,24 @@ func undoQueueItem(homePath string, item QueueItem, input UndoResolutionInput, n
 	return beginResolutionMutation(homePath, sidecarPath, sourceRef, reviewResolutionMutation{
 		Previous: &active, Receipt: receipt, Result: result,
 	})
+}
+
+func requireUnusedReceipt(homePath, id string) error {
+	if !strings.HasPrefix(id, "rec_") {
+		return fmt.Errorf("one-use receipt id %q must start with rec_", id)
+	}
+	store, err := eventstore.Open(homePath)
+	if err != nil {
+		return err
+	}
+	used, err := store.Exists(id)
+	if err != nil {
+		return err
+	}
+	if used {
+		return fmt.Errorf("one-use receipt %s was already used; this approval cannot resolve the item again", id)
+	}
+	return nil
 }
 
 func checkActiveResolution(homePath, path, sourceRef string, expected ReviewResolution) error {

@@ -102,6 +102,11 @@ question and choice text that contains the line labels `Yes:`, `No:` or
 `No reply by`. Every locked phone change reads the clock after it holds the
 queue lock.
 
+`compound work advance ID --to ready --phone-answer rq_X` releases a held item
+with a verified phone yes for that item, once. `compound reviews resolve
+--decision reviewed --phone-answer rq_X` resolves the review item that names the
+question. A no moves nothing. ADR-0072 has the checks.
+
 `compound reviews resolve --agent-work WORK --by ACTOR --decision parked`
 lets the active lease holder record a reversible decision to keep the current
 route, harness surface, capability state, decision candidate or product

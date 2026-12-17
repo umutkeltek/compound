@@ -1784,8 +1784,11 @@ type AdvanceInput struct {
 	// Steal and StealReason mirror CloseInput's lease escape hatch (see
 	// leaseHolderAdvanceGate in lease_advance.go): advancing a work held by a different
 	// actor is refused unless Steal is true AND StealReason is non-empty.
-	Steal       bool
-	StealReason string
+	Steal           bool
+	StealReason     string
+	PhoneAnswer     string `json:",omitempty"`
+	DeviceScope     string `json:",omitempty"`
+	phoneAnswerRefs []string
 }
 
 // Advance moves a work along a legal edge of the state machine, optionally attaching
@@ -1890,7 +1893,7 @@ func (s *Store) advanceLocked(workID string, in AdvanceInput, now time.Time) (en
 	if err := s.freezeGuard(w, in.To, actor, now); err != nil {
 		return w, err
 	}
-	if err := heldReleaseOperatorError(w.State, in.To, actor); err != nil {
+	if in.phoneAnswerRefs, err = s.heldReleaseGate(w, in.To, actor, in.PhoneAnswer, in.DeviceScope); err != nil {
 		return w, err
 	}
 	if err := directorProposedReleaseOperatorError(w, in.To, actor); err != nil {
@@ -1904,7 +1907,7 @@ func (s *Store) advanceLocked(workID string, in AdvanceInput, now time.Time) (en
 		in.GitDelivery = normalized
 	}
 	if in.NonSourceDelivery != nil {
-		if in.LaneRef != "" || len(in.RunAttemptIDs) != 0 || in.ArtifactID != "" || in.VerificationID != "" || in.ContextPackID != "" || len(in.EvidenceRefs) != 0 {
+		if in.LaneRef != "" || len(in.RunAttemptIDs) != 0 || in.ArtifactID != "" || in.VerificationID != "" || in.ContextPackID != "" || len(in.EvidenceRefs) != 0 || len(in.phoneAnswerRefs) != 0 {
 			return w, fmt.Errorf("non-source delivery binding cannot attach unrelated execution or proof state")
 		}
 		if in.ExpectedWorkState == "" || in.ExpectedPolicyDecisionID == "" || in.ExpectedActionIntentID == "" {
@@ -2109,6 +2112,10 @@ func (s *Store) applyAdvance(w envelope.WorkEnvelope, in AdvanceInput, now time.
 		w.EvidenceRefs = mergeUnique(w.EvidenceRefs, in.EvidenceRefs)
 		attached = append(attached, in.EvidenceRefs...)
 	}
+	if len(in.phoneAnswerRefs) > 0 {
+		w.EvidenceRefs = mergeUnique(w.EvidenceRefs, in.phoneAnswerRefs)
+		attached = append(attached, in.phoneAnswerRefs...)
+	}
 	if len(in.RunAttemptIDs) > 0 {
 		attachedAttempts, err := s.runAttemptAttachmentIndex(w)
 		if err != nil {
@@ -2187,6 +2194,9 @@ func (s *Store) applyAdvance(w envelope.WorkEnvelope, in AdvanceInput, now time.
 	note := strings.TrimSpace(in.Note)
 	if note == "" && plan.OriginRename != nil {
 		note = plan.OriginRename.note()
+	}
+	if note == "" {
+		note = phoneReleaseNote(in.phoneAnswerRefs)
 	}
 	if note == "" {
 		note = "advanced (policy " + plan.Policy.Outcome + ")"

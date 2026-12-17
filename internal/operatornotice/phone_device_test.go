@@ -40,7 +40,11 @@ type deviceFixture struct {
 
 func newDeviceFixture(t *testing.T, issue bool) *deviceFixture {
 	t.Helper()
-	h := seedHeldHome(t)
+	return newDeviceFixtureFor(t, seedHeldHome(t), "device_item", issue)
+}
+
+func newDeviceFixtureFor(t *testing.T, h, itemID string, issue bool) *deviceFixture {
+	t.Helper()
 	store, err := work.Open(h)
 	if err != nil {
 		t.Fatal(err)
@@ -54,7 +58,7 @@ func newDeviceFixture(t *testing.T, issue bool) *deviceFixture {
 	}
 	deadline := fixedNow.Add(2 * time.Hour).Format(time.RFC3339)
 	staged, err := phoneStage(h, parent.ID, "agent", PhoneQuestion{
-		ItemID: "device_item", Question: fixtureQuestion, Yes: fixtureYes, No: fixtureNo,
+		ItemID: itemID, Question: fixtureQuestion, Yes: fixtureYes, No: fixtureNo,
 		Reason: "cannot-undo", Phone: true, Deadline: deadline,
 	}, fixedNow)
 	if err != nil {

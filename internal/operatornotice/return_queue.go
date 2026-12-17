@@ -6,9 +6,9 @@ package operatornotice
 // B1), an ask the operator cannot answer is not asked. NotifyFromInputs appends
 // it to the return queue -- $COMPOUND_HOME/operator/return-queue.jsonl, one
 // JSON object per line -- and the card it emits says "queued for your return"
-// instead of carrying a decide command. The queue is keyed on work_id+kind, so
-// a hold that stays on the frontier across many flushes is ONE line whose
-// last_seen moves, never a growing pile.
+// instead of carrying a decide command. The queue is keyed on work_id+kind (a
+// held-work group on its hold id), so a hold that stays on the frontier across
+// many flushes is ONE line whose last_seen moves, never a growing pile.
 //
 // A queued ask that names a holdable work item is also parked through the
 // governed lifecycle door (work.Store.Advance to "held", which mints its own
@@ -31,6 +31,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -67,22 +68,24 @@ const awayHoldReasonPrefix = "operator_away_until:"
 
 // ReturnQueueEntry is one line of operator/return-queue.jsonl.
 type ReturnQueueEntry struct {
-	ID              string         `json:"id"`
-	At              string         `json:"at"`
-	LastSeen        string         `json:"last_seen,omitempty"`
-	Kind            string         `json:"kind"`
-	WorkID          string         `json:"work_id"`
-	HoldID          string         `json:"hold_id,omitempty"`
-	Summary         string         `json:"summary"`
-	DecideCommand   string         `json:"decide_command"`
-	PresenceThrough string         `json:"presence_through"`
-	Status          string         `json:"status"`
-	AckedAt         string         `json:"acked_at,omitempty"`
-	AckedBy         string         `json:"acked_by,omitempty"`
-	AckReason       string         `json:"ack_reason,omitempty"`
-	LastAbsentAt    string         `json:"last_absent_at,omitempty"`
-	Hold            *WorkHold      `json:"work_hold,omitempty"`
-	Phone           *PhoneQuestion `json:"phone,omitempty"`
+	ID              string               `json:"id"`
+	At              string               `json:"at"`
+	LastSeen        string               `json:"last_seen,omitempty"`
+	Kind            string               `json:"kind"`
+	WorkID          string               `json:"work_id"`
+	HoldID          string               `json:"hold_id,omitempty"`
+	Summary         string               `json:"summary"`
+	DecideCommand   string               `json:"decide_command"`
+	PresenceThrough string               `json:"presence_through"`
+	Status          string               `json:"status"`
+	AckedAt         string               `json:"acked_at,omitempty"`
+	AckedBy         string               `json:"acked_by,omitempty"`
+	AckReason       string               `json:"ack_reason,omitempty"`
+	LastAbsentAt    string               `json:"last_absent_at,omitempty"`
+	Hold            *WorkHold            `json:"work_hold,omitempty"`
+	Members         []string             `json:"members,omitempty"`
+	Holds           map[string]*WorkHold `json:"work_holds,omitempty"`
+	Phone           *PhoneQuestion       `json:"phone,omitempty"`
 }
 
 // WorkHold records what the governed hold did for the entry's work item.
@@ -178,8 +181,14 @@ func queueAsksForReturn(homePath string, asks []attention.Group, through string,
 		}
 		present := make(map[string]attention.Group, len(asks))
 		for _, g := range asks {
+			if groupedReturnRow(g) {
+				var n int
+				entries, n = observeGroupRow(homePath, entries, index, g, stamp, observation, through, now)
+				present[returnQueueRowID(g, "")] = g
+				queued += n
+				continue
+			}
 			primary := firstWorkID(g.ItemIDs)
-			workbenchGroup := g.Source == attention.SourceWorkbench && g.Kind == attention.KindGateAdmit
 			for _, item := range g.ItemIDs {
 				workID := strings.TrimSpace(item)
 				if workID == "" {
@@ -189,7 +198,7 @@ func queueAsksForReturn(homePath string, asks []attention.Group, through string,
 				if _, exists := present[id]; !exists {
 					present[id] = g
 				}
-				if index[id] || (workID != primary && !(workbenchGroup && strings.HasPrefix(workID, "work_"))) {
+				if index[id] || workID != primary {
 					continue
 				}
 				entries = append(entries, ReturnQueueEntry{
@@ -224,7 +233,7 @@ func queueAsksForReturn(homePath string, asks []attention.Group, through string,
 				entry.HoldID = HoldIDFor(g)
 				entry.Summary = askSummary(g)
 				entry.DecideCommand = decideCommand(g)
-				entry.Hold = holdFn(homePath, entry.WorkID, through, now)
+				parkReturnRow(homePath, entry, through, now)
 				queued++
 			}
 			entry.LastSeen = observation
@@ -234,6 +243,96 @@ func queueAsksForReturn(homePath string, asks []attention.Group, through string,
 		return writeReturnQueue(homePath, entries)
 	})
 	return queued, err
+}
+
+func groupedReturnRow(g attention.Group) bool {
+	return g.Source == attention.SourceWorkbench && g.Kind == attention.KindGateAdmit
+}
+
+func returnQueueRowID(g attention.Group, workID string) string {
+	if groupedReturnRow(g) {
+		return ReturnQueueIDFor(HoldIDFor(g), g.Kind)
+	}
+	return ReturnQueueIDFor(workID, g.Kind)
+}
+
+func groupMembers(g attention.Group) []string {
+	primary := firstWorkID(g.ItemIDs)
+	var members []string
+	for _, item := range g.ItemIDs {
+		id := strings.TrimSpace(item)
+		if id != "" && (id == primary || strings.HasPrefix(id, "work_")) && !slices.Contains(members, id) {
+			members = append(members, id)
+		}
+	}
+	return members
+}
+
+func parkReturnRow(homePath string, entry *ReturnQueueEntry, through string, now time.Time) {
+	if len(entry.Members) == 0 {
+		entry.Hold = holdFn(homePath, entry.WorkID, through, now)
+		return
+	}
+	if entry.Holds == nil {
+		entry.Holds = map[string]*WorkHold{}
+	}
+	for _, member := range entry.Members {
+		entry.Holds[member] = holdFn(homePath, member, through, now)
+	}
+}
+
+func observeGroupRow(homePath string, entries []ReturnQueueEntry, index map[string]bool, g attention.Group, stamp, observation, through string, now time.Time) ([]ReturnQueueEntry, int) {
+	id, holdID, members := returnQueueRowID(g, ""), HoldIDFor(g), groupMembers(g)
+	merged := map[string]*WorkHold{}
+	for i := range entries {
+		e := &entries[i]
+		if e.Phone != nil || e.ID == id || e.Kind != g.Kind || e.HoldID != holdID || e.ID != ReturnQueueIDFor(e.WorkID, g.Kind) {
+			continue
+		}
+		merged[e.WorkID] = e.Hold
+		if e.Status == ReturnQueueQueued {
+			e.Status, e.AckedAt, e.AckedBy, e.AckReason = ReturnQueueAcked, now.UTC().Format(time.RFC3339Nano), awayHoldActor, "merged into group note "+id
+		}
+	}
+	if !index[id] {
+		row := ReturnQueueEntry{
+			ID: id, At: stamp, LastSeen: observation, Kind: g.Kind, WorkID: firstWorkID(members), HoldID: holdID,
+			Summary: askSummary(g), DecideCommand: decideCommand(g), PresenceThrough: through, Status: ReturnQueueQueued,
+			Members: members, Holds: map[string]*WorkHold{},
+		}
+		for _, member := range members {
+			if hold, ok := merged[member]; ok {
+				row.Holds[member] = hold
+				continue
+			}
+			row.Holds[member] = holdFn(homePath, member, through, now)
+		}
+		index[id] = true
+		return append(entries, row), 1
+	}
+	queued := 0
+	for i := range entries {
+		row := &entries[i]
+		if row.ID != id || row.Phone != nil || !row.acceptsObservation(now) {
+			continue
+		}
+		if row.Holds == nil {
+			row.Holds = map[string]*WorkHold{}
+		}
+		joined := false
+		for _, member := range members {
+			if !slices.Contains(row.Members, member) {
+				row.Holds[member] = holdFn(homePath, member, through, now)
+				joined = true
+			}
+		}
+		if joined && reopenReturnQueueEntry(row) {
+			queued++
+		}
+		row.Members, row.WorkID, row.HoldID = members, firstWorkID(members), holdID
+		row.Summary, row.DecideCommand = askSummary(g), decideCommand(g)
+	}
+	return entries, queued
 }
 
 func reserveReturnQueueObservation(homePath string, now time.Time) (bool, error) {

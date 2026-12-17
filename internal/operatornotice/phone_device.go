@@ -93,6 +93,10 @@ func deviceAnswerStatement(deviceID, id string, q *PhoneQuestion, answer, signed
 	return strings.Join([]string{deviceAnswerStatementSchema, deviceID, id, deviceQuestionDigest(q), answer, signedAt}, "\n")
 }
 
+func deviceAnswerBody(route devicePhoneRoute, id string, q *PhoneQuestion, answer, receipt, signedAt, signature string) string {
+	return "record_device_answer\x00" + deviceAnswerStatement(route.deviceID, id, q, answer, signedAt) + "\x00" + receipt + "\x00" + signature
+}
+
 func (r devicePhoneRoute) verify(id string, q *PhoneQuestion, answer, signedAt, signature string) error {
 	sig, err := strictBase64.DecodeString(signature)
 	if err != nil || len(sig) == 0 || len(sig) > 72 {
@@ -149,7 +153,7 @@ func phoneDeviceAnswer(homePath string, route devicePhoneRoute, id, answer, rece
 		if state := phoneView(e, now).Status; e.Status != ReturnQueueQueued || (state != "open" && state != "issued") {
 			return false, fmt.Errorf("question is not open for an answer")
 		}
-		body := "record_device_answer\x00" + deviceAnswerStatement(route.deviceID, id, q, answer, signedAt) + "\x00" + receipt + "\x00" + signature
+		body := deviceAnswerBody(route, id, q, answer, receipt, signedAt, signature)
 		grant := &phoneGrantRoute{
 			capability: devicePhoneCapability, destination: route.destination,
 			preview:  fmt.Sprintf("record_device_answer %s %s receipt %s signed by %s", id, answer, receipt, route.answerRoute()),

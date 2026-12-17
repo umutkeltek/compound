@@ -230,7 +230,7 @@ var workVerbHelpByName = map[string]workVerbHelp{
 		Example: "compound work advance-plan work_abc123 --to running --actor codex --dry-run",
 	},
 	"advance": {
-		Usage:   "usage: compound work advance <work_id> --to <state> [--by A|--actor A] [--lane <agent-lane node id | short lane id>] [--run-attempt RATT_ID] (repeatable) [--artifact A] [--verification V] [--context-pack ctx] [--note N] [--acknowledge-abandoned ratt_X --reason R] [--steal --reason R] [--target-worktree-root /abs/repo --target-local-ref refs/heads/main --expected-base-sha SHA (--publication-ref refs/remotes/origin/main|--local-only) [--previous-origin URL]] [--launch-profile ID [--effort LEVEL] [--expected-selection-revision N]] [--expected-execution-tuple DIGEST] [--execute [--resume-verifying] --harness <name> [--permission-mode MODE] [--timeout DUR (default 5m, max 45m)] [--prompt <text> | -- <command> [args...]]] [--delivery-action ACT --delivery-kind private_runtime|worktree_retirement|installed_package --delivery-evidence REF] [--expected-work-state S --expected-policy-decision POL --expected-action-intent ACT]",
+		Usage:   "usage: compound work advance <work_id> --to <state> [--by A|--actor A] [--lane <agent-lane node id | short lane id>] [--run-attempt RATT_ID] (repeatable) [--artifact A] [--verification V] [--context-pack ctx] [--note N] [--acknowledge-abandoned ratt_X --reason R] [--steal --reason R] [--target-worktree-root /abs/repo --target-local-ref refs/heads/main --expected-base-sha SHA (--publication-ref refs/remotes/origin/main|--local-only) [--previous-origin URL]] [--launch-profile ID [--effort LEVEL] [--expected-selection-revision N]] [--expected-execution-tuple DIGEST] [--execute [--resume-verifying] --harness <name> [--permission-mode MODE] [--timeout DUR (default 5m, max 45m)] [--prompt <text> | -- <command> [args...]]] [--delivery-action ACT --delivery-kind private_runtime|worktree_retirement|installed_package --delivery-evidence REF] [--expected-work-state S --expected-policy-decision POL --expected-action-intent ACT] [--phone-answer rq_X [--device-scope SCOPE]]",
 		Example: "compound work advance work_abc123 --to running --by codex --lane auto/judge",
 	},
 	"delegate": {
@@ -371,7 +371,7 @@ var workMutationArgSpecs = map[string]workMutationArgSpec{
 		"--delivery-action": true, "--delivery-kind": true, "--delivery-evidence": true,
 		"--expected-work-state": true, "--expected-policy-decision": true, "--expected-action-intent": true,
 		"--to": true, "--by": true, "--actor": true, "--lane": true, "--run-attempt": true, "--artifact": true, "--verification": true,
-		"--context-pack": true, "--note": true, "--reason": true, "--previous-origin": true,
+		"--context-pack": true, "--note": true, "--reason": true, "--previous-origin": true, "--phone-answer": true, "--device-scope": true,
 		"--target-worktree-root": true, "--target-local-ref": true, "--expected-base-sha": true, "--publication-ref": true,
 		"--harness": true, "--prompt": true, "--workspace": true, "--permission-mode": true, "--timeout": true,
 		"--launch-profile": true, "--effort": true, "--expected-selection-revision": true, "--expected-execution-tuple": true, "--expected-work-revision": true,
@@ -1756,6 +1756,8 @@ func cmdWork(args []string) {
 			Note:                     flag("--note"),
 			Steal:                    has("--steal"),
 			StealReason:              flag("--reason"),
+			PhoneAnswer:              flag("--phone-answer"),
+			DeviceScope:              flag("--device-scope"),
 		}, time.Now())
 		die(err)
 		if saveSelection != nil {

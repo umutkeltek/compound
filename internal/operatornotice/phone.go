@@ -425,7 +425,7 @@ func runPhoneCLI(homePath string, args []string, stdout, stderr io.Writer, now t
 }
 
 func runPhoneCLIWith(homePath string, args []string, stdout, stderr io.Writer, clock phoneClock) int {
-	const usage = "usage: compound notice return-queue phone stage WORK ACTOR FILE | list | take [--telegram-scope SCOPE ADAPTER ITEM] | reply ID yes|no MESSAGE_ID ORIGINAL_LINE | reply --device-scope SCOPE ID yes|no RECEIPT SIGNED_AT SIGNATURE_B64 | verify --device-scope SCOPE ID | nudge --telegram-scope SCOPE ADAPTER ID MESSAGE_ID ORIGINAL_LINE | withdraw ID ACTOR (Telegram scope v0.1 lists items; v0.2 covers every staged question until not_after; a device scope v0.2 names one paired device and its P-256 public key until not_after, and each device answer carries that key's signature)"
+	const usage = "usage: compound notice return-queue phone stage WORK ACTOR FILE | list | take [--telegram-scope SCOPE ADAPTER ITEM] | reply ID yes|no MESSAGE_ID ORIGINAL_LINE | reply --device-scope SCOPE ID yes|no RECEIPT SIGNED_AT SIGNATURE_B64 | verify --device-scope SCOPE ID | check [--device-scope SCOPE] ID | nudge --telegram-scope SCOPE ADAPTER ID MESSAGE_ID ORIGINAL_LINE | withdraw ID ACTOR (Telegram scope v0.1 lists items; v0.2 covers every staged question until not_after; a device scope v0.2 names one paired device and its P-256 public key until not_after, and each device answer carries that key's signature)"
 	var view PhoneView
 	var err error
 	switch {
@@ -475,6 +475,10 @@ func runPhoneCLIWith(homePath string, args []string, stdout, stderr io.Writer, c
 		}
 	case len(args) == 4 && args[0] == "verify" && args[1] == "--device-scope":
 		return runDeviceVerify(homePath, args[2], args[3], stdout, stderr)
+	case len(args) == 2 && args[0] == "check":
+		return runAnswerCheck(homePath, args[1], "", stdout, stderr)
+	case len(args) == 4 && args[0] == "check" && args[1] == "--device-scope":
+		return runAnswerCheck(homePath, args[3], args[2], stdout, stderr)
 	case len(args) == 5 && args[0] == "reply":
 		view, err = phoneAnswerWith(homePath, args[1], args[2], args[3], args[4], clock)
 	case len(args) == 3 && args[0] == "withdraw":

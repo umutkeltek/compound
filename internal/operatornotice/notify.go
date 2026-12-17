@@ -563,7 +563,7 @@ func cardBodyFor(g attention.Group, holdID, workID, through string) string {
 	}
 	if through != "" {
 		lines = append(lines, fmt.Sprintf("queued for your return (through %s): compound notice return-queue show %s",
-			through, ReturnQueueIDFor(workID, g.Kind)))
+			through, returnQueueRowID(g, workID)))
 		return strings.Join(lines, "\n")
 	}
 	if cmd := decideCommand(g); cmd != "" {

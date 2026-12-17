@@ -11,7 +11,7 @@ import (
 	"compound/internal/reviewqueue"
 )
 
-const reviewsResolveUsage = "usage: compound reviews resolve --item ID --area AREA --expected-revision REVISION --decision reviewed|parked|dismissed --reason TEXT [--agent-work WORK --by ACTOR] [--json]"
+const reviewsResolveUsage = "usage: compound reviews resolve --item ID --area AREA --expected-revision REVISION --decision reviewed|parked|dismissed --reason TEXT [--agent-work WORK --by ACTOR | --phone-answer rq_X [--device-scope SCOPE]] [--json]"
 const reviewsResolveRecoveryUsage = "usage: compound reviews resolve --item ID --recover [--json]"
 const reviewsResolveUndoUsage = "usage: compound reviews resolve --item ID --undo --reason TEXT [--json]"
 
@@ -30,6 +30,7 @@ func cmdReviewsResolve(args []string) {
 	reason := strings.TrimSpace(valueFlag(args, "--reason"))
 	agentWork := strings.TrimSpace(valueFlag(args, "--agent-work"))
 	by := strings.TrimSpace(valueFlag(args, "--by"))
+	phoneAnswer, deviceScope := strings.TrimSpace(valueFlag(args, "--phone-answer")), strings.TrimSpace(valueFlag(args, "--device-scope"))
 	undo := hasFlag(args, "--undo")
 	recoverMutation := hasFlag(args, "--recover")
 	jsonOut := hasFlag(args, "--json")
@@ -43,7 +44,7 @@ func cmdReviewsResolve(args []string) {
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--json", "--undo", "--recover":
-		case "--item", "--area", "--expected-revision", "--decision", "--reason", "--agent-work", "--by":
+		case "--item", "--area", "--expected-revision", "--decision", "--reason", "--agent-work", "--by", "--phone-answer", "--device-scope":
 			if i+1 >= len(args) {
 				fmt.Fprintln(os.Stderr, usage)
 				os.Exit(2)
@@ -59,7 +60,7 @@ func cmdReviewsResolve(args []string) {
 		(!recoverMutation && reason == "") ||
 		(!undo && !recoverMutation && (area == "" || expectedRevision == "" || decision == "")) ||
 		(undo && (area != "" || expectedRevision != "" || decision != "" || agentWork != "" || by != "")) ||
-		((agentWork == "") != (by == "")) {
+		((agentWork == "") != (by == "")) || (phoneAnswer != "" && (agentWork != "" || undo || recoverMutation)) || (deviceScope != "" && phoneAnswer == "") {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
@@ -142,11 +143,13 @@ func cmdReviewsResolve(args []string) {
 			}
 			actor = by
 		}
-		result, err = reviewartifact.ResolveQueueItem(homePath, items[0], reviewartifact.ResolutionInput{
-			Decision: decision,
-			Reason:   reason,
-			Actor:    actor,
-		}, time.Now())
+		input := reviewartifact.ResolutionInput{Decision: decision, Reason: reason, Actor: actor}
+		if phoneAnswer != "" {
+			if input, err = reviewqueue.AuthorizePhoneAnswer(homePath, item, phoneAnswer, deviceScope, input); err != nil {
+				exitReviewsResolveConflict(jsonOut, "phone_answer_refused", err.Error())
+			}
+		}
+		result, err = reviewartifact.ResolveQueueItem(homePath, items[0], input, time.Now())
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "reviews resolve:", err)
