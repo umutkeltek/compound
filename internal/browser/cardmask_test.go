@@ -56,6 +56,13 @@ var pricePageSnapshot = cardFixture(`- heading "Your order" [level=1, ref=e1]
 - paragraph: Your trial expires 12/31/2026
 `)
 
+var headingWordsSnapshot = `- heading "Library export" [level=3, ref=e34]
+- heading "Link expires soon" [level=2, ref=e35]
+- heading "Expert mode" [level=4, ref=e36]
+- heading "Security code help" [level=3, ref=e37]
+- button "Export 12 files" [ref=e38]
+`
+
 var testCardSecrets = []string{cardFixture("<VISA_SPACED>"), cardFixture("<VISA>"), "12/34", ": 123", ": 987", `"12"`}
 
 func assertNoCardValue(t *testing.T, out string) {
@@ -197,5 +204,15 @@ func TestLuhnValid(t *testing.T) {
 		if luhnValid(bad) {
 			t.Errorf("%s should fail Luhn", bad)
 		}
+	}
+}
+
+func TestMaskCardTextHeadingWordsAreNotTypedValues(t *testing.T) {
+	out, n := maskCardText(headingWordsSnapshot)
+	if n != 0 || out != headingWordsSnapshot {
+		t.Fatalf("heading words read as card values (%d masks):\n%s", n, out)
+	}
+	if n := typedCardValues(headingWordsSnapshot); n != 0 {
+		t.Fatalf("typedCardValues = %d, want 0", n)
 	}
 }
