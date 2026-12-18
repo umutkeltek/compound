@@ -87,8 +87,8 @@ a default off run that shows a session-start hook.
   written something (`mutation_flags` in the results), so you can look at it yourself. A flag marks an
   attempt, including one that was refused: in plan mode Claude Code tries to save its plan note with
   `Write`, the deny list refuses it, and the flag still appears.
-- **Invalid runs never decide.** A run that timed out, came back empty or was in the wrong arm is run
-  once more. If it is still invalid, the pair is a tie.
+- **Invalid runs never decide.** A run that timed out, came back empty, ended in an error (an expired login,
+  for one) or was in the wrong arm is run once more. If it is still invalid, the pair is a tie.
 - **A judge with no project context.** The judge runs in an empty folder, so your project's
   instructions never reach it.
 - **A locked rule.** The rule and the task list are written to `rule.json` when the first step runs.

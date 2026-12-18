@@ -211,6 +211,8 @@ def validity(cfg, arm, facts, timed_out):
         problems.append("timed out after %ds" % cfg["arm_timeout"])
     if not facts["answer"].strip():
         problems.append("empty answer")
+    if facts.get("is_error"):
+        problems.append("the run ended in an error, so its text is an error message, not an answer")
     if arm == "off" and cfg["off_args"] == DEFAULT_OFF_ARGS and facts["session_start_hooks"]:
         problems.append("the off run shows a SessionStart hook (hooks were not off)")
     if cfg["marker"]:

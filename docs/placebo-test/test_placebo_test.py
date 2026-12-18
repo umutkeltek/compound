@@ -219,6 +219,11 @@ class Runs(unittest.TestCase):
     def test_timeout_and_empty_answer_cannot_count(self):
         self.assertEqual(len(pt.validity(cfg(), "on", facts(answer=" "), True)), 2)
 
+    def test_an_error_result_cannot_count(self):
+        failed = facts(answer="Failed to authenticate: this login reached its time limit", is_error=True)
+        self.assertTrue(pt.validity(cfg(), "on", failed, False))
+        self.assertEqual(pt.validity(cfg(), "on", facts(is_error=False), False), [])
+
     def test_arms_differ_only_by_the_switch(self):
         off, on = pt.arm_command(cfg(), "off", "p"), pt.arm_command(cfg(), "on", "p")
         self.assertEqual(off[:len(on)], on)
