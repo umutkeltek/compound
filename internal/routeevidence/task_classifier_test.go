@@ -80,3 +80,28 @@ func TestClassifyCapabilityTaskSpendChangeIsNotCheapExtraction(t *testing.T) {
 		t.Fatalf("plain extraction must stay classify-extract, got %+v", got)
 	}
 }
+
+func TestClassifyCapabilityTaskDistributionDirectionIsNotCheapExtraction(t *testing.T) {
+	for _, task := range []string{
+		"do something about SEO and ASO for my apps",
+		"how do we rank better in store search",
+		"get our apps into AI answers",
+		"what should the GEO direction be for the sample app",
+		"keyword research for the sample app",
+		"fix our distribution",
+	} {
+		got := ClassifyCapabilityTask(task)
+		if got.RuleID != "distribution-direction" || got.CapabilityClass != "plan-decompose" {
+			t.Fatalf("ClassifyCapabilityTask(%q) = rule %q class %q, want distribution-direction/plan-decompose", task, got.RuleID, got.CapabilityClass)
+		}
+		if !strings.Contains(got.DeterministicFirst, "tries.py board") || !strings.Contains(got.DeterministicFirst, "distribution-director") {
+			t.Fatalf("ClassifyCapabilityTask(%q) deterministic_first = %q, want the board then the distribution-director recipe", task, got.DeterministicFirst)
+		}
+	}
+	if got := ClassifyCapabilityTask("raise the Apple Search Ads budget for our ASO keywords"); got.RuleID != "spend-change" || got.CapabilityClass != "certify" {
+		t.Fatalf("an ad budget change must stay spend-change/certify, got %+v", got)
+	}
+	if got := ClassifyCapabilityTask("extract the metrics"); got.RuleID != "classify-extract" || got.CapabilityClass != "classify-extract" {
+		t.Fatalf("plain extraction must stay classify-extract, got %+v", got)
+	}
+}
