@@ -496,6 +496,39 @@ func sameCaptureSource(before, after fs.FileInfo, event bool) bool {
 	return after.Mode().IsRegular() && os.SameFile(before, after) &&
 		(event || captureStamp(before).matches(after))
 }
+
+func openCaptureClone(dir *os.File, name string) (*os.File, error) {
+	fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(fd), name), nil
+}
+
+func sealCaptureClone(body *os.File, source fs.FileInfo) (fs.FileInfo, error) {
+	metadata, err := body.Stat()
+	if err != nil {
+		return nil, err
+	}
+	stat := metadata.Sys().(*syscall.Stat_t)
+	if !metadata.Mode().IsRegular() || stat.Nlink != 1 || os.SameFile(source, metadata) {
+		return nil, fmt.Errorf("capture clone is not a private file")
+	}
+	if stat.Flags&unix.UF_IMMUTABLE != 0 {
+		if source.Sys().(*syscall.Stat_t).Flags&unix.UF_IMMUTABLE == 0 ||
+			metadata.Size() != source.Size() || !metadata.ModTime().Equal(source.ModTime()) {
+			return nil, fmt.Errorf("unexpected immutable capture clone")
+		}
+		if err := unix.Fchflags(int(body.Fd()), int(stat.Flags&^unix.UF_IMMUTABLE)); err != nil {
+			return nil, err
+		}
+	}
+	if err := body.Chmod(0600); err != nil {
+		return nil, err
+	}
+	return metadata, nil
+}
+
 func (c *capturedArchive) clone(rel string, before fs.FileInfo, body int) (_ *tar.Header, _ archiveCaptureStamp, resultErr error) {
 	source, err := c.root.Open(filepath.FromSlash(rel))
 	if err != nil {
@@ -524,6 +557,15 @@ func (c *capturedArchive) clone(rel string, before fs.FileInfo, body int) (_ *ta
 	if err := archiveCaptureClone(int(source.Fd()), int(dir.Fd()), name, 0); err != nil {
 		return nil, archiveCaptureStamp{}, fmt.Errorf("immutable capture clone unavailable for %s: %w", rel, err)
 	}
+	clone, err := openCaptureClone(dir, name)
+	if err != nil {
+		return nil, archiveCaptureStamp{}, err
+	}
+	defer clone.Close()
+	metadata, err := sealCaptureClone(clone, opened)
+	if err != nil {
+		return nil, archiveCaptureStamp{}, fmt.Errorf("seal capture clone for %s: %w", rel, err)
+	}
 	after, err := c.root.Lstat(filepath.FromSlash(rel))
 	if err != nil {
 		return nil, archiveCaptureStamp{}, err
@@ -535,11 +577,7 @@ func (c *capturedArchive) clone(rel string, before fs.FileInfo, body int) (_ *ta
 	if !sameCaptureSource(before, after, event) || !sameCaptureSource(before, end, event) {
 		return nil, archiveCaptureStamp{}, fmt.Errorf("capture source changed during clone: %s", rel)
 	}
-	metadata, err := bodyRoot.Lstat(name)
-	if err != nil {
-		return nil, archiveCaptureStamp{}, err
-	}
-	if !metadata.Mode().IsRegular() || (!event && (metadata.Size() != before.Size() || !metadata.ModTime().Equal(before.ModTime()))) {
+	if !event && (metadata.Size() != before.Size() || !metadata.ModTime().Equal(before.ModTime())) {
 		return nil, archiveCaptureStamp{}, fmt.Errorf("capture clone metadata changed: %s", rel)
 	}
 	header, err := archiveFileInfoHeader(metadata, "")
@@ -547,9 +585,6 @@ func (c *capturedArchive) clone(rel string, before fs.FileInfo, body int) (_ *ta
 		return nil, archiveCaptureStamp{}, err
 	}
 	header.Name = rel
-	if err := bodyRoot.Chmod(name, 0o600); err != nil {
-		return nil, archiveCaptureStamp{}, err
-	}
 	sealed, err := bodyRoot.Lstat(name)
 	if err != nil {
 		return nil, archiveCaptureStamp{}, err
