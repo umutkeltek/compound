@@ -3,6 +3,7 @@ package product
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -120,7 +121,7 @@ func applyAppFunnel(d appFunnelData, ids map[string]map[*growthGroup]bool, asOf 
 			continue
 		}
 		v := r.Installs
-		if v == nil {
+		if v == nil && !strings.HasPrefix(r.Step, "return_") {
 			v = r.Events
 		}
 		if v == nil {
@@ -160,4 +161,52 @@ func applyStoreAppsMapEvents(entries []storeAppsMapEntry, ids map[string]map[*gr
 
 func (g *growthGroup) sendsNoEvents() bool {
 	return g.noEventsByDesign
+}
+
+type GrowthReturnDay struct {
+	Day          int      `json:"day"`
+	Status       string   `json:"status"`
+	InstallStart string   `json:"install_start"`
+	InstallEnd   string   `json:"install_end"`
+	Installs     *float64 `json:"installs,omitempty"`
+	Opened       *float64 `json:"opened,omitempty"`
+	MainAction   *float64 `json:"main_action,omitempty"`
+}
+
+func (g *growthGroup) reportsReturns() bool {
+	return !g.sendsNoEvents() && g.funnelApp != nil && g.funnelApp.EventsEnabled != nil && *g.funnelApp.EventsEnabled
+}
+
+func (c growthCtx) returnStage(g *growthGroup) GrowthFunnelStage {
+	stage := GrowthFunnelStage{ID: "came_back", Label: "Came back", Status: GrowthPartial, AsOf: c.day(0)}
+	var notes []string
+	for _, day := range []int{1, 7, 28} {
+		prefix := fmt.Sprintf("%sreturn_d%d_", appFunnelMetricPrefix, day)
+		row := GrowthReturnDay{Day: day, Status: "too few", InstallStart: c.day(day + c.opts.WindowDays), InstallEnd: c.day(day + 1)}
+		var installs, opened, actions float64
+		for date, n := range g.daily[prefix+"installs"] {
+			if date < row.InstallStart || date > row.InstallEnd || n <= 0 {
+				continue
+			}
+			opens, hasOpens := g.daily[prefix+"open"][date]
+			main, hasMain := g.daily[prefix+"action"][date]
+			if !hasOpens || !hasMain || opens < 0 || main < 0 || opens > n || main > n {
+				continue
+			}
+			installs += n
+			opened += opens
+			actions += main
+		}
+		note := fmt.Sprintf("Day %d had too few installs", day)
+		if installs >= growthBoardMinFrom {
+			row.Status = GrowthMeasured
+			row.Installs, row.Opened, row.MainAction = growthPtr(installs), growthPtr(opened), growthPtr(actions)
+			note = fmt.Sprintf("On day %d, %.0f of %.0f installs opened the app and %.0f did the main action", day, opened, installs, actions)
+			stage.Status = GrowthMeasured
+		}
+		stage.Returns = append(stage.Returns, row)
+		notes = append(notes, note)
+	}
+	stage.Note = strings.Join(notes, ". ") + "."
+	return stage
 }

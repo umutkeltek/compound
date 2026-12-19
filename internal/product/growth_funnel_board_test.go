@@ -357,7 +357,7 @@ func TestGrowthFunnelReadsTheAppFunnelBridge(t *testing.T) {
 		}
 	}
 	cohort := strings.Join(cohorts, "\n")
-	capture := `{"state":"ok","apps":[{"app_id":"free","asc_app_id":"900000051","model":"free","events_enabled":true},{"app_id":"quiet","asc_app_id":"900000052","model":"mixed","events_enabled":false}]}`
+	capture := `{"state":"ok","apps":[{"app_id":"free","asc_app_id":"900000051","model":"free"},{"app_id":"quiet","asc_app_id":"900000052","model":"mixed","events_enabled":false}]}`
 	for name, body := range map[string]string{"daily-app-steps.jsonl": strings.Join(steps, "\n") + "\n", "cohorts.jsonl": cohort + "\n", "capture.json": capture} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
@@ -400,6 +400,20 @@ func TestGrowthFunnelReadsTheAppFunnelBridge(t *testing.T) {
 	}
 	if g.FunnelBoard == nil || g.FunnelBoard.WindowStart == "" {
 		t.Fatalf("funnel_board = %+v, want a dated board", g.FunnelBoard)
+	}
+	capture = strings.Replace(capture, `"model":"free"`, `"model":"free","events_enabled":true`, 1)
+	if err := os.WriteFile(filepath.Join(dir, "capture.json"), []byte(capture), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	g = buildGrowthT(t, home, growthOpts())
+	returns := g.FunnelBoard.CameBack
+	if len(returns) != 1 || len(returns[free.ProductID]) != 3 {
+		t.Fatalf("enabled apps = %+v", returns)
+	}
+	for _, row := range returns[free.ProductID] {
+		if row.Status != "too few" || row.Opened != nil || row.MainAction != nil {
+			t.Fatalf("weekly activity leaked into return days: %+v", row)
+		}
 	}
 }
 
@@ -458,5 +472,53 @@ func TestGrowthFisherThreshold(t *testing.T) {
 	}
 	if growthFisherBelowTenth(0, 100, 12, 10) || growthFisherBelowTenth(0.5, 100, 10, 100) {
 		t.Fatal("non-binomial counts cannot support a paid fall")
+	}
+}
+
+func TestGrowthReturnDays(t *testing.T) {
+	for _, model := range []string{GrowthModelOneTime, GrowthModelSubscription, GrowthModelFree} {
+		enabled := true
+		g := &growthGroup{funnelApp: &appFunnelApp{Model: model, EventsEnabled: &enabled}, daily: map[string]map[string]float64{}}
+		c := growthCtx{opts: growthOpts()}
+		c.opts.WindowDays = 30
+		add := func(day, offset, n, opens, actions int) {
+			for name, value := range map[string]int{"installs": n, "open": opens, "action": actions} {
+				key := appFunnelMetricPrefix + "return_d" + strconv.Itoa(day) + "_" + name
+				if g.daily[key] == nil {
+					g.daily[key] = map[string]float64{}
+				}
+				g.daily[key][growthDay(offset)] = float64(value)
+			}
+		}
+		add(1, 2, 29, 10, 5)
+		add(1, 1, 100, 90, 80)
+		add(7, 8, 18, 4, 1)
+		add(7, 10, 12, 3, 0)
+		add(7, 38, 100, 90, 80)
+		add(28, 29, 31, 0, 0)
+		stages := c.funnel(g, GrowthProfile{})
+		if len(stages) < 6 || stages[4].ID != "activation" || stages[5].ID != "came_back" {
+			t.Fatalf("%s stages = %+v", model, stages)
+		}
+		raw, err := json.Marshal(stages[5])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var stage struct {
+			Returns []map[string]any `json:"returns"`
+		}
+		if err = json.Unmarshal(raw, &stage); err != nil {
+			t.Fatal(err)
+		}
+		r := stage.Returns
+		if len(r) != 3 || r[0]["status"] != "too few" || r[0]["opened"] != nil || r[0]["installs"] != nil || r[1]["day"] != 7.0 || r[1]["installs"] != 30.0 || r[1]["opened"] != 7.0 || r[1]["main_action"] != 1.0 || r[2]["main_action"] != 0.0 {
+			t.Fatalf("return counts = %s", raw)
+		}
+		g.noEventsByDesign = true
+		for _, s := range c.funnel(g, GrowthProfile{}) {
+			if s.ID == "came_back" {
+				t.Fatal("no-tracking app has a return stage")
+			}
+		}
 	}
 }

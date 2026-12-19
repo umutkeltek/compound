@@ -133,17 +133,18 @@ type GrowthFreshness struct {
 }
 
 type GrowthFunnelStage struct {
-	ID           string   `json:"id"`
-	Label        string   `json:"label"`
-	Value        *float64 `json:"value"`
-	AsOf         string   `json:"as_of"`
-	Status       string   `json:"status"`
-	Note         string   `json:"note"`
-	WindowStart  string   `json:"window_start,omitempty"`
-	WindowEnd    string   `json:"window_end,omitempty"`
-	DaysReported int      `json:"days_reported,omitempty"`
-	Previous     *float64 `json:"previous,omitempty"`
-	Sample       bool     `json:"sample,omitempty"`
+	Returns      []GrowthReturnDay `json:"returns,omitempty"`
+	ID           string            `json:"id"`
+	Label        string            `json:"label"`
+	Value        *float64          `json:"value"`
+	AsOf         string            `json:"as_of"`
+	Status       string            `json:"status"`
+	Note         string            `json:"note"`
+	WindowStart  string            `json:"window_start,omitempty"`
+	WindowEnd    string            `json:"window_end,omitempty"`
+	DaysReported int               `json:"days_reported,omitempty"`
+	Previous     *float64          `json:"previous,omitempty"`
+	Sample       bool              `json:"sample,omitempty"`
 }
 
 type GrowthEvidence struct {
@@ -2019,7 +2020,8 @@ func (g Growth) Validate() error {
 				return fmt.Errorf("app %s area %s status %q invalid", app.ProductID, a.AreaID, a.Status)
 			}
 		}
-		if want := growthModelSteps[app.Model]; len(want) == 0 || len(app.Funnel) != len(want) {
+		hasReturns := slices.ContainsFunc(app.Funnel, func(f GrowthFunnelStage) bool { return f.ID == "came_back" })
+		if want := growthFunnelSteps(app.Model, hasReturns); len(want) == 0 || len(app.Funnel) != len(want) {
 			return fmt.Errorf("app %s funnel has %d stages, want the %d of money model %q", app.ProductID, len(app.Funnel), len(want), app.Model)
 		}
 		for _, f := range app.Funnel {

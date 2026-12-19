@@ -7,14 +7,15 @@ import (
 )
 
 type GrowthFunnelBoard struct {
-	WindowStart  string                 `json:"window_start"`
-	WindowEnd    string                 `json:"window_end"`
-	Middle       map[string]float64     `json:"middle"`
-	Apps         []GrowthFunnelBoardApp `json:"apps"`
-	All          *GrowthFunnelBoardApp  `json:"all"`
-	TooFew       []string               `json:"too_few"`
-	FreeByDesign []string               `json:"free_by_design"`
-	Lens         *GrowthFunnelLens      `json:"lens"`
+	CameBack     map[string][]GrowthReturnDay `json:"came_back,omitempty"`
+	WindowStart  string                       `json:"window_start"`
+	WindowEnd    string                       `json:"window_end"`
+	Middle       map[string]float64           `json:"middle"`
+	Apps         []GrowthFunnelBoardApp       `json:"apps"`
+	All          *GrowthFunnelBoardApp        `json:"all"`
+	TooFew       []string                     `json:"too_few"`
+	FreeByDesign []string                     `json:"free_by_design"`
+	Lens         *GrowthFunnelLens            `json:"lens"`
 }
 
 type GrowthFunnelBoardApp struct {
@@ -181,6 +182,14 @@ func buildGrowthFunnelBoard(apps []GrowthApp, windowStart, windowEnd string, win
 	var judged []entry
 	pool := map[string][]float64{}
 	for _, app := range apps {
+		for _, stage := range app.Funnel {
+			if stage.ID == "came_back" {
+				if board.CameBack == nil {
+					board.CameBack = map[string][]GrowthReturnDay{}
+				}
+				board.CameBack[app.ProductID] = stage.Returns
+			}
+		}
 		steps := growthBoardSteps(app)
 		if len(steps) == 0 {
 			continue

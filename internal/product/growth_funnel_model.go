@@ -27,6 +27,24 @@ var growthModelSteps = map[string][]string{
 	GrowthModelFree:         {"impressions", "product_page_views", "first_time_downloads", "opened_app", "activation", "came_back_d7"},
 }
 
+func growthFunnelSteps(model string, returns bool) []string {
+	steps := growthModelSteps[model]
+	if !returns {
+		return steps
+	}
+	var out []string
+	for _, id := range steps {
+		if id == "came_back_d7" {
+			continue
+		}
+		out = append(out, id)
+		if id == "activation" {
+			out = append(out, "came_back")
+		}
+	}
+	return out
+}
+
 type growthMoney struct {
 	model        string
 	source       string
@@ -223,8 +241,13 @@ func (c growthCtx) funnel(g *growthGroup, profile GrowthProfile) []GrowthFunnelS
 	defs := c.funnelDefs(g)
 	end, from, to := c.funnelWindow()
 	w := c.opts.WindowDays
-	out := make([]GrowthFunnelStage, 0, len(growthModelSteps[money.model]))
-	for _, id := range growthModelSteps[money.model] {
+	steps := growthFunnelSteps(money.model, g.reportsReturns())
+	out := make([]GrowthFunnelStage, 0, len(steps))
+	for _, id := range steps {
+		if id == "came_back" {
+			out = append(out, c.returnStage(g))
+			continue
+		}
 		d := defs[id]
 		st := GrowthFunnelStage{ID: d.id, Label: d.label}
 		if d.storeOnly && !profile.isStoreApp() {
