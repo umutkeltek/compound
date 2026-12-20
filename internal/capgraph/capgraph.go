@@ -1675,6 +1675,7 @@ func usableCapabilityToken(tok string) bool {
 var capabilityShortTokenKeep = map[string]bool{
 	"go": true, "ui": true, "ux": true, "qa": true, "ci": true, "cd": true,
 	"ai": true, "db": true, "js": true, "ts": true, "os": true, "pr": true,
+	"3d": true,
 }
 
 func hasAnyToken(tokens map[string]bool, candidates map[string]bool) bool {

@@ -160,3 +160,30 @@ func TestPluralToleranceDoesNotCollapseShortDistinctTokens(t *testing.T) {
 		t.Fatal("a 2-character trigger gained a plural form; the length guard is not holding")
 	}
 }
+
+func TestShortWord3DSurfacesItsCapability(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	if err := s.Add(Node{
+		ID: "skill:scene", Kind: "skill", Name: "Scene", Triggers: []string{"a 3D product scene"}, Weight: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Add(Node{
+		ID: "skill:digits", Kind: "skill", Name: "Digits", Triggers: []string{"42"}, Weight: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	hits, err := s.Surface("Petalglass 3D 42")
+	if err != nil {
+		t.Fatalf("surface: %v", err)
+	}
+	if findSurfaceHit(hits, "skill:scene") == nil {
+		t.Fatal("the short word 3d was dropped, so a 3D command found no 3D capability")
+	}
+	if findSurfaceHit(hits, "skill:digits") != nil {
+		t.Fatal("a number alone surfaced a capability; only the named short word 3d may pass")
+	}
+}
