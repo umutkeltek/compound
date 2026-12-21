@@ -119,6 +119,9 @@ func SearchCLI(ctx context.Context, hp string, lanes []LaneConfig, args []string
 				fmt.Fprintln(out, "  (excerpt truncated; inspect the cited claim)")
 			}
 		}
+		for _, row := range r.DecisionHistory {
+			fmt.Fprintf(out, "Superseded by %s, history only | %s %s %s\n", row.ReplacedBy, row.Earlier.ValidFrom, row.Earlier.ID, row.Earlier.ObjectExcerpt)
+		}
 		for _, e := range r.Evidence {
 			fmt.Fprintf(out, "source %s [%s, %s, %s]\n%s\n", e.EvidenceRef, e.VersionState, e.SnapshotTime, e.TextStatus, e.Text)
 			if e.TextTruncated || e.ContextOmitted {

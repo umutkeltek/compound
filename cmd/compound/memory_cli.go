@@ -837,7 +837,8 @@ func cmdMemory(args []string) {
 		// otherwise the in-process lexical engine. A model swap is a HARD refuse, not a degrade.
 		eng, closeEng := memBreadthEngine()
 		retrievalStarted := time.Now()
-		claims, err := store.QueryBreadth(pos(), 10, eng)
+		result, history, err := store.QueryForDisplay(pos(), 10, eng, false, false)
+		claims := result.Claims
 		closeEng() // tear down the held engine BEFORE any exit/return (os.Exit skips defers)
 		retrievalparity.Record(homePath, retrievalparity.NewRow(retrievalparity.ConsumerQuery, pos(), parityClaimRefs(claims), time.Since(retrievalStarted), err == nil, time.Now()))
 		switch {
@@ -849,10 +850,7 @@ func cmdMemory(args []string) {
 			os.Exit(1)
 		}
 		die(err)
-		fmt.Printf("# %d breadth hit(s) for %q (relevance-gated)\n", len(claims), pos())
-		for _, c := range claims {
-			fmt.Printf("%s.%s = %s  (seq %d, %s)\n", c.Entity, c.Predicate, c.Object, c.Seq, c.Visibility)
-		}
+		mem.PrintQuery(os.Stdout, pos(), claims, history)
 	case "engine-doctor":
 		k := 10
 		if v := flag("--k"); v != "" {

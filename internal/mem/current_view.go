@@ -17,17 +17,18 @@ import (
 // ledger. It stabilizes claims and edges under the memory owner's shared lock,
 // then releases the lock before any rented engine work begins.
 type CurrentView struct {
-	owner      *Store
-	claims     []Claim
-	byID       map[string]Claim
-	lessons    map[string]Claim
-	edges      []Edge
-	positions  []Position
-	topicToken string
-	topic      EntityResolution
-	hasTopic   bool
-	generation int64
-	revision   string
+	owner          *Store
+	claims         []Claim
+	priorDecisions []Claim
+	byID           map[string]Claim
+	lessons        map[string]Claim
+	edges          []Edge
+	positions      []Position
+	topicToken     string
+	topic          EntityResolution
+	hasTopic       bool
+	generation     int64
+	revision       string
 	// skipped lists malformed rows a lesson snapshot left out.
 	skipped []string
 }
@@ -127,7 +128,19 @@ func (s *Store) currentViewForTopic(topicToken string, includeLessons bool) (*Cu
 
 	generation := currentViewGeneration(claims, edges)
 	decorated, superseded := foldCurrentViewState(claims, edges, generation)
+	var prior []Claim
+	for _, c := range decorated {
+		if c.ClaimType == "decision" && !superseded[c.ID] && historyMember(c) {
+			prior = append(prior, c)
+		}
+	}
 	applyRecallDecisionRetirements(decorated, superseded, generation)
+	retired := prior[:0]
+	for _, c := range prior {
+		if superseded[c.ID] {
+			retired = append(retired, c)
+		}
+	}
 	current := visibleCurrentViewClaims(decorated, superseded)
 	positions := foldPositionRows(decorated, superseded, generation, "", "", nil)
 	var lessons map[string]Claim
@@ -150,18 +163,19 @@ func (s *Store) currentViewForTopic(topicToken string, includeLessons bool) (*Cu
 	_, _ = h.Write(edgesRaw)
 
 	return &CurrentView{
-		owner:      s,
-		claims:     current,
-		byID:       byID,
-		lessons:    lessons,
-		edges:      edges,
-		positions:  positions,
-		topicToken: topicToken,
-		topic:      topic,
-		hasTopic:   hasTopic,
-		generation: generation,
-		revision:   "sha256:" + hex.EncodeToString(h.Sum(nil)),
-		skipped:    skipped,
+		owner:          s,
+		claims:         current,
+		priorDecisions: retired,
+		byID:           byID,
+		lessons:        lessons,
+		edges:          edges,
+		positions:      positions,
+		topicToken:     topicToken,
+		topic:          topic,
+		hasTopic:       hasTopic,
+		generation:     generation,
+		revision:       "sha256:" + hex.EncodeToString(h.Sum(nil)),
+		skipped:        skipped,
 	}, nil
 }
 

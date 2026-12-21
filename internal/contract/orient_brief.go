@@ -414,7 +414,9 @@ func orientBriefMemory(in Input, pack envelope.ContextPack, recall OrientBriefRe
 		lines = append(lines, n.text)
 	}
 	out := []string{"Memory for this task (the user's decisions and words, then lessons):"}
-	if len(lines) == 0 {
+	if len(lines) == 0 && len(recall.Knowledge) > 0 {
+		out[0] = "No matching decisions, rules or lessons."
+	} else if len(lines) == 0 {
 		out[0] = "Memory: nothing task-matched for this task and repo."
 	}
 	for _, line := range lines {

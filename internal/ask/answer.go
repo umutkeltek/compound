@@ -414,6 +414,12 @@ func (selfRunner) Run(ctx context.Context, argv []string) ([]byte, []byte, int, 
 }
 
 func recallCommand(found contract.QuestionRecall, question string) string {
+	if len(found.Products) > 0 {
+		return "compound memory query " + strconvQuote(question)
+	}
+	if len(found.Knowledge) > 0 {
+		return "compound finding recall --task " + strconvQuote(question)
+	}
 	for _, rule := range found.Rules {
 		if rule.Address != "" {
 			return "compound rules show " + rule.Address

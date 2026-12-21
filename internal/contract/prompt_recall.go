@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"compound/internal/mem"
 	"compound/internal/tooltopology"
 	"compound/internal/work"
 )
@@ -193,7 +194,7 @@ func wordsDaySeq(day string) int64 {
 }
 
 func findOpenWork(homePath string, query map[string]bool, limit int) []WorkHit {
-	store, err := work.Open(homePath)
+	store, err := work.OpenReadOnly(homePath)
 	if err != nil {
 		return nil
 	}
@@ -254,7 +255,12 @@ func (r PromptRecall) Render() string {
 	}
 	lines = append(lines, "If one of these covers it, continue that one instead of starting something new.")
 	out := strings.Join(lines, "\n")
-	for len(out) > PromptRecallMaxBytes && len(lines) > 2 {
+	reserve := 0
+	if len(r.Knowledge) > 0 {
+		reserve = len(orientBriefKnowledgeHeader) + len(r.Knowledge[0].Line) + 4
+	}
+	protected := 2 + len(r.Work) + len(r.Words)
+	for len(lines) > 2 && (len(out) > PromptRecallMaxBytes || (len(lines) > protected && len(out)+reserve > PromptRecallMaxBytes)) {
 		lines = append(lines[:len(lines)-2], lines[len(lines)-1])
 		out = strings.Join(lines, "\n")
 	}
@@ -301,14 +307,16 @@ type QuestionRule struct {
 }
 
 type QuestionRecall struct {
-	Rules    []QuestionRule  `json:"rules,omitempty"`
-	Notes    []MemoryTreeHit `json:"notes,omitempty"`
-	Words    []WordsHit      `json:"words,omitempty"`
-	Problems []string        `json:"problems,omitempty"`
+	Products  []mem.ProductReference `json:"products,omitempty"`
+	Knowledge []KnowledgeHit         `json:"knowledge,omitempty"`
+	Rules     []QuestionRule         `json:"rules,omitempty"`
+	Notes     []MemoryTreeHit        `json:"notes,omitempty"`
+	Words     []WordsHit             `json:"words,omitempty"`
+	Problems  []string               `json:"problems,omitempty"`
 }
 
 func (r QuestionRecall) Empty() bool {
-	return len(r.Rules) == 0 && len(r.Notes) == 0 && len(r.Words) == 0
+	return len(r.Products) == 0 && len(r.Knowledge) == 0 && len(r.Rules) == 0 && len(r.Notes) == 0 && len(r.Words) == 0
 }
 
 func RecallQuestion(homePath, question string, now time.Time) QuestionRecall {
@@ -317,6 +325,21 @@ func RecallQuestion(homePath, question string, now time.Time) QuestionRecall {
 		return out
 	}
 	query := briefTokens(question)
+	if store, err := mem.OpenReadOnly(homePath); err == nil {
+		out.Products, err = store.ProductReferences(question)
+		if err != nil {
+			out.Problems = append(out.Problems, err.Error())
+		}
+	}
+	if len(out.Products) > 0 {
+		return out
+	}
+	knowledge := RecallKnowledge(homePath, KnowledgeQuery{Task: question, Now: now, Limit: promptRecallKnowledgeLimit, Mix: true, Deadline: orientBriefKnowledgeDeadline})
+	for _, hit := range knowledge.Hits {
+		if hit.Parts.Word > 0 && sharedTokens(query, hit.Entry.Topic) >= 2 {
+			out.Knowledge = append(out.Knowledge, hit)
+		}
+	}
 	docs, err := operatorRuleDocs(homePath)
 	if err != nil {
 		out.Problems = append(out.Problems, err.Error())

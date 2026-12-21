@@ -75,6 +75,13 @@ func boundRecallContext(r *RecallReport, terms []string) {
 		c.ExcerptTruncated = c.ExcerptTruncated || truncated
 		remaining -= len([]rune(text))
 	}
+	for i := range r.DecisionHistory {
+		c := &r.DecisionHistory[i].Earlier
+		text, truncated := recallExcerpt(c.ObjectExcerpt, remaining, terms)
+		c.ObjectExcerpt = text
+		c.ExcerptTruncated = c.ExcerptTruncated || truncated
+		remaining -= len([]rune(text))
+	}
 	remaining += recallTextBudget - recallTextBudget/3
 	if remaining < 0 {
 		remaining = 0

@@ -191,7 +191,13 @@ func printList(c Catalog, w io.Writer, jsonOut bool) int {
 const recallLineMax = 320
 
 func printRecall(found contract.QuestionRecall, w io.Writer) {
-	fmt.Fprintln(w, "no command answers this; his rules, notes and words that match it (open the source before you act on it):")
+	fmt.Fprintln(w, "Compound found these records. Check the source before acting.")
+	for _, p := range found.Products {
+		fmt.Fprintf(w, "- %s.%s = %s [%s, %s]\n", p.Entity, p.Predicate, clipLine(p.Value), p.ClaimID, p.ValidFrom)
+	}
+	for _, h := range found.Knowledge {
+		fmt.Fprintln(w, "- "+h.Line)
+	}
 	for _, rule := range found.Rules {
 		label := "rule"
 		if rule.Address != "" {

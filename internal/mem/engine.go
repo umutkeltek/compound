@@ -294,6 +294,15 @@ func (s *Store) queryBreadthFromView(text string, k int, eng Engine, captureObse
 		// Pull a wider pool so discounted expansion hits can still fill top-k.
 		fetchK = k * 2
 	}
+	var fields fieldQuery
+	pool := k
+	if k > 0 && snapshotHead == "" && (caps.Name == "compound-breadth" || caps.Name == "compound-breadth-readonly" || caps.Name == "lexical") {
+		fields = s.requestedFields(text)
+		if fields.matches(cur) {
+			pool = max(k, min(len(allow), 2048))
+			fetchK = max(fetchK, pool)
+		}
+	}
 	query := func(queryText string) ([]Hit, []string, error) {
 		if diagnostic, ok := eng.(DiagnosticEngine); ok {
 			return diagnostic.QueryWithDiagnostics(queryText, GateList, allow, fetchK)
@@ -312,9 +321,9 @@ func (s *Store) queryBreadthFromView(text string, k int, eng Engine, captureObse
 			return ReadOnlyBreadthQueryResult{}, expErr
 		}
 		degradedLanes = appendDiagnosticLanes(degradedLanes, expLanes...)
-		hits = mergeHitsWithExpansionDiscount(hits, expHits, k)
-	} else if k > 0 && len(hits) > k {
-		hits = hits[:k]
+		hits = mergeHitsWithExpansionDiscount(hits, expHits, pool)
+	} else if pool > 0 && len(hits) > pool {
+		hits = hits[:pool]
 	}
 	// ROUTER — the single choke point (the engine-ingress face) that types each rented-engine hit
 	// by the authority it claims. An index_hit is a pointer into owned canon and MUST resolve to a
@@ -350,6 +359,10 @@ func (s *Store) queryBreadthFromView(text string, k int, eng Engine, captureObse
 		default:
 			return ReadOnlyBreadthQueryResult{}, fmt.Errorf("%w: unknown hit kind %q", ErrEngineServedUnownedClaim, h.Kind)
 		}
+	}
+	fields.order(out)
+	if k > 0 && len(out) > k {
+		out = out[:k:k]
 	}
 	consumed := cloneExpandedQuery(expanded)
 	return ReadOnlyBreadthQueryResult{Claims: out, ConsumedExpansion: &consumed, DegradedLanes: degradedLanes}, nil

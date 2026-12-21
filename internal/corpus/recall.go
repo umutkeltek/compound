@@ -25,15 +25,21 @@ type Evidence struct {
 	SupersededBy string `json:"superseded_by,omitempty"`
 	FileHash     string `json:"file_hash"`
 }
+type HistoricalDecision struct {
+	Earlier    CurrentClaim `json:"earlier"`
+	ReplacedBy string       `json:"replaced_by"`
+}
+
 type RecallReport struct {
-	SchemaVersion   string         `json:"schema_version"`
-	Query           string         `json:"query"`
-	Status          string         `json:"status"`
-	EvidenceMeaning string         `json:"evidence_meaning"`
-	CurrentClaims   []CurrentClaim `json:"current_claims"`
-	CurrentStatus   string         `json:"current_status"`
-	Evidence        []Evidence     `json:"evidence"`
-	Coverage        []Coverage     `json:"coverage"`
+	DecisionHistory []HistoricalDecision `json:"decision_history,omitempty"`
+	SchemaVersion   string               `json:"schema_version"`
+	Query           string               `json:"query"`
+	Status          string               `json:"status"`
+	EvidenceMeaning string               `json:"evidence_meaning"`
+	CurrentClaims   []CurrentClaim       `json:"current_claims"`
+	CurrentStatus   string               `json:"current_status"`
+	Evidence        []Evidence           `json:"evidence"`
+	Coverage        []Coverage           `json:"coverage"`
 }
 
 func Search(ctx context.Context, homePath string, lanes []LaneConfig, factory EmbedderFactory, query string, k int, opts QueryOptions) RecallReport {
@@ -51,7 +57,11 @@ func Search(ctx context.Context, homePath string, lanes []LaneConfig, factory Em
 		engine, err = breadth.NewMemoryReader(ctx, homePath)
 		if err == nil {
 			var current mem.ReadOnlyBreadthQueryResult
-			current, err = store.QueryBreadthReadOnlyResult(query, k, engine)
+			var history []mem.DecisionHistory
+			current, history, err = store.QueryForDisplay(query, k, engine, true, opts.IncludeHistory)
+			for _, row := range history {
+				r.DecisionHistory = append(r.DecisionHistory, HistoricalDecision{Earlier: claimView(row.Earlier, terms), ReplacedBy: row.ReplacedBy})
+			}
 			r.CurrentStatus = "compound-breadth-readonly"
 			if len(current.DegradedLanes) > 0 {
 				r.CurrentStatus = "degraded: " + strings.Join(current.DegradedLanes, ",")

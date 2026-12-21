@@ -413,6 +413,11 @@ func recallKnowledgeEntries(entries []finding.KnowledgeEntry, cat finding.FacetC
 				corroboration = signals.corroboration(e)
 			}
 		}
+		if !s.byTag && !productPass && corroboration == "" && word.ranked && len(signals.files) == 0 && (product || len(e.Knowledge.Facets["product"]) == 0) {
+			if _, indexed := meaningZ[e.ID]; !indexed && exactKnowledgeTopic(q.Task, e.Topic, queryWords) {
+				corroboration = "exact topic"
+			}
+		}
 		s.admitted = s.byTag || productPass || corroboration != ""
 		s.hit.Why = sortedDims(s.dims)
 		if word.ranked || productPass {
@@ -574,10 +579,14 @@ func selectKnowledge(ranked []KnowledgeHit, q KnowledgeQuery, limit int) []Knowl
 		return false
 	}
 	take := func(i int, isFloor bool) {
+		if picked[i] {
+			return
+		}
 		picked[i], floor[i] = true, isFloor
 		count[ranked[i].group]++
 	}
-	if q.Floors {
+	if q.Floors && limit > 0 && len(ranked) > 0 {
+		take(0, true)
 		for i, h := range ranked {
 			if len(picked) < limit && h.group == knowledgeGroupMethod && h.areaTag {
 				take(i, true)
@@ -931,6 +940,19 @@ func knowledgeTaskNames(task, value string) bool {
 		}
 	}
 	return false
+}
+
+func exactKnowledgeTopic(task, topic string, query map[string]bool) bool {
+	words := briefTokens(topic)
+	if len(words) < 3 {
+		return false
+	}
+	for w := range words {
+		if !query[w] {
+			return false
+		}
+	}
+	return knowledgeTaskNames(task, strings.ToLower(topic))
 }
 
 func knowledgeWords(text string) []string {
