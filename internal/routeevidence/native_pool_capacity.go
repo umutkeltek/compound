@@ -216,13 +216,14 @@ func parseNativePoolCapacity(body []byte, pool string, now time.Time, freshness 
 		return bad()
 	}
 	if len(available) > 0 {
-		// Preserve pool order, but prefer a member whose quota window outlives
-		// this run. Never sum unrelated account percentages into invented quota.
+		preferRoom := report.Provider == "claude" && pool == ClaudeUnattendedLauncher
 		capacity = available[0]
-		for _, member := range available {
-			if member.State == CapacityAlive {
+		for _, member := range available[1:] {
+			if member.State != CapacityAlive {
+				continue
+			}
+			if capacity.State != CapacityAlive || (preferRoom && member.Remaining > capacity.Remaining) {
 				capacity = member
-				break
 			}
 		}
 	} else if want == "exhausted" {

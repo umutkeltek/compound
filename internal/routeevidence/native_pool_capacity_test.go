@@ -166,3 +166,49 @@ func TestNativePoolDeclaredGuardUsesReadOnlyOwnerAndPreservesUnknownGate(t *test
 		}
 	}
 }
+
+func TestUnattendedPoolUsesOneLiveSeatWithRoom(t *testing.T) {
+	now := time.Now().UTC()
+	for _, tc := range []struct {
+		name, pool                        string
+		firstWeek, secondFive, secondWeek float64
+		resetAfter                        time.Duration
+		want                              float64
+		second                            bool
+	}{
+		{"later seat", ClaudeUnattendedLauncher, 95, 37, 13, 2 * time.Hour, 63, true},
+		{"reversed", ClaudeUnattendedLauncher, 13, 6, 95, 2 * time.Hour, 80, false},
+		{"exact floor", ClaudeUnattendedLauncher, 81, 80, 0, 2 * time.Hour, 20, true},
+		{"both short", ClaudeUnattendedLauncher, 83, 81, 0, 2 * time.Hour, 19, true},
+		{"tie", ClaudeUnattendedLauncher, 75, 75, 10, 2 * time.Hour, 25, false},
+		{"expiring", ClaudeUnattendedLauncher, 95, 0, 0, time.Hour, 5, false},
+		{"ordinary pool", "team", 95, 37, 13, 2 * time.Hour, 5, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var report nativePoolObservation
+			if err := json.Unmarshal(poolFixture(t, now, "available", "available"), &report); err != nil {
+				t.Fatal(err)
+			}
+			report.Pool = tc.pool
+			report.Accounts[0].Windows[1].Used = &tc.firstWeek
+			later := report.Accounts[1].Windows
+			later[0].Used, later[1].Used = &tc.secondFive, &tc.secondWeek
+			sample := now.Add(-time.Minute)
+			later[1].SampledAt = sample.Format(time.RFC3339Nano)
+			reset := now.Add(tc.resetAfter).Format(time.RFC3339Nano)
+			later[0].ResetsAt = &reset
+			body, err := json.Marshal(report)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := parseNativePoolCapacity(body, tc.pool, now, 15*time.Minute, 60)
+			wantSample, wantReset := now, now.Add(3*time.Hour)
+			if tc.second {
+				wantSample, wantReset = sample, now.Add(tc.resetAfter)
+			}
+			if err != nil || got.State != CapacityAlive || got.Remaining != tc.want || !got.LastProven.Equal(wantSample) || !got.ResetsAt.Equal(wantReset) {
+				t.Fatalf("want %v%% sampled %v resetting %v, got %+v, err %v", tc.want, wantSample, wantReset, got, err)
+			}
+		})
+	}
+}
