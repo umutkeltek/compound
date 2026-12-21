@@ -101,10 +101,14 @@ uses `sudo`.
 newest. The script refuses versions older than 0.1.3:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/umutkeltek/compound/main/scripts/get.sh | COMPOUND_VERSION=0.1.4 sh
+curl -fsSL https://raw.githubusercontent.com/umutkeltek/compound/main/scripts/get.sh | COMPOUND_VERSION=0.1.5 sh
 ```
 
-**Other folders.** `GOBIN` and `COMPOUND_HOME` choose other folders, as described above.
+**Other folders.** `GOBIN` and `COMPOUND_HOME` choose other folders, as described above. Only the
+program at `~/.local/bin/compound` may change your assistants' settings, so with `GOBIN` the script
+also makes a link there. After a build from source with `GOBIN`, make the link yourself:
+`mkdir -p ~/.local/bin && ln -s "$GOBIN/compound" ~/.local/bin/compound`. With your own
+`COMPOUND_HOME`, connect with `compound init --force`; the script does this for you.
 `COMPOUND_NO_INIT=1` installs without running `compound init`.
 
 **Another repository.** The script installs from the main repository unless
@@ -133,7 +137,7 @@ refuses to run until you inspect it.
 machine in one folder. For example, for Linux x86-64:
 
 ```sh
-VERSION=0.1.4
+VERSION=0.1.5
 PLATFORM=linux_amd64
 REPOSITORY=umutkeltek/compound
 mkdir "compound-files-${VERSION}"
@@ -146,7 +150,7 @@ curl --fail --location --output allowed_signers \
 ```
 
 Copy that folder and `get.sh` to the machine with no network. There, run
-`COMPOUND_GET_DIR=compound-files-0.1.4 sh get.sh`. The script downloads nothing; it makes the same
+`COMPOUND_GET_DIR=compound-files-0.1.5 sh get.sh`. The script downloads nothing; it makes the same
 three checks on the copied files before it installs.
 
 ### Option B: build from source
@@ -156,13 +160,13 @@ This path builds the signed release tag, never the moving `main` branch. It down
 only the tag and refuses to build if the tag points anywhere else.
 
 Set `COMPOUND_RELEASE_REPOSITORY` as in Option A. Go to the folder where you want the source, and
-paste the whole block. It creates two folders there: `compound-0.1.4-source-evidence` for the
+paste the whole block. It creates two folders there: `compound-0.1.5-source-evidence` for the
 checked files and `compound` for the source.
 
 ```sh
 sh <<'EOF'
 set -eu
-VERSION=0.1.4
+VERSION=0.1.5
 REPOSITORY=${COMPOUND_RELEASE_REPOSITORY:?set the public owner/repository identity}
 TAG="v${VERSION}"
 BASE_URL="https://github.com/${REPOSITORY}/releases/download/${TAG}"
@@ -245,7 +249,7 @@ ad-hoc signature as before. The first signed install still asks once; later rebu
 
 ## 2. First run
 
-The one-line script installs the newest release, **v0.1.4** today; Option B builds **v0.1.4**. Both
+The one-line script installs the newest release, **v0.1.5** today; Option B builds **v0.1.5**. Both
 wire Claude Code, Codex, OpenCode and oh-my-pi. v0.1.1 wires Claude Code and Codex only; the version
 column below shows which release added each harness. A checkout of `main` is not a supported release.
 What your agent reads when a chat starts, and how to turn each part off, is in
@@ -259,7 +263,7 @@ compound version
 compound init
 ```
 
-`compound version` prints `compound 0.1.4 (build ...)`. `compound init` creates the Compound home if
+`compound version` prints `compound 0.1.5 (build ...)`. `compound init` creates the Compound home if
 it is missing and wires each supported harness it finds: a harness is the coding agent you already
 use. It prints one line per harness. With only Claude Code installed, the output looks like this
 (your copy shows full paths):
@@ -527,6 +531,29 @@ stops and says why.
 
 `compound home backup` saves your Compound home to one archive. Restore, upgrade and rollback are in
 [Recovery](operations/recovery.md). A verified archive and a tested restore are separate checks.
+
+### Let the first briefing come by itself (optional)
+
+Claude Code can get the short briefing for a task without asking for it. This is off until you switch it on:
+
+1. Add this line to `~/.compound/config/home.yaml`. Create the file if there is none.
+
+   ```yaml
+   prompt_briefing: true
+   ```
+
+2. Connect Claude Code again:
+
+   ```sh
+   compound hook install --harness claude-code
+   ```
+
+From the next chat, your first message that is a real task (three words or more, not a `/` or `!` command)
+brings one briefing with it. Later messages in that chat add nothing. If the briefing takes longer than five
+seconds, it is left out and your message goes on as usual. Compound does not save the text of your message
+for this. In a new home the briefing is nearly empty; it fills as you work.
+
+To stop it, remove the line and run the same command again.
 
 ### What Compound keeps about your work
 

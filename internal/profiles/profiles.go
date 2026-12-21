@@ -309,19 +309,11 @@ func laneFooter(role Role) string {
 
 ---
 <!-- %s; family=%s; class=%s; tier=%s; source=docs_private/profiles/registry.ts. Edit the source + `+"`"+`bun generate.ts`+"`"+`, never this file. -->
-
-**Lane (adaptive — do not hardcode a model):** capability class `+"`"+`%s`+"`"+`, quality tier `+"`"+`%s`+"`"+`.
-- Resolve the model via `+"`"+`compound route plan --capability-class %s`+"`"+` (authority) — it prefers subscription-fixed (already-paid) lanes first. (`+"`"+`os route %s`+"`"+` is the compatibility fallback while operating-system/ folds into compound.)
-- In a paid harness, use the best already-paid model for this tier; never sit idle behind a worse free model.
-- Drop to a free/api-marginal lane ONLY when it does not cost quality (bulk privacy-safe recon, independent judging).%s`,
+%s`,
 		GenMarker,
 		role.Family,
 		role.CapabilityClass,
 		role.QualityTier,
-		role.CapabilityClass,
-		role.QualityTier,
-		role.CapabilityClass,
-		role.CapabilityClass,
 		independence,
 	)
 }

@@ -44,11 +44,11 @@ type RulesSection struct {
 var rulesSections = []RulesSection{
 	{"Done without asking", "What would you like done without anyone checking with you first?", []string{
 		"- Read and summarize the files of the project I am working in.",
-		"- Run the tests and fix what they report.",
+		"- Run the tests for what changed, once, and fix what they report.",
 		"- Write drafts, and leave them as drafts."}},
 	{"Ask me first", "What must wait for your yes: paying, sending, deleting, signing? Is there a spending limit agents must stay under, and for what?", []string{
 		"- Ask before any purchase, even a small one.",
-		"- Ask before changing anything on the live website.",
+		"- Do only what I asked. List other things worth doing at the end.",
 		"- Budget: at most 20 a month for software trials; still ask before each payment."}},
 	{"Writing to me", "How should answers look: how long, lists or sentences, which language?", []string{
 		"- Lead with the answer, then the reason.",

@@ -23,6 +23,14 @@ that author and not a claim that the method was tested as they describe it.
   It shaped three ideas: name the wrong result that could look finished, keep
   instructions lean, and give every worker the same check for "done".
 
+## right-amount-of-checking
+
+- **"Getting the most out of Opus 5.6"** by Addy Osmani, on the
+  [Claude developer blog](https://claude.dev/blog/getting-the-most-out-of-opus-5-6/).
+  It shaped four ideas: say up front how much review you want, give a finish line and a
+  time target and leave the method open, limit the review rounds, and remove old
+  instructions a newer model no longer needs.
+
 ## Everything else
 
 The other seven skills have no single published source. If you recognize a method from

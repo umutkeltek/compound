@@ -2,6 +2,7 @@ package hook
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 
 	"compound/internal/home"
@@ -38,7 +39,12 @@ func guardProfileWrite(o *setupOptions, homePath string, matchHome bool, configD
 		if exe == "" {
 			exe = "this program"
 		}
-		return fmt.Errorf("%s is not the installed compound (%s), so it may not change your own profiles under %s, even with --force; run the installed compound, or use --check to read only", exe, home.InstalledCompoundPath(account), target)
+		standard := home.InstalledCompoundPath(account)
+		advice := "run the installed compound, or use --check to read only"
+		if _, err := os.Lstat(standard); os.IsNotExist(err) {
+			advice = fmt.Sprintf("if you installed Compound in another folder, link it once: mkdir -p %q && ln -s %q %q", filepath.Dir(standard), exe, standard)
+		}
+		return fmt.Errorf("%s is not the installed compound (%s), so it may not change your own profiles under %s, even with --force; %s", exe, standard, target, advice)
 	}
 	return nil
 }

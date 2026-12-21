@@ -1,4 +1,4 @@
-# Working methods: eight skills for working well with AI assistants
+# Working methods: nine skills for working well with AI assistants
 
 Short, plain-language methods for anyone who hands work to an AI assistant or a coding
 agent, in an office as much as in software. Each method is one folder with a `SKILL.md`
@@ -12,7 +12,7 @@ left out only for a job whose registry row says it runs without one (a low-stake
 the team chose to run with maker and check alone). Three methods come with extras: a
 template to fill in, two page templates, or a small script you can run.
 
-## The eight skills
+## The nine skills
 
 | Skill | What you get | Extras |
 |---|---|---|
@@ -20,6 +20,7 @@ template to fill in, two page templates, or a small script you can run.
 | [plain-writing](plain-writing/SKILL.md) | Six rules for answers a busy person can act on, a shape for work reports, and a before-and-after example. | |
 | [only-three-things-reach-me](only-three-things-reach-me/SKILL.md) | What may interrupt you (a payment outside your budget, an action with no way back, a decision or step only you can take) and what an agent settles alone. Three modes: parked, draft first, agreed. | |
 | [maker-critic-check](maker-critic-check/SKILL.md) | A repeated job gets a maker, a critic from a different AI company, and a fixed check that can say no. Nothing goes out without a PASS. | [recipe](maker-critic-check/recipe-template.md), [registry](maker-critic-check/registry-template.md) |
+| [right-amount-of-checking](right-amount-of-checking/SKILL.md) | How much testing and review a task deserves, chosen before the work starts: three levels, four lines for the request, and when to stop. | |
 | [reserve-before-paying](reserve-before-paying/SKILL.md) | A spending gate: a budget file, a reservation that must be granted before any payment, and a record of every payment. | [script](reserve-before-paying/spend_gate.py), [example budget](reserve-before-paying/budget.example.json) (invented numbers) |
 | [save-what-the-work-taught](save-what-the-work-taught/SKILL.md) | When and how to leave a short note the next agent can use: what is known, how sure you are, where it came from, which result would disprove it. | |
 | [when-to-add-a-second-agent](when-to-add-a-second-agent/SKILL.md) | When one agent is enough, when a helper pays off, and what a helper's brief must hold; also with a single chat assistant. | |
@@ -28,7 +29,7 @@ template to fill in, two page templates, or a small script you can run.
 ## How to use them
 
 - **With Claude Code and Compound installed:** run `compound skills install working-methods`.
-  It writes the eight skill folders into Claude Code's personal skills folder and never
+  It writes the nine skill folders into Claude Code's personal skills folder and never
   overwrites or deletes a file it did not write; `compound skills remove working-methods`
   takes them out again and keeps any file you changed. If you already have a skill folder
   of the same name, it leaves yours and says so. `--dir PATH` writes them to another folder.
@@ -49,7 +50,8 @@ that lets an agent pay inside a budget without asking assumes the reservation st
 reserve-before-paying (its script or its spreadsheet). The other links between methods
 are pointers for further reading: reserve-before-paying and save-what-the-work-taught
 point to only-three-things-reach-me, plain-writing names its three kinds and links it,
-when-to-add-a-second-agent points to maker-critic-check for review rounds, and
+when-to-add-a-second-agent and right-amount-of-checking point to maker-critic-check for
+review rounds and repeated jobs, and
 judgment-rules points to plain-writing and my-rules.
 
 ## Planned, not built yet

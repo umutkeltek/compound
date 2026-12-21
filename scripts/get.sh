@@ -190,6 +190,28 @@ pick_command() {
   esac
 }
 
+link_program() {
+  standard=$HOME/.local/bin/compound
+  init_word=init
+  if version_at_least "$version" 0.1.5 && [ "$data" != "$HOME/.compound" ]; then
+    init_word='init --force'
+  fi
+  case "$binary" in
+    "$standard") return 0 ;;
+    /*) ;;
+    *) return 0 ;;
+  esac
+  if [ -e "$standard" ] || [ -L "$standard" ]; then
+    [ "$standard" -ef "$binary" ] && return 0
+    out "Another Compound is at $(tilde "$standard"). It was left as it is, and only that one may connect your assistants." >&2
+    out "To use the new one, move that file away and run this install again." >&2
+    return 0
+  fi
+  if mkdir -p "$HOME/.local/bin" && ln -s "$binary" "$standard"; then
+    out "Linked $(tilde "$standard") to the program, so it may connect your assistants."
+  fi
+}
+
 run_init() {
   wired=
   if [ "${COMPOUND_NO_INIT:-}" = 1 ]; then
@@ -198,7 +220,7 @@ run_init() {
   out ""
   {
     init_status=0
-    "$binary" init </dev/null || init_status=$?
+    "$binary" $init_word </dev/null || init_status=$?
     printf '%s\n' "$init_status" >"$work/init.status"
   } | tee "$work/init.log"
   wired=$(awk '
@@ -211,7 +233,7 @@ run_init() {
     rm -rf "$work"
     out "" >&2
     out "compound install: Compound $version is installed, but connecting your coding agents did not finish; the reason is above." >&2
-    out "When that is fixed, run: $cmd init" >&2
+    out "When that is fixed, run: $cmd $init_word" >&2
     exit 1
   fi
 }
@@ -227,11 +249,11 @@ print_summary() {
   out "  data:    $(tilde "$data")   (everything stays on this computer)"
   out ""
   if [ "${COMPOUND_NO_INIT:-}" = 1 ]; then
-    next_step "Connect your coding agents:" "$cmd init"
+    next_step "Connect your coding agents:" "$cmd $init_word"
   elif [ -n "$wired" ]; then
     out "Next: start a new chat with your assistant in any folder and work as usual."
   else
-    out "Next: install a supported coding agent (Claude Code, Codex, OpenCode or oh-my-pi), open it once, then run: $cmd init"
+    out "Next: install a supported coding agent (Claude Code, Codex, OpenCode or oh-my-pi), open it once, then run: $cmd $init_word"
   fi
   next_step "See what the last session did:" "$cmd receipt last"
   next_step "Short help:" "$cmd help"
@@ -273,6 +295,7 @@ main() {
   out "Signature and checksums are good. Installing ..."
   run_installer
   pick_command
+  link_program
   run_init
   rm -rf "$work"
   print_summary

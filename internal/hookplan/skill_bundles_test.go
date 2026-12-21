@@ -84,8 +84,8 @@ func TestSkillsListNamesBothBundlesEachSkillAndNoBuildCeremony(t *testing.T) {
 			t.Fatalf("list does not give skill %s its own line:\n%s", entry.Name(), out)
 		}
 	}
-	if skillCount != 8 {
-		t.Fatalf("working-methods has %d skill folders on disk, want 8", skillCount)
+	if skillCount != 9 {
+		t.Fatalf("working-methods has %d skill folders on disk, want 9", skillCount)
 	}
 	if !strings.Contains(out, "\n  product-pipeline ") {
 		t.Fatalf("list does not give the product-pipeline skill its own line:\n%s", out)
@@ -131,10 +131,10 @@ func TestSkillsInstallWritesByteIdenticalFilesAndSecondRunChangesNothing(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	if compared != 14 {
-		t.Fatalf("compared %d skill files, want 14 (eight SKILL.md and six extras)", compared)
+	if compared != 15 {
+		t.Fatalf("compared %d skill files, want 15 (nine SKILL.md and six extras)", compared)
 	}
-	if strings.Count(out, "  added ") != 8 || !strings.HasPrefix(lastLine(out), "Done: 8 skills in "+target) {
+	if strings.Count(out, "  added ") != 9 || !strings.HasPrefix(lastLine(out), "Done: 9 skills in "+target) {
 		t.Fatalf("first install output:\n%s", out)
 	}
 	manifest := filepath.Join(target, skillsManifestName)
@@ -143,7 +143,7 @@ func TestSkillsInstallWritesByteIdenticalFilesAndSecondRunChangesNothing(t *test
 	if code != 0 || errOut != "" {
 		t.Fatalf("second install exit %d, stderr %q", code, errOut)
 	}
-	if strings.Count(out, "  unchanged ") != 8 || !strings.HasPrefix(lastLine(out), "Nothing changed: working-methods is already installed") {
+	if strings.Count(out, "  unchanged ") != 9 || !strings.HasPrefix(lastLine(out), "Nothing changed: working-methods is already installed") {
 		t.Fatalf("second install must change nothing and say so:\n%s", out)
 	}
 	if readFileForTest(t, manifest) != before {
@@ -169,8 +169,8 @@ func TestSkillsInstallNeverOverwritesAFileItDidNotWrite(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(target, "my-rules", "template.md")); !os.IsNotExist(err) {
 		t.Fatalf("install wrote into a folder it did not make: %v", err)
 	}
-	if strings.Count(out, "  added ") != 7 || !strings.HasPrefix(lastLine(out), "Next: move or rename what was skipped") {
-		t.Fatalf("the other seven skills must still install:\n%s", out)
+	if strings.Count(out, "  added ") != 8 || !strings.HasPrefix(lastLine(out), "Next: move or rename what was skipped") {
+		t.Fatalf("the other eight skills must still install:\n%s", out)
 	}
 
 	foreign := filepath.Join(target, "plain-writing", "notes.md")
@@ -227,7 +227,7 @@ func TestSkillsRemoveDeletesOnlyItsOwnUnchangedFiles(t *testing.T) {
 			t.Fatalf("remove output lacks %q:\n%s", want, out)
 		}
 	}
-	if !strings.HasPrefix(lastLine(out), "Done: removed 6 skills of working-methods from "+target) {
+	if !strings.HasPrefix(lastLine(out), "Done: removed 7 skills of working-methods from "+target) {
 		t.Fatalf("remove last line: %q", lastLine(out))
 	}
 	for path, body := range map[string]string{

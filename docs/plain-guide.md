@@ -54,7 +54,8 @@ whole text until you say **"Run compound records light."**
   your rules and notes into the chat, and the chat goes to the assistant's company, as before.
 - It connects **every** supported assistant it finds on this computer, not only the one you use: a
   few lines in the settings of Claude Code and Codex, a small file for OpenCode or oh-my-pi.
-- Nothing runs in the background, and you set nothing up in a terminal.
+- Nothing runs all the time. While your assistant works, Compound may start a short job that updates
+  its own files and then ends. You set nothing up in a terminal.
 
 ## How to install
 
@@ -85,8 +86,8 @@ whole text until you say **"Run compound records light."**
 - **"Run compound records show and tell me what Compound keeps."**
 - **"Run compound home where and tell me where Compound's folder is."**
 
-Compound also has eight working methods for Claude Code: short written instructions, for example on
-plain writing, when to interrupt you, and keeping a budget record before anyone pays (with a small
+Compound also has nine working methods for Claude Code: short written instructions, for example on
+plain writing, how much checking a task deserves, when to interrupt you, and keeping a budget record before anyone pays (with a small
 program that only keeps that record). None of them sends anything or spends money by itself. Say
 **"Run compound skills install working-methods."** They apply from the next chat on.
 

@@ -459,7 +459,7 @@ func TestGetScriptPinsTheTrustAnchorAndAllChecks(t *testing.T) {
 		`shasum -a 256 -c SHA256SUMS.used`,
 		`must be strict stable SemVer, such as $compound_first_get_version (got: $version).`,
 		`sh "$work/install-release.sh" </dev/null`,
-		`"$binary" init </dev/null`,
+		`"$binary" $init_word </dev/null`,
 	} {
 		if !strings.Contains(script, required) {
 			t.Errorf("get.sh lacks %q", required)
@@ -888,5 +888,37 @@ func TestGetScriptQuotesProgramPathsAShellWouldChange(t *testing.T) {
 		if !strings.Contains(run.output, want) {
 			t.Errorf("GOBIN=%s: summary lacks %q:\n%s", gobin, want, run.output)
 		}
+	}
+}
+
+func TestGetScriptLinksAProgramInAnotherFolderSoItMayConnect(t *testing.T) {
+	requireSSHKeygen(t)
+	key := newTestReleaseKey(t, "release@example.invalid")
+	script := getScriptForKey(t, key.fingerprint)
+	dir := signedGetDir(t, key, key.signers, stubInstaller)
+	install := func(run getScriptRun) getScriptRun {
+		return run.exec(t, script, getScriptStubs(t, "Linux", "x86_64"), "COMPOUND_GET_DIR="+dir, "COMPOUND_NO_INIT=1", "GOBIN="+filepath.Join(run.home, "tools"))
+	}
+
+	fresh := install(newGetScriptRun(t))
+	standard := filepath.Join(fresh.home, ".local", "bin", "compound")
+	if target, err := os.Readlink(standard); fresh.err != nil || err != nil || target != filepath.Join(fresh.home, "tools", "compound") {
+		t.Fatalf("link %q (%v, %v):\n%s", target, err, fresh.err, fresh.output)
+	}
+
+	taken := newGetScriptRun(t)
+	standard = filepath.Join(taken.home, ".local", "bin", "compound")
+	if err := os.MkdirAll(filepath.Dir(standard), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(standard, []byte("another program"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	taken = install(taken)
+	if body, err := os.ReadFile(standard); taken.err != nil || err != nil || string(body) != "another program" {
+		t.Fatalf("existing program changed: %q (%v, %v)", body, err, taken.err)
+	}
+	if !strings.Contains(taken.output, "Another Compound is at ~/.local/bin/compound.") {
+		t.Fatalf("output does not name the other program:\n%s", taken.output)
 	}
 }

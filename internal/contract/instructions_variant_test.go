@@ -10,8 +10,8 @@ import (
 // Pin the current default blocks. Template changes must update these hashes
 // and regenerate AGENTS.md/CLAUDE.md in the same change; task text stays out.
 const (
-	preChangeCodexSHA256      = "sha256:478f50ff670a4ad4bfe68ac7c0455b4f32e785a2098da1ddee58576677d2456f"
-	preChangeClaudeCodeSHA256 = "sha256:48b531adddc4428c708357278cef046199ad3fb9384a48e8fda15d1ac823ebeb"
+	preChangeCodexSHA256      = "sha256:35831ef281d3280d15bc7a779a401551a6a2376cf3b784d0b3e5166a3e4bf1cb"
+	preChangeClaudeCodeSHA256 = "sha256:2331d579ee8a413c85cea7c240b2d16076e158320d0ef1bd8e879efee6bdbfba"
 )
 
 // Falsifier B1: default block ContentSHA256 is byte-identical pre/post change.

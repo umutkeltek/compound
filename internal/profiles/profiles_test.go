@@ -80,8 +80,8 @@ func TestRenderFrontmatterAndFooter(t *testing.T) {
 		"tools: Read, Grep",
 		"Body text.",
 		GenMarker,
-		"capability class `build-implement`",
-		"quality tier `balanced`",
+		"class=build-implement",
+		"tier=balanced",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("Render output missing %q:\n%s", want, out)

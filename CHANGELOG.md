@@ -6,8 +6,50 @@ for tagged releases, subject to the public-alpha compatibility policy in
 
 ## [Unreleased]
 
-- `compound rules add` and `set` now use the heading names and section numbers in your rules file. Both refuse an unknown section.
-- `compound machine admit ... -- COMMAND` runs the command only when the Mac has room and returns the command's exit code; a wait exits 75 and runs nothing. Use it instead of `admit ... | tail -1 && COMMAND`, where the pipe hides the wait. `compound machine` now refuses a stray argument that is not after `--` instead of ignoring it.
+## [0.1.5] - 2026-12-22
+
+A faster and quieter Compound. The checks that run while your assistant works do less, the first briefing can come
+by itself, and what the assistant is shown about earlier work is chosen better. A new working method helps you say
+how much checking a task deserves.
+
+### Added
+- An optional first briefing. With `prompt_briefing: true` in `config/home.yaml`, Claude Code gets the short
+  `compound orient --brief` text once per chat, at the first message that is a real task. It is off by default.
+  The steps to switch it on and off are in [Getting started](docs/getting-started.md#6-daily-use).
+- A ninth working method, `right-amount-of-checking`: three levels of care for a task, four lines to put in a
+  request, and when a second look is worth its cost. If you installed the methods before, say "Run compound
+  skills install working-methods" to your assistant to get it.
+- For scripts: `compound machine admit --kind build --holder NAME -- COMMAND` runs the command only when the
+  computer has room, and returns its exit code. If there is no room, it runs nothing and exits 75. A stray argument
+  that is not after `--` is now refused.
+- `compound browser guard` runs the `agent-browser` or `browse` program and masks card numbers, expiry dates and
+  security codes in its output. It is used only where you call it; other browser commands are not masked.
+
+### Changed
+- Less waiting. Slow rebuilds of Compound's own summary files now run in the background instead of inside a step
+  of your assistant. `compound orient`, `compound doctor` and the per-step checks read less and do independent
+  parts at the same time. The gain grows with the size of your Compound home; a new home was already quick.
+- A briefing that has to be shortened keeps its best matching notes, shows an out-of-date warning beside a note
+  instead of in place of its text, and leaves finished jobs out of the unfinished list.
+- The example answers in `compound rules questions` now show how to keep an assistant to the task and how often to
+  run tests.
+- `compound rules add` and `set` use the heading names and section numbers in your rules file. Both refuse an
+  unknown section.
+- The standard instructions Compound writes for assistants are a little shorter.
+- Only the installed program, `~/.local/bin/compound`, can change the settings of your real assistants, so a test
+  copy in another folder cannot do it by accident. The installer makes a link there when you chose another folder
+  with `GOBIN`. See "Other folders" in [Getting started](docs/getting-started.md#option-a-prebuilt-binary).
+
+### Fixed
+- Three places where a new user's assistant got stuck on the first day: how to save a decision, the exact
+  `compound orient` command, and two false warnings from `compound doctor` right after an install.
+- In oh-my-pi, a search over the whole disk (`find`, `fd` or `bfs` from the top folder) is stopped and the assistant
+  is told why, because it can slow the computer down for a long time. In Claude Code, Codex and OpenCode, Compound
+  does not stop it.
+- OpenCode is given time to start before its plugin is called missing, and more small OpenCode chats are read
+  each time. Codex history is read when one of its database side files is absent.
+- Private items are refused in a search lane that is not marked private.
+- Backups handle files that change or disappear while the backup runs.
 
 ## [0.1.4] - 2026-12-03
 
