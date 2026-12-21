@@ -13,7 +13,7 @@ import (
 	"compound/internal/projection"
 )
 
-const systemUsage = "usage: compound system <status|map|stats|memory-graph|lineage|status-surface|inventory|graph|depends|impact> [--json]"
+const systemUsage = "usage: compound system <status|usage|screens|map|stats|memory-graph|lineage|status-surface|inventory|graph|depends|impact> [--json]"
 
 func cmdSystem(args []string) {
 	if len(args) == 0 || hasFlag(args, "--help") || hasFlag(args, "-h") {
@@ -24,6 +24,28 @@ func cmdSystem(args []string) {
 		return
 	}
 	switch args[0] {
+	case "screens":
+		v, err := projection.ReadScreens(args[1:])
+		die(err)
+		if hasFlag(args, "--json") {
+			printJSON(v)
+		} else {
+			fmt.Print(v.Text())
+		}
+	case "usage":
+		if len(args) > 2 || len(args) == 2 && args[1] != "--json" {
+			fmt.Fprintln(os.Stderr, systemUsage)
+			os.Exit(2)
+		}
+		dir, err := home.Resolve("")
+		die(err)
+		view, err := projection.ReadUsageView(dir, time.Now())
+		die(err)
+		if len(args) == 2 {
+			printJSON(view)
+		} else {
+			fmt.Print(view.Text())
+		}
 	case "status":
 		if len(args) > 2 || (len(args) == 2 && args[1] != "--json") {
 			fmt.Fprintln(os.Stderr, "usage: compound system status [--json]")
@@ -49,9 +71,9 @@ func cmdSystem(args []string) {
 			report.Sections.Workbench.Open, report.Sections.Workbench.NeedsClaim,
 			report.Sections.Workbench.NeedsReview, report.Sections.Workbench.InProgress,
 			report.Sections.Workbench.SourceRef)
-		fmt.Printf("- job_roster: jobs=%d enabled=%d active_errors=%d (%s)\n",
+		fmt.Printf("- job_roster: jobs=%d enabled=%d active_errors=%d status=%s observed=%s (%s)\n",
 			report.Sections.JobRoster.JobCount, report.Sections.JobRoster.EnabledCount,
-			report.Sections.JobRoster.ActiveErrorCount, report.Sections.JobRoster.SourceRef)
+			report.Sections.JobRoster.ActiveErrorCount, report.Sections.JobRoster.Status, report.Sections.JobRoster.ObservedAt, report.Sections.JobRoster.SourceRef)
 		fmt.Printf("- route_evidence: rows=%d tokens=%d (%s)\n",
 			report.Sections.RouteEvidence.RouteEvidenceCount, report.Sections.RouteEvidence.TotalTokens,
 			report.Sections.RouteEvidence.SourceRef)

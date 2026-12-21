@@ -118,3 +118,34 @@ func TestTopicEntitiesSkipsNonTopicPayloadsAndFoldsLastWins(t *testing.T) {
 		t.Fatalf("topic entities = %+v, want only current topic:live", got)
 	}
 }
+
+func TestNamedRecallSeparatesProductAndRepo(t *testing.T) {
+	s := newStore(t)
+	for _, name := range []string{"product:demo", "repo:demo", "product:demo_backup"} {
+		if _, err := s.RegisterEntity(Entity{Slug: name, Kind: strings.Split(name, ":")[0], Aliases: []string{"Demo", "shared"}}, t0); err != nil {
+			t.Fatal(err)
+		}
+		c, err := s.Capture([]Candidate{cand(name, "status", name, "")}, t0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := promoteForTest(t, s, c[0].ID, "", t0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, want := range map[string]int{"Demo": 2, "shared": 0, "repo:demo": 1} {
+		got, err := s.RecallNamed(name, RecallOpts{})
+		if err != nil || len(got.Claims) != want {
+			t.Fatalf("%s: %+v %v", name, got, err)
+		}
+		for _, c := range got.Claims {
+			if strings.Contains(c.Entity, "backup") {
+				t.Fatal(c)
+			}
+		}
+	}
+	got, err := s.Recall("Demo", RecallOpts{})
+	if err != nil || len(got.Claims) != 0 {
+		t.Fatal(got, err)
+	}
+}

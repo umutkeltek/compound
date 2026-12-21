@@ -134,3 +134,20 @@ func writeProjectionTestFile(t *testing.T, path, body string) {
 		t.Fatal(err)
 	}
 }
+
+func TestGraphAliasAndNodeLimit(t *testing.T) {
+	h := t.TempDir()
+	writeProjectionTestFile(t, filepath.Join(h, "ledger", "entities.jsonl"), `{"slug":"product:demo","kind":"product","aliases":["Demo"]}
+{"slug":"repo:demo","kind":"repo","aliases":["Demo"]}
+`)
+	writeProjectionTestFile(t, filepath.Join(h, "ledger", "claims.jsonl"), `{"id":"a","entity":"product:demo"}
+{"id":"b","entity":"repo:demo"}
+{"id":"c","entity":"repo:demo"}
+`)
+	for _, limit := range []int{1, 2, 5} {
+		g, err := BuildMemoryEgoGraph(h, "Demo", limit)
+		if err != nil || len(g.Nodes) != min(limit, 3) || g.Truncated != (limit < 3) || limit == 2 && g.Nodes[0].Entity == g.Nodes[1].Entity {
+			t.Fatal(g, err)
+		}
+	}
+}

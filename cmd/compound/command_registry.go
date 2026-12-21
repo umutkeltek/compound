@@ -98,6 +98,7 @@ func compoundCommandRegistry() map[string]compoundCommand {
 			withSubcommandAdmission("map", policy.FirstPartyCommandRead).
 			withSubcommandAdmission("status", policy.FirstPartyCommandRead).
 			withSubcommandAdmission("stats", policy.FirstPartyCommandRead).
+			withSubcommandAdmission("usage", policy.FirstPartyCommandRead).
 			withSubcommandAdmission("lineage", policy.FirstPartyCommandRead),
 		"product":     heldCommand(cmdProduct).withSubcommandAdmission("campaign", policy.FirstPartyCommandRead),
 		"source":      heldCommand(cmdSource),

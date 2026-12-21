@@ -94,7 +94,7 @@ func cmdMemoryRecall(homePath string, store *mem.Store, args []string) {
 	die(err)
 	entity := firstMemoryPos(args, map[string]bool{"--as-of": true, "--topic": true})
 	retrievalStarted := time.Now()
-	rr, err := store.Recall(entity, mem.RecallOpts{
+	rr, err := store.RecallNamed(entity, mem.RecallOpts{
 		AsOfSeq:            asOf,
 		IncludeRetired:     hasFlag(args, "--include-retired"),
 		IncludeNeedsReview: hasFlag(args, "--include-needs-review"),

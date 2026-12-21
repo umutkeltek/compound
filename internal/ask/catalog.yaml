@@ -188,6 +188,18 @@ entries:
       - how is everything connected
     aliases: [graph, topology, relations]
     fresh: {file: observed/inventory/snapshot.json, key: observation.observed_at, what: inventory}
+  - id: system.usage
+    command: system
+    line: compound system usage
+    run: true
+    summary: provider balances, API credit use, token counts and missing cost or work information
+    questions:
+      - where are my API credits used
+      - how much credit is left on each provider
+      - which models used our tokens
+      - show me our provider usage and costs
+    aliases: [API credits, provider balances, model spend, token usage, credit balance, API usage, prepaid balance, API credit, OpenRouter credits, OpenAI credits, DeepSeek balance, Treg balance]
+    fresh: {file: observed/inventory/usage.json, key: observed_at, what: provider usage}
   - id: system.status
     command: system
     line: compound system status

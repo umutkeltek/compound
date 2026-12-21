@@ -118,3 +118,23 @@ func TestMemoryBakeoffExistingCommandPrintsClinicEvidence(t *testing.T) {
 		}
 	}
 }
+
+func TestReconcileInboxCount(t *testing.T) {
+	h := t.TempDir()
+	t.Setenv("COMPOUND_HOME", h)
+	if err := home.Init(h, "test", cliTestNow); err != nil {
+		t.Fatal(err)
+	}
+	out := captureStdout(t, func() { cmdMemory([]string{"reconcile-inbox", "--confirm"}) })
+	var result mem.PendingState
+	if err := json.Unmarshal([]byte(out), &result); err != nil || result.Files != 0 || result.Generation == "" {
+		t.Fatal(out, err)
+	}
+	store, err := mem.OpenScan(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := store.ReadPendingState(); err != nil || saved != result {
+		t.Fatal(saved, err)
+	}
+}

@@ -89,7 +89,7 @@ func memoryUsage(sub string) string {
 	case "note-use":
 		return hook.NoteUseUsage
 	default:
-		return "usage: compound memory <candidate <trace.json>|candidates --json|import-page <markdown>|import-topics <topics.json>|confirmation <candidate_id> --quote <text> --reviewed-by operator:<id>|adjudicate <id> --verdict V|recall [entity] [--as-of N] [--topic topic-slug] [--include-needs-review] [--include-evidence]|timeline <entity>|fold [--entity E] [--json]|position <entity> [--as-of N] [--topic topic-slug] [--json]|graph <seed> [--direction up|down] [--kind K]|write-plan --candidate C --target brain.md|query <text>|search <query> [--lane L]|show-output <cid>|canon [--json]|aliases <show|rebuild|expand Q>|engine-doctor <text>|engine-compare <text> [--allow-expansion]|engine-config|bakeoff <init|seed|run>|concur --claim C --content Q --lanes a,b [--threshold N] [--json]|parity-replay --fixture F --consumer orient|query [--resume-from checkpoint.json]|parity-freeze --from-journal --window-days N --control-report report.json|temperature [--rebuild]|observation [--json] [--record]|tree <build|check|find WORDS>|prompt-check [--words] [--json] < message|render-harness-digest --harness H --out FILE|digest-doctor --path FILE|promote-driver [--confirm] [--json]|lesson --why W --how H --by A [--skill S] [--trigger TOOL:REGEX]|lesson retire/amend/restore <claim_id> --by A|doctor>"
+		return "usage: compound memory <candidate <trace.json>|candidates --json|reconcile-inbox --confirm|import-page <markdown>|import-topics <topics.json>|confirmation <candidate_id> --quote <text> --reviewed-by operator:<id>|adjudicate <id> --verdict V|recall [entity] [--as-of N] [--topic topic-slug] [--include-needs-review] [--include-evidence]|timeline <entity>|fold [--entity E] [--json]|position <entity> [--as-of N] [--topic topic-slug] [--json]|graph <seed> [--direction up|down] [--kind K]|write-plan --candidate C --target brain.md|query <text>|search <query> [--lane L]|show-output <cid>|canon [--json]|aliases <show|rebuild|expand Q>|engine-doctor <text>|engine-compare <text> [--allow-expansion]|engine-config|bakeoff <init|seed|run>|concur --claim C --content Q --lanes a,b [--threshold N] [--json]|parity-replay --fixture F --consumer orient|query [--resume-from checkpoint.json]|parity-freeze --from-journal --window-days N --control-report report.json|temperature [--rebuild]|observation [--json] [--record]|tree <build|check|find WORDS>|prompt-check [--words] [--json] < message|render-harness-digest --harness H --out FILE|digest-doctor --path FILE|promote-driver [--confirm] [--json]|lesson --why W --how H --by A [--skill S] [--trigger TOOL:REGEX]|lesson retire/amend/restore <claim_id> --by A|doctor>"
 	}
 }
 func cmdMemory(args []string) {
@@ -274,6 +274,13 @@ func cmdMemory(args []string) {
 	}
 
 	switch sub {
+	case "reconcile-inbox":
+		if len(rest) != 1 || rest[0] != "--confirm" {
+			die(fmt.Errorf("usage: compound memory reconcile-inbox --confirm"))
+		}
+		census, err := store.ReconcilePendingState("memory reconcile-inbox", time.Now())
+		die(err)
+		printJSON(census)
 	case "candidate":
 		data, err := os.ReadFile(pos())
 		die(err)

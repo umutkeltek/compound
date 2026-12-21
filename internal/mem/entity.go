@@ -442,3 +442,47 @@ func isPathPrefix(id, tok string) bool {
 	}
 	return tok == id || strings.HasPrefix(tok, strings.TrimRight(id, "/")+"/")
 }
+
+func (s *Store) DisplayEntities(name string) ([]string, error) {
+	r, err := s.ResolveEntity(name)
+	if err != nil {
+		return nil, err
+	}
+	if r.Status == "resolved" {
+		return []string{r.Slug}, nil
+	}
+	if r.Status != "multi" || strings.ContainsAny(name, ":/,") {
+		return nil, nil
+	}
+	product, repo := "product:"+strings.ToLower(name), "repo:"+strings.ToLower(name)
+	found := map[string]bool{}
+	for _, slug := range strings.Split(r.Slug, ",") {
+		found[slug] = true
+	}
+	if found[product] && found[repo] {
+		return []string{product, repo}, nil
+	}
+	return nil, nil
+}
+
+func (s *Store) RecallNamed(name string, opts RecallOpts) (RecallResult, error) {
+	r, err := s.Recall(name, opts)
+	if err != nil || r.Entity != name || name == "" || len(r.Claims)+len(r.EvidenceCandidates)+r.Filtered != 0 || opts.AsOfSeq != 0 || opts.Topic != "" {
+		return r, err
+	}
+	names, err := s.DisplayEntities(name)
+	if err != nil || len(names) != 2 {
+		return r, err
+	}
+	for _, slug := range names {
+		part, err := s.Recall(slug, opts)
+		if err != nil {
+			return RecallResult{}, err
+		}
+		r.Claims = append(r.Claims, part.Claims...)
+		r.EvidenceCandidates = append(r.EvidenceCandidates, part.EvidenceCandidates...)
+		r.Filtered += part.Filtered
+	}
+	r.Coverage = "Separate matches for " + strings.Join(names, " and ") + ". Use the full name to narrow the result."
+	return r, nil
+}

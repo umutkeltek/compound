@@ -80,7 +80,7 @@ func TestBuildSystemStatusFoldsAuthoritiesFaithfully(t *testing.T) {
 		}
 	}
 
-	writeFile(t, authority.JobRosterAuthorityPath(h), `{"schema_version":"compound.job_roster_authority.v0.1","jobs":[`+
+	writeFile(t, authority.JobRosterAuthorityPath(h), `{"schema_version":"compound.job_roster_authority.v0.1","generated_at":"`+systemStatusNow.Format(time.RFC3339)+`","jobs":[`+
 		`{"name":"alpha","enabled":true,"state":"active","last_status":"ok"},`+
 		`{"name":"beta","enabled":true,"state":"active","last_status":"error","last_error":"boom"},`+
 		`{"name":"gamma","enabled":false,"state":"disabled","last_status":"ok"}]}`)
@@ -194,6 +194,18 @@ func assertSystemStatusSourceRefs(t *testing.T, proj SystemStatusProjection) {
 		}
 		if !found {
 			t.Errorf("SourceRefs missing %q (have %v)", ref, proj.SourceRefs)
+		}
+	}
+}
+
+func TestRosterAgeChangesHealth(t *testing.T) {
+	h := t.TempDir()
+	for _, age := range []time.Duration{0, 48 * time.Hour, -time.Hour} {
+		writeProjectionTestFile(t, authority.JobRosterAuthorityPath(h), `{"schema_version":"compound.job_roster_authority.v0.1","generated_at":"`+systemStatusNow.Add(-age).Format(time.RFC3339)+`","jobs":[]}`)
+		var sections SystemStatusSections
+		foldJobRoster(h, systemStatusNow, &sections.JobRoster)
+		if (systemStatusVerdict(sections) == "attention") != (age != 0) {
+			t.Fatal(age, sections)
 		}
 	}
 }

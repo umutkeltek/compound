@@ -58,6 +58,7 @@ func TestLaw_ReadCommands_NeverIgnoreAFlag(t *testing.T) {
 		{"system inventory", ""},
 		{"system lineage", "claim_fixture"},
 		{"system stats", ""},
+		{"system usage", ""},
 		{"system status", ""},
 		{"transition show", "rec_fixture"},
 		{"version", ""},

@@ -60,6 +60,7 @@ type SystemStatusWorkbench struct {
 }
 
 type SystemStatusJobRoster struct {
+	ObservedAt       string `json:"observed_at,omitempty"`
 	SourceRef        string `json:"source_ref"`
 	Status           string `json:"status"`
 	Installed        bool   `json:"installed"`
@@ -115,7 +116,7 @@ func BuildSystemStatus(homePath string, now time.Time) (SystemStatusProjection, 
 	}
 
 	foldWorkbench(homePath, now, &proj.Sections.Workbench)
-	foldJobRoster(homePath, &proj.Sections.JobRoster)
+	foldJobRoster(homePath, now, &proj.Sections.JobRoster)
 	foldRouteEvidence(homePath, &proj.Sections.RouteEvidence)
 	foldProduct(homePath, &proj.Sections.Product)
 	foldCapability(homePath, &proj.Sections.Capability)
@@ -153,7 +154,7 @@ func foldWorkbench(homePath string, now time.Time, out *SystemStatusWorkbench) {
 	out.InProgress = report.Counts.InProgress
 }
 
-func foldJobRoster(homePath string, out *SystemStatusJobRoster) {
+func foldJobRoster(homePath string, now time.Time, out *SystemStatusJobRoster) {
 	roster, err := authority.LoadJobRosterAuthority(homePath)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -165,6 +166,10 @@ func foldJobRoster(homePath string, out *SystemStatusJobRoster) {
 	}
 	out.Status = sectionStatusOK
 	out.Installed = true
+	out.ObservedAt = roster.GeneratedAt
+	if t, err := time.Parse(time.RFC3339, roster.GeneratedAt); err != nil || now.Sub(t) > 24*time.Hour || t.After(now.Add(5*time.Minute)) {
+		out.Status = "stale"
+	}
 	out.JobCount = roster.JobCount
 	out.EnabledCount = roster.EnabledCount
 	out.RecentRunCount = roster.RecentRunCount
@@ -240,7 +245,7 @@ func foldCapability(homePath string, out *SystemStatusCapability) {
 }
 
 func systemStatusVerdict(s SystemStatusSections) string {
-	if s.JobRoster.ActiveErrorCount > 0 ||
+	if s.JobRoster.Status == "stale" || s.JobRoster.Status == sectionStatusUnavailable || s.JobRoster.ActiveErrorCount > 0 ||
 		s.Workbench.NeedsClaim > 0 ||
 		s.Workbench.NeedsReview > 0 {
 		return "attention"

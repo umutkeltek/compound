@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"compound/internal/candidates"
+	"compound/internal/mem"
 	"compound/internal/work"
 )
 
@@ -101,6 +102,23 @@ func BuildMemoryEgoGraph(homePath, seed string, maxNodes int) (MemoryEgoGraphPro
 			seedClaims = append(seedClaims, claim)
 		}
 	}
+	resolved := seed
+	if len(seedClaims) == 0 && seed != "" {
+		store, err := mem.OpenScan(homePath)
+		if err != nil {
+			return report, err
+		}
+		names, err := store.DisplayEntities(seed)
+		if err != nil {
+			return report, err
+		}
+		for _, c := range claims {
+			if slices.Contains(names, rowString(c, "entity")) {
+				seedClaims = append(seedClaims, c)
+			}
+		}
+		resolved = strings.Join(names, ", ")
+	}
 	if len(seedClaims) == 0 {
 		report.ResolvedAs = "unknown " + seed
 		return report, nil
@@ -109,7 +127,7 @@ func BuildMemoryEgoGraph(homePath, seed string, maxNodes int) (MemoryEgoGraphPro
 	if rowString(seedClaims[0], "id") == seed {
 		report.ResolvedAs = "claim " + seed
 	} else {
-		report.ResolvedAs = "entity " + seed
+		report.ResolvedAs = "entity " + resolved
 	}
 	seedIDs := map[string]bool{}
 	seedIDList := make([]string, 0, len(seedClaims))
@@ -120,6 +138,27 @@ func BuildMemoryEgoGraph(homePath, seed string, maxNodes int) (MemoryEgoGraphPro
 		}
 		seedIDs[id] = true
 		seedIDList = append(seedIDList, id)
+	}
+	if len(seedIDList) > maxNodes {
+		report.Truncated = true
+		keep := make(map[string]bool)
+		represented := make(map[string]bool)
+		for i := len(seedIDList) - 1; i >= 0 && len(keep) < maxNodes; i-- {
+			id := seedIDList[i]
+			entity := rowString(claimByID[id], "entity")
+			if !represented[entity] {
+				represented[entity] = true
+				keep[id] = true
+			}
+		}
+		for i := len(seedIDList) - 1; i >= 0 && len(keep) < maxNodes; i-- {
+			keep[seedIDList[i]] = true
+		}
+		seedIDList = slices.DeleteFunc(seedIDList, func(id string) bool { return !keep[id] })
+		clear(seedIDs)
+		for _, id := range seedIDList {
+			seedIDs[id] = true
+		}
 	}
 	links := make([]MemoryGraphLink, 0)
 	neighborIDs := map[string]bool{}

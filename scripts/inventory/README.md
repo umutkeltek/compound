@@ -298,3 +298,75 @@ python3 -I scripts/inventory/test_collect.py
 ```
 
 The tests use fake command output and synthetic names only; they never call a real tool.
+
+## Usage and balances
+
+Run `compound system usage` or ask `compound ask "where are my API credits used"`.
+Both read the same local file at `$COMPOUND_HOME/observed/inventory/usage.json`.
+The command makes no network request. Use the account owner's existing collector to refresh
+the file. The following example runs from this directory with synthetic data.
+
+```python
+import os
+import time
+from pathlib import Path
+from usage import publish, requests, stamp
+
+end = int(time.time())
+account = dict(provider="demo", account="primary", source="billing", state="fresh",
+               observed_at=stamp(end), balance_usd=2.50, billed_usd=0.75)
+account.update(requests([("request1", "demo-model", 100, None)], {"request1": "work_example"}))
+home = Path(os.getenv("COMPOUND_HOME", Path.home() / ".compound"))
+publish(home / "observed/inventory/usage.json", end - 86400, end, [account], [])
+```
+
+Use a private test home for the example. Publication replaces the complete file atomically.
+Each (provider, account) pair must be unique. Use an opaque account label. Include only
+aggregates, model names and non-sensitive evidence references. Never include keys or prompts.
+
+The schema is `compound.usage.v1`. Use UTC timestamps for the start (inclusive), end
+(exclusive) and each actual source observation. Use `null` for unknown values. Supply one
+row per request, already limited to the interval, with an optional price in USD and a map
+of request IDs to work IDs. The gateway estimate can overlap the invoice. Never add them.
+Keep separate observations for subscription quotas and prepaid funds. Use `remaining_pct`
+and `resets_at` for quotas, `grant_usd` and `expires_at` for grants. Only fresh observations
+less than an hour old should show available funds. An expired grant needs new evidence.
+Include unavailable sources in warnings. Never refresh timestamps on old readings.
+
+For an inventory plan use the json_file reader with `items_path: accounts`, match provider,
+account and fresh state, set `observed_at_path: observed_at`, `max_age_hours: 1` and map
+the balance fact to `balance_usd` in USD. Keep the full inventory source list on refresh.
+
+## Screen history
+
+Use `compound system screens --index FILE --flow export --revision FULL_SHA --device phone --expect retry,saved --json`.
+An index is a JSON Lines file. Append one event per state captured, even when the same
+pixels appear in a later build. Example with synthetic identifiers follows.
+
+```json
+{"event":"filed","job":"screens","app":"demo","at":"2026-01-02T03:04:05Z","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","build":"4","device":"phone","locale":"en","appearance":"dark","fixture":"demo","flow":"export","from_state":"picker","action":"cancel","state":"retry","sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","nas":"screens/retry.png"}
+```
+
+Record the built revision, build and image hash at capture time. A later event with the
+same hash can update the file location. Use `--state`, `--find`, `--build`, `--locale`,
+`--appearance` and `--fixture` to narrow results. A coverage check rejects mixed contexts.
+Inspect `missing_states` in JSON. These are index matches. Verify image hashes before
+approval. History alone cannot certify the running build.
+
+For a repository that checks in PNGs as DEVICE/STATE.png, generate a separate reference
+index after baseline changes. Use a dedicated output path. The command replaces that file.
+
+```sh
+python3 -I screens.py --repo . --directory baselines --app demo --index /tmp/demo-reference.jsonl
+compound system screens --index /tmp/demo-reference.jsonl --state retry
+```
+
+Use `--reference FULL_SHA` to select the Git revision containing the PNG. The locator
+`git:REV:PATH` maps to `git show REV:PATH` in that repository. This cannot identify the
+build that produced the PNG, so it never counts toward capture coverage.
+
+## Nightly memory review
+
+After the existing review job has finished, run `compound memory reconcile-inbox --confirm`.
+It reads every candidate, then replaces the pending count used by `compound memory doctor`.
+It does not promote candidates, change decisions or run a model. Keep the existing review gates.
