@@ -190,8 +190,8 @@ func prepareBriefRecall(homePath string, in Input, now time.Time, meaning *Orien
 	rules, more, problems := briefRules(homePath, query, sem)
 	out.Rules, out.More = rules, out.More+more
 	out.Problems = append(out.Problems, problems...)
-	notes := briefNotes(homePath, in, query, now, sem, picker)
-	out.NoteCorrections = applyBriefNoteValidity(homePath, in, query, sem, now, &notes)
+	notes, corrections := rankedBriefNotes(homePath, in, query, now, sem, picker)
+	out.NoteCorrections = corrections
 	out.Notes, out.More = notes.notes, out.More+notes.more
 	out.NotesBeforePicker, out.PickerOff = notes.before, notes.pickerOff
 	out.Problems = append(out.Problems, notes.problems...)
@@ -200,6 +200,36 @@ func prepareBriefRecall(homePath string, in Input, now time.Time, meaning *Orien
 	out.KnowledgeProblems, out.KnowledgeTimedOut = boundProblems(knowledge.Problems), knowledge.TimedOut
 	out.KnowledgeTaskFacets = servedTaskFacets(knowledge.TaskFacets)
 	return preparedBriefRecall{out, query, sem}
+}
+
+func rankedBriefNotes(homePath string, in Input, query map[string]bool, now time.Time, sem briefSemantic, picker *OrientBriefPicker) (briefNoteSet, string) {
+	notes := briefNotes(homePath, in, query, now, sem, picker)
+	corrections := applyBriefNoteValidity(homePath, in, query, sem, now, &notes)
+	return notes, corrections
+}
+
+func PrintQueryNotes(w io.Writer, homePath, task string, now time.Time) {
+	if mem.IsGitSnapshotQuery(task) {
+		return
+	}
+	cwd, _ := os.Getwd()
+	in := Input{Cwd: cwd, Task: task}
+	sem := resolveBriefSemantic(homePath, StartOrientBriefMeaning(homePath, in))
+	notes, corrections := rankedBriefNotes(homePath, in, briefTokens(task), now, sem, nil)
+	if len(notes.notes) == 0 && len(notes.problems) == 0 && corrections == "" {
+		return
+	}
+	fmt.Fprintln(w, "# Matching memory notes")
+	for _, line := range orientBriefNotes(notes.notes) {
+		fmt.Fprintln(w, line)
+	}
+	for _, problem := range notes.problems {
+		fmt.Fprintln(w, briefLine(problem))
+	}
+	if corrections != "" {
+		fmt.Fprintln(w, corrections)
+	}
+	fmt.Fprintln(w)
 }
 
 func (p preparedBriefRecall) withMemory(homePath string, pack envelope.ContextPack, view *mem.CurrentView) OrientBriefRecall {

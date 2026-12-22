@@ -786,11 +786,16 @@ func liveUserPrompt(name string, fx Fixture, deps Deps, now time.Time, mode stri
 
 	ev := newCapabilityEvent(name, persistedFX, fx.Harness, deps, contextHookInputHash(name, fx, mode), fx.AdapterSideEffects, now)
 	ev.IDs.ContextPackID = built.Pack.Header.ID
+	task := fx.Prompt
+	if strings.TrimSpace(task) == "" {
+		task = fx.Task
+	}
 	rendered := renderInjection(injectionRender{
 		HookID:          ev.Header.ID,
 		Pack:            built.Pack,
 		Surface:         injectionSurfaceTask,
 		OrientationNote: orientationNoteForSession(deps.HomePath, fx.SessionID, fx.Harness),
+		RecentWords:     contract.MatchingOperatorWords(deps.HomePath, task, now),
 	})
 	var injection *InjectionArtifact
 	if strings.TrimSpace(deps.HomePath) != "" {
@@ -2762,6 +2767,7 @@ type injectionRender struct {
 	// OrientationNote is the task surface's pointer at the orientation surface.
 	// Ignored on the orientation surface itself.
 	OrientationNote string
+	RecentWords     string
 }
 
 func renderInjection(in injectionRender) string {
@@ -2783,6 +2789,9 @@ func renderInjection(in injectionRender) string {
 	if in.Surface == injectionSurfaceOrientation {
 		writeOrientationSections(&b, in.Pack)
 		return capInjectionChars(b.String())
+	}
+	if in.RecentWords != "" {
+		b.WriteString(in.RecentWords + "\n\n")
 	}
 	writeTaskSections(&b, in.Pack, in.OrientationNote)
 	return capInjectionChars(b.String())

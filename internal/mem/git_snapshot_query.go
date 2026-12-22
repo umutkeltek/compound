@@ -13,6 +13,10 @@ var gitSnapshotLookup = regexp.MustCompile(
 )
 var fullGitObjectID = regexp.MustCompile(`(?i)\b(?:` + gitObjectIDPattern + `)\b`)
 
+func IsGitSnapshotQuery(query string) bool {
+	return gitSnapshotHeadFromQuery(query) != ""
+}
+
 // Only direct requests for one fully spelled snapshot head use the literal
 // gate. Comparisons, abbreviated IDs and other references use breadth recall.
 func gitSnapshotHeadFromQuery(query string) string {

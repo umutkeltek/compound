@@ -837,12 +837,14 @@ func cmdMemory(args []string) {
 		// otherwise the in-process lexical engine. A model swap is a HARD refuse, not a degrade.
 		eng, closeEng := memBreadthEngine()
 		retrievalStarted := time.Now()
-		result, history, err := store.QueryForDisplay(pos(), 10, eng, false, false)
+		query := pos()
+		result, history, err := store.QueryForDisplay(query, 10, eng, false, false)
 		claims := result.Claims
 		closeEng() // tear down the held engine BEFORE any exit/return (os.Exit skips defers)
-		retrievalparity.Record(homePath, retrievalparity.NewRow(retrievalparity.ConsumerQuery, pos(), parityClaimRefs(claims), time.Since(retrievalStarted), err == nil, time.Now()))
+		retrievalparity.Record(homePath, retrievalparity.NewRow(retrievalparity.ConsumerQuery, query, parityClaimRefs(claims), time.Since(retrievalStarted), err == nil, time.Now()))
 		switch {
 		case errors.Is(err, mem.ErrUnsupported), errors.Is(err, mem.ErrEngineUnavailable):
+			contract.PrintQueryNotes(os.Stdout, homePath, query, retrievalStarted)
 			fmt.Println("# no breadth engine — exact/as-of recall available via `compound memory recall`")
 			return
 		case errors.Is(err, mem.ErrEmbedderMismatch), errors.Is(err, mem.ErrProtocolVersion):
@@ -850,7 +852,8 @@ func cmdMemory(args []string) {
 			os.Exit(1)
 		}
 		die(err)
-		mem.PrintQuery(os.Stdout, pos(), claims, history)
+		contract.PrintQueryNotes(os.Stdout, homePath, query, retrievalStarted)
+		mem.PrintQuery(os.Stdout, query, claims, history)
 	case "engine-doctor":
 		k := 10
 		if v := flag("--k"); v != "" {

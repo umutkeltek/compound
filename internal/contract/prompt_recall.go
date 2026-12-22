@@ -40,6 +40,7 @@ type WorkHit struct {
 }
 
 type PromptRecall struct {
+	Recent    string          `json:"recent_operator_words,omitempty"`
 	Words     []WordsHit      `json:"words"`
 	Work      []WorkHit       `json:"work"`
 	Notes     []MemoryTreeHit `json:"notes"`
@@ -78,13 +79,26 @@ func PromptRecallFor(homePath, prompt string) PromptRecall {
 
 func PromptRecallWith(homePath, prompt string, opt PromptRecallOptions) PromptRecall {
 	var out PromptRecall
+	recent := matchingOperatorWords(homePath, prompt, opt.Now)
+	out.Recent = renderOperatorWords(recent, RecentOperatorWordsBudget)
 	query := briefTokens(promptRecallText(prompt))
 	if len(query) < promptRecallMinTokens {
 		return out
 	}
 	cfg, err := LoadMemoryNotesConfig(homePath)
 	if err == nil && opt.Words {
-		out.Words = FindHisWords(cfg.WordsDirs, query, promptRecallWords)
+		seen := map[string]bool{}
+		for _, row := range recent {
+			seen[operatorWordsKey(row.Words)] = true
+		}
+		for _, hit := range FindHisWords(cfg.WordsDirs, query, promptRecallWords+len(recent)) {
+			if !seen[operatorWordsKey(hit.Quote)] && !seen[operatorWordsKey(hit.Statement)] {
+				out.Words = append(out.Words, hit)
+			}
+			if len(out.Words) == promptRecallWords {
+				break
+			}
+		}
 	}
 	out.Work = findOpenWork(homePath, query, promptRecallWork)
 	if hits, _, err := FindMemoryTree(homePath, promptRecallText(prompt), promptRecallNotes); err == nil {
@@ -231,7 +245,7 @@ func findOpenWork(homePath string, query map[string]bool, limit int) []WorkHit {
 }
 
 func (r PromptRecall) Empty() bool {
-	return len(r.Words) == 0 && len(r.Work) == 0 && len(r.Notes) == 0 && len(r.Knowledge) == 0
+	return r.Recent == "" && len(r.Words) == 0 && len(r.Work) == 0 && len(r.Notes) == 0 && len(r.Knowledge) == 0
 }
 
 func (r PromptRecall) Render() string {
@@ -239,6 +253,9 @@ func (r PromptRecall) Render() string {
 		return ""
 	}
 	lines := []string{"Before acting on this message, check what already exists:"}
+	if r.Recent != "" {
+		lines = append(lines, r.Recent)
+	}
 	for _, w := range r.Words {
 		line := "- The user said this before"
 		if w.Day != "" {
@@ -260,6 +277,9 @@ func (r PromptRecall) Render() string {
 		reserve = len(orientBriefKnowledgeHeader) + len(r.Knowledge[0].Line) + 4
 	}
 	protected := 2 + len(r.Work) + len(r.Words)
+	if r.Recent != "" {
+		protected++
+	}
 	for len(lines) > 2 && (len(out) > PromptRecallMaxBytes || (len(lines) > protected && len(out)+reserve > PromptRecallMaxBytes)) {
 		lines = append(lines[:len(lines)-2], lines[len(lines)-1])
 		out = strings.Join(lines, "\n")

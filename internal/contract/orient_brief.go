@@ -110,6 +110,10 @@ func RenderOrientBriefServed(in OrientBriefInput) (string, OrientBriefServed) {
 		body = append(body, line)
 	}
 	body = append(body, "")
+	if words := MatchingOperatorWords(in.HomePath, in.Input.Task, in.Now); words != "" {
+		body = append(body, strings.Split(words, "\n")...)
+		body = append(body, "")
+	}
 	recall := in.Recall
 	if recall == nil {
 		loaded := loadOrientBriefRecall(in.HomePath, in.Input, in.Pack, in.Now, in.MemoryView, in.Meaning, in.Picker, in.Facets)

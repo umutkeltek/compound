@@ -168,7 +168,8 @@ func composeSessionStart(fx Fixture, deps Deps, now time.Time) string {
 	if laws != "" {
 		lawsShort = lawsPointer(fx, program)
 	}
-	text := fitSessionStart(head, laws, lawsShort, doors, deps.HomePath)
+	words := contract.RecentOperatorWords(deps.HomePath, now, contract.RecentOperatorWordsBudget)
+	text := fitSessionStart(head, laws, lawsShort, doors, deps.HomePath, words, SessionStartMaxBytes)
 	if fx.Enforced {
 		return text
 	}
@@ -202,11 +203,18 @@ func sleepWaitLine(harness string) string {
 
 func fullSessionStartOutput(fx Fixture, deps Deps, now time.Time, summary string) (string, bool) {
 	text := sessionStartDoorMap(fx, deps, now)
-	if !fx.Live || fx.Enforced || strings.TrimSpace(deps.HomePath) == "" {
+	if !fx.Live || strings.TrimSpace(deps.HomePath) == "" {
 		return text, false
 	}
 	program, callBy := sessionStartCall()
 	limit := SessionStartMaxBytes - partBytes(len(strings.TrimSpace(summary))) - partBytes(len(callBy))
+	if words := contract.RecentOperatorWords(deps.HomePath, now, min(contract.RecentOperatorWordsBudget, limit/3)); words != "" {
+		doors := tooltopology.LoadSessionDoorMap(deps.HomePath, now, tooltopology.DefaultDoorMapTTL)
+		text = fitSessionStart("", "", "", doors, deps.HomePath, words, limit)
+	}
+	if fx.Enforced {
+		return text, false
+	}
 	text = appendHandoffParts(text, limit, sessionStartHandoff(deps.HomePath, fx.Cwd, program), keepForNextTimeParts(fx, deps.HomePath, program)...)
 	if callBy == "" {
 		return text, false
@@ -231,16 +239,16 @@ func appendHandoffParts(text string, limit int, handoff string, keeps ...string)
 	return text
 }
 
-func fitSessionStart(head, laws, lawsShort string, doors tooltopology.SessionDoorMap, homePath string) string {
-	room := SessionStartMaxBytes - partBytes(len(head)) - partBytes(doors.Least()) - partBytes(len(lawsShort))
+func fitSessionStart(head, laws, lawsShort string, doors tooltopology.SessionDoorMap, homePath, words string, limit int) string {
+	room := limit - partBytes(len(head)) - partBytes(len(words)) - partBytes(doors.Least()) - partBytes(len(lawsShort))
 	if room < 1 {
 		room = 1
 	}
-	fixed := joinSessionStartParts(head, tooltopology.ServeOperatorModelWithin(homePath, room))
-	rest := SessionStartMaxBytes - partBytes(len(fixed))
+	fixed := joinSessionStartParts(head, tooltopology.ServeOperatorModelWithin(homePath, room), words)
+	rest := limit - partBytes(len(fixed))
 	fits := func(parts ...string) (string, bool) {
 		text := joinSessionStartParts(append([]string{fixed}, parts...)...)
-		return text, len(text) <= SessionStartMaxBytes
+		return text, len(text) <= limit
 	}
 	full := doors.Full()
 	if text, ok := fits(full, laws); ok {
@@ -256,7 +264,7 @@ func fitSessionStart(head, laws, lawsShort string, doors tooltopology.SessionDoo
 	}
 	door, _ := doors.Within(rest - partBytes(len(lawsShort)))
 	text, _ := fits(door, lawsShort)
-	return capSessionStart(text)
+	return capSessionStartWithin(text, limit)
 }
 
 // partBytes is what a part of n bytes adds to the text, its blank-line
@@ -272,10 +280,14 @@ func partBytes(n int) int {
 // on a rune boundary. Only a home whose first rule section alone is larger than
 // the ceiling reaches it.
 func capSessionStart(text string) string {
-	if len(text) <= SessionStartMaxBytes {
+	return capSessionStartWithin(text, SessionStartMaxBytes)
+}
+
+func capSessionStartWithin(text string, limit int) string {
+	if len(text) <= limit {
 		return text
 	}
-	cut := SessionStartMaxBytes
+	cut := limit
 	for cut > 0 && !utf8.RuneStart(text[cut]) {
 		cut--
 	}

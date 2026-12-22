@@ -62,7 +62,7 @@ func RunMemoryPromptCheckCLI(homePath string, args []string, stdin io.Reader, st
 		text := f.Render()
 		return emit(map[string]any{"follow_up": f, "text": text}, text)
 	}
-	r := PromptRecallWith(homePath, string(message), PromptRecallOptions{Words: words})
+	r := PromptRecallWith(homePath, string(message), PromptRecallOptions{Words: words, Now: now})
 	text := r.Render()
 	return emit(map[string]any{"recall": r, "text": text}, text)
 }
