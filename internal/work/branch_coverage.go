@@ -152,7 +152,7 @@ func (s *Store) BranchCoverage(now time.Time, windowDays int) (BranchCoverageRep
 	// (created_at, id), making the report independent of scheduling.
 	type decodeResult struct {
 		ok   bool
-		item timedTransition
+		item *timedTransition
 		note string
 	}
 	results := make([]decodeResult, len(entries))
@@ -191,7 +191,7 @@ func (s *Store) BranchCoverage(now time.Time, windowDays int) (BranchCoverageRep
 					continue
 				}
 				results[i].ok = true
-				results[i].item = timedTransition{id: entry.ID, at: at, tr: tr}
+				results[i].item = &timedTransition{id: entry.ID, at: at, tr: tr}
 			}
 		}()
 	}
@@ -203,7 +203,7 @@ func (s *Store) BranchCoverage(now time.Time, windowDays int) (BranchCoverageRep
 			continue
 		}
 		if res.ok {
-			ordered = append(ordered, res.item)
+			ordered = append(ordered, *res.item)
 		}
 	}
 	sort.Slice(ordered, func(i, j int) bool {

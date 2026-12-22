@@ -2,11 +2,14 @@ package work
 
 import (
 	"errors"
+	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"compound/internal/home"
 	"compound/internal/runattempt"
 )
 
@@ -89,13 +92,18 @@ func (s *Store) reduceDelegatedSessions(byWork map[string][]Event) ([]DelegatedS
 		return decodeEventJSON(ref, result.Record, result.Err, value)
 	}
 	raStore := runattempt.Open(s.home)
+	workIDs := slices.Sorted(maps.Keys(byWork))
+	workRows := make([][]DelegatedSessionRow, len(workIDs))
+	errs := make([]error, len(workIDs))
+	home.ReadConcurrently(len(workIDs), func(i int) {
+		workRows[i], errs[i] = s.reduceDelegatedSessionsForWorkRead(workIDs[i], byWork[workIDs[i]], raStore, readEvent)
+	})
 	rows := make([]DelegatedSessionRow, 0)
-	for workID, events := range byWork {
-		workRows, rerr := s.reduceDelegatedSessionsForWorkRead(workID, events, raStore, readEvent)
-		if rerr != nil {
-			return nil, DelegatedSessionCounts{}, rerr
+	for i, err := range errs {
+		if err != nil {
+			return nil, DelegatedSessionCounts{}, err
 		}
-		rows = append(rows, workRows...)
+		rows = append(rows, workRows[i]...)
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
 		li, lj := delegatedStatusRank(rows[i].Status), delegatedStatusRank(rows[j].Status)
