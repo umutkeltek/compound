@@ -6,10 +6,6 @@ for tagged releases, subject to the public-alpha compatibility policy in
 
 ## [Unreleased]
 
-### Fixed
-- In Linux containers with a very high open-file limit, checking whether a work folder is still in use could take
-  minutes, so Compound refused to retire it. The check now takes well under a second there.
-
 ## [0.1.5] - 2026-12-22
 
 A faster and quieter Compound. The checks that run while your assistant works do less, the first briefing can come
@@ -56,6 +52,8 @@ how much checking a task deserves.
 - Backups handle files that change or disappear while the backup runs.
 - Clearing away a finished git worktree now works with git older than 2.44, the version Debian 12 and Ubuntu 24.04
   come with. Before, it stopped before the last step and kept the branch.
+- In Linux containers with a very high open-file limit, checking whether a work folder is still in use could take
+  minutes, so Compound refused to retire it. The check now takes well under a second there.
 - With git older than 2.43, a question about a branch that is already gone no longer stays in the list of things that
   need you.
 

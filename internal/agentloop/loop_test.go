@@ -72,7 +72,7 @@ func (f *fakeModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprint(w, "data: [DONE]\n\n")
 }
 
-const testKey = "test-key-0123456789"
+const testKey = "not-a-real-key-not-a-real-key"
 
 func start(t *testing.T, change func(*Config), replies ...scripted) (*fakeModel, Config) {
 	t.Helper()
