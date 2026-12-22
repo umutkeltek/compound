@@ -126,6 +126,8 @@ type Store struct {
 	events        *eventstore.Store
 	readOnly      bool
 	eventLogReads atomic.Int64
+
+	verifiedEvents verifiedWorkEventLog
 	// Summary-projection reads only; hold evidence has its own observation pass.
 	runObservationFileReads       atomic.Int64
 	holdEvidenceFileReads         atomic.Int64
@@ -230,7 +232,7 @@ func (s *Store) withLifecycleMutation(fn func() error) error {
 		return errors.New("work lifecycle mutation requires a writable store")
 	}
 	err := home.WithAutonomyAdmissionLock(s.home, func() error {
-		if _, err := s.eventsFor(""); err != nil {
+		if err := s.verifyEventLog(); err != nil {
 			return fmt.Errorf("work lifecycle event log preflight: %w", err)
 		}
 		return fn()
@@ -4708,7 +4710,7 @@ var writeWorkEvent = func(file *os.File, data []byte) (int, error) { return file
 
 func (s *Store) appendEvent(e Event) error {
 	return s.withWorkEventLock(func() error {
-		if _, err := s.readEventsStrictUnlocked(""); err != nil {
+		if err := s.verifyEventLogUnlocked(); err != nil {
 			return err
 		}
 		return s.appendEventUnlocked(e)
@@ -4745,7 +4747,7 @@ func (s *Store) appendEventControlledUnlocked(e Event, beforePublish, afterPubli
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if _, err := decodeAdmissionEvents(current, ""); err != nil {
+	if err := s.verifiedEvents.verify(current); err != nil {
 		return err
 	}
 	return s.events.ReplaceWorkLog(current, b, eventstore.WorkLogReplaceOptions{
@@ -4812,7 +4814,26 @@ func (s *Store) readEventsStrictUnlocked(workID string) ([]Event, error) {
 		}
 		return nil, err
 	}
-	return decodeAdmissionEvents(b, workID)
+	return s.verifiedEvents.eventsFor(b, workID)
+}
+
+func (s *Store) verifyEventLog() error {
+	if exists, err := s.events.WorkLogExists(); err != nil || !exists {
+		return err
+	}
+	return s.withWorkEventLock(s.verifyEventLogUnlocked)
+}
+
+func (s *Store) verifyEventLogUnlocked() error {
+	s.eventLogReads.Add(1)
+	b, err := s.events.ReadWorkLog()
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	return s.verifiedEvents.verify(b)
 }
 
 // eventsByWorkID reads and strictly decodes the whole event log ONCE, under

@@ -242,30 +242,10 @@ func (s *Store) admissionEventsFor(workID string) ([]Event, error) {
 // decodeAdmissionEvents is the single strict parser shared by locked lifecycle
 // readers and the controlled event-log publisher.
 func decodeAdmissionEvents(b []byte, workID string) ([]Event, error) {
-	if len(b) == 0 {
-		return nil, nil
-	}
-	if b[len(b)-1] != '\n' {
-		return nil, fmt.Errorf("work event log has an incomplete trailing record")
-	}
-	var out []Event
-	for lineNumber, line := range strings.Split(string(b), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		var event Event
-		if err := json.Unmarshal([]byte(line), &event); err != nil {
-			return nil, fmt.Errorf("work event log malformed at line %d: %w", lineNumber+1, err)
-		}
-		if strings.TrimSpace(event.WorkID) == "" {
-			return nil, fmt.Errorf("work event log malformed at line %d: work_id required", lineNumber+1)
-		}
-		if workID == "" || event.WorkID == workID {
-			out = append(out, event)
-		}
-	}
-	return out, nil
+	_, events, _, err := parseWorkEventLog(b, 0, 0, func(id string) bool {
+		return workID == "" || id == workID
+	})
+	return events, err
 }
 
 func (s *Store) withCreatePlanAdmissionLock(workID string, fn func() error) error {
