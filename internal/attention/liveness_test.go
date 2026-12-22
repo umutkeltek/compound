@@ -1,6 +1,7 @@
 package attention
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -590,6 +591,40 @@ func endedPID(t *testing.T) int {
 		t.Fatalf("start short process: %v", err)
 	}
 	return cmd.Process.Pid
+}
+
+func TestBranchStateFromListing(t *testing.T) {
+	repo := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		cmd.Env = gitrepository.ReadEnvironment()
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	git("init", "-q", "-b", "kept")
+	git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "base", "--allow-empty")
+	git("branch", "topic/inner")
+	if err := os.WriteFile(filepath.Join(repo, ".git", "refs", "heads", "broken"), []byte("not a commit\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		repo, ref string
+		want      SubjectState
+	}{
+		{repo, "refs/heads/kept", SubjectExists},
+		{repo, "refs/heads/topic/inner", SubjectExists},
+		{repo, "refs/heads/gone", SubjectGone},
+		{repo, "refs/heads/topic", SubjectUnknown},
+		{repo, "refs/heads/broken", SubjectUnknown},
+		{t.TempDir(), "refs/heads/kept", SubjectUnknown},
+	} {
+		if got := branchStateFromListing(context.Background(), tc.repo, tc.ref); got != tc.want {
+			t.Errorf("%s in %s = %v, want %v", tc.ref, tc.repo, got, tc.want)
+		}
+	}
 }
 
 func TestLiveCountRetirementTargets(t *testing.T) {

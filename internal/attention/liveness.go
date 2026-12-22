@@ -303,7 +303,29 @@ func (osProbe) BranchState(repo, ref string) SubjectState {
 		return SubjectExists
 	}
 	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) && exitErr.ExitCode() == 2 {
+	if errors.As(err, &exitErr) {
+		switch exitErr.ExitCode() {
+		case 2:
+			return SubjectGone
+		case gitUsageExitCode:
+			return branchStateFromListing(ctx, repo, ref)
+		}
+	}
+	return SubjectUnknown
+}
+
+const gitUsageExitCode = 129
+
+func branchStateFromListing(ctx context.Context, repo, ref string) SubjectState {
+	cmd := exec.CommandContext(ctx, "git", "--git-dir="+filepath.Join(repo, ".git"), "for-each-ref", "--format=%(refname)", ref)
+	cmd.Env = gitrepository.ReadEnvironment()
+	out, err := cmd.CombinedOutput()
+	switch listed := strings.TrimSpace(string(out)); {
+	case err != nil:
+		return SubjectUnknown
+	case listed == ref:
+		return SubjectExists
+	case listed == "":
 		return SubjectGone
 	}
 	return SubjectUnknown

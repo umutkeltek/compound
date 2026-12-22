@@ -52,6 +52,8 @@ how much checking a task deserves.
 - Backups handle files that change or disappear while the backup runs.
 - Clearing away a finished git worktree now works with git older than 2.44, the version Debian 12 and Ubuntu 24.04
   come with. Before, it stopped before the last step and kept the branch.
+- With git older than 2.43, a question about a branch that is already gone no longer stays in the list of things that
+  need you.
 
 ## [0.1.4] - 2026-12-03
 
