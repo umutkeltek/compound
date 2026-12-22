@@ -687,12 +687,20 @@ func restartTmuxServerWithStranger(t *testing.T, sock, wantID string) string {
 	return restartTmuxServerWithNamedStranger(t, sock, "stranger", wantID)
 }
 
+func startStrangerTmuxServer(sock, name string) ([]byte, error) {
+	return exec.Command("tmux", "-f", "/dev/null", "-S", sock, "new-session", "-d", "-s", name, "-P", "-F", "#{session_id}", "/bin/sh", "-c", "sleep 60").CombinedOutput()
+}
+
 func restartTmuxServerWithNamedStranger(t *testing.T, sock, name, wantID string) string {
 	t.Helper()
 	if err := runTmux(sock, "kill-server"); err != nil {
 		t.Fatalf("stop the tmux server: %v", err)
 	}
-	out, err := exec.Command("tmux", "-f", "/dev/null", "-S", sock, "new-session", "-d", "-s", name, "-P", "-F", "#{session_id}", "/bin/sh", "-c", "sleep 60").CombinedOutput()
+	out, err := startStrangerTmuxServer(sock, name)
+	for deadline := time.Now().Add(10 * time.Second); err != nil && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+		out, err = startStrangerTmuxServer(sock, name)
+	}
 	if err != nil {
 		t.Fatalf("start a new tmux server with a stranger session: %v: %s", err, out)
 	}
