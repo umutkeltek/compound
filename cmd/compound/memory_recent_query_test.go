@@ -47,7 +47,7 @@ func TestMemoryQueryShowsCurrentOpusNoteBeforeBranchAndHandoff(t *testing.T) {
 		{"knowledge:session_handoff:july", "reference_title", "Which Opus version is current after the 12-21 switch"},
 	} {
 		captured, err := store.Capture([]mem.Candidate{{Entity: row.entity, Predicate: row.predicate, Object: row.object,
-			Confidence: 0.99, Derivation: "deterministic", ClaimType: "status", PromotionBasis: candidates.BasisExplicitConfirmation,
+			Confidence: 0.99, Derivation: "deterministic", ClaimType: "architecture", PromotionBasis: candidates.BasisExplicitConfirmation,
 			SourceTraceRef: "trace_fixture_" + row.predicate}}, at.AddDate(0, -5, 0))
 		if err != nil || len(captured) != 1 {
 			t.Fatalf("capture %s: %v, %v", row.predicate, captured, err)
