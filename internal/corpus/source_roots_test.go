@@ -142,13 +142,22 @@ func TestRootInventoryDescendantCannotHoldRefreshPipeOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := SourceConfig{Format: "claude", RootsCommand: []string{script}}
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	started := time.Now()
+	stopped := make(chan time.Time, 1)
+	go func() {
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			if raw, err := os.ReadFile(pidFile); err == nil && len(raw) > 0 {
+				break
+			}
+		}
+		stopped <- time.Now()
+		cancel()
+	}()
 	if _, err := cfg.approvedRoots(ctx); err == nil {
 		t.Fatal("inherited pipe was accepted as a completed inventory")
 	}
-	if time.Since(started) > 900*time.Millisecond {
+	if time.Since(<-stopped) > 900*time.Millisecond {
 		t.Fatal("inherited stdout consumed the descendant lifetime")
 	}
 }
