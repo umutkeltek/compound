@@ -762,8 +762,8 @@ Recall was measured only by hand-written must-see sets. It now also leaves a rec
 - **Served record.** Each `compound orient --brief` appends one line to
   `observed/brief-served/YYYY-MM-DD.ndjson` (`compound.brief-served.v1`). The line holds the pack id from the
   brief's footer, the harness, the checkout, a 16-hex hash of the task (never the task text), the note paths
-  the printed brief holds, in printed order, the subset the note picker added, the decision and lesson refs it
-  printed, the brief's size, and the task's knowledge facets (`task_facets`, `dim=value`; never the task text).
+  the printed brief holds, in printed order, the subset the note picker added, the picked notes it listed by name
+  only (`named`), the decision and lesson refs it printed, the brief's size, and the task's knowledge facets (`task_facets`, `dim=value`; never the task text).
   The render path returns these items as data (`RenderOrientBriefServed`).
   The brief does not parse its own text to get them. A failed write prints one stderr line and never changes
   the brief or its exit code.
@@ -904,3 +904,8 @@ A freshness marker (the note verdicts above) makes its note line longer by the m
 change. The brief checks its cap before it adds the note picker's picks, the corrections line and the
 newest-handoff block, so those give way first; a ranked note or a memory line gives way only as before, when
 the brief without those additions is over the cap.
+
+The note picker reads the index in parts, and each part scores its picks without seeing the others. As the note
+folder grows, more picks compete for the three places that get a full line. The picks that get no full line, by
+rank or by the cap, are listed by file name on one line after the notes, best first, in room still free under the
+cap (at most 300 bytes). A pick with an out-of-date verdict is left out. The line never moves another line.

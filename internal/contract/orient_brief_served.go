@@ -21,6 +21,7 @@ const (
 type OrientBriefServed struct {
 	Notes               []BriefNote
 	Picked              []BriefNote
+	Named               []BriefNote
 	MemoryRefs          []string
 	Knowledge           []BriefServedKnowledge
 	KnowledgeMS         float64
@@ -47,6 +48,7 @@ type BriefServedRecord struct {
 	TaskSHA             string                 `json:"task_sha"`
 	Notes               []string               `json:"notes"`
 	Picked              []string               `json:"picked"`
+	Named               []string               `json:"named,omitempty"`
 	MemoryRefs          []string               `json:"memory_refs"`
 	BriefBytes          int                    `json:"brief_bytes"`
 	Knowledge           []BriefServedKnowledge `json:"knowledge"`
@@ -140,6 +142,9 @@ func NewBriefServedRecord(in OrientBriefInput, served OrientBriefServed, brief s
 	}
 	for _, n := range served.Picked {
 		rec.Picked = append(rec.Picked, briefNoteKey(n))
+	}
+	for _, n := range served.Named {
+		rec.Named = append(rec.Named, briefNoteKey(n))
 	}
 	return rec
 }

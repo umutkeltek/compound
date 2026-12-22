@@ -590,7 +590,7 @@ func TestPickedNotesNeverPushOutAMemoryLine(t *testing.T) {
 	if strings.Count(memoryOf(plain), "- Lesson:") != 3 {
 		t.Fatalf("test setup: all three lessons fit without the picker:\n%s", plain)
 	}
-	if !strings.Contains(withPicks, "long-0.md") || strings.Contains(withPicks, "long-5.md") || len(withPicks) > OrientBriefMaxBytes {
+	if !strings.Contains(withPicks, "- long-0.md: ") || strings.Contains(withPicks, "- long-5.md: ") || len(withPicks) > OrientBriefMaxBytes {
 		t.Fatalf("picked notes fit the room left, best first, under the cap (%d bytes):\n%s", len(withPicks), withPicks)
 	}
 }

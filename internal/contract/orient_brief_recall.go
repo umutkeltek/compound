@@ -120,6 +120,7 @@ type OrientBriefRecall struct {
 	// The brief fits its other lines to this list at the size cap, so the
 	// picked notes never push out a memory line.
 	NotesBeforePicker []BriefNote
+	NotesNamed        []BriefNote
 	// PickerOff is one line saying the note picker was asked but some or all
 	// of its parts gave no usable answer.
 	PickerOff           string
@@ -193,7 +194,7 @@ func prepareBriefRecall(homePath string, in Input, now time.Time, meaning *Orien
 	notes, corrections := rankedBriefNotes(homePath, in, query, now, sem, picker)
 	out.NoteCorrections = corrections
 	out.Notes, out.More = notes.notes, out.More+notes.more
-	out.NotesBeforePicker, out.PickerOff = notes.before, notes.pickerOff
+	out.NotesBeforePicker, out.NotesNamed, out.PickerOff = notes.before, notes.named, notes.pickerOff
 	out.Problems = append(out.Problems, notes.problems...)
 	knowledge := recallKnowledge(homePath, KnowledgeQuery{Task: in.Task, Cwd: in.Cwd, Facets: facets, Now: now, Limit: orientBriefKnowledgeLimit, Mix: true, Floors: true, Deadline: orientBriefKnowledgeDeadline}, sem)
 	out.Knowledge, out.KnowledgeMS, out.KnowledgeCandidates = knowledge.Hits, knowledge.Millis, knowledge.Candidates
@@ -349,10 +350,10 @@ func LoadMemoryNotesConfig(homePath string) (MemoryNotesConfig, error) {
 // list words and meaning chose when the note picker changed it, the count
 // left out, read problems and the picker's notice.
 type briefNoteSet struct {
-	notes, before []BriefNote
-	more          int
-	problems      []string
-	pickerOff     string
+	notes, before, named []BriefNote
+	more                 int
+	problems             []string
+	pickerOff            string
 }
 
 // briefNoteDirs is the note folders read for a checkout: the configured
@@ -398,10 +399,12 @@ func briefNotes(homePath string, in Input, query map[string]bool, now time.Time,
 	// picks are added after the notes words and meaning chose.
 	if picker != nil && strings.TrimSpace(in.Task) != "" {
 		keys, notice := picker.wait()
-		picked := addNotePicks(ranked, pickedDocs(keys, docs), pickerPlaces)
+		picks := pickedDocs(keys, docs)
+		picked := addNotePicks(ranked, picks, pickerPlaces)
 		set.pickerOff = notice
 		if !sameDocKeys(picked, ranked) {
 			set.before, set.notes = set.notes, toNotes(picked)
+			set.named = toNotes(addNotePicks(picked, picks, len(picks))[len(picked):])
 		}
 	}
 	return set

@@ -205,10 +205,19 @@ func RenderOrientBriefServed(in OrientBriefInput) (string, OrientBriefServed) {
 		body = slices.Insert(body, factLines, handoff...)
 		notesAt += len(handoff)
 	}
+	room := budget + knowledgeRoom - len(orientBriefTruncatedLine) - 1
+	var named []BriefNote
+	if free := OrientBriefMaxBytes - len(footer) - len(orientBriefTruncatedLine) - 2 - size(body); size(body) <= room {
+		var line string
+		if line, named = namedNotesLine(unshownPicks(*recall, shown), shown, free-2); line != "" {
+			body = withNamedNotes(body, notesAt, len(notes), line)
+			room = max(room, size(body))
+		}
+	}
 	var b strings.Builder
 	written := 0
 	for _, line := range body {
-		if b.Len()+len(line)+1 > budget+knowledgeRoom-len(orientBriefTruncatedLine)-1 {
+		if b.Len()+len(line)+1 > room {
 			b.WriteString(orientBriefTruncatedLine + "\n")
 			break
 		}
@@ -217,6 +226,7 @@ func RenderOrientBriefServed(in OrientBriefInput) (string, OrientBriefServed) {
 	}
 	b.WriteString(footer + "\n")
 	served := orientBriefServed(*recall, shown, body[:written], written-notesAt)
+	served.Named = named
 	served.Knowledge, served.KnowledgeBytes = knowledgeServed(recall.Knowledge, body[:written])
 	served.KnowledgeMS, served.KnowledgeCandidates = recall.KnowledgeMS, recall.KnowledgeCandidates
 	served.KnowledgeProblems, served.KnowledgeTimedOut = recall.KnowledgeProblems, recall.KnowledgeTimedOut
@@ -513,21 +523,24 @@ func orientBriefNotes(ranked []BriefNote) []string {
 	}
 	notes := append([]BriefNote(nil), ranked...)
 	sort.SliceStable(notes, func(i, j int) bool { return notes[i].DirOrder < notes[j].DirOrder })
-	home, _ := os.UserHomeDir()
 	var out []string
 	lastDir := ""
 	for _, note := range notes {
 		if note.Dir != lastDir {
-			dir := note.Dir
-			if home != "" && strings.HasPrefix(dir, home+string(filepath.Separator)) {
-				dir = "~" + strings.TrimPrefix(dir, home)
-			}
-			out = append(out, orientBriefNotesHeader+clipBytes(sanitizeBriefText(dir), orientBriefLineMaxBytes)+" before acting):")
+			out = append(out, orientBriefNotesHeader+clipBytes(sanitizeBriefText(shortHomePath(note.Dir)), orientBriefLineMaxBytes)+" before acting):")
 			lastDir = note.Dir
 		}
 		out = append(out, briefNoteLine(note))
 	}
 	return out
+}
+
+func shortHomePath(path string) string {
+	home, _ := os.UserHomeDir()
+	if home != "" && strings.HasPrefix(path, home+string(filepath.Separator)) {
+		return "~" + strings.TrimPrefix(path, home)
+	}
+	return path
 }
 
 func briefNoteLine(note BriefNote) string {

@@ -67,6 +67,7 @@ func applyBriefNoteValidity(homePath string, input Input, query map[string]bool,
 	if set.before != nil {
 		set.before = b.apply(set.before)
 	}
+	set.named = b.stillTrue(set.named)
 	if n := recentNoteCorrections(ledger, in.now); n > 0 {
 		return fmt.Sprintf(briefValidityCorrectionsF, n)
 	}
