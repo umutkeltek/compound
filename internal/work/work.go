@@ -985,19 +985,15 @@ func (s *Store) list(includeArchived bool) ([]envelope.WorkEnvelope, []string, e
 		}
 		return nil, nil, err
 	}
-	var out []envelope.WorkEnvelope
-	var warnings []string
+	var names, paths []string
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
 			continue
 		}
-		var w envelope.WorkEnvelope
-		if err := s.readJSON(filepath.Join(dir, e.Name()), &w); err != nil {
-			warnings = append(warnings, fmt.Sprintf("work/work/%s unreadable: %s", e.Name(), err.Error()))
-			continue
-		}
-		out = append(out, w)
+		names = append(names, "work/work/"+e.Name())
+		paths = append(paths, filepath.Join(dir, e.Name()))
 	}
+	out, warnings := s.readWorkEnvelopes(names, paths)
 	if includeArchived {
 		archived, archivedWarnings, err := s.archivedWorks()
 		if err != nil {
@@ -1014,20 +1010,32 @@ func (s *Store) archivedWorks() ([]envelope.WorkEnvelope, []string, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	var out []envelope.WorkEnvelope
-	var warnings []string
+	var names, paths []string
 	for _, entry := range entries {
 		if entry.Kind != "work" || !strings.HasPrefix(entry.OriginalPath, "work/work/") || !strings.HasSuffix(entry.OriginalPath, ".json") {
 			continue
 		}
-		var w envelope.WorkEnvelope
-		if err := s.readJSON(filepath.Join(s.home, filepath.FromSlash(entry.ArchivePath)), &w); err != nil {
-			warnings = append(warnings, fmt.Sprintf("%s unreadable: %s", entry.OriginalPath, err.Error()))
+		names = append(names, entry.OriginalPath)
+		paths = append(paths, filepath.Join(s.home, filepath.FromSlash(entry.ArchivePath)))
+	}
+	out, warnings := s.readWorkEnvelopes(names, paths)
+	return out, warnings, nil
+}
+
+func (s *Store) readWorkEnvelopes(names, paths []string) ([]envelope.WorkEnvelope, []string) {
+	works := make([]envelope.WorkEnvelope, len(paths))
+	errs := make([]error, len(paths))
+	home.ReadConcurrently(len(paths), func(i int) { errs[i] = s.readJSON(paths[i], &works[i]) })
+	var out []envelope.WorkEnvelope
+	var warnings []string
+	for i, err := range errs {
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("%s unreadable: %s", names[i], err.Error()))
 			continue
 		}
-		out = append(out, w)
+		out = append(out, works[i])
 	}
-	return out, warnings, nil
+	return out, warnings
 }
 
 func (s *Store) archivedWorkPath(workID string) (string, bool) {
@@ -1041,13 +1049,27 @@ func (s *Store) archivedWorkPath(workID string) (string, bool) {
 // archivedWorkPathWithIndex is archivedWorkPath against a caller-supplied,
 // already-loaded archive index instead of re-reading it from disk.
 func (s *Store) archivedWorkPathWithIndex(workID string, entries []home.OperationalArchiveEntry) (string, bool) {
-	want := filepath.ToSlash(filepath.Join("work", "work", workID+".json"))
+	want := archivedWorkOriginalPath(workID)
 	for _, entry := range entries {
 		if entry.Kind == "work" && entry.OriginalPath == want {
 			return filepath.Join(s.home, filepath.FromSlash(entry.ArchivePath)), true
 		}
 	}
 	return "", false
+}
+
+func archivedWorkOriginalPath(workID string) string {
+	return filepath.ToSlash(filepath.Join("work", "work", workID+".json"))
+}
+
+func archivedWorkEntries(entries []home.OperationalArchiveEntry) map[string][]home.OperationalArchiveEntry {
+	works := make(map[string][]home.OperationalArchiveEntry)
+	for i, entry := range entries {
+		if _, known := works[entry.OriginalPath]; entry.Kind == "work" && !known {
+			works[entry.OriginalPath] = entries[i : i+1 : i+1]
+		}
+	}
+	return works
 }
 
 // --- claim ---

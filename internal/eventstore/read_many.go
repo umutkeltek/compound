@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+
+	"compound/internal/home"
 )
 
 // ReadResult is the record or native read error for one original reference.
@@ -118,13 +120,40 @@ func (e *engine) resolveBatch(ids []string) (map[string]storedRecord, map[string
 // resolveFamily uses the point reader's newest-first traversal and validation.
 // Only unresolved IDs reach an older segment or receive its native error.
 func (e *engine) resolveFamily(family string, segments []segmentFile, ids []string, pending map[string]bool, stored map[string]storedRecord, errs map[string]error) {
-	for position, segment := range segments {
-		if !anyPending(ids, pending) {
-			return
+	if len(segments) == 0 || !anyPending(ids, pending) {
+		return
+	}
+	notifyHotSegmentAcquire(segments[0].path)
+	byID, err := e.hotFrames(segments[0].path)
+	if err != nil {
+		failPendingFamily(ids, pending, errs, err)
+		return
+	}
+	for _, id := range ids {
+		if !pending[id] {
+			continue
 		}
-		if position == 0 {
-			notifyHotSegmentAcquire(segment.path)
-			byID, err := e.hotFrames(segment.path)
+		hit, found := byID[id]
+		if !found {
+			continue
+		}
+		stored[id] = storedRecord{
+			id: id, bytes: append(append([]byte(nil), hit.Frame.Record...), '\n'),
+			diagnosticPath: logicalReferencePrefix + id, fromSegment: true,
+		}
+		delete(pending, id)
+	}
+
+	sealed := segments[1:]
+	for ahead := 1; len(sealed) > 0 && anyPending(ids, pending); ahead = min(ahead*2, maxIndexesAhead) {
+		batch := sealed[:min(ahead, len(sealed))]
+		sealed = sealed[len(batch):]
+		indexes := e.loadIndexes(family, batch)
+		for position, segment := range batch {
+			if !anyPending(ids, pending) {
+				return
+			}
+			index, err := indexes[position].index, indexes[position].err
 			if err != nil {
 				failPendingFamily(ids, pending, errs, err)
 				return
@@ -133,44 +162,38 @@ func (e *engine) resolveFamily(family string, segments []segmentFile, ids []stri
 				if !pending[id] {
 					continue
 				}
-				hit, found := byID[id]
+				frame, found, err := e.resolveIndexedFrame(family, segment, &index, id, "")
+				if err != nil {
+					errs[id] = err
+					delete(pending, id)
+					continue
+				}
 				if !found {
 					continue
 				}
 				stored[id] = storedRecord{
-					id: id, bytes: append(append([]byte(nil), hit.Frame.Record...), '\n'),
+					id: id, bytes: append(append([]byte(nil), frame.Record...), '\n'),
 					diagnosticPath: logicalReferencePrefix + id, fromSegment: true,
 				}
 				delete(pending, id)
 			}
-			continue
-		}
-
-		index, err := e.loadOrBuildIndex(family, segment)
-		if err != nil {
-			failPendingFamily(ids, pending, errs, err)
-			return
-		}
-		for _, id := range ids {
-			if !pending[id] {
-				continue
-			}
-			frame, found, err := e.resolveIndexedFrame(family, segment, &index, id, "")
-			if err != nil {
-				errs[id] = err
-				delete(pending, id)
-				continue
-			}
-			if !found {
-				continue
-			}
-			stored[id] = storedRecord{
-				id: id, bytes: append(append([]byte(nil), frame.Record...), '\n'),
-				diagnosticPath: logicalReferencePrefix + id, fromSegment: true,
-			}
-			delete(pending, id)
 		}
 	}
+}
+
+const maxIndexesAhead = 32
+
+type loadedIndex struct {
+	index segmentIndex
+	err   error
+}
+
+func (e *engine) loadIndexes(family string, segments []segmentFile) []loadedIndex {
+	loaded := make([]loadedIndex, len(segments))
+	home.ReadConcurrently(len(segments), func(i int) {
+		loaded[i].index, loaded[i].err = e.loadOrBuildIndex(family, segments[i])
+	})
+	return loaded
 }
 
 func anyPending(ids []string, pending map[string]bool) bool {

@@ -415,15 +415,11 @@ func (s *Store) workbench(now time.Time, opts WorkbenchOptions, mode workbenchBu
 	// Per-call memo for envelope.Read (Transition/Receipt payloads). Without
 	// this every terminal item walks the segment files independently; with
 	// it the unique-ID cost is paid exactly once per Workbench call.
-	envelopeMemo := map[string]envelopeMemoEntry{}
-	// One request-local Git facts session for the whole board. Every Work still
-	// evaluates its own delivery verdict (contract, artifact, proof,
-	// publication, lineage); only the repository-scoped read facts are shared,
-	// so a board full of distinct candidate tips in one repository pays for the
-	// common reads once. The session dies with this call.
-	landingFacts := newLandingGitFacts()
+	envelopeMemo := s.closingEnvelopes(works)
+	actionContexts := s.workbenchActionContexts(works, eventsByWork)
+	deliveries := s.workbenchGitDeliveries(opts.Context, works, now)
 	wbLogStage("obs_asc_indices", time.Now())
-	for _, w := range works {
+	for position, w := range works {
 		events := eventsByWork[w.ID]
 		wbItemT := time.Now()
 		observations := runObsByWork[w.ID]
@@ -437,7 +433,8 @@ func (s *Store) workbench(now time.Time, opts WorkbenchOptions, mode workbenchBu
 			RunObservations: observations,
 			ASCSignals:      &ascSignals,
 			EnvelopeMemo:    &envelopeMemo,
-			LandingGitFacts: landingFacts,
+			GitDelivery:     deliveries[position],
+			ActionContext:   actionContexts[position],
 		})
 		wbLogStage("item", wbItemT)
 		routeOutcomes.attach(&item)
@@ -574,22 +571,26 @@ func (s *Store) workbenchAdmissionPreviews(now time.Time, limit int, archiveInde
 		return nil, []string{"create plans unreadable: " + err.Error()}
 	}
 
+	archivedWorks := archivedWorkEntries(archiveIndex)
+	entries = jsonFiles(entries)
+	plans := make([]CreatePlan, len(entries))
+	errs := make([]error, len(entries))
+	home.ReadConcurrently(len(entries), func(i int) {
+		errs[i] = s.readJSON(filepath.Join(dir, entries[i].Name()), &plans[i])
+	})
 	var previews []WorkbenchAdmissionPreview
 	var warnings []string
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
-			continue
-		}
+	for i, entry := range entries {
 		path := filepath.Join(dir, entry.Name())
-		var plan CreatePlan
-		if err := s.readJSON(path, &plan); err != nil {
+		plan := plans[i]
+		if err := errs[i]; err != nil {
 			warnings = append(warnings, "create plan "+entry.Name()+" unreadable: "+err.Error())
 			continue
 		}
 		if !workbenchCreatePlanIsAdmissionPreview(plan) {
 			continue
 		}
-		if _, err := s.getWithArchiveIndex(plan.WorkID, archiveIndex); err == nil {
+		if _, err := s.getWithArchiveIndex(plan.WorkID, archivedWorks[archivedWorkOriginalPath(plan.WorkID)]); err == nil {
 			continue
 		} else if !errors.Is(err, os.ErrNotExist) {
 			warnings = append(warnings, "create plan "+entry.Name()+" work lookup failed: "+err.Error())
@@ -785,6 +786,25 @@ func (s *Store) actionContextFromCreatePlan(w envelope.WorkEnvelope, events []Ev
 	return cloneWorkActionContext(plan.ActionContext), nil
 }
 
+func jsonFiles(entries []os.DirEntry) []os.DirEntry {
+	files := make([]os.DirEntry, 0, len(entries))
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".json") {
+			files = append(files, entry)
+		}
+	}
+	return files
+}
+
+func (s *Store) workbenchActionContexts(works []envelope.WorkEnvelope, eventsByWork map[string][]Event) []*workbenchActionContext {
+	contexts := make([]*workbenchActionContext, len(works))
+	home.ReadConcurrently(len(works), func(i int) {
+		value, warnings := s.actionContextFromCreatePlan(works[i], eventsByWork[works[i].ID])
+		contexts[i] = &workbenchActionContext{value: value, warnings: warnings}
+	})
+	return contexts
+}
+
 func lastCreatePlanID(events []Event) string {
 	for i := len(events) - 1; i >= 0; i-- {
 		for j := len(events[i].Attached) - 1; j >= 0; j-- {
@@ -824,21 +844,46 @@ type workbenchItemCaches struct {
 	// missing id never re-asks the segment engine.
 	EnvelopeMemo *map[string]envelopeMemoEntry
 
-	// LandingGitFacts is the request-local Git read session shared by every
-	// item of one Workbench call. It reuses repository-scoped READ FACTS ONLY
-	// (canonical root, normalized refs, ref resolution, current branch, status,
-	// worktree list, object existence, ancestry, repository identity keyed by
-	// canonical root + exact expected base, owned-path dirt). It never shares a
-	// LandCheckReport, a verdict, a proof, or any Work-specific outcome: each
-	// Work keeps its own contract, artifact, proof, publication, and lineage
-	// evaluation, and a failed shared read is reported for every affected Work.
-	// Nil means fresh reads per item (standalone callers).
-	LandingGitFacts *landingGitFacts
+	GitDelivery *workbenchGitDelivery
+
+	ActionContext *workbenchActionContext
+}
+
+type workbenchActionContext struct {
+	value    *WorkActionContext
+	warnings []string
 }
 
 type envelopeMemoEntry struct {
 	value []byte
 	err   error
+}
+
+func (s *Store) closingEnvelopes(works []envelope.WorkEnvelope) map[string]envelopeMemoEntry {
+	memo := map[string]envelopeMemoEntry{}
+	load := func(refs []string) {
+		for ref, result := range s.events.ReadMany(refs) {
+			memo[ref] = envelopeMemoEntry{value: result.Record.Bytes, err: result.Err}
+		}
+	}
+	var transitions []string
+	for _, w := range works {
+		if envelope.IsTerminalWorkState(w.State) {
+			if ref := workbenchEnvelopeItem(w).TransitionID; ref != "" {
+				transitions = append(transitions, ref)
+			}
+		}
+	}
+	load(transitions)
+	var receipts []string
+	for _, ref := range transitions {
+		var transition envelope.Transition
+		if memo[ref].err == nil && json.Unmarshal(memo[ref].value, &transition) == nil {
+			receipts = append(receipts, compactPrefix(transition.AfterRefs, "rec_")...)
+		}
+	}
+	load(receipts)
+	return memo
 }
 
 // memoEnvelope returns the bytes for ref via the per-call cache, falling back
@@ -909,7 +954,12 @@ func (s *Store) workbenchItemWithCaches(w envelope.WorkEnvelope, events []Event,
 		}
 	}()
 	item := workbenchEnvelopeItem(w)
-	s.applyWorkbenchGitDeliveryWithFacts(&item, w, report, now, caches.LandingGitFacts)
+	if caches.GitDelivery != nil {
+		item = caches.GitDelivery.item
+		report.Integrity = append(report.Integrity, caches.GitDelivery.integrity...)
+	} else {
+		s.applyWorkbenchGitDeliveryWithFacts(&item, w, report, now, nil)
+	}
 	subLog("git_delivery")
 	if caches.RunObservations != nil {
 		if len(caches.RunObservations) > 0 {
@@ -948,7 +998,12 @@ func (s *Store) workbenchItemWithCaches(w envelope.WorkEnvelope, events []Event,
 	if len(item.ReviewCards) > 0 && (w.State == "held" || w.State == "blocked") {
 		item.NextAction = firstNonEmpty(item.ReviewCards[0].NextAction, item.ReviewCards[0].Title)
 	}
-	if actionContext, warnings := s.actionContextFromCreatePlan(w, events); actionContext != nil || len(warnings) > 0 {
+	recorded := caches.ActionContext
+	if recorded == nil {
+		value, warnings := s.actionContextFromCreatePlan(w, events)
+		recorded = &workbenchActionContext{value: value, warnings: warnings}
+	}
+	if actionContext, warnings := recorded.value, recorded.warnings; actionContext != nil || len(warnings) > 0 {
 		item.ActionContext = actionContext
 		if actionContext != nil {
 			item.EvidenceRefs = mergeUnique(item.EvidenceRefs, actionContext.EvidenceRefs)
@@ -1965,17 +2020,14 @@ func (s *Store) workbenchDispatchStepRunsWith(limit int, mode workbenchBuildMode
 		}
 		return nil, []string{"dispatch-step-runs unreadable: " + err.Error()}
 	}
-	var out []DispatchStepRunSummary
-	var warnings []string
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
-			continue
-		}
-		path := filepath.Join(dir, entry.Name())
+	entries = jsonFiles(entries)
+	summaries := make([]DispatchStepRunSummary, len(entries))
+	errs := make([]error, len(entries))
+	home.ReadConcurrently(len(entries), func(i int) {
+		path := filepath.Join(dir, entries[i].Name())
 		var result DispatchStepRunResult
-		if err := s.readJSON(path, &result); err != nil {
-			warnings = append(warnings, "dispatch step run "+entry.Name()+" unreadable: "+err.Error())
-			continue
+		if errs[i] = s.readJSON(path, &result); errs[i] != nil {
+			return
 		}
 		summary := DispatchStepRunSummary{
 			ID:          result.ID,
@@ -1994,6 +2046,15 @@ func (s *Store) workbenchDispatchStepRunsWith(limit int, mode workbenchBuildMode
 			if step.WorkID != "" {
 				summary.StepWorkIDs = append(summary.StepWorkIDs, step.WorkID)
 			}
+		}
+		summaries[i] = summary
+	})
+	var out []DispatchStepRunSummary
+	var warnings []string
+	for i, summary := range summaries {
+		if errs[i] != nil {
+			warnings = append(warnings, "dispatch step run "+entries[i].Name()+" unreadable: "+errs[i].Error())
+			continue
 		}
 		if mode == workbenchReferencePath {
 			summary = resolve(summary)
@@ -2036,17 +2097,14 @@ func (s *Store) workbenchContinueRunsWith(limit int, mode workbenchBuildMode, re
 		}
 		return nil, []string{"continue-runs unreadable: " + err.Error()}
 	}
-	var out []ContinueRunSummary
-	var warnings []string
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
-			continue
-		}
-		path := filepath.Join(dir, entry.Name())
+	entries = jsonFiles(entries)
+	summaries := make([]ContinueRunSummary, len(entries))
+	errs := make([]error, len(entries))
+	home.ReadConcurrently(len(entries), func(i int) {
+		path := filepath.Join(dir, entries[i].Name())
 		var result ContinueRunResult
-		if err := s.readJSON(path, &result); err != nil {
-			warnings = append(warnings, "continue run "+entry.Name()+" unreadable: "+err.Error())
-			continue
+		if errs[i] = s.readJSON(path, &result); errs[i] != nil {
+			return
 		}
 		summary := ContinueRunSummary{
 			ID:          result.ID,
@@ -2065,6 +2123,15 @@ func (s *Store) workbenchContinueRunsWith(limit int, mode workbenchBuildMode, re
 			if step.WorkID != "" {
 				summary.StepWorkIDs = append(summary.StepWorkIDs, step.WorkID)
 			}
+		}
+		summaries[i] = summary
+	})
+	var out []ContinueRunSummary
+	var warnings []string
+	for i, summary := range summaries {
+		if errs[i] != nil {
+			warnings = append(warnings, "continue run "+entries[i].Name()+" unreadable: "+errs[i].Error())
+			continue
 		}
 		if mode == workbenchReferencePath {
 			summary = resolve(summary)

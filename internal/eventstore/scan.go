@@ -180,8 +180,14 @@ func (e *engine) scanAll(regularOnly bool, recentSegments int, restrictFamilies 
 			if recentSegments > 0 && len(segments) > recentSegments {
 				segments = segments[:recentSegments]
 			}
+			parsed := make([][]parsedFrame, len(segments))
+			errs := make([]error, len(segments))
+			home.ReadConcurrently(len(segments), func(i int) {
+				parsed[i], errs[i] = e.readSegment(segments[i].path, i == 0, regularKindForScan(regularOnly))
+			})
 			for index, segment := range segments {
-				frames, err := e.readSegment(segment.path, index == 0, regularKindForScan(regularOnly))
+				frames, err := parsed[index], errs[index]
+				parsed[index] = nil
 				if err != nil {
 					return nil, nil, err
 				}

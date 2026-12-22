@@ -16,6 +16,7 @@ import (
 	"compound/internal/candidates"
 	"compound/internal/envelope"
 	"compound/internal/eventstore"
+	"compound/internal/home"
 	"compound/internal/mem"
 	"compound/internal/reviewartifact"
 	"compound/internal/writeback"
@@ -2144,17 +2145,26 @@ func loadHypotheses(homePath string) ([]HypothesisCandidate, error) {
 		}
 		return nil, err
 	}
-	var out []HypothesisCandidate
+	var paths []string
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
-			continue
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") {
+			paths = append(paths, filepath.Join(dir, e.Name()))
 		}
-		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
-		if err != nil {
-			return nil, err
+	}
+	read := make([]HypothesisCandidate, len(paths))
+	errs := make([]error, len(paths))
+	home.ReadConcurrently(len(paths), func(i int) {
+		var b []byte
+		if b, errs[i] = os.ReadFile(paths[i]); errs[i] == nil && json.Unmarshal(b, &read[i]) != nil {
+			read[i] = HypothesisCandidate{}
 		}
-		var h HypothesisCandidate
-		if json.Unmarshal(b, &h) == nil && h.ID != "" {
+	})
+	var out []HypothesisCandidate
+	for i, h := range read {
+		if errs[i] != nil {
+			return nil, errs[i]
+		}
+		if h.ID != "" {
 			out = append(out, h)
 		}
 	}

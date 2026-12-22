@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"compound/internal/envelope"
@@ -1211,17 +1212,26 @@ func LoadSourceControlReviewReport(path string) (SourceControlReviewReport, erro
 	return report, nil
 }
 
+const sourceControlCleanupReaders = 8
+
 func AnnotateSourceControlCleanupQueue(report *reviewartifact.QueueReport) {
 	if report == nil {
 		return
 	}
+	slots := make(chan struct{}, sourceControlCleanupReaders)
+	var group sync.WaitGroup
 	for i := range report.Items {
 		item := &report.Items[i]
 		if item.Area != SourceControlCleanupReviewArea {
 			continue
 		}
-		annotateSourceControlCleanupItem(item)
+		slots <- struct{}{}
+		group.Go(func() {
+			defer func() { <-slots }()
+			annotateSourceControlCleanupItem(item)
+		})
 	}
+	group.Wait()
 }
 
 func annotateSourceControlCleanupItem(item *reviewartifact.QueueItem) {

@@ -168,8 +168,11 @@ func readAvailable(home string, cursor int64, strict bool) ([]Frame, int64, erro
 	if strict && (len(t.partial) != 0 || t.consumed != size) {
 		return nil, cursor, fmt.Errorf("strict finite stream replay ended with an incomplete frame")
 	}
+	records := eventStore.ReadMany(collaborationRefs(frames))
 	for i := range frames {
-		frames[i] = projectCollaborationFrame(eventStore, frames[i])
+		frames[i] = projectCollaborationFrame(func(ref string) (eventstore.Record, error) {
+			return records[ref].Record, records[ref].Err
+		}, frames[i])
 	}
 	return frames, t.consumed, nil
 }
@@ -230,7 +233,7 @@ func Follow(ctx context.Context, home string, opts FollowOptions, w io.Writer) e
 			return err
 		}
 		for _, f := range t.feed(chunk) {
-			f = projectCollaborationFrame(eventStore, f)
+			f = projectCollaborationFrame(eventStore.Read, f)
 			if err := emit(f); err != nil {
 				return err
 			}
@@ -284,7 +287,22 @@ func Follow(ctx context.Context, home string, opts FollowOptions, w io.Writer) e
 	}
 }
 
-func projectCollaborationFrame(eventStore *eventstore.Store, frame Frame) Frame {
+func collaborationRefs(frames []Frame) []string {
+	var refs []string
+	for _, frame := range frames {
+		if frame.Event == nil {
+			continue
+		}
+		for _, attached := range frame.Event.Attached {
+			if strings.HasPrefix(attached, "wco_") {
+				refs = append(refs, attached)
+			}
+		}
+	}
+	return refs
+}
+
+func projectCollaborationFrame(read func(string) (eventstore.Record, error), frame Frame) Frame {
 	if frame.Event == nil {
 		return frame
 	}
@@ -302,7 +320,7 @@ func projectCollaborationFrame(eventStore *eventstore.Store, frame Frame) Frame 
 		frame.Message = fmt.Sprintf("work event carries %d collaboration attachments; want 1", len(refs))
 		return frame
 	}
-	record, err := eventStore.Read(refs[0])
+	record, err := read(refs[0])
 	if err != nil {
 		frame.Kind = KindWarning
 		frame.Message = fmt.Sprintf("collaboration attachment %s is unreadable: %v", refs[0], err)

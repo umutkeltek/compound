@@ -5,9 +5,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 )
 
 type queueDirListing struct {
+	mu   sync.Mutex
 	dirs map[string]queueDirEntries
 }
 
@@ -24,6 +26,8 @@ func (l *queueDirListing) readDir(dir string) ([]os.DirEntry, error) {
 	if l == nil {
 		return os.ReadDir(dir)
 	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	if cached, ok := l.dirs[dir]; ok {
 		return cached.entries, cached.err
 	}

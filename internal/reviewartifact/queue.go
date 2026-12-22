@@ -206,6 +206,7 @@ func queue(homePath string, opt QueueOptions, now time.Time, listing *queueDirLi
 	if opt.Area != "" {
 		walkRoot = filepath.Join(root, filepath.FromSlash(opt.Area))
 	}
+	var paths []string
 	err := filepath.WalkDir(walkRoot, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -222,22 +223,34 @@ func queue(homePath string, opt QueueOptions, now time.Time, listing *queueDirLi
 		if !coreReviewJSON(path) {
 			return nil
 		}
-		item, err := queueItemWith(root, path, listing)
-		if warning, skip := skippedMalformedArtifact(err, opt.Area); skip {
+		paths = append(paths, path)
+		return nil
+	})
+	items := make([]QueueItem, len(paths))
+	itemErrs := make([]error, len(paths))
+	home.ReadConcurrently(len(paths), func(i int) {
+		if opt.Context != nil && opt.Context.Err() != nil {
+			itemErrs[i] = opt.Context.Err()
+			return
+		}
+		items[i], itemErrs[i] = queueItemWith(root, paths[i], listing)
+	})
+	for i, item := range items {
+		if warning, skip := skippedMalformedArtifact(itemErrs[i], opt.Area); skip {
 			if warning != "" {
 				report.Warnings = append(report.Warnings, warning)
 			}
-			return nil
+			continue
 		}
-		if err != nil {
-			return err
+		if itemErrs[i] != nil {
+			err = itemErrs[i]
+			break
 		}
 		if opt.Area != "" && item.Area != opt.Area {
-			return nil
+			continue
 		}
 		report.Items = append(report.Items, item)
-		return nil
-	})
+	}
 	if os.IsNotExist(err) {
 		return report, nil
 	}
