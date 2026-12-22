@@ -149,6 +149,7 @@ func (e *engine) resolveFamily(family string, segments []segmentFile, ids []stri
 		batch := sealed[:min(ahead, len(sealed))]
 		sealed = sealed[len(batch):]
 		indexes := e.loadIndexes(family, batch)
+		frames := e.readFramesAhead(batch, indexes, ids, pending)
 		for position, segment := range batch {
 			if !anyPending(ids, pending) {
 				return
@@ -162,7 +163,11 @@ func (e *engine) resolveFamily(family string, segments []segmentFile, ids []stri
 				if !pending[id] {
 					continue
 				}
-				frame, found, err := e.resolveIndexedFrame(family, segment, &index, id, "")
+				frame, found := frames[position][id]
+				var err error
+				if !found {
+					frame, found, err = e.resolveIndexedFrame(family, segment, &index, id, "")
+				}
 				if err != nil {
 					errs[id] = err
 					delete(pending, id)
@@ -194,6 +199,45 @@ func (e *engine) loadIndexes(family string, segments []segmentFile) []loadedInde
 		loaded[i].index, loaded[i].err = e.loadOrBuildIndex(family, segments[i])
 	})
 	return loaded
+}
+
+func (e *engine) readFramesAhead(segments []segmentFile, indexes []loadedIndex, ids []string, pending map[string]bool) []map[string]Frame {
+	wanted := make([][]string, len(segments))
+	planned := make(map[string]bool, len(ids))
+	for position := range segments {
+		if indexes[position].err != nil {
+			break
+		}
+		for _, id := range ids {
+			if _, held := indexes[position].index.Entries[id]; held && pending[id] && !planned[id] {
+				planned[id] = true
+				wanted[position] = append(wanted[position], id)
+			}
+		}
+	}
+	frames := make([]map[string]Frame, len(segments))
+	home.ReadConcurrently(len(segments), func(position int) {
+		if len(wanted[position]) == 0 {
+			return
+		}
+		path := segments[position].path
+		read := func(entry indexEntry) (Frame, error) { return e.readFrameAt(path, entry, "") }
+		if isCompressedSegmentPath(path) {
+			whole, err := readSegmentBytes(path)
+			if err != nil {
+				return
+			}
+			read = func(entry indexEntry) (Frame, error) { return decodeFrameWithin(whole, entry) }
+		}
+		frames[position] = make(map[string]Frame, len(wanted[position]))
+		for _, id := range wanted[position] {
+			frame, err := read(indexes[position].index.Entries[id])
+			if err == nil && frame.ID == id {
+				frames[position][id] = frame
+			}
+		}
+	})
+	return frames
 }
 
 func anyPending(ids []string, pending map[string]bool) bool {

@@ -677,14 +677,13 @@ type operationalArchiveIndexSlot struct {
 }
 
 func LoadOperationalArchiveIndexMentioning(homePath, value string) ([]OperationalArchiveEntry, error) {
-	data, present, err := readOperationalArchiveIndex(homePath)
-	if err != nil || !present {
-		return nil, err
+	if archiveIndexPlainValue(value) {
+		lacks, err := operationalArchiveIndexLacks(homePath, []byte(`"`+value+`"`))
+		if err != nil || lacks {
+			return nil, err
+		}
 	}
-	if archiveIndexPlainValue(value) && bytes.IndexByte(data, '\\') < 0 && !archiveIndexContains(data, []byte(`"`+value+`"`)) {
-		return nil, nil
-	}
-	entries, _, err := parseOperationalArchiveIndex(data, "", false)
+	entries, _, err := loadOperationalArchiveIndex(homePath, "", false)
 	return entries, err
 }
 

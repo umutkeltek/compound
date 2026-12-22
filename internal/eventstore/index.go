@@ -515,11 +515,19 @@ func (e *engine) readFrameAt(path string, entry indexEntry, regularKind string) 
 		if err != nil {
 			return Frame{}, err
 		}
-		if entry.Offset < 0 || entry.Length <= 0 || entry.Offset > int64(len(whole))-entry.Length {
-			return Frame{}, io.ErrUnexpectedEOF
-		}
-		data = append([]byte(nil), whole[entry.Offset:entry.Offset+entry.Length]...)
+		return decodeFrameWithin(whole, entry)
 	}
+	return decodeIndexedFrame(data)
+}
+
+func decodeFrameWithin(whole []byte, entry indexEntry) (Frame, error) {
+	if entry.Offset < 0 || entry.Length <= 0 || entry.Offset > int64(len(whole))-entry.Length {
+		return Frame{}, io.ErrUnexpectedEOF
+	}
+	return decodeIndexedFrame(append([]byte(nil), whole[entry.Offset:entry.Offset+entry.Length]...))
+}
+
+func decodeIndexedFrame(data []byte) (Frame, error) {
 	if len(data) == 0 || data[len(data)-1] != '\n' {
 		return Frame{}, &FrameInvalidError{Reason: "indexed frame is not newline terminated"}
 	}

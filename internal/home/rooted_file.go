@@ -18,37 +18,50 @@ var syncRootedDirectoryFile = func(_ string, file *os.File) error { return file.
 // ReadRootedRegularFile reads an owned file only when every path component
 // beneath home is stable and contains no symbolic links.
 func ReadRootedRegularFile(homePath, path, kind string) ([]byte, error) {
-	root, relativePath, displayPath, err := openRootedPath(homePath, path, kind)
+	file, size, err := openRootedRegularFile(homePath, path, kind)
 	if err != nil {
 		return nil, err
+	}
+	defer file.Close()
+	return readAllPresized(file, size)
+}
+
+func openRootedRegularFile(homePath, path, kind string) (_ *os.File, size int64, err error) {
+	root, relativePath, displayPath, err := openRootedPath(homePath, path, kind)
+	if err != nil {
+		return nil, 0, err
 	}
 	defer root.Close()
 
 	before, err := lstatRootedRegularPath(root, relativePath, displayPath, kind)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	file, err := root.Open(relativePath)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	defer file.Close()
+	defer func() {
+		if err != nil {
+			file.Close()
+		}
+	}()
 	opened, err := file.Stat()
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	after, err := lstatRootedRegularPath(root, relativePath, displayPath, kind)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if !sameRootedPath(before, after) {
-		return nil, fmt.Errorf("%s path must be stable beneath compound home: %s", kind, displayPath)
+		return nil, 0, fmt.Errorf("%s path must be stable beneath compound home: %s", kind, displayPath)
 	}
 	leaf := before[len(before)-1]
 	if !opened.Mode().IsRegular() || !os.SameFile(leaf, opened) {
-		return nil, fmt.Errorf("%s file must be a stable regular file: %s", kind, displayPath)
+		return nil, 0, fmt.Errorf("%s file must be a stable regular file: %s", kind, displayPath)
 	}
-	return readAllPresized(file, opened.Size())
+	return file, opened.Size(), nil
 }
 
 // RootedDirectoryExists reports whether an owned directory exists only when

@@ -3,6 +3,8 @@ package home
 import (
 	"fmt"
 	"math/rand"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -119,5 +121,33 @@ func TestLoadOperationalArchiveIndexMentioningRandomJournals(t *testing.T) {
 		t.Run(fmt.Sprint(round), func(t *testing.T) {
 			checkOperationalArchiveIndexMentioning(t, writeOperationalArchiveIndexForTest(t, []byte(body)), body, values)
 		})
+	}
+}
+
+func TestArchiveIndexScanFindsAValueAcrossEveryWindowEdge(t *testing.T) {
+	pattern := []byte(`"work/work/a_long_enough_name_for_a_window_edge.json"`)
+	for at := range 90 {
+		body := strings.Repeat("x", at) + string(pattern) + strings.Repeat("y", 90-at)
+		path := filepath.Join(t.TempDir(), "index")
+		for text, lacks := range map[string]bool{
+			body:                                 false,
+			strings.Replace(body, `n"`, "nn", 1): true,
+			strings.Repeat("x", at) + `\` + strings.Repeat("y", 90-at): false,
+			strings.Repeat("x", at): true,
+		} {
+			if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			file, err := os.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := archiveIndexFileLacks(file, int64(len(text)), pattern, 16)
+			shrunk := archiveIndexFileLacks(file, int64(len(text))+1, pattern, 16)
+			file.Close()
+			if got != lacks || shrunk {
+				t.Fatalf("lacks = %v and %v for a shorter file, want %v and false: %s", got, shrunk, lacks, text)
+			}
+		}
 	}
 }
