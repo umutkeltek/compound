@@ -973,9 +973,30 @@ func (s *Store) ListWithArchived() ([]envelope.WorkEnvelope, error) {
 // callers don't need; Workbench threads it into report.Integrity, the
 // existing degradation channel, rather than inventing a parallel one.
 func (s *Store) list(includeArchived bool) ([]envelope.WorkEnvelope, []string, error) {
-	out, warnings, err := s.listActiveWorks(1)
+	dir := filepath.Join(s.home, "work/work")
+	entries, err := os.ReadDir(dir)
 	if err != nil {
+		// A missing work/work dir reads as "no work" — the contract
+		// OpenReadOnly's doc states for the read methods it serves, and the
+		// precedent ListLeases already sets: a fresh or stripped home projects
+		// empty, never an error, and never a mkdir.
+		if os.IsNotExist(err) {
+			return nil, nil, nil
+		}
 		return nil, nil, err
+	}
+	var out []envelope.WorkEnvelope
+	var warnings []string
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		var w envelope.WorkEnvelope
+		if err := s.readJSON(filepath.Join(dir, e.Name()), &w); err != nil {
+			warnings = append(warnings, fmt.Sprintf("work/work/%s unreadable: %s", e.Name(), err.Error()))
+			continue
+		}
+		out = append(out, w)
 	}
 	if includeArchived {
 		archived, archivedWarnings, err := s.archivedWorks()

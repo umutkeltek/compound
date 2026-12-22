@@ -14,10 +14,7 @@ import (
 )
 
 func (s *Store) ListIntegrity() ([]envelope.WorkEnvelope, []string, error) {
-	return s.listActiveWorks(8)
-}
-
-func (s *Store) listActiveWorks(workers int) ([]envelope.WorkEnvelope, []string, error) {
+	const workers = 8
 	dir := filepath.Join(s.home, "work/work")
 	entries, err := os.ReadDir(dir)
 	if os.IsNotExist(err) {
@@ -43,21 +40,15 @@ func (s *Store) listActiveWorks(workers int) ([]envelope.WorkEnvelope, []string,
 			reads[index].warning = fmt.Sprintf("work/work/%s unreadable: %s", name, err)
 		}
 	}
-	if workers == 1 {
-		for i := range files {
-			load(i)
-		}
-	} else {
-		var group sync.WaitGroup
-		for offset := range min(workers, len(files)) {
-			group.Go(func() {
-				for i := offset; i < len(files); i += workers {
-					load(i)
-				}
-			})
-		}
-		group.Wait()
+	var group sync.WaitGroup
+	for offset := range min(workers, len(files)) {
+		group.Go(func() {
+			for i := offset; i < len(files); i += workers {
+				load(i)
+			}
+		})
 	}
+	group.Wait()
 	var out []envelope.WorkEnvelope
 	var warnings []string
 	for _, result := range reads {
