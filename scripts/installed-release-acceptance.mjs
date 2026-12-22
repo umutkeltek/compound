@@ -149,9 +149,15 @@ export function verifyInstalledSafety(binary, root) {
     for (const directory of ['.claude', '.codex', '.config/opencode', '.omp']) {
       fs.mkdirSync(path.join(profile, directory), {recursive: true});
     }
+    const profileHome = path.join(profile, '.compound');
+    run('profile-initialize', ['home', 'init'], profileHome);
     for (const harness of ['claude-code', 'codex', 'opencode', 'oh-my-pi']) {
-      run('init-' + harness, ['init', '--harness', harness, '--base', profile, '--binary', binary]);
-      run('check-' + harness, ['init', '--harness', harness, '--base', profile, '--binary', binary, '--check']);
+      const init = ['init', '--harness', harness, '--base', profile, '--binary', binary];
+      const untouched = snapshot(profile);
+      run('foreign-home-' + harness, init, home, 2);
+      assert.deepEqual(snapshot(profile), untouched, harness + ': a refused init changed the profile');
+      run('init-' + harness, init, profileHome);
+      run('check-' + harness, [...init, '--check'], profileHome);
     }
     assert(fs.existsSync(path.join(profile, '.config/opencode/plugins/compound.ts')));
     assert(fs.existsSync(path.join(profile, '.omp/agent/hooks/pre/compound.ts')));
