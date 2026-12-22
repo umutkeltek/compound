@@ -1104,6 +1104,9 @@ type ExecWorktreeRetirementProcessRunner struct{}
 
 func (ExecWorktreeRetirementProcessRunner) Run(ctx context.Context, name string, args ...string) (WorktreeRetirementProcessResult, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
+	if name == "lsof" {
+		cmd = gitrepository.LSOFCommand(ctx, name, args...)
+	}
 	var stdout, stderr strings.Builder
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

@@ -39,7 +39,7 @@ func LSOFIndexLockLiveness(ctx context.Context, paths ...string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "lsof", append([]string{"-n", "-P", "-F", "p", "--"}, paths...)...)
+	cmd := LSOFCommand(ctx, "lsof", append([]string{"-n", "-P", "-F", "p", "--"}, paths...)...)
 	var out, stderr bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &stderr

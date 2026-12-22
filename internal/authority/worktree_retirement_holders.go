@@ -1,6 +1,7 @@
 package authority
 
 import (
+	"compound/internal/authority/gitrepository"
 	"context"
 	"fmt"
 	"os/exec"
@@ -38,7 +39,7 @@ func retirementQuarantineHolders(ctx context.Context, path string, others ...str
 	}
 	scanCtx, cancel := context.WithTimeout(ctx, retirementHolderScanTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(scanCtx, bin, "-n", "-P", "-w", "-F", "pn")
+	cmd := gitrepository.LSOFCommand(scanCtx, bin, "-n", "-P", "-w", "-F", "pn")
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
 	if scanCtx.Err() != nil {

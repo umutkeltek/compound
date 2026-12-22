@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"compound/internal/authority/gitrepository"
 	"compound/internal/envelope"
 )
 
@@ -133,7 +134,7 @@ func runWorktreeInventoryLSOFSnapshot(ctx context.Context) (WorktreeRetirementPr
 		return WorktreeRetirementProcessResult{}, err
 	}
 
-	cmd := exec.Command("lsof", "-w", "-n", "-P", "-a", "-d", "cwd", "-Fn")
+	cmd := gitrepository.LSOFCommand(context.Background(), "lsof", "-w", "-n", "-P", "-a", "-d", "cwd", "-Fn")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

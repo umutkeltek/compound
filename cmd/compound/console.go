@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"compound/internal/authority/gitrepository"
 	"compound/internal/console"
 	"compound/internal/home"
 )
@@ -251,7 +253,7 @@ func inspectConsoleRuntimeAt(address, expectedHome string, client *http.Client) 
 }
 
 func consolePortOwner(port int) (string, string) {
-	out, err := exec.Command("lsof", "-nP", fmt.Sprintf("-iTCP:%d", port), "-sTCP:LISTEN", "-Fpc").Output()
+	out, err := gitrepository.LSOFCommand(context.Background(), "lsof", "-nP", fmt.Sprintf("-iTCP:%d", port), "-sTCP:LISTEN", "-Fpc").Output()
 	if err != nil {
 		return "", ""
 	}
