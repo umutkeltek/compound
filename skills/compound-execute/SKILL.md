@@ -8,7 +8,7 @@ description: The full take-a-job loop for the compound repo — resolve a work i
 ## 0 · Resolve the work (what did the operator actually hand you?)
 
 **Orient before you resolve.** FIRES: any non-trivial task touching meaning, authority, or routing —
-`compound orient --harness claude_code --task "<task>"` before the first mutation. AMBIGUOUS: "tiny
+`compound orient --harness claude_code --cwd <repository> --task "<task>" --brief` before the first mutation. AMBIGUOUS: "tiny
 fix, but in a governed surface" → orient anyway; the ContextPack may carry a decision already in
 force. DOES-NOT-FIRE: a mechanical edit inside an already-oriented session's claimed scope. The
 failure it prevents: acting on a lane rule you remember instead of the one the runtime serves.
@@ -89,12 +89,11 @@ worktrees don't contain docs_private).
 
 ## 3 · Route the lane
 
-- Opus: the hardest packet of the round, and design-related work.
+- Opus: the hardest packet of the round. Design and UI polish goes to GPT-6.3 Astra.
 - Sonnet: mirror-pattern / well-specified mechanical-plus-judgment packets.
 - Codex: mechanical batch work (separate quota pool); wrap in an envelope; companion-status before
   declaring artifacts lost.
-- Scouts (read-only recon) are a cheap lane. Never the orchestrator model itself as a subagent
-  executor. Always pass `model:` explicitly.
+- Scouts (read-only recon) are a cheap lane. Never Fable as an executor. Always pass `model:`.
 
 ## 4 · Dispatch (worktree discipline)
 
@@ -201,7 +200,7 @@ to the owner that will consume it:
 - operational lesson → `CODEX-WORKLOG.md` RESULT entry (always) + `compound-land`/this skill if it
   changes the ceremony;
 - program state → `docs_private/plan/HANDOFF.md` LATEST-N entry (commits, proofs, gates, queue);
-- durable cross-session fact → auto-memory file + its MEMORY.md index line (keep both current);
+- durable cross-session fact → one auto-memory note file; never edit `MEMORY.md` by hand;
 - stale handoff/prompt lines elsewhere (NEXT-SESSION-PROMPT etc.) → fix them NOW, cite the
   correction;
 - a repeated flaw with a code-shaped fix → file it as a named follow-up packet candidate in the
