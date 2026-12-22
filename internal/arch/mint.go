@@ -196,6 +196,11 @@ var mintHomes = map[string]MintHome{
 		Purpose:  "canonical workbench review-queue builder (merge + annotate rows); presentation-side only, no authority object, no terminal effect",
 		Consumer: "cmd/compound workbench CLI (canonical queue rendering + outbound verdict/dry-run annotation rows)",
 	},
+	"organ:agentloop": {
+		Class:    MintEvidence,
+		Purpose:  "the coding agent's own loop: reads a task, works with four tools in one folder, checks its result before it stops, and writes a step-by-step run record; owns no authority object",
+		Consumer: "cmd/compound-agent, the standalone coding-agent command (ADR 0073)",
+	},
 	"organ:verdictflow": {
 		Class:    MintEvidence,
 		Purpose:  "shared verdict plan->review->apply->annotate scaffolding for panel-verdict bridges (record/load/annotate/reviewed-extras mechanics only; no ledger, store, writeback, or terminal effect)",
