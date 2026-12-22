@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -213,10 +214,10 @@ func TestNarrateCLIReportsArrivalsAndTheirExactWorkLinks(t *testing.T) {
 	if err := writeOrientOperatorCursor(homePath, 0, begin); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := finding.Record(homePath, finding.Finding{Topic: "Queue", Body: "The retry button is missing."}, cliTestNow.Add(-36*time.Hour)); err != nil {
+	if _, err := finding.Record(homePath, finding.Finding{Topic: "Queue", Body: "The retry button is missing.", Knowledge: &finding.Knowledge{Kind: finding.KindSuggestion, By: "agent:codex"}}, cliTestNow.Add(-36*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	linked, err := finding.Record(homePath, finding.Finding{Topic: "Queue", Body: "New mail is mislabeled."}, cliTestNow.Add(-30*time.Hour))
+	linked, err := finding.Record(homePath, finding.Finding{Topic: "Queue", Body: "New mail is mislabeled.", Knowledge: &finding.Knowledge{Kind: finding.KindSuggestion, By: "agent:codex"}}, cliTestNow.Add(-30*time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +227,7 @@ func TestNarrateCLIReportsArrivalsAndTheirExactWorkLinks(t *testing.T) {
 	}
 	if _, err := store.Create(work.CreateInput{
 		WorkID: "work_linked_finding", Owner: "compound-core",
-		SuccessPredicate: "Correct the mail label", EvidenceRefs: []string{"finding://" + linked.ID},
+		SuccessPredicate: "Correct the mail label reported in " + linked.ID,
 	}, cliTestNow.Add(-time.Hour)); err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +254,7 @@ func TestNarrateCLIReportsArrivalsAndTheirExactWorkLinks(t *testing.T) {
 
 func TestNarrateKeepsKnownWorkWhenAnOutcomeRecordIsUnreadable(t *testing.T) {
 	homePath := seedNarrateHome(t)
-	item, err := finding.Record(homePath, finding.Finding{Topic: "Queue", Body: "A message needs a label."}, cliTestNow.Add(-time.Hour))
+	item, err := finding.Record(homePath, finding.Finding{Topic: "Queue", Body: "A message needs a label.", Knowledge: &finding.Knowledge{Kind: finding.KindSuggestion, By: "agent:codex"}}, cliTestNow.Add(-time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,4 +285,24 @@ func TestNarrateKeepsKnownWorkWhenAnOutcomeRecordIsUnreadable(t *testing.T) {
 		}
 	}
 	t.Fatalf("the unreadable work record was not reported: %+v", view.Skipped)
+}
+
+func TestNarrateRecentReceiptsKeepHealthyRows(t *testing.T) {
+	homePath := seedNarrateHome(t)
+	dir := filepath.Join(homePath, "events")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for id, body := range map[string]string{
+		"rec_good": `{"id":"rec_good","created_at":"2026-12-22T11:00:00Z","ids":{"work_id":"work_closed"},"move_type":"audit_only"}`,
+		"rec_bad":  "{",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, id+".json"), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read, err := loadNarrateReceipts(context.Background(), homePath, 1)
+	if err != nil || len(read.Warnings) != 1 || len(read.Items) != 1 || read.Items[0].ReceiptID != "rec_good" {
+		t.Fatalf("receipt read %+v, error %v", read, err)
+	}
 }

@@ -1576,6 +1576,10 @@ func DoctorWithOptions(homePath, productID string, opts DoctorOptions) (DoctorRe
 	return doctorForTimeline(homePath, tl, opts)
 }
 
+func hypothesisNeedsResult(h HypothesisCandidate) bool {
+	return h.Verdict == candidates.Park && h.Result == "unknown" && strings.TrimSpace(h.NextAction) != ""
+}
+
 func doctorForTimeline(homePath string, tl Timeline, opts DoctorOptions) (DoctorReport, error) {
 	productID := tl.ProductID
 	now := opts.Now
@@ -1594,7 +1598,7 @@ func doctorForTimeline(homePath string, tl Timeline, opts DoctorOptions) (Doctor
 			report.MissingEvidenceRefs = append(report.MissingEvidenceRefs, h.ID)
 			report.Status = "needs_review"
 		}
-		if h.Verdict == candidates.Park && h.Result == "unknown" && strings.TrimSpace(h.NextAction) != "" {
+		if hypothesisNeedsResult(h) {
 			report.PendingReview = append(report.PendingReview, h)
 		}
 	}

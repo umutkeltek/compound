@@ -37,19 +37,14 @@ func (inventory *reportInventory) resultsDue(store *mem.Store, now time.Time) ([
 		seen := map[string]int{}
 		var rows []ResultDue
 		for _, spelling := range group.spellings {
-			opts := DoctorOptions{Now: now}
-			if opts.Now.IsZero() {
-				opts.Now = time.Now()
+			var pending []HypothesisCandidate
+			for _, h := range inventory.hypotheses[spelling] {
+				if hypothesisNeedsResult(h) {
+					pending = append(pending, h)
+				}
 			}
-			tl, err := inventory.timeline(spelling)
-			if err != nil {
-				return nil, err
-			}
-			doctor, err := doctorForTimeline(inventory.home, tl, opts)
-			if err != nil {
-				return nil, err
-			}
-			for _, h := range doctor.PendingReview {
+			sort.SliceStable(pending, func(i, j int) bool { return pending[i].ID < pending[j].ID })
+			for _, h := range pending {
 				id := strings.TrimSpace(h.ID)
 				if _, ok := seen[id]; ok || id == "" {
 					continue
@@ -57,7 +52,7 @@ func (inventory *reportInventory) resultsDue(store *mem.Store, now time.Time) ([
 				seen[id] = len(rows)
 				rows = append(rows, ResultDue{ProductID: group.id, HypothesisID: id, ChangeEvent: h.ChangeEvent, ExpectedEffect: h.ExpectedEffect, ObservationWindow: h.ObservationWindow, CreatedAt: h.CreatedAt})
 			}
-			for _, ready := range doctor.ReviewReady {
+			for _, ready := range reviewReadySignals(pending, inventory.signals[spelling]) {
 				if i, ok := seen[strings.TrimSpace(ready.HypothesisID)]; ok {
 					rows[i].SignalIDs = append(rows[i].SignalIDs, ready.SignalID)
 					rows[i].ReviewPlanCommands = append(rows[i].ReviewPlanCommands, ready.ReviewPlanCommand)

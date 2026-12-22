@@ -908,35 +908,7 @@ func (s *Store) workbenchItemWithCaches(w envelope.WorkEnvelope, events []Event,
 			}
 		}
 	}()
-	item := WorkbenchItem{
-		WorkID:             w.ID,
-		State:              w.State,
-		Owner:              w.Owner,
-		ExpectedBaseSHA:    w.ExpectedBaseSHA,
-		SuccessPredicate:   w.SuccessPredicate,
-		DesiredOutcome:     w.DesiredOutcome,
-		CanonicalSurface:   w.CanonicalSurface,
-		ContextPackID:      w.IDs.ContextPackID,
-		Scope:              recordedScope(w.Scope),
-		PolicyDecisionID:   w.PolicyDecisionID,
-		TransitionID:       w.IDs.TransitionID,
-		NextAction:         nextWorkAction(w.State),
-		OpenReason:         openReason(w.State),
-		EvidenceRefs:       append([]string{}, w.EvidenceRefs...),
-		ArtifactIDs:        append([]string{}, w.ArtifactIDs...),
-		VerificationIDs:    append([]string{}, w.VerificationIDs...),
-		MemoryCandidateIDs: append([]string{}, w.MemoryCandidateIDs...),
-		recentAt:           w.CreatedAt,
-	}
-	if n := len(w.ActionIntentIDs); n > 0 {
-		item.sourceActionIntentID = w.ActionIntentIDs[n-1]
-	}
-	if w.Origin != nil {
-		item.AccountableOwner = w.Origin.AccountableOwner
-		item.CreatorHarness = w.Origin.Harness
-		item.CreatorRequestedModel = w.Origin.RequestedModel
-		item.CreatorLaneID = w.Origin.LaneID
-	}
+	item := workbenchEnvelopeItem(w)
 	s.applyWorkbenchGitDeliveryWithFacts(&item, w, report, now, caches.LandingGitFacts)
 	subLog("git_delivery")
 	if caches.RunObservations != nil {

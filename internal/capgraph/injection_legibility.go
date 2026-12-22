@@ -5,10 +5,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
+	"time"
 
 	"compound/internal/envelope"
+	"compound/internal/eventstore"
 )
 
 // InjectionLegibilitySchemaVersion tags the glanceable per-turn injection meter.
@@ -54,8 +55,23 @@ const (
 // omit the beat cleanly; an unreadable pack is likewise "no meter" rather than a
 // hard failure -- this is a glanceable surface, not a gate.
 func LatestInjectionLegibility(homePath string) (InjectionLegibility, error) {
-	out := InjectionLegibility{SchemaVersion: InjectionLegibilitySchemaVersion}
 	packPath := latestContextPackPath(homePath)
+	if packPath == "" {
+		return injectionLegibility("", 0)
+	}
+	return injectionLegibility(packPath, latestInjectionBytes(homePath))
+}
+
+func LatestServedInjectionLegibility(homePath string) (InjectionLegibility, error) {
+	packPath, bytes := latestServedPack(homePath)
+	if packPath == "" {
+		return LatestInjectionLegibility(homePath)
+	}
+	return injectionLegibility(packPath, bytes)
+}
+
+func injectionLegibility(packPath string, injectionBytes int) (InjectionLegibility, error) {
+	out := InjectionLegibility{SchemaVersion: InjectionLegibilitySchemaVersion}
 	if packPath == "" {
 		return out, nil
 	}
@@ -93,40 +109,52 @@ func LatestInjectionLegibility(homePath string) (InjectionLegibility, error) {
 			out.ExcludedAmbient++
 		}
 	}
-	out.InjectionBytes = latestInjectionBytes(homePath)
+	out.InjectionBytes = injectionBytes
 	return out, nil
+}
+
+func latestServedPack(homePath string) (string, int) {
+	store, err := eventstore.Open(homePath)
+	if err != nil {
+		return "", 0
+	}
+	entries, err := store.Scan(eventstore.ScanOptions{Prefixes: []string{"hook_"}, RegularOnly: true, RecentSegments: 2})
+	if err != nil {
+		return "", 0
+	}
+	var best time.Time
+	var path string
+	var size int
+	for _, entry := range entries {
+		record, err := entry.Read()
+		if err != nil {
+			continue
+		}
+		var hook envelope.HookEvent
+		if json.Unmarshal(record.Bytes, &hook) != nil || hook.IDs.ContextPackID == "" || filepath.Base(hook.IDs.ContextPackID) != hook.IDs.ContextPackID {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339, hook.CreatedAt)
+		if err != nil || at.Before(best) {
+			continue
+		}
+		info, err := os.Stat(filepath.Join(homePath, "context", "injections", entry.ID+".md"))
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		packPath := filepath.Join(homePath, "context", "packs", hook.IDs.ContextPackID+".json")
+		if _, err := os.Stat(packPath); err == nil {
+			best, path, size = at, packPath, int(info.Size())
+		}
+	}
+	return path, size
 }
 
 // latestContextPackPath returns the newest pack file under homePath/context/packs
 // (by mtime), or "" when none exists.
 func latestContextPackPath(homePath string) string {
-	dir := filepath.Join(homePath, "context", "packs")
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return ""
-	}
-	var files []string
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		name := e.Name()
-		if strings.HasPrefix(name, "ctx_") && strings.HasSuffix(name, ".json") {
-			files = append(files, filepath.Join(dir, name))
-		}
-	}
-	if len(files) == 0 {
-		return ""
-	}
-	sort.Slice(files, func(i, j int) bool {
-		ai, aerr := os.Stat(files[i])
-		bi, berr := os.Stat(files[j])
-		if aerr != nil || berr != nil {
-			return files[i] < files[j]
-		}
-		return ai.ModTime().After(bi.ModTime())
-	})
-	return files[0]
+	path, _ := newestArtifact(filepath.Join(homePath, "context", "packs"), "ctx_", ".json")
+	return path
 }
 
 // latestInjectionBytes returns the byte size of the newest rendered injection
@@ -134,36 +162,32 @@ func latestContextPackPath(homePath string) string {
 // This is the actual served injection body the model received -- the glanceable
 // "how much did this turn cost" number.
 func latestInjectionBytes(homePath string) int {
-	dir := filepath.Join(homePath, "context", "injections")
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return 0
-	}
-	var files []string
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		if strings.HasPrefix(e.Name(), "hook_") && strings.HasSuffix(e.Name(), ".md") {
-			files = append(files, filepath.Join(dir, e.Name()))
-		}
-	}
-	if len(files) == 0 {
-		return 0
-	}
-	sort.Slice(files, func(i, j int) bool {
-		ai, aerr := os.Stat(files[i])
-		bi, berr := os.Stat(files[j])
-		if aerr != nil || berr != nil {
-			return files[i] < files[j]
-		}
-		return ai.ModTime().After(bi.ModTime())
-	})
-	info, err := os.Stat(files[0])
-	if err != nil {
+	_, info := newestArtifact(filepath.Join(homePath, "context", "injections"), "hook_", ".md")
+	if info == nil {
 		return 0
 	}
 	return int(info.Size())
+}
+
+func newestArtifact(dir, prefix, suffix string) (string, os.FileInfo) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", nil
+	}
+	var best os.FileInfo
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasPrefix(entry.Name(), prefix) || !strings.HasSuffix(entry.Name(), suffix) {
+			continue
+		}
+		info, err := entry.Info()
+		if err == nil && (best == nil || info.ModTime().After(best.ModTime())) {
+			best = info
+		}
+	}
+	if best == nil {
+		return "", nil
+	}
+	return filepath.Join(dir, best.Name()), best
 }
 
 // Glance is the one-line human render -- the operator-legibility surface. Example:

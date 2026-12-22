@@ -123,6 +123,29 @@ type CandidateListBelief struct {
 	EvidenceRefs []string `json:"evidence_refs,omitempty"`
 }
 
+func (s *Store) ProposedCandidates() ([]Candidate, []string, error) {
+	snapshot, corruptions, err := s.candidateInboxSnapshot()
+	if err != nil {
+		return nil, nil, err
+	}
+	var warnings []string
+	for _, corruption := range corruptions {
+		warnings = append(warnings, corruption.Error())
+	}
+	var proposed []Candidate
+	for _, entry := range snapshot {
+		state := strings.TrimSpace(entry.Candidate.State)
+		if state != "" && state != "proposed" {
+			continue
+		}
+		c, _ := AdmitCandidate(entry.Candidate)
+		if c.State == "proposed" {
+			proposed = append(proposed, c)
+		}
+	}
+	return proposed, warnings, nil
+}
+
 func (s *Store) ListCandidates(now time.Time, opts CandidateListOptions) (CandidateListReport, error) {
 	state := strings.TrimSpace(opts.State)
 	kind := strings.TrimSpace(opts.Kind)

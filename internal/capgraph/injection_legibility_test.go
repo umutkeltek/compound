@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"compound/internal/envelope"
 )
 
 // writeTestPack writes a minimal valid ContextPack under homePath/context/packs.
@@ -146,5 +148,31 @@ func TestLatestInjectionLegibilityNoPackIsEmptyNotError(t *testing.T) {
 	}
 	if g := leg.Glance(); g != "injection: no ContextPack observed yet" {
 		t.Fatalf("empty glance = %q", g)
+	}
+}
+
+func TestLatestServedInjectionLegibilityPairsHookWithItsPack(t *testing.T) {
+	home := t.TempDir()
+	writeTestPack(t, home, "ctx_served", 3, 0, 0, 0, 0, 0)
+	writeTestPack(t, home, "ctx_unserved", 5, 0, 0, 0, 0, 0)
+	writeFile(t, filepath.Join(home, "context", "injections", "hook_served.md"), "served")
+	writeFile(t, filepath.Join(home, "context", "injections", "hook_other.md"), "a different injection")
+	writeUsageHookEvent(t, home, envelope.HookEvent{
+		Header: envelope.Header{
+			SchemaVersion: envelope.SVHookEvent,
+			ID:            "hook_served",
+			CreatedAt:     "2026-08-08T00:00:00Z",
+			IDs:           envelope.IDs{ContextPackID: "ctx_served"},
+			Producer:      envelope.Producer{Kind: "hook", Name: "compound"},
+			Authority:     envelope.Authority{SourceClass: "runtime", Status: "current"},
+			Privacy:       "private",
+			Risk:          "tier0",
+			Uncertainty:   envelope.Uncertainty{Level: "known"},
+		},
+		Harness: "codex", HookName: "SessionStart", Status: "ok",
+	})
+	leg, err := LatestServedInjectionLegibility(home)
+	if err != nil || leg.PackID != "ctx_served.json" || leg.ServedRefs != 3 || leg.InjectionBytes != len("served") {
+		t.Fatalf("wrong pack or injection: %+v, %v", leg, err)
 	}
 }

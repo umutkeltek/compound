@@ -3,9 +3,13 @@ package narrate
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
+	"sync"
 	"time"
 
 	"compound/internal/attention"
+	"compound/internal/envelope"
 	"compound/internal/product"
 	"compound/internal/reviewartifact"
 	"compound/internal/work"
@@ -29,7 +33,11 @@ func startNarrateRead[T any](ctx context.Context, name string, timeout time.Dura
 	sourceCtx, cancel := context.WithTimeout(ctx, timeout)
 	done := make(chan result, 1)
 	go func() {
+		started := time.Now()
 		value, err := load(sourceCtx)
+		if os.Getenv("COMPOUND_PROFILE_NARRATE") == "1" {
+			fmt.Fprintf(os.Stderr, "[NARRATE] %s: %s\n", name, time.Since(started))
+		}
 		if deadlineErr := sourceCtx.Err(); deadlineErr != nil {
 			err = deadlineErr
 		}
@@ -71,7 +79,18 @@ type ScriptReaders struct {
 	Seen      func() (map[string]ThreadSeen, error)
 	Traffic   func() (TrafficSplit, error)
 	Injection func() (*InjectionLegibility, error)
-	Receipts  func([]work.WorkbenchItem) ([]ReceiptSummary, error)
+	Receipts  func(context.Context, int) (ReceiptRead, error)
+}
+
+type ReceiptRead struct {
+	Items    []ReceiptSummary
+	Warnings []string
+}
+
+type activeNarrateWorks struct {
+	store    *work.Store
+	rows     []envelope.WorkEnvelope
+	warnings []string
 }
 
 type LastLook struct {
@@ -89,7 +108,12 @@ func ReadScript(homePath string, mood Mood, recent int, now, since time.Time, re
 	inputs := Inputs{Now: now, Changed: ChangedSet{FirstRun: true}}
 	var cursor LastLook
 	var arrivals []Arrival
-	var issues []SourceIssue
+	var issues, partial []SourceIssue
+	addPartial := func(source string, warnings []string) {
+		if len(warnings) > 0 {
+			partial = append(partial, SourceIssue{Source: source, Reason: "some records could not be read", Detail: warnings[0]})
+		}
+	}
 	var arrivalReads []func() narrateRead
 	arrivalsPartial := false
 	record := func(read narrateRead) bool {
@@ -113,8 +137,17 @@ func ReadScript(homePath string, mood Mood, recent int, now, since time.Time, re
 			}
 		}
 	}
-	workRead := startNarrateRead(ctx, "work outcomes", narrateSourceTimeout, func(ctx context.Context) (indexedWork, error) {
-		return loadNarrateWorkOutcomes(ctx, homePath, nil)
+	loadWorks := sync.OnceValues(func() (activeNarrateWorks, error) {
+		store, err := work.OpenReadOnly(homePath)
+		if err != nil {
+			return activeNarrateWorks{}, err
+		}
+		rows, warnings, err := store.ListIntegrity()
+		return activeNarrateWorks{store: store, rows: rows, warnings: warnings}, err
+	})
+	workRead := narrateLoader(ctx, "work outcomes", func() (indexedWork, error) {
+		value, err := loadWorks()
+		return indexNarrateWork(value.rows, value.warnings), err
 	}, applyWork("work outcomes"))
 	decisionRead := narrateLoader(ctx, "recorded decisions", func() (map[string][]Outcome, error) {
 		return loadNarrateDecisionOutcomes(homePath)
@@ -126,17 +159,42 @@ func ReadScript(homePath string, mood Mood, recent int, now, since time.Time, re
 			issues = append(issues, SourceIssue{Source: "reviews", Reason: "some files could not be read", Detail: value.Warnings[0]})
 		}
 	})
-	workbench := startNarrateRead(ctx, "workbench", narrateBoardTimeout, func(ctx context.Context) (work.WorkbenchReport, error) {
-		store, err := work.OpenReadOnly(homePath)
+	loadBoard := sync.OnceValues(func() (work.WorkbenchReport, error) {
+		value, err := loadWorks()
 		if err != nil {
 			return work.WorkbenchReport{}, err
 		}
-		return store.Workbench(now, work.WorkbenchOptions{RecentLimit: recent, Context: ctx})
-	}, func(value work.WorkbenchReport) {
+		return value.store.AttentionWorkbench(ctx, now, value.rows)
+	})
+	workbench := narrateLoader(ctx, "workbench", loadBoard, func(value work.WorkbenchReport) {
 		board.Workbench = &value
-		if len(value.Integrity) > 0 {
-			issues = append(issues, SourceIssue{Source: "workbench", Reason: "some records could not be read", Detail: value.Integrity[0]})
+		partial = append(partial, SourceIssue{Source: "workbench", Reason: "open work and operator cards only",
+			Detail: "Use compound workbench for dispatch and delivery proof."})
+		addPartial("workbench", value.Integrity)
+	})
+	executors := narrateLoader(ctx, "executor status", func() (work.ExecutorsProjection, error) {
+		report, err := loadBoard()
+		if err != nil {
+			return work.ExecutorsProjection{}, fmt.Errorf("workbench unavailable: %w", err)
 		}
+		value, err := loadWorks()
+		if err != nil {
+			return work.ExecutorsProjection{}, err
+		}
+		return value.store.ExecutorsProjection(now, work.ExecutorsProjectionOptions{Workbench: &report})
+	}, func(value work.ExecutorsProjection) { board.Executors = &value })
+	var operator operatorOutcomes
+	operatorRead := narrateLoader(ctx, "nightly reader outcomes", func() (operatorOutcomes, error) {
+		return loadOperatorOutcomes(homePath)
+	}, func(value operatorOutcomes) {
+		operator = value
+		addPartial("nightly reader outcomes", value.warnings)
+	})
+	receipts := startNarrateRead(ctx, "recent receipts", narrateSourceTimeout, func(ctx context.Context) (ReceiptRead, error) {
+		return readers.Receipts(ctx, recent)
+	}, func(value ReceiptRead) {
+		inputs.Receipts = value.Items
+		addPartial("recent receipts", value.Warnings)
 	})
 	cursorRead := narrateLoader(ctx, "last operator look", readers.Cursor, func(value LastLook) {
 		cursor = value
@@ -144,7 +202,7 @@ func ReadScript(homePath string, mood Mood, recent int, now, since time.Time, re
 		inputs.Changed.LastSeenSeq = value.Seq
 	})
 	reads := []func() narrateRead{
-		reviews,
+		reviews, workbench, executors, receipts,
 		narrateLoader(ctx, "claim history", readers.ClaimSeq,
 			func(seq int64) { inputs.Changed.CurrentSeq = seq }),
 		narrateLoader(ctx, "seen threads", readers.Seen,
@@ -159,7 +217,12 @@ func ReadScript(homePath string, mood Mood, recent int, now, since time.Time, re
 			var value attention.Inputs
 			err := source.Load(&value)
 			return value, err
-		}, func(value attention.Inputs) { mergeNarrateAttention(&board, value) }))
+		}, func(value attention.Inputs) {
+			mergeNarrateAttention(&board, value)
+			if value.MemoryProposals != nil {
+				addPartial(source.Name, value.MemoryProposals.Warnings)
+			}
+		}))
 	}
 	for _, source := range narrateArrivalSources(homePath, now) {
 		arrivalReads = append(arrivalReads, startNarrateRead(ctx, source.name, narrateSourceTimeout, source.load, func(value narrateArrivals) {
@@ -177,48 +240,33 @@ func ReadScript(homePath string, mood Mood, recent int, now, since time.Time, re
 	}
 
 	record(cursorRead())
-	if since.IsZero() {
-		since = cursor.At
-		if since.IsZero() || since.After(now) {
-			since = now.Add(-24 * time.Hour)
-		}
-	}
+	since = arrivalSince(since, cursor.At, now)
 	archiveSince := since
 	if backlogSince := now.Add(-backlogWindow); backlogSince.Before(archiveSince) {
 		archiveSince = backlogSince
 	}
 	archiveRead := startNarrateRead(ctx, "archived work outcomes", narrateSourceTimeout, func(ctx context.Context) (indexedWork, error) {
-		return loadNarrateWorkOutcomes(ctx, homePath, &archiveSince)
+		return loadNarrateWorkOutcomes(ctx, homePath, archiveSince)
 	}, applyWork("archived work outcomes"))
-	if record(workbench()) {
-		report := board.Workbench
-		reads = append(reads, narrateLoader(ctx, "executor status", func() (work.ExecutorsProjection, error) {
-			store, err := work.OpenReadOnly(homePath)
-			if err != nil {
-				return work.ExecutorsProjection{}, err
-			}
-			return store.ExecutorsProjection(now, work.ExecutorsProjectionOptions{Workbench: report})
-		}, func(value work.ExecutorsProjection) { board.Executors = &value }))
-		reads = append(reads, narrateLoader(ctx, "recent receipts", func() ([]ReceiptSummary, error) {
-			return readers.Receipts(report.Recent)
-		}, func(value []ReceiptSummary) { inputs.Receipts = value }))
-	} else {
-		for _, source := range []string{"executor status", "recent receipts"} {
-			issues = append(issues, SourceIssue{Source: source, Reason: "skipped because the workbench was unavailable"})
-		}
-	}
+
 	workOK := record(workRead())
 	archiveOK := record(archiveRead())
 	decisionsOK := record(decisionRead())
+	operatorOK := record(operatorRead())
 	for _, wait := range reads {
 		record(wait())
 	}
 	for _, wait := range arrivalReads {
 		arrivalsPartial = !record(wait()) || arrivalsPartial
 	}
+	for i := range arrivals {
+		arrivals[i].Work = append(arrivals[i].Work, operator.forArrival(arrivals[i])...)
+		arrivals[i].outcomeUnknown = arrivals[i].quote != "" && (!operatorOK || len(operator.warnings) > 0)
+	}
 	inputs.Attention = attention.Build(board, now)
 	inputs.Changes = BuildChanges(since, now, arrivals, workOutcomes, decisionOutcomes, !workOK || !workComplete || !archiveOK || !decisionsOK, issues)
 	inputs.Changes.ArrivalsPartial = arrivalsPartial
+	inputs.Changes.Partial = partial
 	return Build(inputs, Options{Mood: mood})
 }
 

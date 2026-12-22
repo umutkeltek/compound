@@ -54,6 +54,7 @@ const HookApprovalWindow = 15 * time.Minute
 type MemoryProposalsInput struct {
 	GeneratedAt string
 	Items       []MemoryProposal
+	Warnings    []string
 }
 
 // MemoryProposal is one proposed memory candidate.

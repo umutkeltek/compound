@@ -689,3 +689,19 @@ func TestListCandidatesCreatedAfterGatesItemsNotCounts(t *testing.T) {
 		t.Fatalf("filters must echo created_after, got %+v", after.Filters)
 	}
 }
+
+func TestProposedCandidatesKeepHealthyRowsAfterCorruption(t *testing.T) {
+	s := newStore(t)
+	captured, err := s.Capture([]Candidate{cand("entity:healthy", "status", "proposed", "")}, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(s.home, candidates.InboxDir(candidates.Memory), "cand_broken.json")
+	if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	rows, warnings, err := s.ProposedCandidates()
+	if err != nil || len(warnings) != 1 || len(rows) != 1 || rows[0].ID != captured[0].ID {
+		t.Fatalf("proposals %+v, warnings %v, error %v", rows, warnings, err)
+	}
+}

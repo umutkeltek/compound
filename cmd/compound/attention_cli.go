@@ -269,6 +269,9 @@ func attentionSources(in attention.Inputs, homePath string, now time.Time) atten
 			fmt.Fprintf(os.Stderr, "warning: %s not read: %v\n", source.Name, err)
 		}
 	}
+	if in.MemoryProposals != nil && len(in.MemoryProposals.Warnings) > 0 {
+		fmt.Fprintf(os.Stderr, "warning: memory proposals partially read: %s\n", in.MemoryProposals.Warnings[0])
+	}
 	return in
 }
 

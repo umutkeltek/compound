@@ -6,15 +6,17 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
 	"compound/internal/capgraph"
+	"compound/internal/envelope"
+	"compound/internal/eventstore"
 	"compound/internal/home"
 	"compound/internal/narrate"
 	"compound/internal/reviewartifact"
 	"compound/internal/routeevidence"
-	"compound/internal/work"
 )
 
 const narrateUsage = "usage: compound narrate [--json|--text] [--mood decide|wander|worry] [--recent N] [--since RFC3339|DURATION] [--home P]"
@@ -152,8 +154,8 @@ func buildNarrateSince(homePath string, mood narrate.Mood, recent int, now, sinc
 		Seen:      func() (map[string]narrate.ThreadSeen, error) { return readNarrateThreadSeen(homePath) },
 		Traffic:   func() (narrate.TrafficSplit, error) { return loadCheapShare(homePath) },
 		Injection: func() (*narrate.InjectionLegibility, error) { return loadNarrateInjection(homePath) },
-		Receipts: func(recent []work.WorkbenchItem) ([]narrate.ReceiptSummary, error) {
-			return loadNarrateReceipts(homePath, recent)
+		Receipts: func(ctx context.Context, limit int) (narrate.ReceiptRead, error) {
+			return loadNarrateReceipts(ctx, homePath, limit)
 		},
 	})
 }
@@ -161,7 +163,7 @@ func buildNarrateSince(homePath string, mood narrate.Mood, recent int, now, sinc
 // loadNarrateInjection reduces the latest ContextPack's injection meter to the
 // narrate beat's input. Best-effort: no pack → nil (beat absent), never an error.
 func loadNarrateInjection(homePath string) (*narrate.InjectionLegibility, error) {
-	leg, err := capgraph.LatestInjectionLegibility(homePath)
+	leg, err := capgraph.LatestServedInjectionLegibility(homePath)
 	if err != nil || leg.PackID == "" {
 		return nil, err
 	}
@@ -196,33 +198,6 @@ func loadCheapShare(homePath string) (narrate.TrafficSplit, error) {
 		TotalTokens: share.TotalTokens,
 		CheapTokens: share.CheapTokens,
 	}, nil
-}
-
-// recentReceiptSummaries reduces the orient changed-set's recent items (already
-// joined to their receipts by buildOrientChanged) into the acknowledge inputs.
-// Applied is the receipt's EffectiveChanged verdict; the failure reason is the
-// human-legible StateDelta summary — the honest split composes from receipts.
-func recentReceiptSummaries(changed orientChanged) []narrate.ReceiptSummary {
-	out := make([]narrate.ReceiptSummary, 0, len(changed.Recent))
-	for _, item := range changed.Recent {
-		if strings.TrimSpace(item.ReceiptID) == "" || strings.TrimSpace(item.MoveType) == "" {
-			continue
-		}
-		reason := ""
-		if !item.Changed {
-			reason = item.Summary
-		}
-		out = append(out, narrate.ReceiptSummary{
-			ReceiptID: item.ReceiptID,
-			WorkID:    item.WorkID,
-			MoveType:  item.MoveType,
-			Applied:   item.Changed,
-			Summary:   item.Summary,
-			Reason:    reason,
-			CreatedAt: item.CreatedAt,
-		})
-	}
-	return out
 }
 
 func narrateThreadSeenPath(homePath string) string {
@@ -275,20 +250,59 @@ func printNarrateText(script narrate.Script) {
 		script.Counts.Narrated, script.Counts.TotalMembers, script.Counts.Folded, script.Counts.Residue)
 }
 
-func loadNarrateReceipts(homePath string, recent []work.WorkbenchItem) ([]narrate.ReceiptSummary, error) {
-	changed := orientChanged{}
-	for _, item := range recent {
-		if item.ReceiptID == "" {
+func loadNarrateReceipts(ctx context.Context, homePath string, limit int) (narrate.ReceiptRead, error) {
+	store, err := eventstore.Open(homePath)
+	if err != nil {
+		return narrate.ReceiptRead{}, err
+	}
+	entries, err := store.Scan(eventstore.ScanOptions{Prefixes: []string{"rec_"}, RegularOnly: true, RecentSegments: 2})
+	if err != nil {
+		return narrate.ReceiptRead{}, err
+	}
+	type datedReceipt struct {
+		summary narrate.ReceiptSummary
+		at      time.Time
+	}
+	var result narrate.ReceiptRead
+	var summaries []datedReceipt
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return narrate.ReceiptRead{}, err
+		}
+		record, err := entry.Read()
+		if err != nil {
+			result.Warnings = append(result.Warnings, fmt.Sprintf("read receipt %s: %v", entry.ID, err))
 			continue
 		}
-		rec, err := readReceipt(homePath, item.ReceiptID)
-		if err != nil {
-			return nil, fmt.Errorf("read receipt %s: %w", item.ReceiptID, err)
+		var rec envelope.Receipt
+		if err := json.Unmarshal(record.Bytes, &rec); err != nil {
+			result.Warnings = append(result.Warnings, fmt.Sprintf("decode receipt %s: %v", entry.ID, err))
+			continue
 		}
-		changed.Recent = append(changed.Recent, orientRecentChangeItem{
-			WorkID: item.WorkID, ReceiptID: item.ReceiptID, MoveType: rec.MoveType, CreatedAt: rec.CreatedAt,
-			Changed: rec.EffectiveChanged(), Summary: rec.StateDelta.Summary,
-		})
+		if rec.MoveType == "" || rec.IDs.WorkID == "" || rec.Privacy == "secret" {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339, rec.CreatedAt)
+		if err != nil {
+			result.Warnings = append(result.Warnings, fmt.Sprintf("date receipt %s: %v", entry.ID, err))
+			continue
+		}
+		summary := narrate.ReceiptSummary{ReceiptID: entry.ID, WorkID: rec.IDs.WorkID,
+			MoveType: rec.MoveType, CreatedAt: rec.CreatedAt, Applied: rec.EffectiveChanged(), Summary: rec.StateDelta.Summary}
+		if !summary.Applied {
+			summary.Reason = summary.Summary
+		}
+		summaries = append(summaries, datedReceipt{summary: summary, at: at})
 	}
-	return recentReceiptSummaries(changed), nil
+	sort.Slice(summaries, func(i, j int) bool {
+		a, b := summaries[i], summaries[j]
+		if a.at.Equal(b.at) {
+			return a.summary.ReceiptID < b.summary.ReceiptID
+		}
+		return a.at.After(b.at)
+	})
+	for _, row := range summaries[:min(len(summaries), limit)] {
+		result.Items = append(result.Items, row.summary)
+	}
+	return result, nil
 }

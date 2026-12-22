@@ -33,12 +33,12 @@ func SourceReaders(homePath string, now time.Time) []SourceReader {
 			if err != nil {
 				return err
 			}
-			list, err := store.ListCandidates(now, mem.CandidateListOptions{State: "proposed"})
+			proposed, warnings, err := store.ProposedCandidates()
 			if err != nil {
 				return err
 			}
-			in.MemoryProposals = &MemoryProposalsInput{GeneratedAt: list.GeneratedAt}
-			for _, c := range list.Items {
+			in.MemoryProposals = &MemoryProposalsInput{GeneratedAt: stamp, Warnings: warnings}
+			for _, c := range proposed {
 				claim := strings.Join([]string{c.Entity, c.Predicate, c.Object}, " ")
 				in.MemoryProposals.Items = append(in.MemoryProposals.Items, MemoryProposal{
 					ID: c.ID, Claim: strings.TrimSpace(claim), ClaimKey: c.Entity + "|" + c.Predicate + "|" + c.Object, Context: c.Entity,

@@ -1,6 +1,7 @@
 package work
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -665,6 +666,19 @@ func TestCreatePlanActionContextReachesWorkbenchAndDispatch(t *testing.T) {
 		!contains(item.EvidenceRefs, "product_action_review:parr_demo") {
 		t.Fatalf("workbench item missing runnable action context: %+v", item)
 	}
+	works, _, err := s.ListIntegrity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	attention, err := s.AttentionWorkbench(context.Background(), fixedNow.Add(2*time.Minute), works)
+	if err != nil {
+		t.Fatal(err)
+	}
+	narrow := findWorkbenchItem(t, attention.Open, plan.WorkID)
+	if !sameWorkActionContext(narrow.ActionContext, item.ActionContext) {
+		t.Fatalf("narrow workbench lost the recorded action context: %+v", narrow)
+	}
+
 	dispatch, err := s.DispatchPlan(fixedNow.Add(3*time.Minute), DispatchPlanOptions{Actor: "codex", RecentLimit: 5})
 	if err != nil {
 		t.Fatal(err)

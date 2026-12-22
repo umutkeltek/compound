@@ -53,12 +53,25 @@ func loadNarrateFindings(homePath string) (narrateArrivals, error) {
 		if f.Privacy == "secret" || f.Visibility == "sealed" {
 			continue
 		}
-		source, summary := "Agent finding", f.Body
+		row := narrateArrival(f.ID, "Agent finding", f.CreatedAt, "", "finding://"+f.ID)
+		row.Fold = true
+		summary := f.Body
 		if f.Knowledge != nil && f.Knowledge.By == finding.ByOperator && f.Knowledge.Quote != "" {
-			source, summary = "Your words", f.Knowledge.Quote
+			row.Source = "Your words"
+			row.quote = f.Knowledge.Quote
+			row.Refs = append(row.Refs, f.Knowledge.Source)
+			summary = row.quote
+			row.Fold = false
+		} else if f.Knowledge != nil {
+			switch f.Knowledge.Kind {
+			case finding.KindSuggestion, finding.KindCommitment:
+				row.Fold = false
+			}
 		}
-		result.items = append(result.items, narrateArrival(f.ID, source, f.CreatedAt,
-			reviewartifact.ShortLabel(summary, 150), "finding://"+f.ID))
+		if !row.Fold {
+			row.Summary = reviewartifact.ShortLabel(summary, 150)
+		}
+		result.items = append(result.items, row)
 	}
 	if len(warnings) > 0 {
 		result.issues = append(result.issues, SourceIssue{Source: "agent findings and your words", Reason: "some files could not be read", Detail: warnings[0]})
@@ -86,6 +99,7 @@ func loadNarrateMail(homePath string, now time.Time) (narrateArrivals, error) {
 		summary := reviewartifact.FirstNonEmpty(row.Title, "Support message for "+narrateAppName(row.SubjectID))
 		item := narrateArrival(row.ObservationID, "Mail",
 			reviewartifact.FirstNonEmpty(row.SourceCapturedAt, row.ObservedAt, row.GeneratedAt), summary, refs...)
+		item.Fold = true
 		if i, ok := seen[row.ObservationID]; ok {
 			prior := &result.items[i]
 			prior.Refs = append(prior.Refs, item.Refs...)
@@ -145,21 +159,19 @@ type indexedWork struct {
 	warnings []string
 }
 
-func loadNarrateWorkOutcomes(ctx context.Context, homePath string, archivesSince *time.Time) (indexedWork, error) {
+func loadNarrateWorkOutcomes(ctx context.Context, homePath string, archivesSince time.Time) (indexedWork, error) {
 	store, err := work.OpenReadOnly(homePath)
 	if err != nil {
 		return indexedWork{}, err
 	}
-	var works []envelope.WorkEnvelope
-	var warnings []string
-	if archivesSince == nil {
-		works, warnings, err = store.ListIntegrity()
-	} else {
-		works, warnings, err = store.ArchivedWorksSince(ctx, *archivesSince)
-	}
+	works, warnings, err := store.ArchivedWorksSince(ctx, archivesSince)
 	if err != nil {
 		return indexedWork{}, err
 	}
+	return indexNarrateWork(works, warnings), nil
+}
+
+func indexNarrateWork(works []envelope.WorkEnvelope, warnings []string) indexedWork {
 	out := make(map[string][]Outcome)
 	for _, item := range works {
 		result := Outcome{ID: item.ID, Summary: item.SuccessPredicate, State: item.State}
@@ -170,12 +182,17 @@ func loadNarrateWorkOutcomes(ctx context.Context, homePath string, archivesSince
 		refs := append([]string{item.ID}, item.EvidenceRefs...)
 		refs = append(refs, item.MemoryCandidateIDs...)
 		refs = append(refs, item.ArtifactIDs...)
+		refs = append(refs, item.VerificationIDs...)
+		refs = append(refs, findingRefPattern.FindAllString(item.SuccessPredicate, -1)...)
+		refs = append(refs, findingRefPattern.FindAllString(item.DesiredOutcome, -1)...)
 		for _, ref := range refs {
 			out[narrateRef(ref)] = append(out[narrateRef(ref)], result)
 		}
 	}
-	return indexedWork{outcomes: out, warnings: warnings}, nil
+	return indexedWork{outcomes: out, warnings: warnings}
 }
+
+var findingRefPattern = regexp.MustCompile(`\bfind_[0-9a-f]{12}\b`)
 
 func loadNarrateDecisionOutcomes(homePath string) (map[string][]Outcome, error) {
 	store, err := mem.OpenScan(homePath)
@@ -229,7 +246,16 @@ func PrintChanges(changes *Changes) {
 	for _, issue := range changes.Skipped {
 		fmt.Printf("%s · %s.\n", issue.Source, issue.Reason)
 	}
-	if len(changes.Items) == 0 {
+	c := changes.Counts
+	fmt.Printf("%d arrived · %d from the backlog · %d with action · %d with nothing yet · %d folded\n",
+		c.TotalArrived, c.Backlog, c.WithAction, c.NothingYet, c.Folded)
+	if c.Unknown > 0 {
+		fmt.Printf("%d outcomes could not be checked.\n", c.Unknown)
+	}
+	for _, issue := range changes.Partial {
+		fmt.Printf("%s · %s.\n", issue.Source, issue.Reason)
+	}
+	if c.TotalArrived+c.Backlog == 0 && !changes.ArrivalsPartial {
 		fmt.Println("No new items in the sources read.")
 	}
 	for _, row := range changes.Items {

@@ -6,16 +6,19 @@ import (
 )
 
 type Arrival struct {
-	ID            string    `json:"id"`
-	Source        string    `json:"source"`
-	ArrivedAt     time.Time `json:"arrived_at"`
-	Summary       string    `json:"summary"`
-	Work          []Outcome `json:"work,omitempty"`
-	Decisions     []Outcome `json:"decisions,omitempty"`
-	Status        string    `json:"status"`
-	Overdue       bool      `json:"overdue,omitempty"`
-	Refs          []string  `json:"-"`
-	Informational bool      `json:"-"`
+	ID             string    `json:"id"`
+	Source         string    `json:"source"`
+	ArrivedAt      time.Time `json:"arrived_at"`
+	Summary        string    `json:"summary"`
+	Work           []Outcome `json:"work,omitempty"`
+	Decisions      []Outcome `json:"decisions,omitempty"`
+	Status         string    `json:"status"`
+	Overdue        bool      `json:"overdue,omitempty"`
+	Refs           []string  `json:"-"`
+	Informational  bool      `json:"-"`
+	Fold           bool      `json:"-"`
+	quote          string
+	outcomeUnknown bool
 }
 
 type Outcome struct {
@@ -32,15 +35,45 @@ type SourceIssue struct {
 
 type Changes struct {
 	Since           time.Time     `json:"since"`
+	BacklogSince    time.Time     `json:"backlog_since"`
+	Counts          ArrivalCounts `json:"counts"`
 	Items           []Arrival     `json:"items"`
 	Skipped         []SourceIssue `json:"skipped_sources"`
+	Partial         []SourceIssue `json:"partial_sources,omitempty"`
 	ArrivalsPartial bool          `json:"arrivals_partial,omitempty"`
 }
 
-const backlogWindow = 7 * 24 * time.Hour
+type ArrivalCounts struct {
+	TotalArrived int `json:"total_arrived"`
+	Backlog      int `json:"backlog"`
+	WithAction   int `json:"with_action"`
+	NothingYet   int `json:"nothing_yet"`
+	Unknown      int `json:"outcome_unknown"`
+	Folded       int `json:"folded"`
+}
+
+const (
+	backlogWindow = 7 * 24 * time.Hour
+	arrivalLimit  = 20
+)
+
+func arrivalSince(since, lastLook, now time.Time) time.Time {
+	if !since.IsZero() {
+		return since
+	}
+	if lastLook.IsZero() || lastLook.After(now) {
+		return now.Add(-24 * time.Hour)
+	}
+	cutoff := now.Add(-backlogWindow)
+	if lastLook.Before(cutoff) {
+		return cutoff
+	}
+	return lastLook
+}
 
 func BuildChanges(since, now time.Time, items []Arrival, work, decisions map[string][]Outcome, incomplete bool, skipped []SourceIssue) *Changes {
-	result := &Changes{Since: since, Items: []Arrival{}, Skipped: append([]SourceIssue{}, skipped...)}
+	backlogSince := now.UTC().Add(-backlogWindow)
+	result := &Changes{Since: since, BacklogSince: backlogSince, Items: []Arrival{}, Skipped: append([]SourceIssue{}, skipped...)}
 	for _, item := range items {
 		if item.ArrivedAt.IsZero() || item.ArrivedAt.After(now) {
 			continue
@@ -54,17 +87,29 @@ func BuildChanges(since, now time.Time, items []Arrival, work, decisions map[str
 				actionRecorded = true
 			}
 		}
-		item.Overdue = !actionRecorded && !item.Informational && now.Sub(item.ArrivedAt) > 24*time.Hour
-		if item.ArrivedAt.Before(since) && (!item.Overdue || item.ArrivedAt.Before(now.Add(-backlogWindow))) {
-			continue
+		item.Overdue = !actionRecorded && !item.Fold && !item.Informational && now.Sub(item.ArrivedAt) > 24*time.Hour
+		if item.ArrivedAt.Before(since) {
+			if !item.Overdue || item.ArrivedAt.Before(backlogSince) {
+				continue
+			}
+			result.Counts.Backlog++
+		} else {
+			result.Counts.TotalArrived++
 		}
 		switch {
 		case actionRecorded:
 			item.Status = "action recorded"
-		case incomplete:
+			result.Counts.WithAction++
+		case incomplete || item.outcomeUnknown:
 			item.Status = "outcome unknown"
+			result.Counts.Unknown++
 		default:
 			item.Status = "nothing yet"
+			result.Counts.NothingYet++
+		}
+		if item.Fold {
+			result.Counts.Folded++
+			continue
 		}
 		result.Items = append(result.Items, item)
 	}
@@ -81,6 +126,10 @@ func BuildChanges(since, now time.Time, items []Arrival, work, decisions map[str
 		}
 		return a.ID < b.ID
 	})
+	if len(result.Items) > arrivalLimit {
+		result.Counts.Folded += len(result.Items) - arrivalLimit
+		result.Items = result.Items[:arrivalLimit]
+	}
 	return result
 }
 
