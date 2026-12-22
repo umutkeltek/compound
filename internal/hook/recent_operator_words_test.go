@@ -30,6 +30,7 @@ func TestLiveSessionStartAndPromptServeRecentOperatorWords(t *testing.T) {
 			t.Setenv(SessionPackEnv, mode)
 			start := fx
 			start.SessionID += "-" + mode
+			start.Cwd = t.TempDir()
 			res, err := Run(start, deps, fixedNow)
 			if err != nil {
 				t.Fatal(err)
