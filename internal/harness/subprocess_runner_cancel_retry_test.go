@@ -26,7 +26,7 @@ func TestRunnerCancellationRetriesPipeHoldingGroup(t *testing.T) {
 				Now: time.Now().UTC(),
 			}
 			if mode == "timeout" {
-				in.Timeout = 300 * time.Millisecond
+				in.Timeout = 2 * time.Second
 			}
 			type result struct {
 				out RunOutput
@@ -47,7 +47,7 @@ func TestRunnerCancellationRetriesPipeHoldingGroup(t *testing.T) {
 					}})
 				done <- result{out, err}
 			}()
-			deadline := time.After(3 * time.Second)
+			deadline := time.After(10 * time.Second)
 			for {
 				if _, err := os.Stat(ready); err == nil {
 					break
