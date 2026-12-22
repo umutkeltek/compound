@@ -230,7 +230,62 @@ func reflogOnlyRetirementPlan(t *testing.T, repo, tip string) WorktreeRetirement
 		RecoveryProofs: []WorktreeRetirementRecoveryProof{{Kind: "sha256-file", Path: bundle}}}
 }
 
+type gitBeforeRefFormats struct {
+	delegate WorktreeRetirementGit
+	storage  string
+	asked    int
+}
+
+func (g *gitBeforeRefFormats) Run(ctx context.Context, repo string, args ...string) (string, error) {
+	if len(args) == 2 && args[0] == "rev-parse" && args[1] == "--show-ref-format" {
+		g.asked++
+		return "--show-ref-format\n", nil
+	}
+	if g.storage != "" && args[0] == "config" {
+		return g.storage + "\n", nil
+	}
+	return g.delegate.Run(ctx, repo, args...)
+}
+
+func TestDeleteRetirementCandidateRefWithGitOlderThanRefFormats(t *testing.T) {
+	for _, tc := range []struct {
+		name, storage string
+		deleted       bool
+	}{{"files", "", true}, {"reftable", "reftable", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo, a, b := reflogOnlyRetirementRepo(t)
+			runner := &gitBeforeRefFormats{delegate: ExecWorktreeRetirementGit{}, storage: tc.storage}
+			plan := reflogOnlyRetirementPlan(t, repo, a)
+			err := deleteRetirementCandidateRef(context.Background(), runner, t.TempDir(), plan, &WorktreeRetirementPending{}, func() error { return nil })
+			if runner.asked == 0 {
+				t.Fatal("ref storage format was never read")
+			}
+			exists := exec.Command("git", "-C", repo, "rev-parse", "-q", "--verify", plan.CandidateRef).Run() == nil
+			if tc.deleted {
+				if err != nil || exists {
+					t.Fatalf("older git: candidate kept=%v err=%v", exists, err)
+				}
+				if got := retirementGitOutput(t, repo, "rev-parse", "--verify", retirementReflogPinRef(plan.ID, b)); got != b {
+					t.Fatalf("pin for B lost: %s", got)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "reftable") || !exists {
+				t.Fatalf("reftable under older git not refused: exists=%v err=%v", exists, err)
+			}
+		})
+	}
+}
+
+func requireGitWithReftable(t *testing.T) {
+	t.Helper()
+	if out, err := exec.Command("git", "init", "-q", "--ref-format=reftable", filepath.Join(t.TempDir(), "probe")).CombinedOutput(); err != nil {
+		t.Skipf("this git cannot create a reftable repository: %s", out)
+	}
+}
+
 func TestDeleteRetirementCandidateRefRefusesReftableBehindWorktreeConfig(t *testing.T) {
+	requireGitWithReftable(t)
 	repo, a, b := reflogOnlyRetirementRepo(t, "--ref-format=reftable")
 	retirementRunGit(t, repo, "config", "extensions.worktreeConfig", "true")
 	retirementRunGit(t, repo, "config", "--worktree", "extensions.refStorage", "files")

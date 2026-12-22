@@ -50,6 +50,8 @@ how much checking a task deserves.
   each time. Codex history is read when one of its database side files is absent.
 - Private items are refused in a search lane that is not marked private.
 - Backups handle files that change or disappear while the backup runs.
+- Clearing away a finished git worktree now works with git older than 2.44, the version Debian 12 and Ubuntu 24.04
+  come with. Before, it stopped before the last step and kept the branch.
 
 ## [0.1.4] - 2026-12-03
 

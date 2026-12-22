@@ -31,12 +31,25 @@ func retirementReflogPinRef(planID, commit string) string {
 	return "refs/retired/" + planID + "/reflog/" + commit
 }
 
+const gitShowRefFormat = "--show-ref-format"
+
+func retirementRefStorageFormat(ctx context.Context, git WorktreeRetirementGit, root string) (string, error) {
+	format, err := git.Run(ctx, root, "rev-parse", gitShowRefFormat)
+	if err != nil {
+		return "", err
+	}
+	if gitPredatesRefFormats := strings.TrimSpace(format) == gitShowRefFormat; gitPredatesRefFormats {
+		format, err = git.Run(ctx, root, "config", "--default", "files", "--get", "extensions.refStorage")
+	}
+	return strings.TrimSpace(format), err
+}
+
 func retirementCandidateReflogPath(ctx context.Context, git WorktreeRetirementGit, plan WorktreeRetirementPlan) (string, error) {
-	format, err := git.Run(ctx, plan.RepoRoot, "rev-parse", "--show-ref-format")
+	format, err := retirementRefStorageFormat(ctx, git, plan.RepoRoot)
 	if err != nil {
 		return "", fmt.Errorf("read ref storage format: %w", err)
 	}
-	if format = strings.TrimSpace(format); format != "files" {
+	if format != "files" {
 		return "", fmt.Errorf("ref storage %q keeps reflogs where retirement cannot read them; refusing to delete %s", format, plan.CandidateRef)
 	}
 	path, err := git.Run(ctx, plan.RepoRoot, "rev-parse", "--path-format=absolute", "--git-path", "logs/"+plan.CandidateRef)

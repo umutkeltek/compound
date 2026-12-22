@@ -26,7 +26,7 @@ var defaultRoles = []Role{
 	{
 		ID:              "deep-reasoner",
 		Family:          familyLane,
-		Description:     "Reasoning-heavy phases: architecture, complex debugging, algorithm design. Think thoroughly, return a concise conclusion the orchestrator can act on. Reasoning and judging only, never execution.",
+		Description:     "Reasoning-heavy phases: architecture, complex debugging, algorithm design. Return a concise conclusion the orchestrator can act on. Reasoning and judging only, never execution.",
 		CapabilityClass: classPlanDecompose,
 		QualityTier:     tierNeedsBest,
 		Emit:            bothHarnesses,

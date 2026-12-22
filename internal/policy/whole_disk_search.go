@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-const WholeDiskSearchFloorReason = "whole-disk search: this find/bfs/fd starts at / or /Volumes and would walk the NAS network drives and the Time Machine share for minutes; search a scoped folder instead (the repository, ~, or a named folder such as ~/Projects), or add -xdev (fd: --one-file-system) to stay on one disk"
+const WholeDiskSearchFloorReason = "whole-disk search: this find/bfs/fd starts at / or /Volumes and would read every connected disk and network drive, which can take many minutes; search a scoped folder instead (the repository, ~, or a named folder such as ~/Projects), or add -xdev (fd: --one-file-system) to stay on one disk"
 
 var wholeDiskSearchShells = map[string]bool{
 	"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true,

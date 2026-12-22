@@ -45,7 +45,7 @@ steps:
     # user via setpriv, because the suite injects permission failures that
     # root cannot observe (pipeline 551). Nothing here touches the agent host.
     commands:
-      - apt-get update -qq && apt-get install -y -qq --no-install-recommends nodejs >/dev/null
+      - apt-get update -qq && apt-get install -y -qq --no-install-recommends nodejs lsof >/dev/null
       - test -x /usr/bin/node && /usr/bin/node --version
       - mkdir -p "$HOME" "$GOCACHE" "$GOMODCACHE"
       # ssh-keygen and other tools look the running uid up in passwd; give uid
