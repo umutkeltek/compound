@@ -41,6 +41,7 @@
 package reviewqueue
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -70,6 +71,7 @@ import (
 
 // Options narrows the queue report's read shape and pins the timestamp.
 type Options struct {
+	Context         context.Context
 	Area            string
 	IncludeArchived bool
 	Now             time.Time
@@ -103,6 +105,15 @@ func Build(homePath string, opts Options) (reviewartifact.QueueReport, error) {
 	return build(homePath, opts, true)
 }
 
+func JobHealthQueue(ctx context.Context, homePath string, now time.Time) (reviewartifact.QueueReport, error) {
+	report, err := reviewartifact.Queue(homePath, reviewartifact.QueueOptions{Area: "job-health", Context: ctx}, now)
+	if err != nil {
+		return report, err
+	}
+	authority.AnnotateJobHealthQueue(&report)
+	return report, nil
+}
+
 // build assembles the report. memoWork is the production path: each work
 // envelope the authority stamp reads is read once per stamping pass. false is
 // the reference path (one store read per lookup) kept for same-output tests.
@@ -118,6 +129,7 @@ func build(homePath string, opts Options, memoWork bool) (reviewartifact.QueueRe
 	}
 	t0 := time.Now()
 	report, err := reviewartifact.Queue(homePath, reviewartifact.QueueOptions{
+		Context:         opts.Context,
 		Area:            opts.Area,
 		IncludeArchived: opts.IncludeArchived,
 	}, now)

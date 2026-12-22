@@ -57,6 +57,7 @@ type SourceIntakeCounts struct {
 }
 
 type SourceIntakeRow struct {
+	Title            string                   `json:"title,omitempty"`
 	ID               string                   `json:"id"`
 	RecordID         string                   `json:"record_id"`
 	ReportPath       string                   `json:"report_path,omitempty"`
@@ -320,6 +321,7 @@ func sourceIntakeRows(record SourceIntakeRecord) []SourceIntakeRow {
 			Channel:          report.Subject.Channel,
 			ObservationID:    decision.ObservationID,
 			ObservationKind:  decision.ObservationKind,
+			Title:            decision.Title,
 			ObservedAt:       decision.ObservedAt,
 			FreshnessAt:      firstNonEmpty(decision.ObservedAt, report.Source.CapturedAt, report.GeneratedAt, record.CreatedAt),
 			Route:            decision.Route,

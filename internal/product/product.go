@@ -139,6 +139,7 @@ type Signal struct {
 	NextAction      string           `json:"next_action,omitempty" yaml:"next_action,omitempty"`
 	EvidenceRefs    []string         `json:"evidence_refs" yaml:"evidence_refs"`
 	ObservedAt      string           `json:"observed_at,omitempty" yaml:"observed_at,omitempty"`
+	RecordedAt      string           `json:"recorded_at,omitempty" yaml:"recorded_at,omitempty"`
 }
 
 type Interpretation struct {
@@ -741,6 +742,7 @@ func Apply(homePath string, store *mem.Store, bundle Bundle, sourcePath string, 
 	}
 
 	for _, signal := range bundle.Signals {
+		signal.RecordedAt = now.UTC().Format(time.RFC3339)
 		if signal.ObservedAt == "" {
 			signal.ObservedAt = now.UTC().Format(time.RFC3339)
 		}
@@ -826,6 +828,7 @@ func ApplySignal(homePath string, store *mem.Store, doc SignalDocument, sourcePa
 		return Report{ProductID: doc.Signal.ProductID, Status: "fail"}, err
 	}
 	signal := doc.Signal
+	signal.RecordedAt = now.UTC().Format(time.RFC3339)
 	if signal.ObservedAt == "" {
 		signal.ObservedAt = now.UTC().Format(time.RFC3339)
 	}

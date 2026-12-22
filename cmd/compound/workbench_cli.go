@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -1213,7 +1214,16 @@ func operatorList(values []string) string {
 // reviews-resolve, experiential-smoke, the two main.go workbench
 // commands, and the orient report) keep this signature unchanged.
 func buildReviewQueueReport(homePath, area string, includeArchived bool) (reviewartifact.QueueReport, error) {
+	report, err := loadReviewQueueReport(context.Background(), homePath, area, includeArchived)
+	for _, warning := range report.Warnings {
+		fmt.Fprintln(os.Stderr, "warning:", warning)
+	}
+	return report, err
+}
+
+func loadReviewQueueReport(ctx context.Context, homePath, area string, includeArchived bool) (reviewartifact.QueueReport, error) {
 	report, err := reviewqueue.Build(homePath, reviewqueue.Options{
+		Context:         ctx,
 		Area:            area,
 		IncludeArchived: includeArchived,
 	})
@@ -1236,10 +1246,6 @@ func buildReviewQueueReport(homePath, area string, includeArchived bool) (review
 		return reviewartifact.QueueReport{}, err
 	}
 	reviewartifact.RefreshSystemicBlocker(&report)
-	// Skipped malformed review files go to stderr so JSON stdout stays parseable.
-	for _, warning := range report.Warnings {
-		fmt.Fprintln(os.Stderr, "warning:", warning)
-	}
 	return report, nil
 }
 

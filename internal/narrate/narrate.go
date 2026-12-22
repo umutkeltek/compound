@@ -89,6 +89,7 @@ type Inputs struct {
 	ThreadSeen map[string]ThreadSeen
 	Injection  *InjectionLegibility
 	Now        time.Time
+	Changes    *Changes
 }
 
 // InjectionLegibility is the glanceable per-turn injection meter carried into
@@ -165,6 +166,7 @@ type Script struct {
 	Beats           []Beat          `json:"beats"`
 	Standing        Standing        `json:"standing"`
 	Quiet           *Quiet          `json:"quiet"`
+	Changes         *Changes        `json:"changes,omitempty"`
 }
 
 type SourceFreshness struct {
@@ -305,6 +307,7 @@ func Build(in Inputs, opt Options) (Result, error) {
 		Beats:           beats,
 		Standing:        standing,
 		Quiet:           quiet,
+		Changes:         in.Changes,
 	}
 	script.ScriptHash = hashScript(script)
 	return Result{Script: script, ThreadSeen: nextSeen}, nil

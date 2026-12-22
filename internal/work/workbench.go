@@ -1,6 +1,7 @@
 package work
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 
 // WorkbenchOptions controls the read-only workbench projection.
 type WorkbenchOptions struct {
+	Context                         context.Context
 	RecentLimit                     int
 	Actor                           string
 	ActivePacketSurface             string
@@ -356,12 +358,18 @@ func (s *Store) workbench(now time.Time, opts WorkbenchOptions, mode workbenchBu
 	}
 	report.Integrity = append(report.Integrity, listWarnings...)
 	wbLogStage("list_works", time.Now())
+	if opts.Context != nil && opts.Context.Err() != nil {
+		return report, opts.Context.Err()
+	}
 	// Loaded once and threaded through the rest of this build: every Get/
 	// archivedWorkPath lookup on the workbench path uses this snapshot instead
 	// of re-reading the archive index per work item. A malformed/missing index
 	// is treated as "no archived entries" here, matching archivedWorkPath's own
 	// swallowed-error behavior, so report content is unchanged either way.
 	archiveIndex, _ := home.LoadOperationalArchiveIndex(s.home)
+	if opts.Context != nil && opts.Context.Err() != nil {
+		return report, opts.Context.Err()
+	}
 	holdEvidence, holdEvidenceWarnings := s.workHoldEvidenceIndex()
 	for _, warning := range holdEvidenceWarnings {
 		report.Integrity = append(report.Integrity, warning)
@@ -387,6 +395,9 @@ func (s *Store) workbench(now time.Time, opts WorkbenchOptions, mode workbenchBu
 	}
 	report.eventsByWork = eventsByWork
 	wbLogStage("events_by_work", time.Now())
+	if opts.Context != nil && opts.Context.Err() != nil {
+		return report, opts.Context.Err()
+	}
 	// Pre-index run-observations by work_id once. The per-item path
 	// (workbenchRunObservations) used to ReadDir+read+parse every file in
 	// run-observations/ for every work item — O(works × run-observations).

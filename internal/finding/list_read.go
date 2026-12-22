@@ -2,8 +2,10 @@ package finding
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 )
 
@@ -44,4 +46,35 @@ func readFindingFile(path string) decodedFinding {
 	}
 	applyClassificationDefaults(&f)
 	return decodedFinding{finding: f}
+}
+
+func ListRecorded(homePath string) ([]Finding, []string, error) {
+	dir := filepath.Join(homePath, Subdir)
+	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	var names []string
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasPrefix(entry.Name(), "find_") && strings.HasSuffix(entry.Name(), ".json") {
+			names = append(names, entry.Name())
+		}
+	}
+	var rows []Finding
+	var warnings []string
+	for i, row := range readFindingFiles(dir, names) {
+		if row.err != nil {
+			warnings = append(warnings, fmt.Sprintf("%s: %v", names[i], row.err))
+			continue
+		}
+		if row.finding.ID == strings.TrimSuffix(names[i], ".json") {
+			rows = append(rows, row.finding)
+		} else {
+			warnings = append(warnings, names[i]+": record ID does not match filename")
+		}
+	}
+	return rows, warnings, nil
 }

@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"compound/internal/finding"
 	"compound/internal/home"
 	"compound/internal/narrate"
 	"compound/internal/routeevidence"
@@ -203,4 +205,83 @@ func TestNarrateCLIMoodReweightsFixedMembership(t *testing.T) {
 			t.Fatalf("mood dropped member %q", k)
 		}
 	}
+}
+
+func TestNarrateCLIReportsArrivalsAndTheirExactWorkLinks(t *testing.T) {
+	homePath := seedNarrateHome(t)
+	begin := cliTestNow.Add(-48 * time.Hour)
+	if err := writeOrientOperatorCursor(homePath, 0, begin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := finding.Record(homePath, finding.Finding{Topic: "Queue", Body: "The retry button is missing."}, cliTestNow.Add(-36*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	linked, err := finding.Record(homePath, finding.Finding{Topic: "Queue", Body: "New mail is mislabeled."}, cliTestNow.Add(-30*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := work.Open(homePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Create(work.CreateInput{
+		WorkID: "work_linked_finding", Owner: "compound-core",
+		SuccessPredicate: "Correct the mail label", EvidenceRefs: []string{"finding://" + linked.ID},
+	}, cliTestNow.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := buildNarrateScript(homePath, narrate.MoodDecide, 5, cliTestNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes := result.Script.Changes
+	if !changes.Since.Equal(begin) || len(changes.Items) != 2 {
+		t.Fatalf("unexpected changes: %+v", changes)
+	}
+	if first := changes.Items[0]; !first.Overdue || first.Status != "nothing yet" {
+		t.Fatalf("old unactioned finding should lead: %+v", first)
+	}
+	if second := changes.Items[1]; len(second.Work) != 1 || second.Work[0].ID != "work_linked_finding" {
+		t.Fatalf("linked finding should name its work in JSON: %+v", second)
+	}
+	text := captureStdout(t, func() { printNarrateText(result.Script) })
+	if strings.Contains(text, "work_linked_finding") || !strings.Contains(text, "Correct the mail label") {
+		t.Fatalf("unexpected text output: %s", text)
+	}
+}
+
+func TestNarrateKeepsKnownWorkWhenAnOutcomeRecordIsUnreadable(t *testing.T) {
+	homePath := seedNarrateHome(t)
+	item, err := finding.Record(homePath, finding.Finding{Topic: "Queue", Body: "A message needs a label."}, cliTestNow.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := work.Open(homePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Create(work.CreateInput{
+		WorkID: "work_label_message", Owner: "compound-core",
+		SuccessPredicate: "Add the label", EvidenceRefs: []string{item.ID},
+	}, cliTestNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(homePath, "work", "work", "work_broken.json"), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := buildNarrateScript(homePath, narrate.MoodDecide, 5, cliTestNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := res.Script.Changes
+	if len(view.Items) != 1 || len(view.Items[0].Work) != 1 || view.Items[0].Work[0].ID != "work_label_message" {
+		t.Fatalf("the unreadable record swallowed a known work link: %+v", view)
+	}
+	for _, issue := range view.Skipped {
+		if issue.Source == "work outcomes" {
+			return
+		}
+	}
+	t.Fatalf("the unreadable work record was not reported: %+v", view.Skipped)
 }

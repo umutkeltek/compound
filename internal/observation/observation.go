@@ -136,6 +136,7 @@ type Report struct {
 }
 
 type RouteDecision struct {
+	Title           string   `json:"title,omitempty"`
 	ObservationID   string   `json:"observation_id"`
 	ObservationKind string   `json:"observation_kind"`
 	ObservedAt      string   `json:"observed_at,omitempty"`
@@ -443,6 +444,9 @@ func Plan(batch Batch, sourcePath string) Report {
 	}
 	for _, obs := range batch.Observations {
 		decision := Route(batch, obs)
+		if decision.ObservationKind == "support_message" && batch.Source.Kind == "inbox" {
+			decision.Title = obs.Title
+		}
 		decision.ObservedAt = obs.ObservedAt
 		report.Decisions = append(report.Decisions, decision)
 		report.RouteCounts[decision.Route]++

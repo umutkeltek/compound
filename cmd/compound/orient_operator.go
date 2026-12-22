@@ -510,15 +510,22 @@ func buildOrientOperatorReportWithCursorWriter(homePath string, recent int, now 
 	// reads the cursor/changed-set read-only — it must run BEFORE the cursor
 	// advance below so it sees the same last-seen watermark buildOrientChanged
 	// used, and it never persists the narrate emphasis sidecar from this path.
+	lookAt := now
 	if narrateRes, err := buildNarrateScript(homePath, narrate.MoodDecide, recent, now); err != nil {
 		report.Warnings = append(report.Warnings, "narrate: "+err.Error())
 	} else {
 		script := narrateRes.Script
 		report.Narrate = &script
 	}
+	if report.Narrate == nil || report.Narrate.Changes.ArrivalsPartial {
+		lookAt, _ = time.Parse(time.RFC3339, cursor.UpdatedAt)
+		if lookAt.IsZero() {
+			lookAt = now.Add(-24 * time.Hour)
+		}
+	}
 	if pendingStranger != nil {
 		finalized, finalizeErr := pendingStranger.store.FinalizeStrangerDeal(pendingStranger.preparation, now, strangerCardCooldown, func() error {
-			return cursorWriter(homePath, currentSeq, now)
+			return cursorWriter(homePath, currentSeq, lookAt)
 		})
 		switch {
 		case errors.Is(finalizeErr, mem.ErrStrangerDealPairedCommit):
@@ -528,11 +535,11 @@ func buildOrientOperatorReportWithCursorWriter(homePath string, recent int, now 
 		case finalized:
 			attachOrientStrangerCard(&report, pendingStranger.card)
 		default:
-			if err := cursorWriter(homePath, currentSeq, now); err != nil {
+			if err := cursorWriter(homePath, currentSeq, lookAt); err != nil {
 				return orientOperatorReport{}, err
 			}
 		}
-	} else if err := cursorWriter(homePath, currentSeq, now); err != nil {
+	} else if err := cursorWriter(homePath, currentSeq, lookAt); err != nil {
 		return orientOperatorReport{}, err
 	}
 	return report, nil

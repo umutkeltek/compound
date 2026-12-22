@@ -1,6 +1,7 @@
 package reviewartifact
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 const QueueSchemaVersion = "compound.review_queue.v0.1"
 
 type QueueOptions struct {
+	Context         context.Context
 	Area            string
 	IncludeArchived bool
 }
@@ -207,6 +209,9 @@ func queue(homePath string, opt QueueOptions, now time.Time, listing *queueDirLi
 	err := filepath.WalkDir(walkRoot, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		if opt.Context != nil && opt.Context.Err() != nil {
+			return opt.Context.Err()
 		}
 		if d.IsDir() {
 			return nil
